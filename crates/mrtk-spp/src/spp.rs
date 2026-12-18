@@ -1,0 +1,364 @@
+use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
+use mrtk_core::linalg::Mat;
+use mrtk_core::time::Gtime;
+use mrtk_models::atmos::{ionmodel, tropmodel};
+use mrtk_nav::ephclk::ephclk;
+use mrtk_nav::satpos::{satpos_eph, NavSys};
+use mrtk_nav::Nav;
+
+pub const NT: usize = 7; // gps,glo,gal,bds3,irn,qzs,bds2
+pub const NX: usize = 3 + NT;
+pub const ERR_BRDCI: f64 = 0.5;
+pub const ERR_SAAS: f64 = 0.3;
+pub const REL_HUMI: f64 = 0.7;
+pub const STD_BRDCCLK: f64 = 30.0;
+
+#[derive(Debug, Clone)]
+pub struct SppOptions {
+    pub elmin: f64,      // elevation mask (rad)
+    pub iono_brdc: bool, // Klobuchar on/off
+    pub trop_saas: bool, // Saastamoinen on/off
+    pub err: [f64; 4],   // err[0..2]: a,b,c of a*(b²+c²/sin(el)) — upstream err[0..2]
+    pub max_iter: usize,
+}
+
+impl Default for SppOptions {
+    fn default() -> Self {
+        SppOptions {
+            elmin: 15.0f64.to_radians(),
+            iono_brdc: true,
+            trop_saas: true,
+            err: [1.0, 0.003, 0.003, 0.0],
+            max_iter: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SppSolution {
+    pub time: Gtime,
+    pub rr: [f64; 3],
+    pub dtr: [f64; NT],
+    pub ns: usize,
+    pub dops: [f64; 4],
+    pub converged: bool,
+}
+
+/// observation input item: one satellite at one epoch
+#[derive(Debug, Clone, Copy)]
+pub struct SppObs {
+    pub time: Gtime,
+    pub sat: i32,
+    pub sys: NavSys,
+    pub p: f64,   // pseudorange on the primary frequency slot (m)
+    pub snr: f64, // C/N0 dB-Hz (0 if unknown)
+}
+
+fn varerr(opt: &SppOptions, el: f64, sys: NavSys) -> f64 {
+    let fact = match sys {
+        NavSys::Glo => 1.5,
+        NavSys::Sbs => 3.0,
+        _ => 1.0,
+    };
+    let el = el.max(5.0f64.to_radians());
+    let a = opt.err[0];
+    let varr = a * a * (opt.err[1] * opt.err[1] + opt.err[2] * opt.err[2] / el.sin());
+    fact * fact * varr
+}
+
+struct SatData {
+    rs: [f64; 3],
+    dts: f64,
+    var: f64,
+    ok: bool,
+}
+
+/// transmission-time satellite positions/clocks. fidelity: satposs chain
+fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
+    obs.iter()
+        .map(|o| {
+            let mut out = SatData {
+                rs: [0.0; 3],
+                dts: 0.0,
+                var: 0.0,
+                ok: false,
+            };
+            if o.p == 0.0 {
+                return out;
+            }
+            // transmission time by satellite clock
+            let mut t = o.time.timeadd(-o.p / CLIGHT);
+            let Some(dt) = ephclk(t, o.sat, nav) else {
+                return out;
+            };
+            t = t.timeadd(-dt);
+            let Some(eph) = nav.eph_for(o.sat, o.time) else {
+                return out;
+            };
+            let sp = satpos_eph(t, eph);
+            if sp.rs == [0.0; 3] {
+                return out;
+            }
+            out.rs = sp.rs;
+            out.dts = sp.dts;
+            out.var = sp.var;
+            out.ok = true;
+            out
+        })
+        .collect()
+}
+
+fn sqr(x: f64) -> f64 {
+    x * x
+}
+
+/// one LSQ iteration assembling v/H/var. fidelity: rescode
+#[allow(
+    clippy::too_many_arguments,
+    clippy::needless_range_loop,
+    clippy::type_complexity,
+    clippy::let_and_return,
+    clippy::question_mark
+)]
+fn rescode(
+    iter: usize,
+    obs: &[SppObs],
+    sd: &[SatData],
+    x: &[f64],
+    opt: &SppOptions,
+    ion_gps: &[f64; 8],
+) -> (
+    Vec<f64>,
+    Vec<f64>,
+    Vec<f64>,
+    Vec<[f64; 2]>,
+    Vec<bool>,
+    usize,
+) {
+    let n = obs.len();
+    let rr = [x[0], x[1], x[2]];
+    let dtr = x[3];
+    let pos = ecef2pos(&rr);
+    let mut v = Vec::with_capacity(n + NT);
+    let mut h = Vec::with_capacity((n + NT) * NX);
+    let mut var = Vec::with_capacity(n + NT);
+    let mut azels = vec![[0.0; 2]; n];
+    let mut vsat = vec![false; n];
+    let mut mask = [false; NT];
+    mask[0] = false;
+    let mut ns = 0usize;
+
+    for i in 0..n {
+        if !sd[i].ok {
+            continue;
+        }
+        let Some(si) = sys_index_or_base(obs[i].sys) else {
+            continue;
+        };
+        let (r, e) = geodist(&sd[i].rs, &rr);
+        if r <= 0.0 {
+            continue;
+        }
+        let (el, azel) = satazel(&pos, &e);
+        azels[i] = azel;
+        let mut dion = 0.0;
+        let mut vion = 0.0;
+        let mut dtrp = 0.0;
+        let mut vtrp = 0.0;
+        if iter > 0 {
+            if el < opt.elmin {
+                continue;
+            }
+            if opt.iono_brdc {
+                dion = ionmodel(obs[i].time, ion_gps, &pos, &azel);
+                vion = sqr(dion * ERR_BRDCI);
+                // scale to the observation frequency: primary slot L1 for GPS;
+                // fidelity note: upstream scales by (FREQ1/freq)^2 of the used code.
+                // v1 uses L1-only observations so the factor is 1.0
+            }
+            if opt.trop_saas {
+                dtrp = tropmodel(&pos, &azel, REL_HUMI);
+                vtrp = sqr(ERR_SAAS / (azel[1].sin() + 0.1));
+            }
+        }
+        let p = obs[i].p;
+        if p == 0.0 {
+            continue;
+        }
+        let mut vi = p - (r + dtr - CLIGHT * sd[i].dts + dion + dtrp);
+        let mut row = [0.0f64; NX];
+        row[0] = -e[0];
+        row[1] = -e[1];
+        row[2] = -e[2];
+        row[3] = 1.0;
+        if si > 0 {
+            vi -= x[3 + si];
+            row[3 + si] = 1.0;
+            mask[si - 1 + 1] = true; // mask indexed by system slot 1..NT-1
+        } else {
+            mask[0] = true;
+        }
+        v.push(vi);
+        h.extend_from_slice(&row);
+        vsat[i] = true;
+        ns += 1;
+        var.push(varerr(opt, azel[1], obs[i].sys) + sd[i].var + vion + vtrp);
+    }
+    // constraint rows to avoid rank deficiency. fidelity: rescode tail
+    for i in 0..NT {
+        if mask[i] {
+            continue;
+        }
+        v.push(0.0);
+        let mut row = [0.0f64; NX];
+        row[3 + i] = 1.0;
+        h.extend_from_slice(&row);
+        var.push(0.01);
+    }
+    (v, h, var, azels, vsat, ns)
+}
+
+fn sys_index_or_base(sys: NavSys) -> Option<usize> {
+    // returns 0 for base (GPS/SBS), or 1..NT-1 offset index into x[3+i]
+    match sys {
+        NavSys::Gps | NavSys::Sbs => Some(0),
+        NavSys::Glo => Some(1),
+        NavSys::Gal => Some(2),
+        NavSys::Cmp => Some(3),
+        NavSys::Irn => Some(4),
+        NavSys::Qzs => Some(5),
+    }
+}
+
+/// weighted least squares solve. fidelity: estpos core — normal equations H'WH dx = H'Wv
+#[allow(clippy::needless_range_loop)]
+fn lsq(h: &[f64], v: &[f64], var: &[f64], nx: usize) -> Option<(Vec<f64>, Mat)> {
+    let nv = v.len();
+    // build H as column-major nv x nx
+    let mut hc = vec![0.0; nv * nx];
+    for (r, row) in h.chunks(nx).enumerate() {
+        for c in 0..nx {
+            hc[r + c * nv] = row[c];
+        }
+    }
+    // W diag(1/var): scale rows of H and v by 1/sqrt(var)? upstream uses HtWH with w=1/var
+    // normal equations: A = H' W H, b = H' W v
+    let mut a = Mat::zeros(nx, nx);
+    let mut b = vec![0.0; nx];
+    for i in 0..nv {
+        let w = 1.0 / var[i];
+        for c in 0..nx {
+            let hci = hc[i + c * nv];
+            b[c] += w * hci * v[i];
+            for d in 0..nx {
+                let cur = a.get(c, d) + w * hci * hc[i + d * nv];
+                a.set(c, d, cur);
+            }
+        }
+    }
+    if mrtk_core::linalg::matinv(&mut a).is_err() {
+        return None;
+    }
+    // dx = A^-1 b
+    let mut dx = vec![0.0; nx];
+    for c in 0..nx {
+        let mut s = 0.0;
+        for d in 0..nx {
+            s += a.get(c, d) * b[d];
+        }
+        dx[c] = s;
+    }
+    Some((dx, a))
+}
+
+fn norm3(x: &[f64]) -> f64 {
+    (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt()
+}
+
+/// iterative single point positioning. fidelity: estpos iteration + pntpos driver
+pub fn pntpos(
+    obs: &[SppObs],
+    nav: &Nav,
+    opt: &SppOptions,
+    ion_gps: &[f64; 8],
+) -> Option<SppSolution> {
+    if obs.is_empty() {
+        return None;
+    }
+    let time = obs[0].time;
+    let sd = satposs(obs, nav);
+    let mut x = [0.0f64; NX];
+    let mut converged = false;
+    let mut azels = vec![[0.0; 2]; obs.len()];
+    let mut ns = 0;
+
+    for iter in 0..opt.max_iter {
+        let (v, h, var, az, _vsat, n) = rescode(iter, obs, &sd, &x, opt, ion_gps);
+        azels = az;
+        ns = n;
+        if ns < 4 {
+            return None;
+        }
+        let Some((dx, _q)) = lsq(&h, &v, &var, NX) else {
+            return None;
+        };
+        for i in 0..NX {
+            x[i] += dx[i];
+        }
+        if norm3(&dx[0..3]) < 1e-4 {
+            converged = true;
+            let dop = mrtk_core::coord::dops(&azels, opt.elmin);
+            return Some(SppSolution {
+                time,
+                rr: [x[0], x[1], x[2]],
+                dtr: x[3..3 + NT].try_into().unwrap(),
+                ns,
+                dops: dop,
+                converged,
+            });
+        }
+    }
+    let dop = mrtk_core::coord::dops(&azels, opt.elmin);
+    Some(SppSolution {
+        time,
+        rr: [x[0], x[1], x[2]],
+        dtr: x[3..3 + NT].try_into().unwrap(),
+        ns,
+        dops: dop,
+        converged,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lsq_identity_system() {
+        // H = I (4x4 subset), v known => dx = v
+        let nx = 4;
+        let nv = 4;
+        let mut h = vec![0.0; nv * nx];
+        for i in 0..nv {
+            h[i * nx + i] = 1.0;
+        }
+        let v = vec![1.0, 2.0, 3.0, 4.0];
+        let var = vec![1.0; nv];
+        let (dx, _) = lsq(&h, &v, &var, nx).unwrap();
+        for i in 0..4 {
+            assert!((dx[i] - v[i]).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn lsq_overdetermined_weighted() {
+        // two measurements of same parameter with different weights
+        let nx = 1;
+        let h = vec![1.0, 1.0];
+        let v = vec![10.0, 12.0];
+        let var = vec![1.0, 3.0]; // first 3x weight of second
+        let (dx, _) = lsq(&h, &v, &var, nx).unwrap();
+        // weighted mean: (10/1 + 12/3) / (1/1 + 1/3) = 14 / 1.3333 = 10.5
+        assert!((dx[0] - 10.5).abs() < 1e-9, "{}", dx[0]);
+    }
+}

@@ -122,14 +122,12 @@ pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError>
     let mut eph = Eph::default();
     // satellite numbering consistent with mrtk-nav satsys bands; refined in Task 8
     let sys = _sys;
-    eph.sat = match sys {
-        NavSys::Gps => prn,
-        NavSys::Gal => 190 + prn,
-        NavSys::Cmp => 226 + prn,
-        NavSys::Qzs => 293 + prn - 192 + 1, // Q01 -> sat under upstream band, refined later
-        NavSys::Glo => 58 + prn,
-        _ => prn,
-    };
+    eph.sat = crate::sig::satno(sys, prn);
+    if eph.sat == 0 {
+        return Err(NavParseError::BadRecord(format!(
+            "invalid sat {sys:?}{prn}"
+        )));
+    }
     eph.toc = toc;
     eph.f0 = data[0];
     eph.f1 = data[1];

@@ -34,19 +34,16 @@ pub enum NavSys {
 }
 
 pub fn satsys(sat: i32) -> (NavSys, i32) {
-    // upstream satno() band layout (min/max per constellation); prn = sat - offset
+    // canonical upstream satno() band layout: GPS 1-32, GLO 33-59, GAL 60-95,
+    // QZS 96-105, CMP 106-168, IRN 169-182, SBS 183+ (see mrtk-io sig::satno)
     match sat {
         1..=32 => (NavSys::Gps, sat),
-        33..=58 => (NavSys::Sbs, sat - 32 + 120),
-        59..=88 => (NavSys::Glo, sat - 58),
-        89..=118 => (NavSys::Glo, sat - 88 + 30), // extended slots, rough
-        119..=158 => (NavSys::Sbs, sat),
-        159..=190 => (NavSys::Gps, sat - 158 + 32),
-        191..=226 => (NavSys::Gal, sat - 190),
-        227..=267 => (NavSys::Cmp, sat - 226),
-        268..=293 => (NavSys::Cmp, sat - 267 + 40),
-        294..=302 => (NavSys::Qzs, sat - 293 + 192),
-        _ => (NavSys::Gps, sat),
+        33..=59 => (NavSys::Glo, sat - 32),
+        60..=95 => (NavSys::Gal, sat - 59),
+        96..=105 => (NavSys::Qzs, sat - 95 + 192),
+        106..=168 => (NavSys::Cmp, sat - 105),
+        169..=182 => (NavSys::Irn, sat - 168),
+        _ => (NavSys::Sbs, sat - 182 + 119),
     }
 }
 

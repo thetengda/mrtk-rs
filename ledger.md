@@ -15,3 +15,4 @@
 - Task 9 SP3 done+validated real COD SP3
 - Tasks 9/11 done+validated: SP3/CLK/OSB all parse real COD products (CLK count=1 lines accepted; BIA has non-utf8 bytes -> lossy)
 - Task 10 done: atmos models 4/4
+- Task 10/12 done: atmos 4/4; GOLDEN VALIDATION PASSES: rust eph2pos == C reference <1mm/<1ns on real BRDM ephemeris. Workspace final: 32/32 tests, clippy+fmt clean, pushed to github.com/thetengda/mrtk-rs

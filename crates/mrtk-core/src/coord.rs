@@ -78,6 +78,85 @@ pub fn ecef2enu(pos: &[f64; 3], r: &[f64; 3]) -> [f64; 3] {
     ]
 }
 
+pub const CLIGHT: f64 = 299792458.0;
+pub const OMGE: f64 = 7.2921151467e-5;
+
+/// geometric distance with sagnac correction. fidelity: geodist
+pub fn geodist(rs: &[f64; 3], rr: &[f64; 3]) -> (f64, [f64; 3]) {
+    let rn = (rs[0] * rs[0] + rs[1] * rs[1] + rs[2] * rs[2]).sqrt();
+    if rn < RE_WGS84 {
+        return (-1.0, [0.0; 3]);
+    }
+    let mut e = [rs[0] - rr[0], rs[1] - rr[1], rs[2] - rr[2]];
+    let r = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+    for ei in e.iter_mut() {
+        *ei /= r;
+    }
+    (r + OMGE * (rs[0] * rr[1] - rs[1] * rr[0]) / CLIGHT, e)
+}
+
+/// satellite azimuth/elevation. fidelity: satazel
+pub fn satazel(pos: &[f64; 3], e: &[f64; 3]) -> (f64, [f64; 2]) {
+    let mut azel = [0.0, std::f64::consts::PI / 2.0];
+    if pos[2] > -RE_WGS84 {
+        let enu = ecef2enu(pos, e);
+        let d2 = enu[0] * enu[0] + enu[1] * enu[1];
+        let az = if d2 < 1e-12 {
+            0.0
+        } else {
+            enu[0].atan2(enu[1])
+        };
+        azel[0] = if az < 0.0 {
+            az + 2.0 * std::f64::consts::PI
+        } else {
+            az
+        };
+        azel[1] = enu[2].asin();
+    }
+    (azel[1], azel)
+}
+
+/// DOP computation. fidelity: dops — returns (gdop, pdop, hdop, vdop)
+pub fn dops(azel: &[[f64; 2]], elmin: f64) -> [f64; 4] {
+    use crate::linalg::{matinv, Mat};
+    let mut h: Vec<f64> = Vec::new(); // n x 4 rows, we build column-major n*4
+    let mut n = 0usize;
+    for a in azel.iter() {
+        if a[1] < elmin || a[1] <= 0.0 {
+            continue;
+        }
+        let (cosel, sinel) = (a[1].cos(), a[1].sin());
+        h.push(cosel * a[0].sin());
+        h.push(cosel * a[0].cos());
+        h.push(sinel);
+        h.push(1.0);
+        n += 1;
+    }
+    if n < 4 {
+        return [0.0; 4];
+    }
+    // Q = (H^T H)^-1 with H n x 4 row-major in h; compute in column-major manually
+    let mut qm = Mat::zeros(4, 4);
+    for i in 0..4 {
+        for j in 0..4 {
+            let mut s = 0.0;
+            for k in 0..n {
+                s += h[k * 4 + i] * h[k * 4 + j];
+            }
+            qm.set(i, j, s);
+        }
+    }
+    if matinv(&mut qm).is_err() {
+        return [0.0; 4];
+    }
+    let pdop_xy = qm.get(0, 0) + qm.get(1, 1);
+    let pdop = (pdop_xy + qm.get(2, 2)).sqrt();
+    let gdop = (pdop_xy + qm.get(2, 2) + qm.get(3, 3)).sqrt();
+    let hdop = pdop_xy.sqrt();
+    let vdop = qm.get(2, 2).sqrt();
+    [gdop, pdop, hdop, vdop]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
