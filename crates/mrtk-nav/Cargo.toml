@@ -1,0 +1,10 @@
+[package]
+name = "mrtk-nav"
+version = "0.1.0"
+description = "Navigation data model: broadcast/precise ephemeris, selection logic (mrtk-rs)"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mrtk-core = { path = "../mrtk-core" }

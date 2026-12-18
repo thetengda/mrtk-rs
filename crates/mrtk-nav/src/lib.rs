@@ -1,0 +1,5 @@
+//! Navigation data structures and ephemeris selection.
+//! fidelity: include/mrtklib/mrtk_eph.h, src/data/mrtk_eph.c (MRTKLIB develop @ b9bf8206)
+
+pub mod eph;
+pub use eph::{Eph, Geph, Nav, MAXDTOE, MAXDTOE_CMP, MAXDTOE_GAL, MAXDTOE_GLO, MAXDTOE_QZS};
