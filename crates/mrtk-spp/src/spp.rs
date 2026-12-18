@@ -190,8 +190,27 @@ fn rescode(
         }
         // fidelity: prange — TGD correction for BDS/GAL single-frequency
         let eph = nav.eph_for(obs[i].sat, obs[i].time);
-        // fidelity: satexclude — unhealthy satellites rejected
-        if eph.map(|e| e.svh != 0).unwrap_or(false) {
+        // fidelity: satexclude — QZSS LNAV health bits cleared per IS-QZSS-PNT-006,
+        // BDS reserved bits masked; nonzero remainder => excluded
+        if let Some(e) = eph {
+            let mut svh = e.svh;
+            match obs[i].sys {
+                NavSys::Qzs => {
+                    if (svh & 0x11) == 0x01 {
+                        svh &= !0x01;
+                    } else if (svh & 0x11) == 0x10 {
+                        svh &= !0x10;
+                    }
+                }
+                NavSys::Cmp => svh &= !0x1D,
+                _ => {}
+            }
+            if svh != 0 {
+                continue;
+            }
+        }
+        // fidelity: satexclude — reject excessive URA variance (MAX_VAR_EPH = 300² m²)
+        if sd[i].var > 300.0 * 300.0 {
             continue;
         }
         let p = p_raw - tgd_corr(obs[i].sys, eph);

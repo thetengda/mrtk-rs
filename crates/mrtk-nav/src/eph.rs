@@ -69,6 +69,7 @@ pub struct Geph {
 
 #[derive(Debug, Default)]
 pub struct Nav {
+    pub ion_gps: [f64; 8],
     pub eph: Vec<Eph>,
     pub geph: Vec<Geph>,
 }

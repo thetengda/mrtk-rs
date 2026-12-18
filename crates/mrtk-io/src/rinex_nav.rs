@@ -192,6 +192,26 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
         if line.contains("RINEX VERSION / TYPE") {
             ver = str2num(&line[0..9.min(line.len())]);
         }
+        if line.contains("IONOSPHERIC CORR") {
+            let parse12 = |j: usize| -> f64 {
+                let f = &line[j.min(line.len())..(j + 12).min(line.len())];
+                f.trim()
+                    .replace('D', "E")
+                    .replace('d', "E")
+                    .parse()
+                    .unwrap_or(0.0)
+            };
+            if line.starts_with("GPSA") {
+                for i in 0..4 {
+                    nav.ion_gps[i] = parse12(5 + i * 12);
+                }
+            } else if line.starts_with("GPSB") {
+                for i in 0..4 {
+                    nav.ion_gps[i + 4] = parse12(5 + i * 12);
+                }
+            }
+            continue;
+        }
         if line.contains("END OF HEADER") {
             break;
         }
