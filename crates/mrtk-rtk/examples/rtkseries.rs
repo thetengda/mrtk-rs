@@ -1,0 +1,85 @@
+use mrtk_core::coord::ecef2pos;
+use mrtk_io::rinex2_nav::read_rinex2_nav;
+use mrtk_io::rinex2_obs::read_rinex2_obs;
+use mrtk_nav::satpos::NavSys;
+use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
+use mrtk_spp::{pntpos, SppObs, SppOptions};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+fn main() {
+    let dir = "/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex";
+    let rover = read_rinex2_obs(&Path::new(dir).join("07590920.05o")).unwrap();
+    let base = read_rinex2_obs(&Path::new(dir).join("30400920.05o")).unwrap();
+    let nav = read_rinex2_nav(&Path::new(dir).join("07590920.05n")).unwrap();
+    // group by epoch
+    let mut re: BTreeMap<i64, Vec<_>> = BTreeMap::new();
+    for o in &rover {
+        re.entry(o.time.sec).or_default().push(o);
+    }
+    let mut be: BTreeMap<i64, Vec<_>> = BTreeMap::new();
+    for o in &base {
+        be.entry(o.time.sec).or_default().push(o);
+    }
+    // base position from RINEX header (30400920.05o): -3976219.5082 3382372.5671 3652512.9849 is ROVER's; base header:
+    let rb = [-4141109.563, 3319767.906, 3677488.589]; // placeholder — read below
+    let rb = read_base_pos(dir);
+    let mut rtk = Rtk::new(rb, RtkOptions::default());
+    let opt = SppOptions::default();
+    println!("# tow lat lon h q nsat ratio");
+    for (sec, robs) in re.iter() {
+        let Some(bobs) = be.get(sec) else { continue };
+        // spp for rover initial position
+        let spobs: Vec<SppObs> = robs
+            .iter()
+            .filter(|o| o.p[0] != 0.0)
+            .map(|o| SppObs {
+                time: o.time,
+                sat: o.sat,
+                sys: NavSys::Gps,
+                p: o.p[0],
+                snr: o.snr[0],
+            })
+            .collect();
+        let Some(spp) = pntpos(&spobs, &nav, &opt, &nav.ion_gps) else {
+            continue;
+        };
+        let rv: Vec<&mrtk_io::rinex_obs::Obs> = robs.clone();
+        let bv: Vec<&mrtk_io::rinex_obs::Obs> = bobs.clone();
+        let time = robs[0].time;
+        if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, &nav, &spp.rr) {
+            let pos = ecef2pos(&rr);
+            let (_w, tow) = time.time2gpst();
+            println!(
+                "{:.1} {:.9} {:.9} {:.4} {} {} {:.2}",
+                tow,
+                pos[0].to_degrees(),
+                pos[1].to_degrees(),
+                pos[2],
+                if fixed { 1 } else { 2 },
+                rv.len(),
+                rtk.ratio
+            );
+        }
+    }
+}
+
+fn read_base_pos(dir: &str) -> [f64; 3] {
+    let text = std::fs::read_to_string(Path::new(dir).join("30400920.05o")).unwrap();
+    for line in text.lines() {
+        if line.contains("APPROX POSITION XYZ") {
+            let mut v = [0.0; 3];
+            for (i, x) in v.iter_mut().enumerate() {
+                *x = line[i * 14..(i * 14 + 14).min(line.len())]
+                    .trim()
+                    .parse()
+                    .unwrap_or(0.0);
+            }
+            return v;
+        }
+        if line.contains("END OF HEADER") {
+            break;
+        }
+    }
+    [0.0; 3]
+}

@@ -199,3 +199,11 @@ mod tests {
         assert_eq!(interpvar(95.0, &var), 1.0);
     }
 }
+
+/// tropospheric mapping function (NMF). fidelity: tropmapf (mrtk_atmos.c) non-IERS branch
+pub fn tropmapf(time: Gtime, pos: &[f64; 3], azel: &[f64; 2]) -> f64 {
+    if pos[2] < -1000.0 || pos[2] > 20000.0 {
+        return 0.0;
+    }
+    nmf(time, pos, azel).0
+}
