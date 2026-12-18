@@ -63,7 +63,9 @@ pub fn read_bias_sinex_str(text: &str) -> Result<Vec<BiasOsb>, MrtkError> {
         // fixed-column fallback below uses the canonical v1.00 layout.
         let p = format!("{:<130}", line);
         let c = p.chars().nth(11).unwrap_or(' ');
-        let Some(sys) = sys_from_char(c) else { continue };
+        let Some(sys) = sys_from_char(c) else {
+            continue;
+        };
         let prn: i32 = p[12..14].trim().parse().unwrap_or(0);
         let sat = satno(sys, prn);
         if sat == 0 {
@@ -75,7 +77,11 @@ pub fn read_bias_sinex_str(text: &str) -> Result<Vec<BiasOsb>, MrtkError> {
         for (i, b) in c1.iter().take(3).enumerate() {
             code1[i] = *b;
         }
-        let (c2tok, rest) = if toks.len() >= 10 { (toks[4], 5) } else { ("", 4) };
+        let (c2tok, rest) = if toks.len() >= 10 {
+            (toks[4], 5)
+        } else {
+            ("", 4)
+        };
         for (i, b) in c2tok.as_bytes().iter().take(3).enumerate() {
             code2[i] = *b;
         }
@@ -85,11 +91,22 @@ pub fn read_bias_sinex_str(text: &str) -> Result<Vec<BiasOsb>, MrtkError> {
         let start = btime(toks[rest]);
         let end = btime(toks[rest + 1]);
         let bias: f64 = toks[rest + 3].parse().unwrap_or(f64::NAN);
-        let std_: f64 = toks.get(rest + 4).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let std_: f64 = toks
+            .get(rest + 4)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.0);
         if bias.is_nan() {
             continue;
         }
-        out.push(BiasOsb { sat, code1, code2, bias, std: std_, start, end });
+        out.push(BiasOsb {
+            sat,
+            code1,
+            code2,
+            bias,
+            std: std_,
+            start,
+            end,
+        });
     }
     Ok(out)
 }

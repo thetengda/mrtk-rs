@@ -66,8 +66,9 @@ pub fn epoch2time(ep: &[f64; 6]) -> Gtime {
 /// fidelity: mrtk_time.c:136 time2epoch
 pub fn time2epoch(t: Gtime) -> [f64; 6] {
     const MDAY: [i32; 48] = [
-        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
-        31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
+        31, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31,
+        30, 31,
     ];
     let days = (t.sec / 86400) as i32;
     let sec_in_day = (t.sec - days as i64 * 86400) as i32;
@@ -112,7 +113,10 @@ impl Gtime {
         let mut frac = self.frac + sec;
         let tt = frac.floor();
         frac -= tt;
-        Gtime { sec: self.sec + tt as i64, frac }
+        Gtime {
+            sec: self.sec + tt as i64,
+            frac,
+        }
     }
 
     /// fidelity: mrtk_time.c timediff (t1 - t2 in seconds)
@@ -123,9 +127,16 @@ impl Gtime {
     /// fidelity: mrtk_time.c gpst2time
     pub fn gpst(week: i32, tow: f64) -> Gtime {
         let t0 = epoch2time(&GPST0);
-        let tow = if !(-1e9..=1e9).contains(&tow) { 0.0 } else { tow };
+        let tow = if !(-1e9..=1e9).contains(&tow) {
+            0.0
+        } else {
+            tow
+        };
         let isec = tow as i64;
-        Gtime { sec: t0.sec + 86400 * 7 * week as i64 + isec, frac: tow - isec as f64 }
+        Gtime {
+            sec: t0.sec + 86400 * 7 * week as i64 + isec,
+            frac: tow - isec as f64,
+        }
     }
 
     /// fidelity: mrtk_time.c time2gpst

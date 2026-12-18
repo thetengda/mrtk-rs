@@ -41,7 +41,9 @@ pub fn read_clk_str(text: &str) -> Result<Vec<Pclk>, MrtkError> {
         // "AS C06       2026 05 01 00 00 00.000000  2    0.286656894555E-03  0.407455210890E-11"
         let p = format!("{:<80}", line);
         let c = p.chars().nth(3).unwrap_or(' ');
-        let Some(sys) = sys_from_char(c) else { continue };
+        let Some(sys) = sys_from_char(c) else {
+            continue;
+        };
         let prn: i32 = p[4..6].trim().parse().unwrap_or(0);
         let sat = satno(sys, prn);
         if sat == 0 {
@@ -66,7 +68,12 @@ pub fn read_clk_str(text: &str) -> Result<Vec<Pclk>, MrtkError> {
             continue;
         }
         let _ = &p;
-        out.push(Pclk { time, sat, clock, std: stdv });
+        out.push(Pclk {
+            time,
+            sat,
+            clock,
+            std: stdv,
+        });
     }
     Ok(out)
 }

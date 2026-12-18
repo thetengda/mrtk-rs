@@ -21,14 +21,19 @@ pub fn str2num(field: &str) -> f64 {
     if t.is_empty() {
         return 0.0;
     }
-    let norm: String = t.chars().map(|c| if c == 'D' || c == 'd' { 'E' } else { c }).collect();
+    let norm: String = t
+        .chars()
+        .map(|c| if c == 'D' || c == 'd' { 'E' } else { c })
+        .collect();
     norm.parse().unwrap_or(0.0)
 }
 
 /// Slice a RINEX fixed-width data line into 19-char fields (padding short lines).
 fn fields19(line: &str) -> Vec<String> {
     let padded = format!("{:<76}", line);
-    (0..4).map(|i| padded[i * 19..(i * 19 + 19).min(padded.len())].to_string()).collect()
+    (0..4)
+        .map(|i| padded[i * 19..(i * 19 + 19).min(padded.len())].to_string())
+        .collect()
 }
 
 fn sys_from_prefix(c: char) -> Option<NavSys> {
@@ -74,12 +79,17 @@ fn adjweek(t: Gtime, t0: Gtime) -> Gtime {
 /// fidelity: decode_eph GPS/QZS/GAL/CMP shared layout (Galileo/BDS branches follow upstream)
 pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError> {
     let mut rows = lines.lines();
-    let head = rows.next().ok_or_else(|| NavParseError::BadRecord("empty".into()))?;
+    let head = rows
+        .next()
+        .ok_or_else(|| NavParseError::BadRecord("empty".into()))?;
     if head.len() < 23 {
         return Err(NavParseError::BadRecord("short header".into()));
     }
     // epoch line: "G01 2024 03 15 02 00 00" then 3x19 clock fields
-    let prn: i32 = head[1..3].trim().parse().map_err(|_| NavParseError::BadRecord("prn".into()))?;
+    let prn: i32 = head[1..3]
+        .trim()
+        .parse()
+        .map_err(|_| NavParseError::BadRecord("prn".into()))?;
     let y: f64 = head[4..8].trim().parse().unwrap_or(0.0);
     let (mo, d, h, mi, sec) = (
         head[9..11].trim().parse().unwrap_or(0.0),
@@ -171,14 +181,18 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
         }
     }
     if ver < 3.0 {
-        return Err(MrtkError::Parse(format!("rinex nav ver {ver} unsupported (v1 scope: 3.x)")));
+        return Err(MrtkError::Parse(format!(
+            "rinex nav ver {ver} unsupported (v1 scope: 3.x)"
+        )));
     }
     while let Some(line) = lines.next() {
         if line.len() < 4 {
             continue;
         }
         let c = line.chars().next().unwrap();
-        let Some(sys) = sys_from_prefix(c) else { continue };
+        let Some(sys) = sys_from_prefix(c) else {
+            continue;
+        };
         // collect 8 lines of this record
         let mut rec = String::new();
         rec.push_str(line);
@@ -239,7 +253,9 @@ mod tests {
         data[27] = 0.0; // ttr tow
         data[28] = 4.0; // fit
         let mut s = String::new();
-        s.push_str("G01 2024 03 15 02 00 00  .123456789012D-04  .000000000000D+00  .000000000000D+00\n");
+        s.push_str(
+            "G01 2024 03 15 02 00 00  .123456789012D-04  .000000000000D+00  .000000000000D+00\n",
+        );
         for line_idx in 0..7 {
             let mut line = "    ".to_string();
             for k in 0..4 {

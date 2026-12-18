@@ -24,7 +24,13 @@ pub fn ecef2pos(r: &[f64; 3]) -> [f64; 3] {
         v = RE_WGS84 / (1.0 - e2 * sinp * sinp).sqrt();
         z = r[2] + v * e2 * sinp;
     }
-    let lat = if r2 > 1e-12 { (z / r2.sqrt()).atan() } else if r[2] > 0.0 { PI / 2.0 } else { -PI / 2.0 };
+    let lat = if r2 > 1e-12 {
+        (z / r2.sqrt()).atan()
+    } else if r[2] > 0.0 {
+        PI / 2.0
+    } else {
+        -PI / 2.0
+    };
     let lon = if r2 > 1e-12 { r[1].atan2(r[0]) } else { 0.0 };
     let h = (r2 + z * z).sqrt() - v;
     [lat, lon, h]
@@ -50,9 +56,15 @@ pub fn xyz2enu(pos: &[f64; 3]) -> [f64; 9] {
     let (sinp, cosp) = pos[0].sin_cos();
     let (sinl, cosl) = pos[1].sin_cos();
     [
-        -sinl, cosl, 0.0,
-        -sinp * cosl, -sinp * sinl, cosp,
-        cosp * cosl, cosp * sinl, sinp,
+        -sinl,
+        cosl,
+        0.0,
+        -sinp * cosl,
+        -sinp * sinl,
+        cosp,
+        cosp * cosl,
+        cosp * sinl,
+        sinp,
     ]
 }
 

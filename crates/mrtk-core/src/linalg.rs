@@ -13,7 +13,11 @@ pub struct Mat {
 
 impl Mat {
     pub fn zeros(rows: usize, cols: usize) -> Mat {
-        Mat { rows, cols, data: vec![0.0; rows * cols] }
+        Mat {
+            rows,
+            cols,
+            data: vec![0.0; rows * cols],
+        }
     }
 
     pub fn from_col_major(rows: usize, cols: usize, data: Vec<f64>) -> Mat {
@@ -42,10 +46,26 @@ impl Mat {
 
 /// C = alpha*op(A)*op(B) + beta*C where op is N (none) or T (transpose).
 /// fidelity: matmul embedded variant — same accumulation order as the C loops.
-pub fn matmul(tr: &str, n: usize, k: usize, m: usize, alpha: f64, a: &[f64], b: &[f64], beta: f64, c: &mut [f64]) {
+/// The arity is upstream's BLAS-shaped signature, kept 1:1 for port fidelity.
+#[allow(clippy::too_many_arguments)]
+pub fn matmul(
+    tr: &str,
+    n: usize,
+    k: usize,
+    m: usize,
+    alpha: f64,
+    a: &[f64],
+    b: &[f64],
+    beta: f64,
+    c: &mut [f64],
+) {
     let tr = tr.as_bytes();
     let f = if tr[0] == b'N' {
-        if tr[1] == b'N' { 1 } else { 2 }
+        if tr[1] == b'N' {
+            1
+        } else {
+            2
+        }
     } else if tr[1] == b'N' {
         3
     } else {
@@ -89,17 +109,24 @@ pub fn matmul(tr: &str, n: usize, k: usize, m: usize, alpha: f64, a: &[f64], b: 
 pub fn matmul_nn(a: &Mat, b: &Mat) -> Mat {
     assert_eq!(a.cols, b.rows);
     let mut c = Mat::zeros(a.rows, b.cols);
-    matmul("NN", a.rows, b.cols, a.cols, 1.0, &a.data, &b.data, 0.0, &mut c.data);
+    matmul(
+        "NN",
+        a.rows,
+        b.cols,
+        a.cols,
+        1.0,
+        &a.data,
+        &b.data,
+        0.0,
+        &mut c.data,
+    );
     c
 }
 
 /// LU decomposition with partial pivoting. fidelity: ludcmp/lubksb embedded variant semantics.
 /// Returns row permutation indices; matrix `a` is overwritten with combined L/U.
 fn ludcmp(a: &mut [f64], n: usize) -> Option<Vec<usize>> {
-    let mut indx = vec![0usize; n];
-    for i in 0..n {
-        indx[i] = i;
-    }
+    let mut indx: Vec<usize> = (0..n).collect();
     for j in 0..n {
         // find pivot in column j
         let mut big = 0.0;
@@ -132,11 +159,12 @@ fn ludcmp(a: &mut [f64], n: usize) -> Option<Vec<usize>> {
     Some(indx)
 }
 
+#[allow(clippy::needless_range_loop)] // index arithmetic mirrors upstream numeric code
 fn lubksb(lu: &[f64], n: usize, indx: &[usize], b: &mut [f64]) {
     // forward substitution with permutation applied
     let mut x = vec![0.0; n];
-    for i in 0..n {
-        x[i] = b[indx[i]];
+    for (i, xi) in x.iter_mut().enumerate() {
+        *xi = b[indx[i]];
     }
     for i in 0..n {
         let mut s = x[i];
@@ -223,16 +251,15 @@ mod tests {
         assert!(matinv(&mut a).is_err());
     }
 
-    
-#[test]
-fn solve_requires_pivoting() {
-    // rows [[0,2],[1,3]]: zero pivot forces row swap; x solving [0 2;1 3]x=[4;7] -> x=(1,2)
-    let a = Mat::from_col_major(2, 2, vec![0.0, 1.0, 2.0, 3.0]);
-    let b = Mat::from_col_major(2, 1, vec![4.0, 7.0]);
-    let x = solve(&a, &b).unwrap();
-    assert!((x.data[0] - 1.0).abs() < 1e-12, "x0={}", x.data[0]);
-    assert!((x.data[1] - 2.0).abs() < 1e-12, "x1={}", x.data[1]);
-}
+    #[test]
+    fn solve_requires_pivoting() {
+        // rows [[0,2],[1,3]]: zero pivot forces row swap; x solving [0 2;1 3]x=[4;7] -> x=(1,2)
+        let a = Mat::from_col_major(2, 2, vec![0.0, 1.0, 2.0, 3.0]);
+        let b = Mat::from_col_major(2, 1, vec![4.0, 7.0]);
+        let x = solve(&a, &b).unwrap();
+        assert!((x.data[0] - 1.0).abs() < 1e-12, "x0={}", x.data[0]);
+        assert!((x.data[1] - 2.0).abs() < 1e-12, "x1={}", x.data[1]);
+    }
 
     #[test]
     fn solve_matches_inverse_product() {

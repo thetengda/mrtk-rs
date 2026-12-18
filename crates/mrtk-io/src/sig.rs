@@ -36,7 +36,9 @@ pub fn satno(sys: NavSys, prn: i32) -> i32 {
     match sys {
         NavSys::Gps if (MINPRNGPS..=MAXPRNGPS).contains(&prn) => prn - MINPRNGPS + 1,
         NavSys::Glo if (MINPRNGLO..=MAXPRNGLO).contains(&prn) => NSATGPS + prn - MINPRNGLO + 1,
-        NavSys::Gal if (MINPRNGAL..=MAXPRNGAL).contains(&prn) => NSATGPS + NSATGLO + prn - MINPRNGAL + 1,
+        NavSys::Gal if (MINPRNGAL..=MAXPRNGAL).contains(&prn) => {
+            NSATGPS + NSATGLO + prn - MINPRNGAL + 1
+        }
         NavSys::Qzs if (MINPRNQZS..=MAXPRNQZS).contains(&prn) => {
             NSATGPS + NSATGLO + NSATGAL + prn - MINPRNQZS + 1
         }
@@ -47,7 +49,8 @@ pub fn satno(sys: NavSys, prn: i32) -> i32 {
             NSATGPS + NSATGLO + NSATGAL + NSATQZS + NSATCMP + prn - MINPRNIRN + 1
         }
         NavSys::Sbs if (MINPRNSBS..=MAXPRNSBS).contains(&prn) => {
-            NSATGPS + NSATGLO + NSATGAL + NSATQZS + NSATCMP + NSATIRN + NSATLEO + prn - MINPRNSBS + 1
+            NSATGPS + NSATGLO + NSATGAL + NSATQZS + NSATCMP + NSATIRN + NSATLEO + prn - MINPRNSBS
+                + 1
         }
         _ => 0,
     }

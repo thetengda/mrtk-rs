@@ -48,7 +48,9 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
             time = epoch2time(&ep);
         } else if line.starts_with('P') && line.len() >= 46 {
             let c = line.chars().nth(1).unwrap_or(' ');
-            let Some(sys) = sys_from_char(c) else { continue };
+            let Some(sys) = sys_from_char(c) else {
+                continue;
+            };
             let prn: i32 = line[2..4].trim().parse().unwrap_or(0);
             let sat = satno(sys, prn);
             if sat == 0 {
@@ -57,8 +59,16 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
             let x: f64 = line[4..18].trim().parse().unwrap_or(0.0);
             let y: f64 = line[18..32].trim().parse().unwrap_or(0.0);
             let z: f64 = line[32..46].trim().parse().unwrap_or(0.0);
-            let clk: f64 = if line.len() >= 60 { line[46..60].trim().parse().unwrap_or(0.0) } else { 0.0 };
-            let clock = if (clk - CLOCK_SENTINEL).abs() < 0.5 { None } else { Some(clk * 1e-6) };
+            let clk: f64 = if line.len() >= 60 {
+                line[46..60].trim().parse().unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let clock = if (clk - CLOCK_SENTINEL).abs() < 0.5 {
+                None
+            } else {
+                Some(clk * 1e-6)
+            };
             out.push(Peph {
                 time,
                 sat,

@@ -14,3 +14,4 @@
 - Task 7/8 validated against real IGS BRDM+ECJ02 data: 2385-record mixed nav parses, obs parses. Fixed continuation indent 3->4 (self-consistent fixture had masked real format)
 - Task 9 SP3 done+validated real COD SP3
 - Tasks 9/11 done+validated: SP3/CLK/OSB all parse real COD products (CLK count=1 lines accepted; BIA has non-utf8 bytes -> lossy)
+- Task 10 done: atmos models 4/4

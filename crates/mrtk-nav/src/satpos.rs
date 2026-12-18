@@ -1,8 +1,8 @@
 //! Broadcast ephemeris satellite position/clock computation.
 //! fidelity: src/data/mrtk_eph.c eph2pos/geph2pos (MRTKLIB develop @ b9bf8206)
 
-use mrtk_core::time::Gtime;
 use crate::eph::{Eph, Geph};
+use mrtk_core::time::Gtime;
 
 pub const CLIGHT: f64 = 299792458.0;
 pub const OMGE: f64 = 7.2921151467e-5;
@@ -79,7 +79,7 @@ pub fn var_uraeph(sys: NavSys, ura: i32) -> f64 {
         }
         return sqr(500.0); /* STD_GAL_NAPA */
     }
-    if ura < 0 || 15 < ura {
+    if !(0..=15).contains(&ura) {
         return sqr(6144.0);
     }
     sqr(URA_VALUE[ura as usize])
@@ -192,7 +192,10 @@ mod tests {
         let r_norm = (sp.rs[0].powi(2) + sp.rs[1].powi(2) + sp.rs[2].powi(2)).sqrt();
         // orbital radius within the Keplerian ellipse band a(1-e)..a(1+e)
         let a = 5153.7954775f64.powi(2);
-        assert!(r_norm > a * 0.99 - 100.0 && r_norm < a * 1.01 + 100.0, "r={r_norm} a={a}");
+        assert!(
+            r_norm > a * 0.99 - 100.0 && r_norm < a * 1.01 + 100.0,
+            "r={r_norm} a={a}"
+        );
         assert!(sp.dts.abs() < 1e-3);
     }
 

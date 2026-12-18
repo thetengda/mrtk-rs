@@ -37,18 +37,6 @@ impl Default for Obs {
     }
 }
 
-fn sys_char(sys: NavSys) -> char {
-    match sys {
-        NavSys::Gps => 'G',
-        NavSys::Glo => 'R',
-        NavSys::Gal => 'E',
-        NavSys::Qzs => 'J',
-        NavSys::Cmp => 'C',
-        NavSys::Sbs => 'S',
-        NavSys::Irn => 'I',
-    }
-}
-
 fn sys_from_char(c: char) -> Option<NavSys> {
     match c {
         'G' => Some(NavSys::Gps),
@@ -93,7 +81,9 @@ fn parse_header(lines: &mut std::str::Lines) -> Result<(Header, f64), MrtkError>
                 collect(line, &mut types, ntypes);
                 while types.len() < ntypes {
                     match lines.next() {
-                        Some(cont) if cont.starts_with("      ") => collect(cont, &mut types, ntypes),
+                        Some(cont) if cont.starts_with("      ") => {
+                            collect(cont, &mut types, ntypes)
+                        }
                         _ => break,
                     }
                 }
@@ -104,7 +94,9 @@ fn parse_header(lines: &mut std::str::Lines) -> Result<(Header, f64), MrtkError>
         }
     }
     if ver < 3.0 {
-        return Err(MrtkError::Parse(format!("rinex obs ver {ver} unsupported (v1 scope: 3.x)")));
+        return Err(MrtkError::Parse(format!(
+            "rinex obs ver {ver} unsupported (v1 scope: 3.x)"
+        )));
     }
     Ok((Header { obs_types }, ver))
 }
@@ -116,8 +108,16 @@ fn parse_field3(line: &str, idx: usize) -> (f64, u8, u8) {
         return (0.0, 0, 0);
     }
     let val: f64 = line[s..s + 14].trim().parse().unwrap_or(0.0);
-    let lli = line.chars().nth(s + 14).and_then(|c| c.to_digit(10)).unwrap_or(0) as u8;
-    let ss = line.chars().nth(s + 15).and_then(|c| c.to_digit(10)).unwrap_or(0) as u8;
+    let lli = line
+        .chars()
+        .nth(s + 14)
+        .and_then(|c| c.to_digit(10))
+        .unwrap_or(0) as u8;
+    let ss = line
+        .chars()
+        .nth(s + 15)
+        .and_then(|c| c.to_digit(10))
+        .unwrap_or(0) as u8;
     (val, lli, ss)
 }
 
@@ -126,12 +126,7 @@ fn slot_for(sys: NavSys, label: &str) -> Option<usize> {
     if label.len() != 2 {
         return None;
     }
-    for slot in 0..NFREQ {
-        if crate::sig::preferred_codes(sys, slot).contains(&label) {
-            return Some(slot);
-        }
-    }
-    None
+    (0..NFREQ).find(|&slot| crate::sig::preferred_codes(sys, slot).contains(&label))
 }
 
 /// Read a RINEX 3.x observation file into per-satellite epoch observations.
@@ -146,10 +141,7 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
     let (header, _ver) = parse_header(&mut lines)?;
     let mut out = Vec::new();
 
-    while let Some(line) = lines.next() {
-        if !line.starts_with('>') {
-            continue;
-        }
+    while let Some(line) = lines.find(|l| l.starts_with('>')) {
         // epoch line: "> 2024 03 15 02 00 00.0000000  0  3"
         let padded = format!("{:<45}", line);
         let ep = [
@@ -176,13 +168,19 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                 continue;
             }
             let c = ol.chars().next().unwrap();
-            let Some(sys) = sys_from_char(c) else { continue };
+            let Some(sys) = sys_from_char(c) else {
+                continue;
+            };
             let prn: i32 = ol[1..3].trim().parse().unwrap_or(0);
             let sat = satno(sys, prn);
             if sat == 0 {
                 continue;
             }
-            let mut obs = Obs { time, sat, ..Default::default() };
+            let mut obs = Obs {
+                time,
+                sat,
+                ..Default::default()
+            };
             let Some((_, types)) = header.obs_types.iter().find(|(s, _)| *s == sys) else {
                 continue;
             };
@@ -196,7 +194,9 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                 }
                 let kind = tlabel.as_bytes()[0];
                 let band_label = &tlabel[1..3];
-                let Some(slot) = slot_for(sys, band_label) else { continue };
+                let Some(slot) = slot_for(sys, band_label) else {
+                    continue;
+                };
                 match kind {
                     b'C' => obs.p[slot] = val,
                     b'L' => {

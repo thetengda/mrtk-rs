@@ -17,7 +17,13 @@ fn time2doy(t: Gtime) -> f64 {
 /// Klobuchar ionosphere model. fidelity: ionmodel
 pub fn ionmodel(t: Gtime, ion: &[f64; 8], pos: &[f64; 3], azel: &[f64; 2]) -> f64 {
     const ION_DEFAULT: [f64; 8] = [
-        0.1118e-07, -0.7451e-08, -0.5961e-07, 0.1192e-06, 0.1167e+06, -0.2294e+06, -0.1311e+06,
+        0.1118e-07,
+        -0.7451e-08,
+        -0.5961e-07,
+        0.1192e-06,
+        0.1167e+06,
+        -0.2294e+06,
+        -0.1311e+06,
         0.1049e+07,
     ];
     if pos[2] < -1e3 || azel[1] <= 0.0 {
@@ -28,11 +34,7 @@ pub fn ionmodel(t: Gtime, ion: &[f64; 8], pos: &[f64; 3], azel: &[f64; 2]) -> f6
 
     let psi = 0.0137 / (azel[1] / PI + 0.11) - 0.022;
     let mut phi = pos[0] / PI + psi * azel[0].cos();
-    if phi > 0.416 {
-        phi = 0.416;
-    } else if phi < -0.416 {
-        phi = -0.416;
-    }
+    phi = phi.clamp(-0.416, 0.416);
     let lam = pos[1] / PI + psi * azel[0].sin() / (phi * PI).cos();
     phi += 0.064 * ((lam - 1.617) * PI).cos();
 
@@ -52,7 +54,11 @@ pub fn ionmodel(t: Gtime, ion: &[f64; 8], pos: &[f64; 3], azel: &[f64; 2]) -> f6
     let x = 2.0 * PI * (tt - 50400.0) / per;
     CLIGHT
         * f
-        * if x.abs() < 1.57 { 5e-9 + amp * (1.0 + x * x * (-0.5 + x * x / 24.0)) } else { 5e-9 }
+        * if x.abs() < 1.57 {
+            5e-9 + amp * (1.0 + x * x * (-0.5 + x * x / 24.0))
+        } else {
+            5e-9
+        }
 }
 
 /// Ionosphere single-layer mapping function. fidelity: ionmapf
@@ -60,7 +66,9 @@ pub fn ionmapf(pos: &[f64; 3], azel: &[f64; 2]) -> f64 {
     if pos[2] >= HION {
         return 1.0;
     }
-    1.0 / (((RE_WGS84 + pos[2]) / (RE_WGS84 + HION)) * (PI / 2.0 - azel[1]).sin()).asin().cos()
+    1.0 / (((RE_WGS84 + pos[2]) / (RE_WGS84 + HION)) * (PI / 2.0 - azel[1]).sin())
+        .asin()
+        .cos()
 }
 
 /// Saastamoinen troposphere (standard atmosphere). fidelity: tropmodel
@@ -74,7 +82,8 @@ pub fn tropmodel(pos: &[f64; 3], azel: &[f64; 2], humi: f64) -> f64 {
     let temp = TEMP0 - 6.5e-3 * hgt + 273.16;
     let e = 6.108 * humi * ((17.15 * temp - 4684.0) / (temp - 38.45)).exp();
     let z = PI / 2.0 - azel[1];
-    let trph = 0.0022768 * pres / (1.0 - 0.00266 * (2.0 * pos[0]).cos() - 0.00028 * hgt / 1e3) / z.cos();
+    let trph =
+        0.0022768 * pres / (1.0 - 0.00266 * (2.0 * pos[0]).cos() - 0.00028 * hgt / 1e3) / z.cos();
     let trpw = 0.002277 * (1255.0 / temp + 0.05) * e / z.cos();
     trph + trpw
 }
@@ -127,7 +136,10 @@ pub fn nmf(time: Gtime, pos: &[f64; 3], azel: &[f64; 2]) -> (f64, f64) {
         aw[i] = interpc(&COEF[i + 6], lat);
     }
     let dm = (1.0 / el.sin() - mapf(el, AHT[0], AHT[1], AHT[2])) * hgt / 1e3;
-    (mapf(el, ah[0], ah[1], ah[2]) + dm, mapf(el, aw[0], aw[1], aw[2]))
+    (
+        mapf(el, ah[0], ah[1], ah[2]) + dm,
+        mapf(el, aw[0], aw[1], aw[2]),
+    )
 }
 
 /// PCV variation interpolation with clamping. fidelity: interpvar (mrtk_antenna.c)

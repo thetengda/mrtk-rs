@@ -79,9 +79,9 @@ impl Nav {
         // simplified system bands of upstream satno(): GPS 1-32, GLO, GAL, QZS, BDS ranges.
         // selection tolerance only; exact satno logic lives in mrtk-io (Task 8).
         match sat {
-            41..=71 => MAXDTOE_GLO,       // GLONASS band (approximate upstream numbering)
-            201..=236 => MAXDTOE_GAL,     // Galileo
-            237..=300 => MAXDTOE_CMP,     // BDS (rough band, refined with sigplan in io task)
+            41..=71 => MAXDTOE_GLO,   // GLONASS band (approximate upstream numbering)
+            201..=236 => MAXDTOE_GAL, // Galileo
+            237..=300 => MAXDTOE_CMP, // BDS (rough band, refined with sigplan in io task)
             _ => MAXDTOE,
         }
     }
