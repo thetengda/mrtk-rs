@@ -127,6 +127,7 @@ fn rescode(
     x: &[f64],
     opt: &SppOptions,
     ion_gps: &[f64; 8],
+    nav: &Nav,
 ) -> (
     Vec<f64>,
     Vec<f64>,
@@ -172,19 +173,28 @@ fn rescode(
             if opt.iono_brdc {
                 dion = ionmodel(obs[i].time, ion_gps, &pos, &azel);
                 vion = sqr(dion * ERR_BRDCI);
-                // scale to the observation frequency: primary slot L1 for GPS;
-                // fidelity note: upstream scales by (FREQ1/freq)^2 of the used code.
-                // v1 uses L1-only observations so the factor is 1.0
+                // fidelity: scale by (FREQ1/freq)^2 of the used frequency
+                let f1 = freq1_of(obs[i].sys);
+                let fact = (1.57542e9 / f1).powi(2);
+                dion *= fact;
+                vion *= fact * fact;
             }
             if opt.trop_saas {
                 dtrp = tropmodel(&pos, &azel, REL_HUMI);
                 vtrp = sqr(ERR_SAAS / (azel[1].sin() + 0.1));
             }
         }
-        let p = obs[i].p;
-        if p == 0.0 {
+        let p_raw = obs[i].p;
+        if p_raw == 0.0 {
             continue;
         }
+        // fidelity: prange — TGD correction for BDS/GAL single-frequency
+        let eph = nav.eph_for(obs[i].sat, obs[i].time);
+        // fidelity: satexclude — unhealthy satellites rejected
+        if eph.map(|e| e.svh != 0).unwrap_or(false) {
+            continue;
+        }
+        let p = p_raw - tgd_corr(obs[i].sys, eph);
         let mut vi = p - (r + dtr - CLIGHT * sd[i].dts + dion + dtrp);
         let mut row = [0.0f64; NX];
         row[0] = -e[0];
@@ -216,6 +226,26 @@ fn rescode(
         var.push(0.01);
     }
     (v, h, var, azels, vsat, ns)
+}
+
+/// primary-frequency (slot-0) carrier per system. fidelity: code2freq for the
+/// v1 signal plan (L1 C/A-family and B1I)
+fn freq1_of(sys: NavSys) -> f64 {
+    const FREQ1: f64 = 1.57542e9;
+    const FREQ1_CMP: f64 = 1.561098e9;
+    match sys {
+        NavSys::Cmp => FREQ1_CMP,
+        _ => FREQ1,
+    }
+}
+
+/// TGD correction term (m) for single-frequency pseudorange.
+/// fidelity: prange single-frequency branches — BDS B1I: tgd[0], GAL: tgd[0] (I/NAV E1E5a)
+fn tgd_corr(sys: NavSys, eph: Option<&mrtk_nav::Eph>) -> f64 {
+    match sys {
+        NavSys::Cmp | NavSys::Gal => eph.map(|e| e.tgd[0] * CLIGHT).unwrap_or(0.0),
+        _ => 0.0,
+    }
 }
 
 fn sys_index_or_base(sys: NavSys) -> Option<usize> {
@@ -293,7 +323,7 @@ pub fn pntpos(
     let mut ns = 0;
 
     for iter in 0..opt.max_iter {
-        let (v, h, var, az, _vsat, n) = rescode(iter, obs, &sd, &x, opt, ion_gps);
+        let (v, h, var, az, _vsat, n) = rescode(iter, obs, &sd, &x, opt, ion_gps, nav);
         azels = az;
         ns = n;
         if ns < 4 {

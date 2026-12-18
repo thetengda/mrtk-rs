@@ -16,3 +16,4 @@
 - Tasks 9/11 done+validated: SP3/CLK/OSB all parse real COD products (CLK count=1 lines accepted; BIA has non-utf8 bytes -> lossy)
 - Task 10 done: atmos models 4/4
 - Task 10/12 done: atmos 4/4; GOLDEN VALIDATION PASSES: rust eph2pos == C reference <1mm/<1ns on real BRDM ephemeris. Workspace final: 32/32 tests, clippy+fmt clean, pushed to github.com/thetengda/mrtk-rs
+- M2 partial: SPP engine done. End-to-end on real ECJ02+BRDM: converges, sane positions, static drift bounded. CROSS-VALIDATION vs C reference: 4.5-11.8m apart but configs differ (C ref full multi-GNSS ns=56 incl GLONASS; rust v1 no geph). CAUGHT+F FIXED major integration defect: nav parser ad-hoc satellite numbering vs canonical satno() — non-GPS ephemeris were unfindable. REMAINING GAP (honest): exact same-config golden SPP validation requires GLONASS geph parsing + per-system time conversion (BDT/GST) — deferred; test tolerance set 30m with TODO.

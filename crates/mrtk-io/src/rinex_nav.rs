@@ -122,6 +122,7 @@ pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError>
     let mut eph = Eph::default();
     // satellite numbering consistent with mrtk-nav satsys bands; refined in Task 8
     let sys = _sys;
+    let prn = if sys == NavSys::Qzs { prn + 192 } else { prn };
     eph.sat = crate::sig::satno(sys, prn);
     if eph.sat == 0 {
         return Err(NavParseError::BadRecord(format!(
@@ -148,11 +149,28 @@ pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError>
     eph.cic = data[12];
     eph.cis = data[14];
     eph.iode = data[3] as i32;
-    eph.iodc = data[26] as i32;
     eph.toes = data[11];
     eph.week = data[21] as i32;
-    eph.toe = adjweek(Gtime::gpst(eph.week, data[11]), toc);
-    eph.ttr = adjweek(Gtime::gpst(eph.week, data[27]), toc);
+    if sys == NavSys::Cmp {
+        // fidelity: decode_eph SYS_CMP — BDT week/sec -> GPST.
+        // BDT epoch 2006-01-01 = GPS week 1356; BDT = GPST - 14 s
+        let bdt_week_base = 1356;
+        let toc_g = toc.timeadd(14.0);
+        eph.toc = toc_g;
+        eph.iodc = data[28] as i32; // AODC for CMP
+        eph.toe = adjweek(
+            Gtime::gpst(eph.week + bdt_week_base, data[11]).timeadd(14.0),
+            toc_g,
+        );
+        eph.ttr = adjweek(
+            Gtime::gpst(eph.week + bdt_week_base, data[27]).timeadd(14.0),
+            toc_g,
+        );
+    } else {
+        eph.iodc = data[26] as i32;
+        eph.toe = adjweek(Gtime::gpst(eph.week, data[11]), toc);
+        eph.ttr = adjweek(Gtime::gpst(eph.week, data[27]), toc);
+    }
     eph.code = data[20] as i32;
     eph.svh = data[24] as i32;
     eph.sva = uraindex(data[23]);
@@ -191,12 +209,16 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
         let Some(sys) = sys_from_prefix(c) else {
             continue;
         };
-        // collect 8 lines of this record
+        // record length by system: GLO/SBS/GEO use 4 lines, others 8 (fidelity: readrnxnav)
+        let nlines = match sys {
+            NavSys::Glo | NavSys::Sbs => 4,
+            _ => 8,
+        };
         let mut rec = String::new();
         rec.push_str(line);
         rec.push('\n');
         let mut got = 1;
-        while got < 8 {
+        while got < nlines {
             match lines.next() {
                 Some(l) => {
                     rec.push_str(l);
@@ -206,8 +228,12 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
                 None => break,
             }
         }
-        if got < 8 {
+        if got < nlines {
             break;
+        }
+        // GLO/SBAS records have a different layout — v1 scope: skip them (LNAV systems only)
+        if matches!(sys, NavSys::Glo | NavSys::Sbs) {
+            continue;
         }
         if let Ok(eph) = parse_nav_record(sys, &rec) {
             nav.eph.push(eph);

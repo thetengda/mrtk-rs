@@ -172,6 +172,7 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                 continue;
             };
             let prn: i32 = ol[1..3].trim().parse().unwrap_or(0);
+            let prn = if sys == NavSys::Qzs { prn + 192 } else { prn };
             let sat = satno(sys, prn);
             if sat == 0 {
                 continue;
