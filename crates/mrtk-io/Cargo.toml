@@ -1,0 +1,12 @@
+[package]
+name = "mrtk-io"
+version = "0.1.0"
+description = "RINEX/SP3/CLK/Bias-SINEX file reading for mrtk-rs"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mrtk-core = { path = "../mrtk-core" }
+mrtk-nav = { path = "../mrtk-nav" }
+thiserror.workspace = true
