@@ -1,0 +1,9 @@
+//! PPP (precise point positioning) engine.
+//! fidelity: src/pos/mrtk_ppp.c — GPS L1+L2, iono-est + ztd-est, kinematic no-dynamics v1.
+//! Column-major covariance. State layout (GPS-only v1):
+//!   x[0..3]    receiver position ECEF (m)
+//!   x[3]       receiver clock (m)  — IC(0)=NP
+//!   x[4]       ztd (m)             — IT=NP+NC
+//!   x[5+s-1]   slant iono per sat  — II(s)=NP+NC+NT+(s)-1
+//!   x[NR+MAXSAT*f+(s-1)] phase bias per sat per freq (m) — IB
+pub mod ppp;

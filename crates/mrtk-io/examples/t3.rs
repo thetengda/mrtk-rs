@@ -1,40 +1,38 @@
 fn main() {
-    let rover = mrtk_io::rinex2_obs::read_rinex2_obs(std::path::Path::new(
-        "/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex/07590920.05o",
+    let clk = mrtk_io::clk::read_clk(std::path::Path::new(
+        "/tmp/rnxtest/COD0MGXFIN_20261210000_01D_30S_CLK.CLK",
     ))
     .unwrap();
-    let base = mrtk_io::rinex2_obs::read_rinex2_obs(std::path::Path::new(
-        "/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex/30400920.05o",
+    for sat in [1i32, 7, 27, 30, 10, 8] {
+        let recs: Vec<_> = clk.iter().filter(|c| c.sat == sat).collect();
+        if recs.is_empty() {
+            println!("sat{}: no clk", sat);
+            continue;
+        }
+        let first = recs[0];
+        let t0 = 1777593600i64;
+        let span_ok = first.time.sec <= t0 && recs.last().unwrap().time.sec >= t0;
+        println!(
+            "sat{}: {} recs first {} clock {:.9} span-ok {}",
+            sat,
+            recs.len(),
+            first.time.sec,
+            first.clock,
+            span_ok
+        );
+    }
+    // check sp3 for same
+    let sp3 = mrtk_io::sp3::read_sp3(std::path::Path::new(
+        "/tmp/rnxtest/COD0MGXFIN_20261210000_01D_05M_ORB.SP3",
     ))
     .unwrap();
-    let re: Vec<(i64, f64)> = {
-        let mut v: Vec<(i64, f64)> = Vec::new();
-        for o in &rover {
-            let k = (o.time.sec, o.time.frac);
-            if v.last() != Some(&k) {
-                v.push(k);
-            }
-        }
-        v
-    };
-    let be: Vec<(i64, f64)> = {
-        let mut v: Vec<(i64, f64)> = Vec::new();
-        for o in &base {
-            let k = (o.time.sec, o.time.frac);
-            if v.last() != Some(&k) {
-                v.push(k);
-            }
-        }
-        v
-    };
-    println!("rover epochs {} base {}", re.len(), be.len());
-    for i in [0usize, 10, 20, 50, 100] {
-        if i < re.len() && i < be.len() {
-            let dr = re[i].0 as f64 + re[i].1 - (be[i].0 as f64 + be[i].1);
-            println!(
-                "idx {} rover {}+{:.6} base {}+{:.6} dt {:.6}",
-                i, re[i].0, re[i].1, be[i].0, be[i].1, dr
-            );
-        }
+    for sat in [1i32, 7, 27, 30] {
+        let recs: Vec<_> = sp3.iter().filter(|c| c.sat == sat).collect();
+        println!(
+            "sat{}: {} sp3 recs, first pos {:?}",
+            sat,
+            recs.len(),
+            recs.first().map(|p| p.pos)
+        );
     }
 }

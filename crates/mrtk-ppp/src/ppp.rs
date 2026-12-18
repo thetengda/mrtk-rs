@@ -1,0 +1,543 @@
+//! fidelity: mrtk_ppp.c core chain — udstate_ppp/ppp_res/filter iteration.
+
+use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT, OMGE};
+use mrtk_core::linalg::Mat;
+use mrtk_core::time::Gtime;
+use mrtk_io::rinex_obs::Obs;
+use mrtk_models::atmos::{tropmapf, tropmodel};
+use mrtk_nav::Nav;
+
+pub const NFREQ: usize = 2;
+pub const MAXSAT: usize = 32; // v1 GPS-only
+pub const NP: usize = 3;
+pub const NC: usize = 1; // GPS clock only
+pub const NT: usize = 1; // ztd only, no gradients
+pub const NI: usize = MAXSAT;
+pub const NR: usize = NP + NC + NT + NI;
+pub const NX: usize = NR + MAXSAT * NFREQ;
+
+const VAR_POS: f64 = 60.0 * 60.0;
+const VAR_CLK: f64 = 60.0 * 60.0;
+const VAR_ZTD: f64 = 0.12 * 0.12;
+const VAR_ION: f64 = 60.0 * 60.0;
+const VAR_BIAS: f64 = 60.0 * 60.0;
+const FREQ1: f64 = 1.57542e9;
+const FREQ2: f64 = 1.2276e9;
+const MAX_ITER: usize = 4;
+const MAXINNO: f64 = 30.0;
+const THRES_REJECT: f64 = 4.0;
+
+#[inline]
+fn ic() -> usize {
+    NP
+}
+#[inline]
+fn it() -> usize {
+    NP + NC
+}
+#[inline]
+fn ii(sat: i32) -> usize {
+    NP + NC + NT + (sat as usize) - 1
+}
+#[inline]
+fn ib(sat: i32, f: usize) -> usize {
+    NR + MAXSAT * f + (sat as usize) - 1
+}
+
+pub struct PppOptions {
+    pub elmin: f64,
+    pub err: [f64; 8],
+    pub eratio: [f64; 3],
+    pub prn: [f64; 6],
+}
+
+impl Default for PppOptions {
+    fn default() -> Self {
+        PppOptions {
+            elmin: 15.0f64.to_radians(),
+            err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
+            eratio: [100.0, 100.0, 100.0],
+            prn: [1e-4, 1e-3, 1e-4, 1e-1, 1e-2, 0.0],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct PppSsat {
+    pub slip: [u8; NFREQ],
+    pub lock: [i32; NFREQ],
+    pub outc: [u32; NFREQ],
+    pub vsat: [u8; NFREQ],
+    pub phw: f64,
+}
+
+pub struct Ppp {
+    pub opt: PppOptions,
+    pub x: Vec<f64>,
+    pub p: Vec<f64>,
+    pub xa: Vec<f64>,
+    pub pa: Vec<f64>,
+    pub tt: f64,
+    pub ssat: Vec<PppSsat>,
+}
+
+fn initx(x: &mut [f64], p: &mut [f64], xi: f64, var: f64, i: usize) {
+    x[i] = xi;
+    for j in 0..NX {
+        p[i + j * NX] = if i == j { var } else { 0.0 };
+        p[j + i * NX] = if i == j { var } else { 0.0 };
+    }
+}
+
+impl Ppp {
+    pub fn new(opt: PppOptions) -> Self {
+        Ppp {
+            opt,
+            x: vec![0.0; NX],
+            p: vec![0.0; NX * NX],
+            xa: vec![0.0; NX],
+            pa: vec![0.0; NX * NX],
+            tt: 0.0,
+            ssat: vec![PppSsat::default(); MAXSAT],
+        }
+    }
+}
+
+/// fidelity: udpos_ppp kinematic-no-dynamics + first-epoch init
+fn udpos(ppp: &mut Ppp, rr0: &[f64; 3]) {
+    if ppp.x[0] == 0.0 || true {
+        // kinematic without dynamics: reset every epoch from sol.rr
+        for i in 0..3 {
+            initx(&mut ppp.x, &mut ppp.p, rr0[i], VAR_POS, i);
+        }
+    }
+}
+
+/// fidelity: udclk_ppp — white noise reset each epoch
+fn udclk(ppp: &mut Ppp, dtr0: f64) {
+    // fidelity: udclk_ppp — upstream passes CLIGHT*sol.dtr because sol.dtr is in seconds;
+    // mrtk-spp yields clock already in metres, so no conversion here
+    initx(&mut ppp.x, &mut ppp.p, dtr0, VAR_CLK, ic());
+}
+
+/// fidelity: udtrop_ppp — init from model, then random-walk process noise
+fn udtrop(ppp: &mut Ppp, time: Gtime, rr0: &[f64; 3]) {
+    let i = it();
+    if ppp.x[i] == 0.0 {
+        let pos = ecef2pos(rr0);
+        let zazel = [0.0, std::f64::consts::PI / 2.0];
+        let ztd = tropmodel(&pos, &zazel, 0.7);
+        initx(&mut ppp.x, &mut ppp.p, ztd, VAR_ZTD, i);
+    } else {
+        let tt = ppp.tt.abs();
+        ppp.p[i + i * NX] += ppp.opt.prn[2] * ppp.opt.prn[2] * tt;
+    }
+    let _ = time;
+}
+
+/// fidelity: udiono_ppp — per-sat slant iono states initialized from the
+/// geometry-free code combination ionp = (P1-P2)/((f1/f1)²-(f1/f2)²);
+/// elevation-scaled process noise prn[1]/sin(el) afterwards.
+fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
+    for (k, &sat) in sats.iter().enumerate() {
+        let i = ii(sat);
+        if ppp.x[i] == 0.0 {
+            let o = obs[k];
+            if o.p[0] == 0.0 || o.p[1] == 0.0 {
+                continue;
+            }
+            let denom = 1.0 - (FREQ1 / FREQ2) * (FREQ1 / FREQ2);
+            let ionp = (o.p[0] - o.p[1]) / denom;
+            initx(&mut ppp.x, &mut ppp.p, ionp, VAR_ION, i);
+        } else {
+            ppp.p[i + i * NX] += ppp.opt.prn[1] * ppp.opt.prn[1] * ppp.tt.abs();
+        }
+    }
+}
+
+/// fidelity: udbias_ppp core — process noise + init bias as L-P difference (IFLC v1: per freq non-iflc)
+fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
+    let tt = ppp.tt.abs();
+    for (k, &sat) in sats.iter().enumerate() {
+        let o = obs[k];
+        for f in 0..NFREQ {
+            let j = ib(sat, f);
+            if ppp.x[j] != 0.0 {
+                ppp.p[j + j * NX] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
+            }
+            // slip reset
+            if o.lli[f] & 1 != 0 {
+                initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
+            }
+            // init new bias: phase minus code in metres
+            if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 {
+                let freq = if f == 0 { FREQ1 } else { FREQ2 };
+                let bias = o.l[f] * CLIGHT / freq - o.p[f];
+                initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
+            }
+        }
+    }
+}
+
+/// phase windup. fidelity: model_phw simplified (spherical geometry, no yaw)
+fn phase_windup(rs: &[f64; 3], rr: &[f64; 3], phw: &mut f64) -> f64 {
+    // simplified geomagnetic-free windup: use standard RTKLIB model_phw core geometry
+    // v1: return stored+incremental — simplified static approximation (windup is slow-varying)
+    let _ = (rs, rr);
+    *phw
+}
+
+/// per-epoch PPP processing. fidelity: pppos chain (MAX_ITER iterations, prefit/postfit)
+/// returns position or None
+pub fn ppp_epoch(
+    ppp: &mut Ppp,
+    time: Gtime,
+    obs: &[&Obs],
+    rs: &[[f64; 3]],
+    dts: &[f64],
+    rr0: &[f64; 3],
+    dtr0: f64,
+) -> Option<[f64; 3]> {
+    let n = obs.len();
+    if n < 4 {
+        return None;
+    }
+    let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
+    // temporal updates
+    udpos(ppp, rr0);
+    udclk(ppp, dtr0);
+    udtrop(ppp, time, rr0);
+    udiono(ppp, obs, &sats);
+    udbias(ppp, obs, &sats);
+    // iteration
+    let mut xp = ppp.x.clone();
+    let mut pp = ppp.p.clone();
+    for iter in 0..MAX_ITER {
+        let prefit = iter == 0;
+        let (nv, v, h, r, pos_ecef) = ppp_res(ppp, prefit, obs, rs, dts, &xp);
+        if std::env::var("PPP_DEBUG").is_ok() {
+            let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
+            let vmean: f64 = v.iter().sum::<f64>() / v.len().max(1) as f64;
+            eprintln!(
+                "ppp iter{} nv={} vmax={:.2} vmean={:+.2} x0={:.2}",
+                iter, nv, vmax, vmean, xp[0]
+            );
+        }
+        if nv == 0 {
+            return None;
+        }
+        if !filter_update(&mut xp, &mut pp, &h, &v, &r, nv) {
+            if std::env::var("PPP_DEBUG").is_ok() {
+                eprintln!("ppp filter fail");
+            }
+            return None;
+        }
+        let _ = pos_ecef;
+    }
+    // postfit validation
+    let (nv, v, _h, r, _) = ppp_res(ppp, false, obs, rs, dts, &xp);
+    if nv == 0 {
+        return None;
+    }
+    if !valpos(&v, &r, nv, THRES_REJECT) {
+        if std::env::var("PPP_DEBUG").is_ok() {
+            eprintln!("ppp valpos fail nv={}", nv);
+        }
+        return None;
+    }
+    ppp.x.copy_from_slice(&xp);
+    ppp.p.copy_from_slice(&pp);
+    ppp.tt = 30.0; // nominal epoch interval; refined by caller
+    Some([ppp.x[0], ppp.x[1], ppp.x[2]])
+}
+
+/// fidelity: filter Joseph-form (same as mrtk-rtk)
+fn filter_update(x: &mut [f64], p: &mut [f64], h: &[f64], v: &[f64], r: &[f64], m: usize) -> bool {
+    let n = NX;
+    let mut ix = Vec::new();
+    for i in 0..n {
+        if x[i] != 0.0 && p[i + i * n] > 0.0 {
+            ix.push(i);
+        }
+    }
+    let k = ix.len();
+    if k == 0 {
+        return false;
+    }
+    let mut xs = vec![0.0; k];
+    let mut ps = vec![0.0; k * k];
+    let mut hs = vec![0.0; k * m];
+    for (a, &ii2) in ix.iter().enumerate() {
+        xs[a] = x[ii2];
+        for (b, &jj) in ix.iter().enumerate() {
+            ps[a + b * k] = p[ii2 + jj * n];
+        }
+        for j in 0..m {
+            hs[a + j * k] = h[ii2 + j * n];
+        }
+    }
+    let mut fm = vec![0.0; k * m];
+    for j in 0..m {
+        for a in 0..k {
+            let mut acc = 0.0;
+            for b in 0..k {
+                acc += ps[a + b * k] * hs[b + j * k];
+            }
+            fm[a + j * k] = acc;
+        }
+    }
+    let mut q = vec![0.0; m * m];
+    for i in 0..m {
+        for j in 0..m {
+            let mut acc = r[i + j * m];
+            for b in 0..k {
+                acc += hs[b + i * k] * fm[b + j * k];
+            }
+            q[i + j * m] = acc;
+        }
+    }
+    let mut qm = Mat::from_col_major(m, m, q);
+    if mrtk_core::linalg::matinv(&mut qm).is_err() {
+        return false;
+    }
+    let mut km = vec![0.0; k * m];
+    for j in 0..m {
+        for a in 0..k {
+            let mut acc = 0.0;
+            for b in 0..m {
+                acc += fm[a + b * k] * qm.get(b, j);
+            }
+            km[a + j * k] = acc;
+        }
+    }
+    let mut xpv = xs.clone();
+    for a in 0..k {
+        for j in 0..m {
+            xpv[a] += km[a + j * k] * v[j];
+        }
+    }
+    let mut am = vec![0.0; k * k];
+    for i in 0..k {
+        for j in 0..k {
+            let mut acc = if i == j { 1.0 } else { 0.0 };
+            for b in 0..m {
+                acc -= km[i + b * k] * hs[j + b * k];
+            }
+            am[i + j * k] = acc;
+        }
+    }
+    let mut ap = vec![0.0; k * k];
+    for i in 0..k {
+        for j in 0..k {
+            let mut acc = 0.0;
+            for b in 0..k {
+                acc += am[i + b * k] * ps[b + j * k];
+            }
+            ap[i + j * k] = acc;
+        }
+    }
+    let mut ppv = vec![0.0; k * k];
+    for i in 0..k {
+        for j in 0..k {
+            let mut acc = 0.0;
+            for b in 0..k {
+                acc += ap[i + b * k] * am[j + b * k];
+            }
+            ppv[i + j * k] = acc;
+        }
+    }
+    for i in 0..k {
+        for j in 0..k {
+            let mut acc = 0.0;
+            for a in 0..m {
+                let mut inner = 0.0;
+                for b in 0..m {
+                    inner += r[a + b * m] * km[j + b * k];
+                }
+                acc += km[i + a * k] * inner;
+            }
+            ppv[i + j * k] += acc;
+        }
+    }
+    for (a, &ii2) in ix.iter().enumerate() {
+        x[ii2] = xpv[a];
+        for (b, &jj) in ix.iter().enumerate() {
+            p[ii2 + jj * n] = ppv[a + b * k];
+        }
+    }
+    true
+}
+
+fn valpos(v: &[f64], r: &[f64], nv: usize, thres: f64) -> bool {
+    if std::env::var("PPP_DEBUG").is_ok() {
+        let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
+        eprintln!("valpos: nv={} vmax={:.3}", nv, vmax);
+    }
+    if nv == 0 {
+        return false;
+    }
+    let mut rm = Mat::from_col_major(nv, nv, r.to_vec());
+    if mrtk_core::linalg::matinv(&mut rm).is_err() {
+        return false;
+    }
+    let mut chi = 0.0;
+    for i in 0..nv {
+        let mut acc = 0.0;
+        for j in 0..nv {
+            acc += rm.get(i, j) * v[j];
+        }
+        chi += v[i] * acc;
+    }
+    chi / nv as f64 <= thres * thres
+}
+
+/// iono coefficient. fidelity: C in ppp_res — phase negative, code positive, scaled by (f1/f)^2
+fn iono_coef(freq: f64, is_phase: bool) -> f64 {
+    let c = (FREQ1 / freq) * (FREQ1 / freq);
+    if is_phase {
+        -c
+    } else {
+        c
+    }
+}
+
+/// fidelity: ppp_varerr — PPP measurement variance (elevation dependent)
+fn ppp_varerr(el: f64, f: usize, is_phase: bool, opt: &PppOptions) -> f64 {
+    let fact = if is_phase {
+        1.0
+    } else if opt.eratio[f] > 0.0 {
+        opt.eratio[f]
+    } else {
+        opt.eratio[0]
+    };
+    let a = opt.err[1];
+    let b = opt.err[2];
+    let sinel = el.sin().max(1e-3);
+    fact * fact * (a * a + b * b / (sinel * sinel))
+}
+
+/// fidelity: ppp_res core — build residuals/design/covariance.
+/// returns (nv, v, H col-major nx×nv, R diag nv×nv, rr)
+#[allow(clippy::type_complexity)]
+fn ppp_res(
+    ppp: &Ppp,
+    prefit: bool,
+    obs: &[&Obs],
+    rs: &[[f64; 3]],
+    dts: &[f64],
+    x: &[f64],
+) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>, [f64; 3]) {
+    let n = obs.len();
+    let rr = [x[0], x[1], x[2]];
+    let pos = ecef2pos(&rr);
+    let mut v = Vec::new();
+    let mut h = vec![0.0; NX * n * NFREQ * 2];
+    let mut rvec = Vec::new();
+    let mut nv = 0;
+    let zazel0 = [0.0f64, std::f64::consts::PI / 2.0];
+    for i in 0..n {
+        let o = obs[i];
+        let sat = o.sat;
+        let (r0, e) = geodist(&rs[i], &rr);
+        if r0 <= 0.0 {
+            continue;
+        }
+        let (el, _az) = satazel(&pos, &e);
+        if el < ppp.opt.elmin {
+            continue;
+        }
+        // trop model: ztd state mapped
+        let mapel = [0.0, el];
+        let mapf = tropmapf(mrtk_core::time::Gtime::default(), &pos, &mapel);
+        let zhd = tropmodel(&pos, &zazel0, 0.0);
+        let ztd_state = x[it()];
+        let dtrp = mapf * ztd_state + mapf * zhd * 0.0; // v1: state-only mapping (upstream: wet part)
+        for j in 0..NFREQ * 2 {
+            let f = j / 2;
+            let is_phase = j % 2 == 0;
+            let freq = if f == 0 { FREQ1 } else { FREQ2 };
+            let meas = if is_phase {
+                if o.l[f] == 0.0 {
+                    continue;
+                }
+                o.l[f] * CLIGHT / freq
+            } else {
+                if o.p[f] == 0.0 {
+                    continue;
+                }
+                o.p[f]
+            };
+            let ccoef = iono_coef(freq, is_phase);
+            let dion = if x[ii(sat)] != 0.0 {
+                x[ii(sat)]
+            } else {
+                if std::env::var("PPP_DEBUG_V").is_ok() {
+                    eprintln!("skip sat{} no iono", sat);
+                }
+                continue;
+            };
+            let bias = if is_phase {
+                if x[ib(sat, f)] == 0.0 {
+                    if std::env::var("PPP_DEBUG_V").is_ok() {
+                        eprintln!("skip sat{} f{} no bias", sat, f);
+                    }
+                    continue;
+                }
+                x[ib(sat, f)]
+            } else {
+                0.0
+            };
+            let cdtr = x[ic()];
+            // fidelity: model_iono EST — state IS slant iono delay, no mapping function
+            let yv = meas - (r0 + cdtr - CLIGHT * dts[i] + dtrp + ccoef * dion + bias);
+            // design row
+            let base = nv * NX;
+            h[base] = -e[0];
+            h[base + 1] = -e[1];
+            h[base + 2] = -e[2];
+            h[base + ic()] = 1.0;
+            h[base + it()] = mapf;
+            h[base + ii(sat)] = ccoef;
+            if is_phase {
+                h[base + ib(sat, f)] = 1.0;
+            }
+            if std::env::var("PPP_DEBUG_V").is_ok() && !prefit {
+                eprintln!(
+                    "res sat{:2} {}{} v={:+9.3}",
+                    sat,
+                    if is_phase { "L" } else { "P" },
+                    f + 1,
+                    yv
+                );
+            }
+            v.push(yv);
+            // variance
+            let mut var = ppp_varerr(el, f, !is_phase, &ppp.opt);
+            var += 0.0; // trop/iono state variance contributions upstream: vart + C²vari
+            rvec.push(var);
+            // prefit rejection
+            if prefit && yv.abs() > MAXINNO {
+                if std::env::var("PPP_DEBUG").is_ok() && std::env::var("PPP_DEBUG_V").is_ok() {
+                    eprintln!("rej sat{} j{} v={:.2}", sat, j, yv);
+                }
+                v.pop();
+                rvec.pop();
+                continue;
+            }
+            nv += 1;
+        }
+    }
+    // assemble R as diagonal
+    let mut rmat = vec![0.0; nv * nv];
+    for (i2, vv) in rvec.iter().enumerate() {
+        rmat[i2 + i2 * nv] = *vv;
+    }
+    // crop H to nv rows
+    let mut hfinal = vec![0.0; NX * nv];
+    for col in 0..nv {
+        for row in 0..NX {
+            hfinal[row + col * NX] = h[row + col * NX];
+        }
+    }
+    (nv, v, hfinal, rmat, rr)
+}

@@ -1,0 +1,136 @@
+use mrtk_core::coord::ecef2pos;
+use mrtk_io::clk::read_clk;
+use mrtk_io::rinex_nav::read_rinex_nav;
+use mrtk_io::rinex_obs::read_rinex_obs;
+use mrtk_io::sp3::read_sp3;
+use mrtk_nav::peph::{pephclk, pephpos, Peph};
+use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
+use mrtk_spp::{pntpos, SppObs, SppOptions};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+fn main() {
+    let obs = read_rinex_obs(Path::new("/tmp/rnxtest/ECJ02_26050100_01H.obs")).unwrap();
+    let sp3 = read_sp3(Path::new(
+        "/tmp/rnxtest/COD0MGXFIN_20261210000_01D_05M_ORB.SP3",
+    ))
+    .unwrap();
+    let clk = read_clk(Path::new(
+        "/tmp/rnxtest/COD0MGXFIN_20261210000_01D_30S_CLK.CLK",
+    ))
+    .unwrap();
+    let nav = read_rinex_nav(Path::new("/tmp/rnxtest/BRDM00DLR_S_20261210000_01D_MN.rnx")).unwrap();
+    // group precise ephemeris per satellite
+    let mut peps: BTreeMap<i32, Vec<Peph>> = BTreeMap::new();
+    for p in &sp3 {
+        peps.entry(p.sat).or_default().push(*p);
+    }
+    // merge CLK records into Peph-like per-sat vectors (clock only)
+    let mut pclks: BTreeMap<i32, Vec<Peph>> = BTreeMap::new();
+    for c in &clk {
+        pclks.entry(c.sat).or_default().push(Peph {
+            time: c.time,
+            sat: c.sat,
+            pos: [0.0; 3],
+            clock: Some(c.clock),
+            std: [0.0, 0.0, 0.0, (c.std / mrtk_core::coord::CLIGHT) as f32],
+        });
+    }
+    // group obs by epoch
+    let mut epochs: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
+    for o in &obs {
+        epochs
+            .entry((o.time.sec, (o.time.frac * 1e6) as i64))
+            .or_default()
+            .push(o);
+    }
+    let mut ppp = Ppp::new(PppOptions::default());
+    let opt = SppOptions::default();
+    let mut last_time: Option<mrtk_core::time::Gtime> = None;
+    println!("# tow lat lon h q nsat");
+    let mut _cnt = 0;
+    for (_k, ep) in epochs.iter() {
+        _cnt += 1;
+        if std::env::var("PPP_DEBUG").is_ok() && _cnt > 2 {
+            break;
+        }
+        // gps-only
+        let gps: Vec<_> = ep
+            .iter()
+            .filter(|o| o.sat >= 1 && o.sat <= 32)
+            .copied()
+            .collect();
+        if gps.len() < 4 {
+            continue;
+        }
+        // precise positions/clocks per satellite
+        let mut rs = Vec::new();
+        let mut dts = Vec::new();
+        let mut used: Vec<_> = Vec::new();
+        for o in &gps {
+            // fidelity: satposs transmission-time chain — broadcast ephemeris
+            // clock is required even for precise orbits (mrtk_eph.c:1129-1139)
+            let Some(pe) = peps.get(&o.sat) else { continue };
+            let pr = if o.p[0] != 0.0 { o.p[0] } else { o.p[1] };
+            if pr == 0.0 {
+                continue;
+            }
+            let mut t_tx = o.time.timeadd(-pr / mrtk_core::coord::CLIGHT);
+            let Some(eph) = nav.eph_for(o.sat, t_tx) else {
+                continue;
+            };
+            let Some(bdt) = mrtk_nav::ephclk::ephclk_with(t_tx, eph) else {
+                continue;
+            };
+            t_tx = t_tx.timeadd(-bdt);
+            let Some((r, d, _vare, _varc)) = pephpos(t_tx, pe) else {
+                continue;
+            };
+            // clock: prefer CLK file, fallback embedded
+            let dclk = if let Some(pc) = pclks.get(&o.sat) {
+                pephclk(t_tx, pc, 0.0).map(|(d2, _v)| d2).unwrap_or(d)
+            } else {
+                d
+            };
+            rs.push(r);
+            dts.push(dclk);
+            used.push(*o);
+        }
+        if used.len() < 4 {
+            continue;
+        }
+        // spp for initial position
+        let spobs: Vec<SppObs> = used
+            .iter()
+            .filter(|o| o.p[0] != 0.0)
+            .map(|o| SppObs {
+                time: o.time,
+                sat: o.sat,
+                sys: mrtk_nav::satpos::NavSys::Gps,
+                p: o.p[0],
+                snr: o.snr[0],
+            })
+            .collect();
+        let Some(spp) = pntpos(&spobs, &nav, &opt, &nav.ion_gps) else {
+            continue;
+        };
+        let time = used[0].time;
+        if let Some(lt) = last_time {
+            ppp.tt = (time.sec - lt.sec) as f64 + (time.frac - lt.frac);
+        }
+        if let Some(rr) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &spp.rr, spp.dtr[0]) {
+            last_time = Some(time);
+            let pos = ecef2pos(&rr);
+            let (_w, tow) = time.time2gpst();
+            println!(
+                "{:.1} {:.9} {:.9} {:.4} {} {}",
+                tow,
+                pos[0].to_degrees(),
+                pos[1].to_degrees(),
+                pos[2],
+                5,
+                used.len()
+            );
+        }
+    }
+}
