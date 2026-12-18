@@ -9,3 +9,4 @@
 - Task 4 done: linalg 12/12 incl. pivoting test
 - Task 5 done: nav model, seleph test pass (Ruling: maxdtoe satellite bands approximate in mrtk-nav, exact satno lives in io layer Task 8 — wrong band only affects tolerance edge cases)
 - Task 6 done: satpos 4/4. Ruling: continuity test pinned via timeadd + gpst boundary arithmetic (my original 400s arithmetic was wrong, 900s actual — test design error not code defect)
+- Task 7 done: rinex nav parse 2/2 (fixture rebuilt to upstream data[] layout — initial fixture field order wrong, caught by sqrt_a assert)

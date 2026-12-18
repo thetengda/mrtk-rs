@@ -1,6 +1,8 @@
-/home/ubuntu/repos/mrtk-rs/target/debug/build/mrtk-io/effeb5ab04f89f40/out/mrtk_io-effeb5ab04f89f40.d: crates/mrtk-io/src/lib.rs crates/mrtk-io/src/rinex_nav.rs
+/home/ubuntu/repos/mrtk-rs/target/debug/build/mrtk-io/effeb5ab04f89f40/out/mrtk_io-effeb5ab04f89f40.d: crates/mrtk-io/src/lib.rs crates/mrtk-io/src/rinex_nav.rs crates/mrtk-io/src/rinex_obs.rs crates/mrtk-io/src/sig.rs
 
-/home/ubuntu/repos/mrtk-rs/target/debug/build/mrtk-io/effeb5ab04f89f40/out/mrtk_io-effeb5ab04f89f40: crates/mrtk-io/src/lib.rs crates/mrtk-io/src/rinex_nav.rs
+/home/ubuntu/repos/mrtk-rs/target/debug/build/mrtk-io/effeb5ab04f89f40/out/mrtk_io-effeb5ab04f89f40: crates/mrtk-io/src/lib.rs crates/mrtk-io/src/rinex_nav.rs crates/mrtk-io/src/rinex_obs.rs crates/mrtk-io/src/sig.rs
 
 crates/mrtk-io/src/lib.rs:
 crates/mrtk-io/src/rinex_nav.rs:
+crates/mrtk-io/src/rinex_obs.rs:
+crates/mrtk-io/src/sig.rs:
