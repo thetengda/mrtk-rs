@@ -28,7 +28,7 @@ impl Default for SppOptions {
             elmin: 15.0f64.to_radians(),
             iono_brdc: true,
             trop_saas: true,
-            err: [1.0, 0.003, 0.003, 0.0],
+            err: [100.0, 0.003, 0.003, 0.0],
             max_iter: 10,
         }
     }
