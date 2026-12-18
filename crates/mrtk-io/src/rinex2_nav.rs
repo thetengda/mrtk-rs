@@ -25,6 +25,7 @@ fn fields19(body: &str) -> Vec<String> {
 }
 
 /// decode one 8-line GPS LNAV record. fidelity: decode_eph RINEX 2 branch
+#[allow(clippy::field_reassign_with_default)]
 fn decode2(
     head: &str,
     rows: &mut dyn Iterator<Item = String>,
