@@ -1,0 +1,10 @@
+[package]
+name = "mrtk-models"
+version = "0.1.0"
+description = "Physical models: atmosphere, antenna PCV, tides (mrtk-rs fidelity ports)"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mrtk-core = { path = "../mrtk-core" }

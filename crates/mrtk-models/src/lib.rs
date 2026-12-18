@@ -1,0 +1,2 @@
+//! fidelity: src/models/mrtk_atmos.c (MRTKLIB develop @ b9bf8206)
+pub mod atmos;
