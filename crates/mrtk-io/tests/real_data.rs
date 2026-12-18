@@ -1,0 +1,37 @@
+//! Integration tests against real IGS data files (env-gated).
+//! Run with MRTK_TEST_DATA=/path/to/dir containing BRDM/ECJ02 files.
+
+use mrtk_io::rinex_nav::read_rinex_nav;
+use mrtk_io::rinex_obs::read_rinex_obs;
+use std::path::Path;
+
+fn data_dir() -> Option<String> {
+    std::env::var("MRTK_TEST_DATA").ok()
+}
+
+#[test]
+fn real_brdm_nav_parses() {
+    let Some(dir) = data_dir() else { return };
+    let path = Path::new(&dir).join("BRDM00DLR_S_20261210000_01D_MN.rnx");
+    if !path.exists() {
+        return;
+    }
+    let nav = read_rinex_nav(&path).unwrap();
+    assert!(nav.eph.len() > 100, "eph count {}", nav.eph.len());
+    let e = &nav.eph[0];
+    assert!(e.a > 2.0e7 && e.a < 3.0e7, "a={}", e.a);
+    assert!(e.e < 0.2, "e={}", e.e);
+}
+
+#[test]
+fn real_ecj02_obs_parses() {
+    let Some(dir) = data_dir() else { return };
+    let path = Path::new(&dir).join("ECJ02_26050100_01H.obs");
+    if !path.exists() {
+        return;
+    }
+    let obs = read_rinex_obs(&path).unwrap();
+    assert!(obs.len() > 100, "obs count {}", obs.len());
+    let valid_p = obs.iter().filter(|o| o.p[0] > 1e7 && o.p[0] < 4e7).count();
+    assert!(valid_p > obs.len() / 2, "valid_p {valid_p}/{}", obs.len());
+}

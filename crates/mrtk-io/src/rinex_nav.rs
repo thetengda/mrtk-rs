@@ -98,8 +98,8 @@ pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError>
     let mut idx = 3;
     for row in rows.take(7) {
         let padded = format!("{:<80}", row);
-        // continuation lines start at column 4 in RINEX3 (3 spaces + fields)
-        let body = &padded[3.min(padded.len())..];
+        // continuation lines: 4 leading columns then 19-char fields (RINEX 3)
+        let body = &padded[4.min(padded.len())..];
         for fld in fields19(body).iter() {
             if idx >= 30 {
                 break;
@@ -240,7 +240,7 @@ mod tests {
         let mut s = String::new();
         s.push_str("G01 2024 03 15 02 00 00  .123456789012D-04  .000000000000D+00  .000000000000D+00\n");
         for line_idx in 0..7 {
-            let mut line = "   ".to_string();
+            let mut line = "    ".to_string();
             for k in 0..4 {
                 let idx = 3 + line_idx * 4 + k;
                 line.push_str(&format!("{:19.12E}", data[idx]).replace('E', "D"));
