@@ -49,6 +49,25 @@ fn sys_from_prefix(c: char) -> Option<NavSys> {
     }
 }
 
+/// Galileo SISA nominal value (m) to index. fidelity: sisa_index
+fn sisa_index(value: f64) -> i32 {
+    if value < 0.0 || value > 6.0 {
+        return 255;
+    }
+    if value <= 0.5 {
+        return (value / 0.01) as i32;
+    }
+    if value <= 1.0 {
+        return ((value - 0.5) / 0.02) as i32 + 50;
+    }
+    if value <= 2.0 {
+        return ((value - 1.0) / 0.04) as i32 + 75;
+    }
+    // fidelity: upstream precedence quirk — (int)(value - 2.0) truncates BEFORE
+    // the division: sisa 3.12 -> 106 -> var 2.96^2 = 8.76, not the roundtrip 3.12^2
+    ((value - 2.0) as i32 as f64 / 0.16) as i32 + 100
+}
+
 /// URA value (m) to index. fidelity: uraindex
 fn uraindex(value: f64) -> i32 {
     const URA_EPH: [f64; 15] = [
@@ -173,9 +192,19 @@ pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError>
     }
     eph.code = data[20] as i32;
     eph.svh = data[24] as i32;
-    eph.sva = uraindex(data[23]);
+    // fidelity: decode_eph — Galileo accuracy is SISA metres -> sisa index;
+    // all other systems use the GPS-style URA metres -> index table
+    eph.sva = if sys == NavSys::Gal {
+        sisa_index(data[23])
+    } else {
+        uraindex(data[23])
+    };
     eph.flag = data[22] as i32;
     eph.tgd[0] = data[25];
+    // fidelity: decode_eph SYS_GAL — tgd[1] is BGD E5b/E1 at data[26]
+    if sys == NavSys::Gal {
+        eph.tgd[1] = data[26];
+    }
     eph.fit = data[28];
     Ok(eph)
 }
@@ -195,10 +224,7 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
         if line.contains("IONOSPHERIC CORR") {
             let parse12 = |j: usize| -> f64 {
                 let f = &line[j.min(line.len())..(j + 12).min(line.len())];
-                f.trim()
-                    .replace(['D', 'd'], "E")
-                    .parse()
-                    .unwrap_or(0.0)
+                f.trim().replace(['D', 'd'], "E").parse().unwrap_or(0.0)
             };
             if line.starts_with("GPSA") {
                 for (i, slot) in nav.ion_gps.iter_mut().take(4).enumerate() {

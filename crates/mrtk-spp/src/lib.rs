@@ -8,4 +8,4 @@
 //! Klobuchar iono + Saastamoinen trop, elevation-weighted LSQ. No RAIM/velocity yet.
 
 pub mod spp;
-pub use spp::{pntpos, SppObs, SppOptions, SppSolution};
+pub use spp::{pntpos, pntpos_with_init, SppObs, SppOptions, SppSolution};

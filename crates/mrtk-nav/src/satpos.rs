@@ -72,7 +72,7 @@ pub fn var_uraeph(sys: NavSys, ura: i32) -> f64 {
             return sqr(1.0 + (ura - 75) as f64 * 0.04);
         }
         if ura <= 125 {
-            return sqr(3.0 + (ura - 100) as f64 * 0.16);
+            return sqr(2.0 + (ura - 100) as f64 * 0.16); // fidelity: upstream uses 2.0 (mrtk_eph.c var_uraeph)
         }
         return sqr(500.0); /* STD_GAL_NAPA */
     }

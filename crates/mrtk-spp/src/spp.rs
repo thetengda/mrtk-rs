@@ -54,6 +54,8 @@ pub struct SppObs {
     pub snr: f64, // C/N0 dB-Hz (0 if unknown)
 }
 
+const ERR_CBIAS: f64 = 0.3; // fidelity: prange single-freq measurement error std (m)
+
 fn varerr(opt: &SppOptions, el: f64, sys: NavSys) -> f64 {
     let fact = match sys {
         NavSys::Glo => 1.5,
@@ -160,9 +162,6 @@ fn rescode(
 
     for i in 0..n {
         if !sd[i].ok {
-            if std::env::var("SPP_DEBUG").is_ok() && iter == 2 {
-                eprintln!("rescode sat {} sys {:?}: sd not ok", obs[i].sat, obs[i].sys);
-            }
             continue;
         }
         let Some(si) = sys_index_or_base(obs[i].sys) else {
@@ -180,14 +179,6 @@ fn rescode(
         let mut vtrp = 0.0;
         if iter > 0 {
             if el < opt.elmin {
-                if std::env::var("SPP_DEBUG").is_ok() && iter == 2 {
-                    eprintln!(
-                        "rescode sat {} sys {:?}: below mask el={:.2}",
-                        obs[i].sat,
-                        obs[i].sys,
-                        el.to_degrees()
-                    );
-                }
                 continue;
             }
             if opt.iono_brdc {
@@ -251,15 +242,10 @@ fn rescode(
         h.extend_from_slice(&row);
         vsat[i] = true;
         ns += 1;
-        if std::env::var("SPP_DEBUG").is_ok() && iter == 2 {
-            eprintln!(
-                "used sat {} sys {:?} el {:.1}",
-                obs[i].sat,
-                obs[i].sys,
-                azel[1].to_degrees()
-            );
-        }
-        var.push(varerr(opt, azel[1], obs[i].sys) + sd[i].var + vion + vtrp);
+        // fidelity: rescode — single-frequency prange carries ERR_CBIAS as vmeas
+        let vari =
+            varerr(opt, azel[1], obs[i].sys) + sd[i].var + vion + vtrp + ERR_CBIAS * ERR_CBIAS;
+        var.push(vari);
     }
     // constraint rows to avoid rank deficiency. fidelity: rescode tail
     for i in 0..NT {
@@ -290,9 +276,10 @@ fn freq1_of(sys: NavSys) -> f64 {
 /// fidelity: prange single-frequency branches — BDS B1I: tgd[0], GAL: tgd[0] (I/NAV E1E5a)
 fn tgd_corr(sys: NavSys, eph: Option<&mrtk_nav::Eph>) -> f64 {
     // fidelity: prange single-frequency branches —
-    // BDS B1I uses tgd[0] (TGD_B1I); Galileo default I/NAV uses tgd[1] (BGD E1E5b)
+    // GPS/QZS L1: tgd[0] (TGD); BDS B1I: tgd[0] (TGD_B1I);
+    // Galileo default I/NAV: tgd[1] (BGD E1E5b)
     match sys {
-        NavSys::Cmp => eph.map(|e| e.tgd[0] * CLIGHT).unwrap_or(0.0),
+        NavSys::Gps | NavSys::Qzs | NavSys::Cmp => eph.map(|e| e.tgd[0] * CLIGHT).unwrap_or(0.0),
         NavSys::Gal => eph.map(|e| e.tgd[1] * CLIGHT).unwrap_or(0.0),
         _ => 0.0,
     }
@@ -362,12 +349,27 @@ pub fn pntpos(
     opt: &SppOptions,
     ion_gps: &[f64; 8],
 ) -> Option<SppSolution> {
+    let mut x = [0.0f64; NX];
+    pntpos_with_init(obs, nav, opt, ion_gps, &mut x)
+}
+
+/// fidelity: postpos warm-start — upstream carries the solution state across
+/// epochs and seeds the first epoch from the RINEX approximate position.
+/// x0 is the in/out solver state: seed it with the initial receiver position
+/// (and optionally prior clock states); it is updated in place.
+pub fn pntpos_with_init(
+    obs: &[SppObs],
+    nav: &Nav,
+    opt: &SppOptions,
+    ion_gps: &[f64; 8],
+    x0: &mut [f64; NX],
+) -> Option<SppSolution> {
     if obs.is_empty() {
         return None;
     }
     let time = obs[0].time;
     let sd = satposs(obs, nav);
-    let mut x = [0.0f64; NX];
+    let mut x = *x0;
     let mut converged = false;
     let mut azels = vec![[0.0; 2]; obs.len()];
     let mut ns = 0;
@@ -387,6 +389,7 @@ pub fn pntpos(
         }
         if norm3(&dx[0..3]) < 1e-4 {
             converged = true;
+            *x0 = x;
             let dop = mrtk_core::coord::dops(&azels, opt.elmin);
             return Some(SppSolution {
                 time,
@@ -398,6 +401,7 @@ pub fn pntpos(
             });
         }
     }
+    *x0 = x;
     let dop = mrtk_core::coord::dops(&azels, opt.elmin);
     Some(SppSolution {
         time,

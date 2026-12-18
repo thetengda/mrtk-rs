@@ -34,13 +34,18 @@ fn main() {
         });
     }
     let mut opt = SppOptions::default();
+    // fidelity: warm-start — seed with RINEX approx position, carry across epochs
+    let mut x0 = [0.0f64; 10];
+    x0[0] = -3961912.6242;
+    x0[1] = 3349002.1820;
+    x0[2] = 3698221.9955;
 
     let ion = nav.ion_gps;
     for ((sec, nanos), epobs) in &epochs {
         if epobs.len() < 5 {
             continue;
         }
-        if let Some(sol) = pntpos(epobs, &nav, &opt, &ion) {
+        if let Some(sol) = mrtk_spp::pntpos_with_init(epobs, &nav, &opt, &ion, &mut x0) {
             let pos = ecef2pos(&sol.rr);
             let (week, tow) = sol.time.time2gpst();
             let tow = tow + (*sec as f64 - sol.time.sec as f64) + *nanos as f64 / 1e9;
