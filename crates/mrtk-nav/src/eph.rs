@@ -96,11 +96,16 @@ impl Nav {
             if e.sat != sat {
                 continue;
             }
-            // OPEN FIDELITY QUESTION: upstream seleph additionally filters Galileo by
-            // data-source bit9 and AOD>0. Applying both here REMOVES more satellites
-            // than upstream does in practice (21 vs 26 used) — upstream's decode of
-            // the data-sources field or eph_prev fallback must differ in detail.
-            // Left unapplied pending trace-level comparison; see ledger.
+            // fidelity: seleph Galileo branch — I/NAV selection requires data-source
+            // bit 9 and ephemeris toe strictly before the epoch (AOD > 0)
+            if (60..=95).contains(&sat) {
+                if e.code & (1 << 9) == 0 {
+                    continue;
+                }
+                if e.toe.timediff(&time) >= 0.0 {
+                    continue;
+                }
+            }
             let dt = time.timediff(&e.toe).abs();
             if dt > tmax {
                 continue;

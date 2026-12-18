@@ -2,7 +2,7 @@ use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sig::satno2sysprn;
-use mrtk_nav::ephclk::ephclk;
+use mrtk_nav::ephclk::ephclk_with;
 use mrtk_nav::satpos::satpos_eph;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,15 +27,15 @@ fn main() {
             println!("sat {} {:?}: no pseudorange", o.sat, sys);
             continue;
         }
-        let Some(dt) = ephclk(o.time.timeadd(-p / CLIGHT), o.sat, &nav) else {
-            println!("sat {} {:?}: NO EPHCLK", o.sat, sys);
-            continue;
-        };
-        let t = o.time.timeadd(-p / CLIGHT).timeadd(-dt);
         let Some(eph) = nav.eph_for(o.sat, o.time) else {
             println!("sat {} {:?}: NO EPH FOUND", o.sat, sys);
             continue;
         };
+        let Some(dt) = ephclk_with(o.time.timeadd(-p / CLIGHT), eph) else {
+            println!("sat {} {:?}: NO EPHCLK", o.sat, sys);
+            continue;
+        };
+        let t = o.time.timeadd(-p / CLIGHT).timeadd(-dt);
         let sp = satpos_eph(t, eph);
         if sp.rs == [0.0; 3] {
             println!("sat {} {:?}: kepler fail", o.sat, sys);

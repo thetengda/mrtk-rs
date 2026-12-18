@@ -2,7 +2,7 @@ use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_models::atmos::{ionmodel, tropmodel};
-use mrtk_nav::ephclk::ephclk;
+
 use mrtk_nav::satpos::{satpos_eph, NavSys};
 use mrtk_nav::Nav;
 
@@ -86,17 +86,26 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
             if o.p == 0.0 {
                 return out;
             }
-            // transmission time by satellite clock
-            let mut t = o.time.timeadd(-o.p / CLIGHT);
-            let Some(dt) = ephclk(t, o.sat, nav) else {
-                return out;
-            };
-            t = t.timeadd(-dt);
+            // fidelity: satposs — ephemeris selection at the EPOCH time (teph),
+            // shared by clock iteration and position evaluation
             let Some(eph) = nav.eph_for(o.sat, o.time) else {
                 return out;
             };
+            let mut t = o.time.timeadd(-o.p / CLIGHT);
+            let Some(dt) = mrtk_nav::ephclk::ephclk_with(t, eph) else {
+                return out;
+            };
+            t = t.timeadd(-dt);
             let sp = satpos_eph(t, eph);
             if sp.rs == [0.0; 3] {
+                if std::env::var("SPP_DEBUG").is_ok() {
+                    eprintln!(
+                        "satposs sat {}: kepler zero t-toc={:.1} a={:.3e}",
+                        o.sat,
+                        t.timediff(&eph.toc),
+                        eph.a
+                    );
+                }
                 return out;
             }
             out.rs = sp.rs;
@@ -151,6 +160,9 @@ fn rescode(
 
     for i in 0..n {
         if !sd[i].ok {
+            if std::env::var("SPP_DEBUG").is_ok() && iter == 2 {
+                eprintln!("rescode sat {} sys {:?}: sd not ok", obs[i].sat, obs[i].sys);
+            }
             continue;
         }
         let Some(si) = sys_index_or_base(obs[i].sys) else {
@@ -168,6 +180,14 @@ fn rescode(
         let mut vtrp = 0.0;
         if iter > 0 {
             if el < opt.elmin {
+                if std::env::var("SPP_DEBUG").is_ok() && iter == 2 {
+                    eprintln!(
+                        "rescode sat {} sys {:?}: below mask el={:.2}",
+                        obs[i].sat,
+                        obs[i].sys,
+                        el.to_degrees()
+                    );
+                }
                 continue;
             }
             if opt.iono_brdc {
@@ -231,6 +251,14 @@ fn rescode(
         h.extend_from_slice(&row);
         vsat[i] = true;
         ns += 1;
+        if std::env::var("SPP_DEBUG").is_ok() && iter == 2 {
+            eprintln!(
+                "used sat {} sys {:?} el {:.1}",
+                obs[i].sat,
+                obs[i].sys,
+                azel[1].to_degrees()
+            );
+        }
         var.push(varerr(opt, azel[1], obs[i].sys) + sd[i].var + vion + vtrp);
     }
     // constraint rows to avoid rank deficiency. fidelity: rescode tail
@@ -261,8 +289,11 @@ fn freq1_of(sys: NavSys) -> f64 {
 /// TGD correction term (m) for single-frequency pseudorange.
 /// fidelity: prange single-frequency branches — BDS B1I: tgd[0], GAL: tgd[0] (I/NAV E1E5a)
 fn tgd_corr(sys: NavSys, eph: Option<&mrtk_nav::Eph>) -> f64 {
+    // fidelity: prange single-frequency branches —
+    // BDS B1I uses tgd[0] (TGD_B1I); Galileo default I/NAV uses tgd[1] (BGD E1E5b)
     match sys {
-        NavSys::Cmp | NavSys::Gal => eph.map(|e| e.tgd[0] * CLIGHT).unwrap_or(0.0),
+        NavSys::Cmp => eph.map(|e| e.tgd[0] * CLIGHT).unwrap_or(0.0),
+        NavSys::Gal => eph.map(|e| e.tgd[1] * CLIGHT).unwrap_or(0.0),
         _ => 0.0,
     }
 }
