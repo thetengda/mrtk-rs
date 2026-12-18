@@ -4,7 +4,7 @@ use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT, OMGE};
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_obs::Obs;
-use mrtk_models::atmos::{tropmapf, tropmodel};
+use mrtk_models::atmos::tropmodel;
 use mrtk_nav::Nav;
 
 pub const NFREQ: usize = 2;
@@ -446,12 +446,13 @@ fn ppp_res(
         if el < ppp.opt.elmin {
             continue;
         }
-        // trop model: ztd state mapped
+        // fidelity: trop_model_prec — hydrostatic zenith from model, wet residual from state:
+        // dtrp = m_h*zhd + m_w*(ztd_state - zhd); H partial dtdx[0] = m_w (wet mapping)
         let mapel = [0.0, el];
-        let mapf = tropmapf(mrtk_core::time::Gtime::default(), &pos, &mapel);
+        let (m_h, m_w) = mrtk_models::atmos::nmf(mrtk_core::time::Gtime::default(), &pos, &mapel);
         let zhd = tropmodel(&pos, &zazel0, 0.0);
         let ztd_state = x[it()];
-        let dtrp = mapf * ztd_state + mapf * zhd * 0.0; // v1: state-only mapping (upstream: wet part)
+        let dtrp = m_h * zhd + m_w * (ztd_state - zhd);
         for j in 0..NFREQ * 2 {
             let f = j / 2;
             let is_phase = j % 2 == 0;
@@ -488,6 +489,18 @@ fn ppp_res(
                 0.0
             };
             let cdtr = x[ic()];
+            if std::env::var("PPP_DEBUG_V").is_ok() && prefit {
+                eprintln!(
+                    "cmp sat{:2} {}{} cdtr={:.2} dion={:+.3} dtrp={:.3} bias={:+.3}",
+                    sat,
+                    if is_phase { "L" } else { "P" },
+                    f + 1,
+                    cdtr,
+                    dion,
+                    dtrp,
+                    bias
+                );
+            }
             // fidelity: model_iono EST — state IS slant iono delay, no mapping function
             let yv = meas - (r0 + cdtr - CLIGHT * dts[i] + dtrp + ccoef * dion + bias);
             // design row
@@ -496,7 +509,7 @@ fn ppp_res(
             h[base + 1] = -e[1];
             h[base + 2] = -e[2];
             h[base + ic()] = 1.0;
-            h[base + it()] = mapf;
+            h[base + it()] = m_w;
             h[base + ii(sat)] = ccoef;
             if is_phase {
                 h[base + ib(sat, f)] = 1.0;

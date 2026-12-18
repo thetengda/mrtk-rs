@@ -1,38 +1,18 @@
 fn main() {
-    let clk = mrtk_io::clk::read_clk(std::path::Path::new(
-        "/tmp/rnxtest/COD0MGXFIN_20261210000_01D_30S_CLK.CLK",
+    let obs = mrtk_io::rinex_obs::read_rinex_obs(std::path::Path::new(
+        "/tmp/rnxtest/ECJ02_26050100_01H.obs",
     ))
     .unwrap();
-    for sat in [1i32, 7, 27, 30, 10, 8] {
-        let recs: Vec<_> = clk.iter().filter(|c| c.sat == sat).collect();
-        if recs.is_empty() {
-            println!("sat{}: no clk", sat);
-            continue;
+    let gps: Vec<_> = obs.iter().filter(|o| o.sat >= 1 && o.sat <= 32).collect();
+    let mut cnt = [0; 8];
+    for o in &gps {
+        for f in 0..2 {
+            cnt[(o.lli[f] & 7) as usize] += 1;
         }
-        let first = recs[0];
-        let t0 = 1777593600i64;
-        let span_ok = first.time.sec <= t0 && recs.last().unwrap().time.sec >= t0;
-        println!(
-            "sat{}: {} recs first {} clock {:.9} span-ok {}",
-            sat,
-            recs.len(),
-            first.time.sec,
-            first.clock,
-            span_ok
-        );
     }
-    // check sp3 for same
-    let sp3 = mrtk_io::sp3::read_sp3(std::path::Path::new(
-        "/tmp/rnxtest/COD0MGXFIN_20261210000_01D_05M_ORB.SP3",
-    ))
-    .unwrap();
-    for sat in [1i32, 7, 27, 30] {
-        let recs: Vec<_> = sp3.iter().filter(|c| c.sat == sat).collect();
-        println!(
-            "sat{}: {} sp3 recs, first pos {:?}",
-            sat,
-            recs.len(),
-            recs.first().map(|p| p.pos)
-        );
-    }
+    println!("lli value distribution (0-7): {:?}", cnt);
+    println!(
+        "sample lli: {:?}",
+        gps.iter().take(6).map(|o| o.lli).collect::<Vec<_>>()
+    );
 }

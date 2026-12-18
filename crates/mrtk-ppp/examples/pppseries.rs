@@ -49,7 +49,12 @@ fn main() {
     let mut last_time: Option<mrtk_core::time::Gtime> = None;
     println!("# tow lat lon h q nsat");
     let mut _cnt = 0;
+    let mut _n = 0;
     for (_k, ep) in epochs.iter() {
+        _n += 1;
+        if std::env::var("PPP_DEBUG_V").is_ok() && _n > 2 {
+            break;
+        }
         _cnt += 1;
         if std::env::var("PPP_DEBUG").is_ok() && _cnt > 2 {
             break;
