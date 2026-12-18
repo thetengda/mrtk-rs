@@ -5,3 +5,4 @@
 - Ruling: execute locally before repo exists — user ordered execution + repo creation; local work loses nothing — none
 - Task 1 done: workspace+core skeleton, 1/1 test, clippy/fmt clean — commit boot
 - Task 2 done: time system 4/4 tests pass
+- Task 3 done: coord transforms 7/7 pass; caught+fixed xyz2enu transpose error via pinned rotation test (Ruling: row-major rows = transpose of upstream column-major storage — wrong if silently flipped)
