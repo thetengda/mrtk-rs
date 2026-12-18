@@ -212,9 +212,11 @@ pub fn ppp_epoch(
     // iteration
     let mut xp = ppp.x.clone();
     let mut pp = ppp.p.clone();
+    // fidelity: upstream exc[] — satellite excluded at iter0 prefit stays excluded all epoch
+    let mut exc = vec![false; n];
     for iter in 0..MAX_ITER {
         let prefit = iter == 0;
-        let (nv, v, h, r, pos_ecef) = ppp_res(ppp, prefit, obs, rs, dts, &xp);
+        let (nv, v, h, r, pos_ecef) = ppp_res(ppp, prefit, obs, rs, dts, &xp, &mut exc);
         if std::env::var("PPP_DEBUG").is_ok() {
             let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
             let vmean: f64 = v.iter().sum::<f64>() / v.len().max(1) as f64;
@@ -235,7 +237,7 @@ pub fn ppp_epoch(
         let _ = pos_ecef;
     }
     // postfit validation
-    let (nv, v, _h, r, _) = ppp_res(ppp, false, obs, rs, dts, &xp);
+    let (nv, v, _h, r, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc);
     if nv == 0 {
         return None;
     }
@@ -426,6 +428,7 @@ fn ppp_res(
     rs: &[[f64; 3]],
     dts: &[f64],
     x: &[f64],
+    exc: &mut [bool],
 ) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>, [f64; 3]) {
     let n = obs.len();
     let rr = [x[0], x[1], x[2]];
@@ -436,6 +439,9 @@ fn ppp_res(
     let mut nv = 0;
     let zazel0 = [0.0f64, std::f64::consts::PI / 2.0];
     for i in 0..n {
+        if exc[i] {
+            continue;
+        }
         let o = obs[i];
         let sat = o.sat;
         let (r0, e) = geodist(&rs[i], &rr);
@@ -526,13 +532,16 @@ fn ppp_res(
             v.push(yv);
             // variance
             let mut var = ppp_varerr(el, f, !is_phase, &ppp.opt);
+            // fidelity: mrtk_ppp.c:1783 — variance adds trop model error SQR(0.01) (vart) plus
+            // uraratio*var_rs (ephemeris) and SQR(C)*vari (zero for IONOOPT_EST). vart dominates:
+            // it inflates phase sigma from ~5mm to ~11mm, preventing the phase over-constraint
+            // that otherwise destabilizes the position/ztd/clock near-singular direction.
+            var += 0.01 * 0.01; // shortcut: uraratio*var_rs ephemeris term omitted (mm-level for precise orbits), upgrade when multi-GNSS PPP-AR needs it
             var += 0.0; // trop/iono state variance contributions upstream: vart + C²vari
             rvec.push(var);
-            // prefit rejection
+            // prefit rejection — fidelity: upstream excludes the whole satellite, sticky
             if prefit && yv.abs() > MAXINNO {
-                if std::env::var("PPP_DEBUG").is_ok() && std::env::var("PPP_DEBUG_V").is_ok() {
-                    eprintln!("rej sat{} j{} v={:.2}", sat, j, yv);
-                }
+                exc[i] = true;
                 v.pop();
                 rvec.pop();
                 continue;
