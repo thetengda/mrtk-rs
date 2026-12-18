@@ -69,6 +69,8 @@ pub struct PppSsat {
     pub outc: [u32; NFREQ],
     pub vsat: [u8; NFREQ],
     pub phw: f64,
+    /// phase-derived iono delay memory for steering update (fidelity: ssat.ionc)
+    pub ionc: f64,
 }
 
 pub struct Ppp {
@@ -138,19 +140,40 @@ fn udtrop(ppp: &mut Ppp, time: Gtime, rr0: &[f64; 3]) {
 /// fidelity: udiono_ppp — per-sat slant iono states initialized from the
 /// geometry-free code combination ionp = (P1-P2)/((f1/f1)²-(f1/f2)²);
 /// elevation-scaled process noise prn[1]/sin(el) afterwards.
-fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
+fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
+    let denom = 1.0 - (FREQ1 / FREQ2) * (FREQ1 / FREQ2);
     for (k, &sat) in sats.iter().enumerate() {
         let i = ii(sat);
+        let o = obs[k];
         if ppp.x[i] == 0.0 {
-            let o = obs[k];
             if o.p[0] == 0.0 || o.p[1] == 0.0 {
                 continue;
             }
-            let denom = 1.0 - (FREQ1 / FREQ2) * (FREQ1 / FREQ2);
             let ionp = (o.p[0] - o.p[1]) / denom;
             initx(&mut ppp.x, &mut ppp.p, ionp, VAR_ION, i);
+            let slip = o.lli[0] & 1 != 0 || o.lli[1] & 1 != 0;
+            if o.l[0] == 0.0 || o.l[1] == 0.0 || slip {
+                ppp.ssat[(sat - 1) as usize].ionc = 0.0;
+            } else {
+                // fidelity: ssat.ionc — phase-derived iono in metres, negative sign per upstream
+                ppp.ssat[(sat - 1) as usize].ionc =
+                    -1.0 * (o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
+            }
         } else {
-            ppp.p[i + i * NX] += ppp.opt.prn[1] * ppp.opt.prn[1] * ppp.tt.abs();
+            // fidelity: udiono_ppp — elevation-scaled process noise + phase steering:
+            // the slant iono state is stepped by the change in carrier-derived iono (mm-precision
+            // phase evolution) so the state tracks ionospheric drift between measurement updates
+            let sinel = azels[k][1].sin().max(0.1);
+            ppp.p[i + i * NX] += (ppp.opt.prn[1] / sinel) * (ppp.opt.prn[1] / sinel) * ppp.tt.abs();
+            if o.l[0] == 0.0 || o.l[1] == 0.0 {
+                continue;
+            }
+            let ionc = -1.0 * (o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
+            let prev = ppp.ssat[(sat - 1) as usize].ionc;
+            if prev != 0.0 {
+                ppp.x[i] += ionc - prev;
+            }
+            ppp.ssat[(sat - 1) as usize].ionc = ionc;
         }
     }
 }
@@ -169,10 +192,14 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             if o.lli[f] & 1 != 0 {
                 initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
             }
-            // init new bias: phase minus code in metres
-            if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 {
+            // init new bias — fidelity: udbias_ppp — bias = L - P + 2*ion*(freq1/freq3)^2
+            // where ion is the GF code iono estimate: the correction removes the ionospheric
+            // difference between phase (-) and code (+) at this frequency
+            if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { FREQ1 } else { FREQ2 };
-                let bias = o.l[f] * CLIGHT / freq - o.p[f];
+                let ion = (o.p[0] - o.p[1]) / (1.0 - (FREQ1 / FREQ2) * (FREQ1 / FREQ2));
+                let bias =
+                    o.l[f] * CLIGHT / freq - o.p[f] + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
                 initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
             }
         }
@@ -207,7 +234,15 @@ pub fn ppp_epoch(
     udpos(ppp, rr0);
     udclk(ppp, dtr0);
     udtrop(ppp, time, rr0);
-    udiono(ppp, obs, &sats);
+    let pos0 = ecef2pos(rr0);
+    let azels: Vec<[f64; 2]> = rs
+        .iter()
+        .map(|r| {
+            let e = [r[0] - rr0[0], r[1] - rr0[1], r[2] - rr0[2]];
+            mrtk_core::coord::satazel(&pos0, &e).1
+        })
+        .collect();
+    udiono(ppp, obs, &sats, &azels);
     udbias(ppp, obs, &sats);
     // iteration
     let mut xp = ppp.x.clone();
