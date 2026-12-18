@@ -815,6 +815,9 @@ pub fn process_epoch(
         }
     }
     let ns = sat.len();
+    if std::env::var("RTK_DEBUG").is_ok() {
+        eprintln!("epoch dbg: nu={} nr={} ns={}", nu, nr, ns);
+    }
     if ns == 0 {
         return None;
     }
@@ -842,10 +845,20 @@ pub fn process_epoch(
     let (v, h, r, nv) = ddres(
         rtk, rover, base, 30.0, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
+    if std::env::var("RTK_DEBUG").is_ok() {
+        eprintln!(
+            "epoch dbg: nv={} vmax={:.3}",
+            nv,
+            v.iter().cloned().fold(0.0f64, f64::max)
+        );
+    }
     if nv < 1 {
         return None;
     }
     if !filter_joseph(&mut rtk.x, &mut rtk.p, &h, &v, &r, NX, nv) {
+        if std::env::var("RTK_DEBUG").is_ok() {
+            eprintln!("epoch dbg: filter failed");
+        }
         return None;
     }
     // ambiguity resolution attempt

@@ -12,23 +12,32 @@ fn main() {
     let rover = read_rinex2_obs(&Path::new(dir).join("07590920.05o")).unwrap();
     let base = read_rinex2_obs(&Path::new(dir).join("30400920.05o")).unwrap();
     let nav = read_rinex2_nav(&Path::new(dir).join("07590920.05n")).unwrap();
-    // group by epoch
-    let mut re: BTreeMap<i64, Vec<_>> = BTreeMap::new();
+    // group by epoch preserving order; pair rover/base by sequence index since
+    // receiver clock drift can push timestamps across integer-second boundaries
+    // (upstream postpos pairs within maxtdiff tolerance)
+    let mut re: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
     for o in &rover {
-        re.entry(o.time.sec).or_default().push(o);
+        re.entry((o.time.sec, (o.time.frac * 1e6) as i64))
+            .or_default()
+            .push(o);
     }
-    let mut be: BTreeMap<i64, Vec<_>> = BTreeMap::new();
+    let mut be: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
     for o in &base {
-        be.entry(o.time.sec).or_default().push(o);
+        be.entry((o.time.sec, (o.time.frac * 1e6) as i64))
+            .or_default()
+            .push(o);
     }
+    let repochs: Vec<_> = re.values().collect();
+    let bepochs: Vec<_> = be.values().collect();
     // base position from RINEX header (30400920.05o): -3976219.5082 3382372.5671 3652512.9849 is ROVER's; base header:
     let rb = [-4141109.563, 3319767.906, 3677488.589]; // placeholder — read below
     let rb = read_base_pos(dir);
     let mut rtk = Rtk::new(rb, RtkOptions::default());
     let opt = SppOptions::default();
     println!("# tow lat lon h q nsat ratio");
-    for (sec, robs) in re.iter() {
-        let Some(bobs) = be.get(sec) else { continue };
+    for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {
+        let robs = robs;
+        let bobs = bobs;
         // spp for rover initial position
         let spobs: Vec<SppObs> = robs
             .iter()
@@ -44,8 +53,8 @@ fn main() {
         let Some(spp) = pntpos(&spobs, &nav, &opt, &nav.ion_gps) else {
             continue;
         };
-        let rv: Vec<&mrtk_io::rinex_obs::Obs> = robs.clone();
-        let bv: Vec<&mrtk_io::rinex_obs::Obs> = bobs.clone();
+        let rv: Vec<&mrtk_io::rinex_obs::Obs> = (*robs).clone();
+        let bv: Vec<&mrtk_io::rinex_obs::Obs> = (*bobs).clone();
         let time = robs[0].time;
         if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, &nav, &spp.rr) {
             let pos = ecef2pos(&rr);
