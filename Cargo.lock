@@ -33,6 +33,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mrtk-rtk"
+version = "0.1.0"
+dependencies = [
+ "mrtk-core",
+ "mrtk-models",
+ "mrtk-nav",
+]
+
+[[package]]
 name = "mrtk-spp"
 version = "0.1.0"
 dependencies = [
