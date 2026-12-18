@@ -4,6 +4,7 @@
 //! descendant of RTKLIB (T. Takasu), MALIB (JAXA), MADOCALIB and CLASLIB.
 //! Upstream copyrights retained per BSD 2-Clause.
 
+pub mod coord;
 pub mod error;
 pub mod time;
 pub use error::MrtkError;
