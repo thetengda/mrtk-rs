@@ -196,18 +196,18 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
             let parse12 = |j: usize| -> f64 {
                 let f = &line[j.min(line.len())..(j + 12).min(line.len())];
                 f.trim()
-                    .replace('D', "E")
-                    .replace('d', "E")
+                    .replace(['D', 'd'], "E")
                     .parse()
                     .unwrap_or(0.0)
             };
             if line.starts_with("GPSA") {
-                for i in 0..4 {
-                    nav.ion_gps[i] = parse12(5 + i * 12);
+                for (i, slot) in nav.ion_gps.iter_mut().take(4).enumerate() {
+                    *slot = parse12(5 + i * 12);
                 }
             } else if line.starts_with("GPSB") {
                 for i in 0..4 {
-                    nav.ion_gps[i + 4] = parse12(5 + i * 12);
+                    let v = parse12(5 + i * 12);
+                    nav.ion_gps[i + 4] = v;
                 }
             }
             continue;
