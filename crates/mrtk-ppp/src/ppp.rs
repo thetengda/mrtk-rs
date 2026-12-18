@@ -293,7 +293,7 @@ fn filter_update(x: &mut [f64], p: &mut [f64], h: &[f64], v: &[f64], r: &[f64], 
     let n = NX;
     let mut ix = Vec::new();
     for i in 0..n {
-        if x[i] != 0.0 && p[i + i * n] > 0.0 {
+        if p[i + i * n] > 0.0 {
             ix.push(i);
         }
     }
