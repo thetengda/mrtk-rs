@@ -25,7 +25,8 @@ const CLOCK_SENTINEL: f64 = 999999.999999;
 
 /// Read an SP3 file: positions in metres, clocks in seconds.
 pub fn read_sp3(path: &Path) -> Result<Vec<Peph>, MrtkError> {
-    let text = std::fs::read_to_string(path)?;
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8_lossy(&bytes);
     read_sp3_str(&text)
 }
 

@@ -52,3 +52,20 @@ fn real_sp3_parses() {
     let r = (p0.pos[0].powi(2) + p0.pos[1].powi(2) + p0.pos[2].powi(2)).sqrt();
     assert!(r > 2.0e7 && r < 4.3e7, "r={r}");
 }
+
+#[test]
+fn real_clk_and_osb_parse() {
+    let Some(dir) = data_dir() else { return };
+    let clk_path = Path::new(&dir).join("COD0MGXFIN_20261210000_01D_30S_CLK.CLK");
+    if clk_path.exists() {
+        let v = mrtk_io::clk::read_clk(&clk_path).unwrap();
+        assert!(v.len() > 1000, "clk records {}", v.len());
+        assert!(v.iter().all(|c| c.clock.abs() < 1.0), "clock seconds sane");
+    }
+    let bia_path = Path::new(&dir).join("COD0MGXFIN_20261210000_01D_01D_OSB.BIA");
+    if bia_path.exists() {
+        let v = mrtk_io::bias_sinex::read_bias_sinex(&bia_path).unwrap();
+        assert!(v.len() > 50, "osb records {}", v.len());
+        assert!(v.iter().all(|b| b.bias.abs() < 100.0), "bias ns sane");
+    }
+}

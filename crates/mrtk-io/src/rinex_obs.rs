@@ -136,7 +136,8 @@ fn slot_for(sys: NavSys, label: &str) -> Option<usize> {
 
 /// Read a RINEX 3.x observation file into per-satellite epoch observations.
 pub fn read_rinex_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
-    let text = std::fs::read_to_string(path)?;
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8_lossy(&bytes);
     read_rinex_obs_str(&text)
 }
 
