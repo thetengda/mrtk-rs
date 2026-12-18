@@ -11,3 +11,4 @@
 - Task 6 done: satpos 4/4. Ruling: continuity test pinned via timeadd + gpst boundary arithmetic (my original 400s arithmetic was wrong, 900s actual — test design error not code defect)
 - Task 7 done: rinex nav parse 2/2 (fixture rebuilt to upstream data[] layout — initial fixture field order wrong, caught by sqrt_a assert)
 - Task 8 done: rinex obs+sig 4/4
+- Task 7/8 validated against real IGS BRDM+ECJ02 data: 2385-record mixed nav parses, obs parses. Fixed continuation indent 3->4 (self-consistent fixture had masked real format)

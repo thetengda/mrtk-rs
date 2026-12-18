@@ -35,3 +35,20 @@ fn real_ecj02_obs_parses() {
     let valid_p = obs.iter().filter(|o| o.p[0] > 1e7 && o.p[0] < 4e7).count();
     assert!(valid_p > obs.len() / 2, "valid_p {valid_p}/{}", obs.len());
 }
+
+#[test]
+fn real_sp3_parses() {
+    let Some(dir) = data_dir() else { return };
+    let path = Path::new(&dir).join("COD0MGXFIN_20261210000_01D_05M_ORB.SP3");
+    if !path.exists() {
+        return;
+    }
+    let v = mrtk_io::sp3::read_sp3(&path).unwrap();
+    assert!(v.len() > 1000, "sp3 records {}", v.len());
+    let valid_clk = v.iter().filter(|p| p.clock.is_some()).count();
+    assert!(valid_clk > 0);
+    // positions are ECEF orbital radius scale
+    let p0 = &v[0];
+    let r = (p0.pos[0].powi(2) + p0.pos[1].powi(2) + p0.pos[2].powi(2)).sqrt();
+    assert!(r > 2.0e7 && r < 4.3e7, "r={r}");
+}
