@@ -1,4 +1,4 @@
-use mrtk_core::coord::ecef2pos;
+use mrtk_core::coord::{ecef2pos, CLIGHT};
 use mrtk_io::clk::read_clk;
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::rinex_obs::read_rinex_obs;
@@ -98,7 +98,29 @@ fn main() {
                 d
             };
             rs.push(r);
-            dts.push(dclk);
+            if std::env::var("PPP_DEBUG_V").is_ok() && _n == 1 {
+                eprintln!(
+                    "satpos sat{} rs={:.3} {:.3} {:.3} dtsm={:.3}",
+                    o.sat,
+                    r[0],
+                    r[1],
+                    r[2],
+                    dclk * CLIGHT
+                );
+            }
+            // fidelity: peph2pos relativistic correction — dts -= 2·r·v/c² with satellite
+            // velocity from 1ms finite difference of the precise orbit
+            let t_tx2 = t_tx.timeadd(1e-3);
+            let Some((r2, ..)) = pephpos(t_tx2, pe) else {
+                continue;
+            };
+            let vel = [
+                (r2[0] - r[0]) / 1e-3,
+                (r2[1] - r[1]) / 1e-3,
+                (r2[2] - r[2]) / 1e-3,
+            ];
+            let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
+            dts.push(dclk - relcorr);
             used.push(*o);
         }
         if used.len() < 4 {

@@ -531,11 +531,18 @@ fn ppp_res(
             };
             let cdtr = x[ic()];
             if std::env::var("PPP_DEBUG_V").is_ok() && prefit {
+                let geom = r0 + cdtr - CLIGHT * dts[i];
+                let yv0 = meas - (geom + dtrp + ccoef * dion + bias);
                 eprintln!(
-                    "cmp sat{:2} {}{} cdtr={:.2} dion={:+.3} dtrp={:.3} bias={:+.3}",
+                    "cmp sat{:2} {}{} v={:+.3} meas={:.3} geom={:.3} r0={:.3} dtsm={:.3} cdtr={:.2} dion={:+.3} dtrp={:.3} bias={:+.3}",
                     sat,
                     if is_phase { "L" } else { "P" },
                     f + 1,
+                    yv0,
+                    meas,
+                    geom,
+                    r0,
+                    CLIGHT * dts[i],
                     cdtr,
                     dion,
                     dtrp,
