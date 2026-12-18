@@ -1,0 +1,196 @@
+//! Time systems: calendar/GPST conversions with leap seconds.
+//! fidelity: src/core/mrtk_time.c (MRTKLIB develop @ b9bf8206)
+//!
+//! Copyright heritage (BSD 2-Clause): T. Takasu (RTKLIB), MRTKLIB project contributors.
+
+use crate::MrtkError;
+
+/// GNSS time: integral seconds since Unix epoch plus fractional part in [0, 1).
+/// Mirrors upstream gtime_t {time, sec} semantics.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gtime {
+    pub sec: i64,
+    pub frac: f64,
+}
+
+impl Default for Gtime {
+    fn default() -> Self {
+        Gtime { sec: 0, frac: 0.0 }
+    }
+}
+
+/// Leap second table {year, mon, day, hour, min, sec, offset(gpst-utc added to gpst)}.
+/// fidelity: mrtk_time.c:49 static leaps[]
+const LEAPS: &[(i32, i32, i32, f64)] = &[
+    (2017, 1, 1, -18.0),
+    (2015, 7, 1, -17.0),
+    (2012, 7, 1, -16.0),
+    (2009, 1, 1, -15.0),
+    (2006, 1, 1, -14.0),
+    (1999, 1, 1, -13.0),
+    (1997, 7, 1, -12.0),
+    (1996, 1, 1, -11.0),
+    (1994, 7, 1, -10.0),
+    (1993, 7, 1, -9.0),
+    (1992, 7, 1, -8.0),
+    (1991, 1, 1, -7.0),
+    (1990, 1, 1, -6.0),
+    (1988, 1, 1, -5.0),
+    (1985, 7, 1, -4.0),
+    (1983, 7, 1, -3.0),
+    (1982, 7, 1, -2.0),
+    (1981, 7, 1, -1.0),
+];
+
+const GPST0: [f64; 6] = [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0];
+
+/// fidelity: mrtk_time.c:113 epoch2time
+pub fn epoch2time(ep: &[f64; 6]) -> Gtime {
+    const DOY: [i32; 12] = [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
+    let year = ep[0] as i32;
+    let mon = ep[1] as i32;
+    let day = ep[2] as i32;
+
+    if !(1970..=2099).contains(&year) || !(1..=12).contains(&mon) {
+        return Gtime::default();
+    }
+    let days = (year - 1970) * 365 + (year - 1969) / 4 + DOY[(mon - 1) as usize] + day - 2
+        + if year % 4 == 0 && mon >= 3 { 1 } else { 0 };
+    let sec = ep[5].floor() as i64;
+    Gtime {
+        sec: days as i64 * 86400 + ep[3] as i64 * 3600 + ep[4] as i64 * 60 + sec,
+        frac: ep[5] - sec as f64,
+    }
+}
+
+/// fidelity: mrtk_time.c:136 time2epoch
+pub fn time2epoch(t: Gtime) -> [f64; 6] {
+    const MDAY: [i32; 48] = [
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+        31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+    ];
+    let days = (t.sec / 86400) as i32;
+    let sec_in_day = (t.sec - days as i64 * 86400) as i32;
+    let mut day = days % 1461;
+    if day < 0 {
+        day += 1461;
+    }
+    let mut mon = 0usize;
+    while mon < 48 {
+        if day >= MDAY[mon] {
+            day -= MDAY[mon];
+            mon += 1;
+        } else {
+            break;
+        }
+    }
+    [
+        (1970 + days.div_euclid(1461) * 4 + mon as i32 / 12) as f64,
+        (mon % 12 + 1) as f64,
+        (day + 1) as f64,
+        (sec_in_day / 3600) as f64,
+        (sec_in_day % 3600 / 60) as f64,
+        (sec_in_day % 60) as f64 + t.frac,
+    ]
+}
+
+impl Gtime {
+    pub fn from_epoch(ep: &[f64; 6]) -> Result<Gtime, MrtkError> {
+        let t = epoch2time(ep);
+        if t.sec == 0 && t.frac == 0.0 && ep[0] != 1970.0 {
+            return Err(MrtkError::InvalidTime(format!("{ep:?}")));
+        }
+        Ok(t)
+    }
+
+    pub fn epoch(&self) -> [f64; 6] {
+        time2epoch(*self)
+    }
+
+    /// fidelity: mrtk_time.c timeadd
+    pub fn timeadd(&self, sec: f64) -> Gtime {
+        let mut frac = self.frac + sec;
+        let tt = frac.floor();
+        frac -= tt;
+        Gtime { sec: self.sec + tt as i64, frac }
+    }
+
+    /// fidelity: mrtk_time.c timediff (t1 - t2 in seconds)
+    pub fn timediff(&self, other: &Gtime) -> f64 {
+        (self.sec - other.sec) as f64 + self.frac - other.frac
+    }
+
+    /// fidelity: mrtk_time.c gpst2time
+    pub fn gpst(week: i32, tow: f64) -> Gtime {
+        let t0 = epoch2time(&GPST0);
+        let tow = if !(-1e9..=1e9).contains(&tow) { 0.0 } else { tow };
+        let isec = tow as i64;
+        Gtime { sec: t0.sec + 86400 * 7 * week as i64 + isec, frac: tow - isec as f64 }
+    }
+
+    /// fidelity: mrtk_time.c time2gpst
+    pub fn time2gpst(&self) -> (i32, f64) {
+        let t0 = epoch2time(&GPST0);
+        let sec = self.sec - t0.sec;
+        let w = (sec / (86400 * 7)) as i32;
+        (w, (sec - w as i64 * 86400 * 7) as f64 + self.frac)
+    }
+
+    pub fn gpst_week(&self) -> i32 {
+        self.time2gpst().0
+    }
+
+    pub fn tow(&self) -> f64 {
+        self.time2gpst().1
+    }
+
+    /// fidelity: mrtk_time.c gpst2utc
+    pub fn gpst2utc(&self) -> Gtime {
+        for &(y, m, d, off) in LEAPS {
+            let tu = self.timeadd(off);
+            if tu.timediff(&epoch2time(&[y as f64, m as f64, d as f64, 0.0, 0.0, 0.0])) >= 0.0 {
+                return tu;
+            }
+        }
+        *self
+    }
+
+    /// fidelity: mrtk_time.c utc2gpst
+    pub fn utc2gpst(&self) -> Gtime {
+        for &(y, m, d, off) in LEAPS {
+            if self.timediff(&epoch2time(&[y as f64, m as f64, d as f64, 0.0, 0.0, 0.0])) >= 0.0 {
+                return self.timeadd(-off);
+            }
+        }
+        *self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn epoch_roundtrip_exact() {
+        let t = Gtime::from_epoch(&[2024.0, 3.0, 15.0, 12.0, 30.0, 45.5]).unwrap();
+        let ep = t.epoch();
+        assert_eq!(&ep[..5], &[2024.0, 3.0, 15.0, 12.0, 30.0]);
+        assert!((ep[5] - 45.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gpst_utc_offset_2017_boundary() {
+        let utc = Gtime::from_epoch(&[2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]).unwrap();
+        let gpst = utc.utc2gpst();
+        assert!((gpst.timediff(&utc) - 18.0).abs() < 1e-9);
+        let before = utc.timeadd(-1.0);
+        assert!((before.utc2gpst().timediff(&before) - 17.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gpst_week_tow_roundtrip() {
+        let t = Gtime::gpst(2309, 259200.0);
+        assert_eq!(t.gpst_week(), 2309);
+        assert!((t.tow() - 259200.0).abs() < 1e-6);
+    }
+}

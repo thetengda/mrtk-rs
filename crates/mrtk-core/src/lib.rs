@@ -5,6 +5,7 @@
 //! Upstream copyrights retained per BSD 2-Clause.
 
 pub mod error;
+pub mod time;
 pub use error::MrtkError;
 
 #[cfg(test)]
