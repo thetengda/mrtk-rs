@@ -70,6 +70,15 @@ fn sisa_index(value: f64) -> i32 {
 
 /// URA value (m) to index. fidelity: uraindex
 fn uraindex(value: f64) -> i32 {
+    uraindex_impl(value)
+}
+
+/// exposed for the RINEX 2 parser
+pub fn uraindex_pub(value: f64) -> i32 {
+    uraindex_impl(value)
+}
+
+fn uraindex_impl(value: f64) -> i32 {
     const URA_EPH: [f64; 15] = [
         2.4, 3.4, 4.85, 6.85, 9.65, 13.65, 24.0, 48.0, 96.0, 192.0, 384.0, 768.0, 1536.0, 3072.0,
         6144.0,

@@ -2,6 +2,8 @@
 
 pub mod bias_sinex;
 pub mod clk;
+pub mod rinex2_nav;
+pub mod rinex2_obs;
 pub mod rinex_nav;
 pub mod rinex_obs;
 pub mod sig;
