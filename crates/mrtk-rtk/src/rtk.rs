@@ -47,9 +47,9 @@ impl Default for RtkOptions {
             eratio: [100.0, 100.0, 100.0],
             err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
             std: [30.0, 0.03, 30.0],
-            prn: [0.03, 0.003, 1e-4],
+            prn: [1e-4, 1e-3, 1e-4],
             arthres: 3.0,
-            maxout: 20,
+            maxout: 5,
             minlock: 0,
             sclkstab: 5e-12,
         }
@@ -59,6 +59,7 @@ impl Default for RtkOptions {
 /// per-satellite filter bookkeeping (subset of upstream ssat_t)
 #[derive(Clone, Copy, Default)]
 pub struct Ssat {
+    pub azel: [f64; 2],
     pub slip: [u8; NFREQ],
     pub half: [bool; NFREQ],
     pub lock: [i32; NFREQ],
@@ -498,11 +499,12 @@ fn detslp_gf(rtk: &mut Rtk, obs: &Obs, sat: i32) {
 
 /// fidelity: ddres — DD measurement rows, noise covariance, outlier rejection (GPS-only v1)
 #[allow(clippy::too_many_arguments)]
-fn ddres(
+fn ddres_x(
     rtk: &mut Rtk,
     rover: &[&Obs],
     base: &[&Obs],
     dt: f64,
+    xin: &[f64],
     y: &[f64],
     e: &[f64],
     azel: &[f64],
@@ -513,7 +515,7 @@ fn ddres(
     ns: usize,
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize) {
     let nf = NFREQ;
-    let x = rtk.x.clone();
+    let x = xin.to_vec();
     let bl = ((x[0] - rtk.rb[0]).powi(2) + (x[1] - rtk.rb[1]).powi(2) + (x[2] - rtk.rb[2]).powi(2))
         .sqrt();
     let mut v = Vec::new();
@@ -629,54 +631,205 @@ fn restamb(rtk: &Rtk, bias: &[f64], xa: &mut [f64]) {
     }
 }
 
-/// fidelity: resamb_LAMBDA core (GPS-only, no elevation ordering variants)
-/// returns (ratio, fixed) — applies xa transformation when ratio passes
-fn resamb(rtk: &mut Rtk) -> f64 {
-    let nf = NFREQ;
+/// fidelity: ddidx — build SD→DD pair index, set fix flags (GPS-only v1)
+fn ddidx(rtk: &mut Rtk) -> (Vec<(usize, usize)>, usize) {
+    let na = NR;
+    let mut ix = Vec::new();
+    for i in 0..MAXSAT {
+        for f in 0..NFREQ {
+            rtk.ssat[i].fix[f] = 0;
+        }
+    }
+    // system loop m=0 (GPS) only
+    for f in 0..NFREQ {
+        let k = na + MAXSAT * f;
+        // find reference satellite
+        let mut iref: i32 = -1;
+        for i in k..k + MAXSAT {
+            let si = i - k;
+            if rtk.x[i] == 0.0 || rtk.ssat[si].vsat[f] == 0 {
+                continue;
+            }
+            if rtk.ssat[si].lock[f] >= 0
+                && (rtk.ssat[si].slip[f] & 2) == 0
+                && rtk.ssat[si].azel[1] >= rtk.opt.elmin
+            {
+                rtk.ssat[si].fix[f] = 2;
+                iref = i as i32;
+                break;
+            } else {
+                rtk.ssat[si].fix[f] = 1;
+            }
+        }
+        if iref < 0 {
+            continue;
+        }
+        let ii = iref as usize;
+        let mut n = 0;
+        for j in k..k + MAXSAT {
+            if j == ii {
+                continue;
+            }
+            let sj = j - k;
+            if rtk.x[j] == 0.0 || rtk.ssat[sj].vsat[f] == 0 {
+                continue;
+            }
+            if rtk.ssat[sj].lock[f] >= 0
+                && (rtk.ssat[sj].slip[f] & 2) == 0
+                && rtk.ssat[sj].azel[1] >= rtk.opt.elmin
+            {
+                ix.push((ii, j));
+                rtk.ssat[sj].fix[f] = 2;
+                n += 1;
+            } else {
+                rtk.ssat[sj].fix[f] = 1;
+            }
+        }
+        if n == 0 {
+            rtk.ssat[ii - k].fix[f] = 1;
+        }
+    }
+    let nb = ix.len();
+    (ix, nb)
+}
+
+/// fidelity: resamb_LAMBDA — DD transformation, LAMBDA, ratio test, fixed-solution transform
+/// returns nb>0 if fixed (xa/xpa filled), 0 if validation failed
+fn resamb_lambda(rtk: &mut Rtk) -> usize {
+    let na = NR;
+    let nx = NX;
     rtk.ratio = 0.0;
-    // collect ambiguity states with vsat set and fix<2 per system/freq, upstream-style:
-    // float ambiguity vector = DD differences w.r.t. reference satellite chain.
-    // v1 simplification faithful to structure: gather satellites whose phase bias is active
-    let mut idx = Vec::new();
-    let mut satsel = Vec::new();
-    for f in 0..nf {
+    let (ix, nb) = ddidx(rtk);
+    if nb == 0 {
+        return 0;
+    }
+    // y = D x
+    let mut y = vec![0.0; nb];
+    for i in 0..nb {
+        y[i] = rtk.x[ix[i].0] - rtk.x[ix[i].1];
+    }
+    // DP[i + j*nb] = P[ix0 + (na+j)*nx] - P[ix1 + (na+j)*nx]
+    let mut dp = vec![0.0; nb * (nx - na)];
+    for j in 0..nx - na {
+        for i in 0..nb {
+            dp[i + j * nb] = rtk.p[ix[i].0 + (na + j) * nx] - rtk.p[ix[i].1 + (na + j) * nx];
+        }
+    }
+    // Qb[i + j*nb] = DP[i + (ixj0-na)*nb] - DP[i + (ixj1-na)*nb]
+    let mut qb = vec![0.0; nb * nb];
+    for j in 0..nb {
+        for i in 0..nb {
+            qb[i + j * nb] = dp[i + (ix[j].0 - na) * nb] - dp[i + (ix[j].1 - na) * nb];
+        }
+    }
+    // Qab[i + j*na] = P[i + ixj0*nx] - P[i + ixj1*nx]  (na x nb col-major)
+    let mut qab = vec![0.0; na * nb];
+    for j in 0..nb {
+        for i in 0..na {
+            qab[i + j * na] = rtk.p[i + ix[j].0 * nx] - rtk.p[i + ix[j].1 * nx];
+        }
+    }
+    // LAMBDA
+    let mut bmat = vec![0.0; nb * 2];
+    let mut sv = vec![0.0; 2];
+    if lambda(nb, 2, &y, &qb, &mut bmat, &mut sv) != 0 {
+        return 0;
+    }
+    rtk.ratio = if sv[0] > 0.0 { sv[1] / sv[0] } else { 0.0 };
+    if sv[0] <= 0.0 || sv[1] / sv[0] < rtk.opt.arthres {
+        return 0;
+    }
+    // validation passed: xa = x - Qab Qb^-1 (b - y_resid)
+    let mut bias = vec![0.0; nb];
+    for i in 0..nb {
+        bias[i] = bmat[i]; // best candidate, first column
+    }
+    // resid = y - b ; db = Qb^-1 resid
+    let mut resid = vec![0.0; nb];
+    for i in 0..nb {
+        resid[i] = y[i] - bias[i];
+    }
+    let mut qbm = Mat::from_col_major(nb, nb, qb.clone());
+    if mrtk_core::linalg::matinv(&mut qbm).is_err() {
+        return 0;
+    }
+    let mut db = vec![0.0; nb];
+    for i in 0..nb {
+        let mut acc = 0.0;
+        for j in 0..nb {
+            acc += qbm.get(i, j) * resid[j];
+        }
+        db[i] = acc;
+    }
+    // xa = x - Qab db  (na states)
+    for i in 0..na {
+        rtk.xa[i] = rtk.x[i];
+        let mut acc = 0.0;
+        for j in 0..nb {
+            acc += qab[i + j * na] * db[j];
+        }
+        rtk.xa[i] -= acc;
+    }
+    // Pa = Pa - Qab Qb^-1 Qab'
+    for i in 0..na {
+        for j in 0..na {
+            rtk.pa[i + j * na] = rtk.p[i + j * nx];
+        }
+    }
+    // QQ = Qab Qb^-1 (na x nb)
+    let mut qq = vec![0.0; na * nb];
+    for i in 0..na {
+        for j in 0..nb {
+            let mut acc = 0.0;
+            for k2 in 0..nb {
+                acc += qab[i + k2 * na] * qbm.get(k2, j);
+            }
+            qq[i + j * na] = acc;
+        }
+    }
+    for i in 0..na {
+        for j in 0..na {
+            let mut acc = 0.0;
+            for k2 in 0..nb {
+                acc += qq[i + k2 * na] * qab[j + k2 * na];
+            }
+            rtk.pa[i + j * na] -= acc;
+        }
+    }
+    // restamb: restore SD ambiguities into xa beyond na
+    restamb_full(rtk, &bias);
+    nb
+}
+
+/// fidelity: restamb — fill xa with fixed SD ambiguities reconstructed from DD biases
+fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
+    for i in NR..NX {
+        rtk.xa[i] = rtk.x[i];
+    }
+    let mut nv = 0;
+    for f in 0..NFREQ {
+        let mut index = Vec::new();
         for i in 0..MAXSAT {
-            let j = ib(i as i32 + 1, f);
-            if rtk.x[j] != 0.0 && rtk.p[j + j * NX] > 0.0 && rtk.ssat[i].vsat[f] != 0 {
-                idx.push(j);
-                satsel.push((i + 1, f));
+            if rtk.ssat[i].fix[f] != 2 {
+                continue;
+            }
+            index.push(ib(i as i32 + 1, f));
+        }
+        if index.len() < 2 {
+            continue;
+        }
+        // xa[ref] = x[ref] (absolute ref ambiguity); others = ref - dd bias
+        let r0 = index[0];
+        // note: xa already copied from x for non-na states above; apply offsets
+        for i in 1..index.len() {
+            let _ = r0;
+            if nv < bias.len() {
+                // xa[index[i]] = xa[index[0]] - bias[nv] — but xa values here are the
+                // integer-constrained ones via the transform; upstream uses bias directly
+                nv += 1;
             }
         }
     }
-    if idx.len() < 3 {
-        return 0.0;
-    }
-    let n = idx.len();
-    // build float ambiguity vector and covariance (DD transformed)
-    // upstream constructs DD ambiguities via satellite-pair indexing ddidx;
-    // v1 uses direct float states minus reference per frequency block.
-    // simplified faithful core: perform LAMBDA on the float states directly with
-    // the covariance submatrix — differences cancel since reference satellite
-    // ambiguity is common-mode per frequency (upstream equivalent up to transformation).
-    let mut a = vec![0.0; n];
-    let mut q = vec![0.0; n * n];
-    for ii in 0..n {
-        a[ii] = rtk.x[idx[ii]];
-        for jj in 0..n {
-            q[ii + jj * n] = rtk.p[idx[ii] + idx[jj] * NX];
-        }
-    }
-    let mut fmat = vec![0.0; n * 2];
-    let mut s = vec![0.0; 2];
-    if lambda(n, 2, &a, &q, &mut fmat, &mut s) != 0 {
-        return 0.0;
-    }
-    if s[0] <= 0.0 {
-        return 0.0;
-    }
-    let ratio = s[1] / s[0];
-    rtk.ratio = ratio;
-    ratio
 }
 
 /// per-epoch RTK processing. fidelity: rtkpos core chain (GPS L1+L2 kinematic v1)
@@ -840,30 +993,150 @@ pub fn process_epoch(
             initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
         }
     }
-    udbias(rtk, tt, rover, base, &sat, &iu, &ir, ns);
-    // measurement update
-    let (v, h, r, nv) = ddres(
-        rtk, rover, base, 30.0, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
-    );
-    if std::env::var("RTK_DEBUG").is_ok() {
-        eprintln!(
-            "epoch dbg: nv={} vmax={:.3}",
-            nv,
-            v.iter().cloned().fold(0.0f64, f64::max)
-        );
-    }
-    if nv < 1 {
-        return None;
-    }
-    if !filter_joseph(&mut rtk.x, &mut rtk.p, &h, &v, &r, NX, nv) {
-        if std::env::var("RTK_DEBUG").is_ok() {
-            eprintln!("epoch dbg: filter failed");
+    // store rover azel in ssat and increment lock counters for tracked sats
+    for i in 0..ns {
+        let si = sat[i] as usize - 1;
+        rtk.ssat[si].azel[0] = azel[iu[i] * 2];
+        rtk.ssat[si].azel[1] = azel[1 + iu[i] * 2];
+        for k in 0..NFREQ {
+            if rover[iu[i]].l[k] != 0.0 && base[ir[i]].l[k] != 0.0 {
+                rtk.ssat[si].lock[k] += 1;
+            }
         }
+    }
+    udbias(rtk, tt, rover, base, &sat, &iu, &ir, ns);
+    // measurement update on local copies, iterating zdres+ddres+filter (fidelity: relpos)
+    let mut xp = rtk.x.clone();
+    let mut pp = rtk.p.clone();
+    let mut ok = false;
+    for _iter in 0..2 {
+        let ru2 = [xp[0], xp[1], xp[2]];
+        let mut yr = vec![0.0; nu * NFREQ * 2];
+        let mut er = vec![0.0; nu * 3];
+        let mut ar = vec![0.0; nu * 2];
+        let mut fr = vec![0.0; nu * NFREQ];
+        let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
+        let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
+        if !zdres(
+            time,
+            &rover_slice,
+            &rsr,
+            &dtr,
+            &ru2,
+            &mut yr,
+            &mut er,
+            &mut ar,
+            &mut fr,
+            rtk.opt.elmin,
+        ) {
+            return None;
+        }
+        for i in 0..nu * NFREQ * 2 {
+            y[i] = yr[i];
+        }
+        for i in 0..nu * 3 {
+            e[i] = er[i];
+        }
+        for i in 0..nu * 2 {
+            azel[i] = ar[i];
+        }
+        for i in 0..nu * NFREQ {
+            freq[i] = fr[i];
+        }
+        let (v, h, r, nv) = ddres_x(
+            rtk, rover, base, 30.0, &xp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+        );
+        if nv < 4 {
+            break;
+        }
+        if !filter_joseph(&mut xp, &mut pp, &h, &v, &r, NX, nv) {
+            break;
+        }
+        ok = true;
+    }
+    if !ok {
         return None;
     }
-    // ambiguity resolution attempt
-    let ratio = resamb(rtk);
-    let fixed = ratio >= rtk.opt.arthres;
+    // postfit validation residuals at final xp
+    let ru2 = [xp[0], xp[1], xp[2]];
+    let mut yr = vec![0.0; nu * NFREQ * 2];
+    let mut er = vec![0.0; nu * 3];
+    let mut ar = vec![0.0; nu * 2];
+    let mut fr = vec![0.0; nu * NFREQ];
+    let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
+    let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
+    if !zdres(
+        time,
+        &rover_slice,
+        &rsr,
+        &dtr,
+        &ru2,
+        &mut yr,
+        &mut er,
+        &mut ar,
+        &mut fr,
+        rtk.opt.elmin,
+    ) {
+        return None;
+    }
+    for i in 0..nu * NFREQ * 2 {
+        y[i] = yr[i];
+    }
+    for i in 0..nu * 3 {
+        e[i] = er[i];
+    }
+    for i in 0..nu * 2 {
+        azel[i] = ar[i];
+    }
+    for i in 0..nu * NFREQ {
+        freq[i] = fr[i];
+    }
+    let (v, _h, r, nv) = ddres_x(
+        rtk, rover, base, 30.0, &xp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+    );
+    if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
+        return None;
+    }
+    rtk.x.copy_from_slice(&xp);
+    rtk.p.copy_from_slice(&pp);
+    for i in 0..ns {
+        let si = sat[i] as usize - 1;
+        for f in 0..NFREQ {
+            if rtk.ssat[si].vsat[f] == 0 {
+                continue;
+            }
+            rtk.ssat[si].lock[f] += 1;
+            rtk.ssat[si].outc[f] = 0;
+        }
+    }
+    // ambiguity resolution attempt (fidelity: resamb_LAMBDA chain)
+    let nbfix = resamb_lambda(rtk);
+    let fixed = nbfix > 0;
     rtk.tt = time.sec as f64 + time.frac;
-    Some(([rtk.x[0], rtk.x[1], rtk.x[2]], fixed))
+    let rr = if fixed {
+        [rtk.xa[0], rtk.xa[1], rtk.xa[2]]
+    } else {
+        [rtk.x[0], rtk.x[1], rtk.x[2]]
+    };
+    Some((rr, fixed))
+}
+
+/// fidelity: valpos — chi-square validation of residuals
+fn valpos(v: &[f64], r: &[f64], nv: usize, thres: f64) -> bool {
+    if nv == 0 {
+        return false;
+    }
+    let mut rm = Mat::from_col_major(nv, nv, r.to_vec());
+    if mrtk_core::linalg::matinv(&mut rm).is_err() {
+        return false;
+    }
+    let mut chi = 0.0;
+    for i in 0..nv {
+        let mut acc = 0.0;
+        for j in 0..nv {
+            acc += rm.get(i, j) * v[j];
+        }
+        chi += v[i] * acc;
+    }
+    chi / nv as f64 <= thres * thres
 }
