@@ -710,8 +710,19 @@ fn main() {
                                 for (k, se) in series.iter().enumerate() {
                                     let sats: Vec<i32> = se.data.iter().map(|d| d.sat).collect();
                                     eprintln!("iono-miss sat{} series[{}] nsats={} has_sat={} sample={:?}", o.sat, k, sats.len(), sats.contains(&o.sat), &sats[..]);
-                                    let times: Vec<String> = se.data.iter().take(4).map(|d| format!("{}@{:.0}", d.sat, t - d.time_gps_s)).collect();
-                                    eprintln!("iono-miss-times ep{} t={:.0} series[{}]: {}", n_epochs, t, k, times.join(" "));
+                                    let times: Vec<String> = se
+                                        .data
+                                        .iter()
+                                        .take(4)
+                                        .map(|d| format!("{}@{:.0}", d.sat, t - d.time_gps_s))
+                                        .collect();
+                                    eprintln!(
+                                        "iono-miss-times ep{} t={:.0} series[{}]: {}",
+                                        n_epochs,
+                                        t,
+                                        k,
+                                        times.join(" ")
+                                    );
                                 }
                             }
                         }
