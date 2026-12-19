@@ -158,6 +158,23 @@ fn main() {
                 feed_byte(&mut ch, b, 2068);
             }
             frame_idx += 1;
+            if std::env::var("NMSG_DEBUG").is_ok() && frame_idx % 400 == 0 {
+                eprintln!(
+                    "nmsg frame{} st8={} st9={} st12={} tropbank={} tmin_trop={:.0}",
+                    frame_idx,
+                    ch.nmsg[8],
+                    ch.nmsg[9],
+                    ch.nmsg[12],
+                    ch.bank.trop.iter().filter(|e| e.in_use).count(),
+                    ch.bank
+                        .trop
+                        .iter()
+                        .filter(|e| e.in_use)
+                        .map(|e| e.time_gps_s)
+                        .fold(f64::MAX, f64::min)
+                        .min(0.0)
+                );
+            }
         }
         let t = sec as f64;
         let tf = ch
@@ -225,6 +242,49 @@ fn main() {
         }
         let Some(corr) = corr else {
             drop_corr += 1;
+            if std::env::var("NMSG_DEBUG").is_ok() && n_epochs % 100 == 1 {
+                eprintln!(
+                    "nmsg ep{} st6={} st8={} st9={} st12={} tropbank={}",
+                    n_epochs,
+                    ch.nmsg[6],
+                    ch.nmsg[8],
+                    ch.nmsg[9],
+                    ch.nmsg[12],
+                    ch.bank.trop.iter().filter(|e| e.in_use).count()
+                );
+            }
+            if std::env::var("TROPBANK_DEBUG").is_ok() && n_epochs % 200 == 0 {
+                let mut tt: Vec<f64> = ch
+                    .bank
+                    .trop
+                    .iter()
+                    .filter(|e| e.in_use)
+                    .map(|e| e.time_gps_s)
+                    .collect();
+                tt.sort_by(f64::total_cmp);
+                eprintln!(
+                    "tropbank ep{} count={} first={:.0} last={:.0}",
+                    n_epochs,
+                    tt.len(),
+                    tt.first().copied().unwrap_or(0.0),
+                    tt.last().copied().unwrap_or(0.0)
+                );
+            }
+            if std::env::var("DROP_DEBUG").is_ok() && drop_corr % 100 == 1 {
+                eprintln!(
+                    "dropcorr ep{} t={} net={} t_trop={:.0} t_orb={:.0}",
+                    n_epochs,
+                    sec,
+                    net,
+                    tf,
+                    ch.bank
+                        .orbits
+                        .iter()
+                        .filter(|e| e.in_use)
+                        .map(|e| e.time_gps_s)
+                        .fold(0.0f64, f64::max)
+                );
+            }
             continue;
         };
         let cands = pickup_candidates(&grid_def.pos, &empty_stat, net, pos_llh);
