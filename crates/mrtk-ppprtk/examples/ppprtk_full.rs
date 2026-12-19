@@ -327,10 +327,28 @@ fn main() {
             if si >= 300 {
                 continue;
             }
+            // fidelity: upstream indexes ssr bias arrays by (code-1) — the corr
+            // snapshot is compressed-slot ordered, so expand into the
+            // code-indexed layout corrmeas expects
+            let mut cbias_x = [-10000.0f64; 68];
+            let mut pbias_x = [-10000.0f64; 68];
+            for slot in 0..68usize {
+                let sm = corr.smode[si][slot];
+                if sm > 0 && (sm as usize) <= 68 {
+                    let v = corr.cbias[si][slot];
+                    if v > -9000.0 {
+                        cbias_x[(sm - 1) as usize] = v;
+                    }
+                    let p = corr.pbias[si][slot];
+                    if p > -9000.0 {
+                        pbias_x[(sm - 1) as usize] = p;
+                    }
+                }
+            }
             let ssr = SsrSatState {
                 t0: corr.time[si],
-                cbias: corr.cbias[si],
-                pbias: corr.pbias[si],
+                cbias: cbias_x,
+                pbias: pbias_x,
             };
             // signal codes per frequency slot — slot resolution by freq index
             let mut codes = [0i32; 5];
