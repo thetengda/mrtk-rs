@@ -443,12 +443,14 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             }
             let mut t_tx = o.time.timeadd(-pr / CLIGHT);
             // broadcast clock as the first correction iteration — fidelity: pppseries
-            let bdt = if let Some(eph) = nav.eph_for(o.sat, t_tx) {
+            // fidelity: upstream ephclk/selgeph select by teph (the OBSERVATION epoch),
+            // not t_tx — the 0.1s difference decides boundary cases at the MAXDTOE gate
+            let bdt = if let Some(eph) = nav.eph_for(o.sat, o.time) {
                 let Some(b) = mrtk_nav::ephclk::ephclk_with(t_tx, eph) else {
                     continue;
                 };
                 b
-            } else if let Some(g) = nav.geph_for(o.sat, t_tx) {
+            } else if let Some(g) = nav.geph_for(o.sat, o.time) {
                 let mut t = t_tx.timediff(&g.toe);
                 for _ in 0..2 {
                     t = t_tx.timediff(&g.toe) - (-g.taun + g.gamn * t);

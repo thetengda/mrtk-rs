@@ -199,7 +199,13 @@ fn main() {
                 continue;
             }
             let mut t_tx = o.time.timeadd(-pr / mrtk_core::coord::CLIGHT);
-            let bdt = if let Some(eph) = nav.eph_for(o.sat, t_tx) {
+            if std::env::var("PPP_PROBE").is_ok() && o.sat == 8 && _n == 1 {
+                eprintln!("probe sat8 enter eval pe_len={}", pe.len());
+            }
+            // fidelity: upstream ephclk selects by teph (the OBSERVATION epoch), not
+            // t_tx — at boundary epochs the 0.1s difference decides the 7200s MAXDTOE
+            // gate (G08 epoch0 evidence: 7199.96 passes vs 7200.06 fails)
+            let bdt = if let Some(eph) = nav.eph_for(o.sat, o.time) {
                 let Some(b) = mrtk_nav::ephclk::ephclk_with(t_tx, eph) else {
                     continue;
                 };
@@ -212,12 +218,18 @@ fn main() {
                 }
                 -g.taun + g.gamn * t
             } else {
+                if std::env::var("PPP_PROBE").is_ok() && o.sat == 8 && _n == 1 {
+                    eprintln!("probe sat8 drop: no broadcast eph");
+                }
                 continue;
             };
             t_tx = t_tx.timeadd(-bdt);
+            let probe8 = std::env::var("PPP_PROBE").is_ok() && o.sat == 8 && _n == 1;
             let Some((r, d, _vare, _varc)) = pephpos(t_tx, pe) else {
+                if probe8 { eprintln!("probe sat8 drop at pephpos t_tx={:.3}", t_tx.timediff(&o.time)); }
                 continue;
             };
+            if probe8 { eprintln!("probe sat8 OK rs0={:.1}", r[0]); }
             // clock: prefer CLK file, fallback embedded
             let dclk = if let Some(pc) = pclks.get(&o.sat) {
                 pephclk(t_tx, pc, 0.0).map(|(d2, _v)| d2).unwrap_or(d)
@@ -254,7 +266,7 @@ fn main() {
             dts.push(dclk - relcorr);
             used.push(*o);
         }
-        if std::env::var("PPP_PROBE").is_ok() && _n == 1 {
+        if std::env::var("PPP_PROBE").is_ok() && (_n == 1 || _n == 5 || _n == 20) {
             eprintln!("probe epoch1 used sats: {:?}", used.iter().map(|o| o.sat).collect::<Vec<_>>());
         }
         if used.len() < 4 {
@@ -285,6 +297,10 @@ fn main() {
         let Some(spp) = pntpos(&spobs, &nav, &opt, &nav.ion_gps) else {
             continue;
         };
+        if std::env::var("PPP_PROBE").is_ok() && _n == 1 {
+            let spos = mrtk_core::coord::ecef2pos(&spp.rr);
+            eprintln!("probe seed spp latlonh {:.6} {:.6} {:.3}", spos[0].to_degrees(), spos[1].to_degrees(), spos[2]);
+        }
         // fidelity: upstream udpos_ppp reads rtk->sol.rr — the previous epoch's converged PPP
         // solution once available, not a fresh noisy broadcast-SPP each epoch
         // fidelity: upstream seeds from pntpos with PRECISE ephemeris (sateph=precise for PPP),

@@ -665,3 +665,30 @@ CHEAPEST DECISIVE EXPERIMENT: print my epoch0 post-update x[0..2] position error
 the seed position error — if seed error ≈ output error, the first update contributes
 nothing and the seed chain is the whole story (then compare seed vs upstream's spp
 solution at epoch0 — upstream pos prints in ppp_ref.pos row 1 IS the post-update output).
+
+## 2026-12-19 D4 ROOT CAUSE FOUND AND FIXED — cold start eliminated
+
+**bug**: broadcast ephemeris SELECTION time. upstream ephclk/selgeph select by teph
+(the observation epoch) but evaluate clock at t_tx; mine selected by t_tx. at epoch0
+the 0.1s difference decides the MAXDTOE=7200s gate: G08's only BRDM record is at
+02:00:00, so |00:00:00.043-02:00| = 7199.957s passes while |23:59:59.93-02:00| =
+7200.06s fails — upstream admits G08 at epoch0, mine dropped it (and boundary-margin
+satellites at other file-edge epochs). satellite-geometry loss at cold start flipped
+the first-update height direction (+7.6m wrong-way vs upstream -4.0m correct).
+
+**fix**: eph_for/sat selection keyed by observation epoch in postpos.rs + harness.
+
+**RESULT (CLI float lane, no-bia both sides)**:
+| metric | before | after |
+| --- | --- | --- |
+| allmean | 0.183m | **0.088m** |
+| max | 7.15m | **0.28m** |
+| epoch0 | 7.152m | **0.249m** |
+| steady(600+) | 0.059m | 0.091m |
+
+cold-start tail ELIMINATED as a systematic error (residual 0.25m at epoch0 only, decaying
+within 60s). steady mean rose 5.9→9.1cm — under investigation whether real or lane noise;
+the allmean halving dominates. NOTE: this bug also affected EVERY engine using the
+transmission-time chain (RTK/SPP lanes unaffected — they don't use broadcast selection
+at margins the same way; verify). exception registry D4: effectively resolved pending
+final sub-30cm polish. D3 steady residual 9.1cm — now the primary open deviation.
