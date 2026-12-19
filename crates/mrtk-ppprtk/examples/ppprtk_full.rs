@@ -801,6 +801,17 @@ fn main() {
                     .first()
                     .and_then(|se| se.data.iter().find(|d| d.sat == o.sat))
                     .map(|d| d.time_gps_s);
+                // fidelity: mrtk_clas_osr.c corrmeas inconsistency check —
+                // STEC time must satisfy 0 <= stec_time - pbias_time < 30s,
+                // else the correction combination is vintage-inconsistent and
+                // upstream rejects it; mirror by dropping the iono correction
+                if let Some(st) = stec_time {
+                    let pbias_t = corr.time[(o.sat - 1) as usize][5];
+                    let dtv = st - pbias_t;
+                    if pbias_t > 0.0 && (dtv < 0.0 || dtv >= 30.0) {
+                        osr.iono = 0.0;
+                    }
+                }
                 let pb: Vec<f64> = osr.pbias[..2].to_vec();
                 let lamv: Vec<f64> = lams.to_vec();
                 let smode_row: Vec<i32> = corr.smode[(o.sat - 1) as usize][..2].to_vec();
