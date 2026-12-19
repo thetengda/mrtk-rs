@@ -164,19 +164,14 @@ mod tests {
         let (ssr, series) = fixture();
         let mut corr = ClasCorr::default();
         corr.smode[4][0] = 1; // L1C at slot 0 for sat 5
-        let r = corrmeas_assemble(
-            &corr,
-            &series,
-            &[0],
-            &[1.0],
-            None,
-            None,
-            &ssr,
-            5,
-            1010.0,
-            1,
-            &[1],
-        );
+        let g = GridCtx {
+            stec_series: &series,
+            index: &[0],
+            weight: &[1.0],
+            gmat: None,
+            emat: None,
+        };
+        let r = corrmeas_assemble(&corr, &g, &ssr, 5, 1010.0, 1, &[1]);
         assert!(r.is_ok());
         let m = r.unwrap();
         assert!((m.pbias[0] - 0.2).abs() < 1e-12);
@@ -188,19 +183,14 @@ mod tests {
         let (mut ssr, series) = fixture();
         ssr.t0[4] = 900.0; // cbias 110s old at obs 1010
         let corr = ClasCorr::default();
-        let r = corrmeas_assemble(
-            &corr,
-            &series,
-            &[0],
-            &[1.0],
-            None,
-            None,
-            &ssr,
-            5,
-            1010.0,
-            1,
-            &[1],
-        );
+        let g = GridCtx {
+            stec_series: &series,
+            index: &[0],
+            weight: &[1.0],
+            gmat: None,
+            emat: None,
+        };
+        let r = corrmeas_assemble(&corr, &g, &ssr, 5, 1010.0, 1, &[1]);
         assert!(matches!(r, Err(CorrmeasErr::BiasAge)));
     }
 }
