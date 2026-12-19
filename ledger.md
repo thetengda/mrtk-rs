@@ -2260,3 +2260,14 @@ v -= amb / Hi ±lam 逐行与上游一致。**至此全部结构段验证完毕*
 这解释了为什么：改正方向对但只起一半作用（iode 匹配的星受益、不匹配的受害）、为什么位置混沌无定点（星历每 2h 更新改变错位格局）、为什么偏移卫星相关。
 
 **苏醒唯一动作**：移植 clas_osr_adjust_cpc/prc/r_dts 三件套（上游 mrtk_clas_osr.c）——含 iodeflag 检测/tmp_r 重算/CPC 回填补偿——这是最后的大结构件。之后重测：预期冻结残差降到 cm 级、AR 解锁、位置收敛
+
+## adjust 层内部机制（03:20 移植规范备齐）
+
+clas_osr_adjust_cpc 语义捕获：维护逐星 satcorr 上下文（currtow/prevtow/previode/currsis）——pbias 改正历元 rollover 时若 iode 变化置 flag 并用 sis（signal-in-space 不连续补偿）调整 cpc -= sis。下游 iodeflag 触发 tmp_r/tmp_dts 在**改正参考星历**下重算（adjust_r_dts）。是带状态的跨历元跟踪机制——移植需要 satcorr 持久上下文结构（上游 clas_satcorr_t[ch][sat]）
+
+**移植清单**（苏醒按序）：
+1. clas_satcorr_t 持久结构（currtow/prevtow/previode/currsis/sis）进 ChannelState
+2. adjust_cpc/prc 函数本体（30s rollover 检测周回绕处理）
+3. adjust_r_dts（参考星历几何/钟差重算——内部调 satpos）
+4. zdres 装配接线 iodeflag 分支
+**验收**：移植后冻结残差应降 cm 级、AR nb 上升、位置收敛——若不收敛则剩余仅为编排细节
