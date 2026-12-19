@@ -385,3 +385,28 @@ pub fn udbias(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: prectrop2 — wet mapping times ztd state, with optional horizontal
+// gradient states; dtdx = partials wrt the trop states [ztd, gn, ge]
+pub fn prectrop2(
+    m_w_base: f64,
+    azel: &[f64; 2],
+    trop_estg: bool,
+    x_it: f64,
+    x_it1: f64,
+    x_it2: f64,
+) -> (f64, [f64; 3]) {
+    let mut m_w = m_w_base;
+    let mut dtdx = [0.0f64; 3];
+    if trop_estg && azel[1] > 0.0 {
+        let cotz = 1.0 / azel[1].tan();
+        let grad_n = m_w * cotz * azel[0].cos();
+        let grad_e = m_w * cotz * azel[0].sin();
+        m_w += grad_n * x_it1 + grad_e * x_it2;
+        dtdx[1] = grad_n * x_it;
+        dtdx[2] = grad_e * x_it;
+    }
+    dtdx[0] = m_w;
+    (m_w * x_it, dtdx)
+}
