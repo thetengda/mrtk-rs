@@ -2538,3 +2538,19 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 2. 重置历元输出语义对照（上游 stat 转储有细节——或抑制或 SPP 回填）
 3. 逐星残差对比执行（数据在案）
 4. 测量质量米级残余——comp_l/antr/trop 细节
+
+## Galileo 入池术前评估（10:55 续作规范）
+
+**数据备齐**：obs 25319 E 行（C1X/L1X/C5X/L5X——X 为 data+pilot 合成）+ nav 681 星历+CSSR 流含 Galileo（STEC 系列 sat66/86 实证）
+**链路现状**：
+- plan 是 `SigPlan::default_layout()` 非上游信号构建——Galileo 槽位未定义
+- 频率链 freq_idx2freq_num/sat_lambda 系统感知已通——plan 驱动
+- harness 滤波 `sys != Gps && sys != Qzs` 排除点（ppprtk_full.rs ~line 365）
+- **上游 Galileo 用 3 频（E1C/E5Q/E7Q）nf=3——我方 lane 固定 2 频**——引擎 nf 语义需对照 NF_RTK——E1+E5 双频退化版可作首步
+- QZS 的混频车道（J1C+J5Q+J2X）在案——Galileo 类似
+**风险点**：CSSR smode 对 E1X/E5X 的映射（X 合成码 vs C/Q 分量——上游 sig 翻译层有专逻辑）；Galileo 星历类型在 seleph 的覆盖；ddmat 对异频数卫星的处理
+
+**整体战役状态固化**：
+- 覆盖/解码/看门狗结构件全部落地——测量质量（米级）是唯一剩余主线
+- 132 重置/2000 历元=永不固定——重置是锚定非治愈——真治愈靠测量精确性+几何强度
+- **苏醒三件事按序**：①Galileo 入池（本规范） ②逐星残差对比执行（数据在案） ③重置历元输出语义
