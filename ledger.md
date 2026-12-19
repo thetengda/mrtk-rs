@@ -1335,3 +1335,13 @@ per-satellite offset. confined to convergence window in impact.
 benchmark lanes: SPP 0.0mm exact | RTK positions 0.00mm exact (ratio col 10/120
 cosmetic residual) | PPP float 0.32mm mean | PPP-AR 0.36mm mean — residuals confined
 to cold-start convergence window; steady state sub-0.5mm everywhere.
+
+## 2026-12-19 decisive experiment: seed-injection null result — seed theory CLOSED
+injected upstream's exact per-epoch seeds (PPP_SEEDFILE override) — result essentially
+UNCHANGED (allmean 0.34mm vs 0.32mm, same t30 2.6mm transient). the remaining
+convergence-window transient is NOT seed-driven — it lives in the filter's early-epoch
+convergence dynamics themselves (first measurement updates of ztd/iono/bias/clock
+states). candidates narrowed to: exact first-update gain computation (initial variance
+values VAR_POS/VAR_CLK/VAR_ZTD/VAR_IONO/VAR_BIAS vs upstream), or process-noise
+application in the first epochs (tt sequence), or the H/partial-derivative chain.
+seed investigation CLOSED as noise-floor cause beyond the dual-freq gate fix.

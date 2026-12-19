@@ -439,6 +439,21 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
     let mut last_time: Option<Gtime> = None;
     let mut prev_sol: Option<[f64; 3]> = None;
     let mut out = Vec::new();
+    let seed_override: Option<Vec<[f64; 3]>> = std::env::var("PPP_SEEDFILE").ok().and_then(|p| {
+        std::fs::read_to_string(p).ok().map(|txt| {
+            txt.lines()
+                .filter_map(|l| {
+                    let f: Vec<&str> = l.split_whitespace().collect();
+                    if f.len() >= 5 {
+                        Some([f[2].parse().ok()?, f[3].parse().ok()?, f[4].parse().ok()?])
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+    });
+    let mut epoch_idx = 0usize;
     for ep in epochs.values() {
         let cands: Vec<_> = ep
             .iter()
@@ -563,7 +578,19 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 None => (spp.rr, spp.dtr),
             },
         };
+        // experiment: PPP_SEEDFILE=<path> overrides the per-epoch seed with the upstream
+        // seed series (decisive test: does the residual transient vanish with exact seeds?)
+        let rr0 = if let Some(seeds) = seed_override.as_ref() {
+            if epoch_idx < seeds.len() {
+                seeds[epoch_idx]
+            } else {
+                rr0
+            }
+        } else {
+            rr0
+        };
         let time = used[0].time;
+        epoch_idx += 1;
         if let Some(lt) = last_time {
             ppp.tt = (time.sec - lt.sec) as f64 + (time.frac - lt.frac);
         }
