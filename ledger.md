@@ -2554,3 +2554,12 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 - 覆盖/解码/看门狗结构件全部落地——测量质量（米级）是唯一剩余主线
 - 132 重置/2000 历元=永不固定——重置是锚定非治愈——真治愈靠测量精确性+几何强度
 - **苏醒三件事按序**：①Galileo 入池（本规范） ②逐星残差对比执行（数据在案） ③重置历元输出语义
+
+## Galileo 槽位布局关键证据（11:00 上游注释直引）
+
+**claslib slot layout: GPS/QZS L1/L2/L5, Galileo E1/-/E5a**——Galileo 槽位是 **E1(slot0)/空(slot1)/E5a(slot2)**——SLOT_MAP 对 Gal 应为 [0,2]——E5a=L5 频率(1176.45)——"slot 1 is not used"上游明确
+**实施要点（续作）**：
+1. 系统分派 SLOT_MAP：`if sysc==gal {[0,2]} else {[0,1]}`
+2. sigplan default_layout 已含 GAL 行——频率链预期直通
+3. 上游注释警示 Galileo 波长/频改的 special handling 段落（clas_osr.c "This handles Galileo E5a" 上下文）——移植时逐行读
+4. X 合成码映射——obs2code 表有 1X/5X——CSSR smode 匹配层 bias_smode 的 X 处理待对照
