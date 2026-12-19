@@ -252,6 +252,9 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
             }
             // slip reset — LLI flag or GF jump
+            if std::env::var("PPP_LLIDBG").is_ok() && (o.lli[f] & 1 != 0 || gf_slip) {
+                eprintln!("slipreset sat{} f{} lli={} gf={}", sat, f, o.lli[f], gf_slip);
+            }
             if o.lli[f] & 1 != 0 || gf_slip {
                 initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
             }

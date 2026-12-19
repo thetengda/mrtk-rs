@@ -282,13 +282,18 @@ fn main() {
                 );
             }
         }
-        let (rr0, dtr0) = match pspp {
+        // diagnostic: PPP_TRUTHSEED pins the position seed at the truth coordinate every
+        // epoch — if output noise vanishes the noise enters via seeds, else filter-internal
+        let (mut rr0, dtr0) = match pspp {
             Some(s) => (s.rr, s.dtr[0]),
             None => match prev_sol {
                 Some((pr, _pd)) => (pr, spp.dtr[0]),
                 None => (spp.rr, spp.dtr[0]),
             },
         };
+        if std::env::var("PPP_TRUTHSEED").is_ok() {
+            rr0 = [-3961912.6242, 3349002.1820, 3698221.9955];
+        }
         let time = used[0].time;
         if let Some(lt) = last_time {
             ppp.tt = (time.sec - lt.sec) as f64 + (time.frac - lt.frac);
