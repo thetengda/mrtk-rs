@@ -880,3 +880,22 @@ show — so upstream's 17.22 is more likely a FILTER-UPDATE or exclusion side ef
 not a reinit. next leads: (1) resolve xp-vs-sol contradiction; (2) dump upstream
 postfit/exclusion decisions at ep52+ (which sat rejected, iter counts); (3) compare
 upstream sol.rr write path after pppos (xa overwrite in float lane?).
+
+## 2026-12-19 D3 NEAR-RESOLUTION: xa-write fix — allmean 0.021m, early epochs mm-exact
+**the big fix**: upstream update_stat writes xp/Pp whenever ppp_ar validation passes
+(ret>0) INCLUDING WL-only fixes — mine restricted xa to NL-fixed, dropping the WL
+constraint from output positions. fixed: allmean 0.068->0.0214m, steady 0.0255m,
+max 0.081m. t0-150 now mm-exact (1-2mm!). cold-start (D4) effectively fully closed.
+residual profile: entirely late-arc — worst t3360-3570 dn+6cm de+2.4cm du-4cm (end
+of data). state comparison: ztd offsets ±6mm from ep60; iono states of SETTING
+satellites diverge wildly at ep110-118 (s10 ±13!, s27 -1.9) — these are marginal
+low-elevation satellites whose exclusion/admission/rejection timing differs between
+implementations. the remaining work is exactly the exclusion-decision chain:
+(1) dump upstream per-epoch prefit/postfit rejection decisions (which sat excluded,
+    which iteration) — instrument ppp_res iter>0 exclusion branch upstream;
+(2) compare against mine; the iono-state blowups mark satellites one side dropped
+    and the other kept updating.
+(3) MW detector note: my single mw memory is per-sat not per-freq — upstream mw[f].
+session assets: upstream MRTK_PDUMP/MRTK_FDUMP instrumentation (dirty tree),
+mine PPP_PDUMP/PPP_PROBE/PPP_SEEDDBG env gates. benchmark lane command is in this
+ledger's earlier entries; comparison script pattern repeated throughout.
