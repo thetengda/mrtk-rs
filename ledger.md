@@ -1142,3 +1142,13 @@ remaining PPP gap in both lanes reduces to the first-epochs convergence transien
 next-session target: bit-compare ep0-5 filter inputs/outputs (dumps in place) —
 upstream converges faster; candidates: initial variance magnitudes, seed position
 quality path, iteration count in the first epochs, ztd/bias init variance constants.
+
+## 2026-12-19 cold-start forensics: filter states mm-level, output path diverges
+surprise: state dumps show ep1-3 filter states (x0/x1/x2/clk/ztd/sat-ion/bias)
+match within 1-2mm BOTH lanes. yet OUTPUT positions differ up to 52mm at ep0 in
+the AR lane and 2.1mm in float. therefore the cold-start residual is NOT in the
+filter — it is in the SOLUTION WRITE path: (a) xa-vs-x selection at the first
+epochs (AR-constrained write when validation passes), (b) the seed position used
+before the first update, or (c) update_stat's stat logic at cold start.
+next session: compare the WRITTEN solution chain — what upstream update_stat
+outputs at ep0-5 (x vs xa, which stat) vs mine. the filter is exonerated.
