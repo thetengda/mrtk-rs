@@ -1077,7 +1077,7 @@ fn main() {
             } else {
                 0.05
             },
-            elmaskar: 0.26,
+            elmaskar: 20.0f64.to_radians(), // fidelity: upstream elevation_mask=20deg
             glomodear: 0,
             qzsmodear: if std::env::var("NO_QZSAR").is_ok() {
                 0

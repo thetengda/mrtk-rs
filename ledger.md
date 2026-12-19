@@ -3523,3 +3523,14 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 - 机制链 100% 在位（PAR/holdamb/chi/对称化/outc/tropoff/minlock）
 - median 0.935/30 FIXED/fixed-med 0.463
 - 剩余唯一战场：窗内收敛深度——累积细节问题——**最高杠杆未知项已穷尽——下一突破需要逐历元逐星残差直比的金标级对齐战役（M7 完全体方法论应用于 PPP-RTK）**
+
+## ★★★★ 战役终极判决（20:10）——NO_WATCHDOG 零 fixed——reset 无罪——**L2W 系统性偏差是唯一病根**
+
+**决定性实验**：连续滤波 33 分钟无 reset——ratio p50=1.05 永不成熟——**噪声平均后仍不收敛=系统测量偏差实锤**——且 AR_L1ONLY 有 70 fixed——**L1 车道收敛正常——L2W 车道系统性非整数偏差——唯一病根确认**
+
+**L2W 偏差候选**（按序）：
+1. **L2X-pbias-on-L2W 错配**——same-frequency 回退贴错偏差——逐星码间差——上游同结构疑——**但上游或经 osr_siglist/slot 机制实际读 L2X 观测**——续作开门考古：upstream osr lane 对 GPS f1 实际用哪个 RINEX 信号（sigplan resolve L2 槽位——插桩打印 obsd_t.code[1] 即判）
+2. 半周波长语义——L2W squaring——上游或有 λ/2 处理
+3. comp_l L2W 分量
+
+**若上游用 L2X 观测而我方 L2W——一切解释**——pbias 精确匹配/fracs 近整/AR 解锁——**一探针定乾坤——下会话开门第一动作**
