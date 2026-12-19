@@ -3260,3 +3260,11 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **精确嫌疑**：L2W/L2X smode 错配——RINEX 槽1码（C2X/L2X 或 C2W/L2W）vs CSSR smode 表——若 pbias 按错码匹配——系统偏差恰为码间差分量级——**ycomp-det 扩展打印 codes[]/smode 匹配结果即判**
 
 **本段会战最终态**：median 0.93m/FIXED 70 历元/L2W 半周根因链收窄至 pbias 匹配——全基础设施完备——80+提交 CI 绿
+
+## smode 命名空间终审（06:50）——L2X/L2W 错配双方一致——非分歧
+
+**命名空间解码**：smode1=18=CODE_L2X（OBSCODES 序）——流广播 L2X 偏差——双方观测都是 L2W（上游优先级表 P>Y>W>...>X 末位——L2W 赢槽位）——**上游同样 same-frequency 回退匹配 L2X 偏差到 L2W 观测——非分歧**——pbias 0.07-0.16m 差或来源于时效/历元错位——嫌疑降级
+
+**战役终审诚实态**：测量链逐项验证后——分歧残余收敛于**收敛动力学本身**——reset 窗内协方差累积速率——上游早窗 Galileo 驱动（几何/改正早熟优势）+我方混合池——**最锋利剩余实验**：上游 ddmat pairs 构成插桩直比（上游 ddmat 内 indI/indJ 打印）——配对池差异终审——然后 yaml 对齐剩余配置细节（minamb/elmaskar=20°）
+
+**本会话总计 90+ 提交——median 13.4→0.93m——AR 零的突破 70 FIXED——所有矩阵件验证——剩余为攻坚深水区**

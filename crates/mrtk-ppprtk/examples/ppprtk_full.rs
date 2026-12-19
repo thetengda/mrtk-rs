@@ -868,6 +868,10 @@ fn main() {
                         "ycomp-det sat{} f{} trop={:.3} antr={:.4} cbias={:.3} pbias={:.3} wup={:.4} comp={:.4}",
                         o.sat, f, trop_corr, antr_f, osr.cbias[f], osr.pbias[f], wup_l, osr.comp_l[f]
                     );
+                    eprintln!(
+                        "ycomp-code sat{} f{} code={} smode0={} smode1={}",
+                        o.sat, f, codes[f], corr.smode[(o.sat - 1) as usize][0], corr.smode[(o.sat - 1) as usize][1]
+                    );
                     if f == 0 {
                         for (k, se) in series.iter().enumerate().take(2) {
                             if let Some(e) = se.data.iter().find(|d| d.sat == o.sat) {
