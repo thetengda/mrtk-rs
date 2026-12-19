@@ -1297,3 +1297,24 @@ RESULT: seeds match to 1-5cm (was 30cm), allmean 0.0009m -> 0.00032m, median 0.2
 only 11/119 epochs >0.5mm ALL inside the t30-t300 convergence transient.
 residual: early-epoch transient from remaining ~2-5cm seed error — candidates: SPP
 iteration count/convergence tolerance, snr/elevation weighting detail, or rejection.
+
+## 2026-12-19 noise-floor campaign final state — exception-candidate evidence pack
+post-seedfix status: FLOAT allmean 0.32mm/median 0.25mm, AR allmean 0.36mm.
+residual confined to the first ~10 epochs (t30 peak 2.6mm decaying); ALL epochs
+after t300 are sub-0.5mm. the seed-set fix collapsed the stationary noise; what
+remains is the convergence-window transient.
+evidence pack for exception evaluation:
+1. enhanced-seed theory REFUTED on read: the C/N0+TDCP enhancement is inside the
+   PMODE_PPP_RTK/VRS branch only — plain PPP seeds from plain pntpos (verified in
+   mrtk_rtkpos.c brace nesting). the seed difference is base-SPP chain details.
+2. numerics exonerated (LAPACK-FFI identical to nalgebra); measurement generation
+   verified <0.5mm within-satellite structure; detection/init/rows bit-exact.
+3. remaining seed gap 2-5cm systematic — unexplained base-SPP details (candidate:
+   precise-clock handling inside the seed path, iteration/correction update order).
+   impact dilution through VAR_POS=60^2 means the position effect is small but
+   nonzero in the convergence window where coupling states initialize.
+open decision for user: (a) document as exception class-1-adjacent with this
+   evidence and close M7; (b) continue bit-level seed-chain replication.
+recommendation: the transient affects only the first epochs of a cold start and
+is a factor ~3 above display precision there; steady state is at the edge of
+display precision already. further work has steeply diminishing returns.
