@@ -370,6 +370,23 @@ pub fn ppp_epoch(
             }
             return None;
         }
+        if std::env::var("PPP_DUMP_FILTER").is_ok() && EPOCH_NO.with(|e| e.get()) == 1 {
+            use std::io::Write;
+            let mut f = std::fs::File::create("/tmp/fdump.txt").unwrap();
+            writeln!(f, "nx {} nv {}", NX, nv).unwrap();
+            writeln!(f, "x {}", xp.iter().map(|v| format!("{:.10e}", v)).collect::<Vec<_>>().join(" ")).unwrap();
+            writeln!(f, "v {}", v.iter().map(|v| format!("{:.10e}", v)).collect::<Vec<_>>().join(" ")).unwrap();
+            for row in 0..nv {
+                writeln!(f, "h {}", (0..NX).map(|c| format!("{:.6e}", h[c + row * NX])).collect::<Vec<_>>().join(" ")).unwrap();
+            }
+            for row in 0..nv {
+                writeln!(f, "r {}", (0..nv).map(|c| format!("{:.6e}", r[c + row * nv])).collect::<Vec<_>>().join(" ")).unwrap();
+            }
+            for row in 0..NX {
+                writeln!(f, "p {}", (0..NX).map(|c| format!("{:.6e}", pp[c + row * NX])).collect::<Vec<_>>().join(" ")).unwrap();
+            }
+            eprintln!("filter matrices dumped");
+        }
         if !filter_update(&mut xp, &mut pp, &h, &v, &r, nv) {
             if std::env::var("PPP_FAIL").is_ok() {
                 eprintln!("fail: filter");
