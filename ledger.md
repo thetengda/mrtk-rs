@@ -204,3 +204,19 @@ hardening pass. ALSO: snrmask tables not yet in SnrMaskOpt (only ena) and not ye
 APPLIED to filtering — the warning path only. full mask application in the same pass.
 
 remaining utest (3): t_ntrip (streams), t_clas_route (CLAS). both big subsystems.
+
+## 2026-12-19 segment close: utest 30/33, workspace 97/97 green, all pushed
+
+scorecard update: 28/33 → 30/33 this segment (+t_rinex4, +t_postpos_status, +t_snrmask_post).
+remaining utest (2): t_ntrip (stream subsystem — ntrip client/server, rtcm3 parsing),
+t_clas_route (CLAS engine routing — the largest subsystem in the project).
+
+post-test-campaign priorities (the broader mission — full rewrite + benchmarks):
+1. CLI milestone: mrtk-cli crate wrapping postpos + TOML/conf loading — now fully
+   unblocked (opt system + postpos + aligned engines all exist). upstream `mrtk post`
+   equivalence is the benchmark-reproduction vehicle.
+2. postpos hardening: DGPS code-DD engine, snrmask table application, sol covariance
+   chain (soltocov/covenu), backward/combined soltype, PPP/RTK mode dispatch.
+3. benchmark reproduction: run same-config upstream binary vs mrtk-rs on the standard
+   datasets, compare pos files epoch-by-epoch — the engine goldens already pin this
+   numerically, CLI would make it end-to-end.
