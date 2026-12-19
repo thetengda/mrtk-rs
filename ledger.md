@@ -440,3 +440,32 @@ nearly-uncorrelated Qb. NEXT CONCRETE STEPS:
    creating OFF-DIAGONAL R correlations — if our R is diagonal where upstream's is not,
    that alone explains the correlation-structure difference!). PRIME SUSPECT: DD noise
    covariance off-diagonal terms from the common reference satellite.
+
+## 2026-12-19 🎯🎯 D1/D2 ROOT CAUSE FIXED — RTK mean 1.3cm → 0.57mm, display-precision parity on 115/119 epochs
+
+TWO bugs in varerr/measurement-noise chain, both confirmed by numeric forensics:
+1. **dt=30.0 HARDCODED** in both ddres_x call sites — upstream dt = timediff(rover epoch,
+   first base obs) ≈ 0. The clock-stability noise term d²=(CLIGHT·sclkstab·dt)² = 0.002m²
+   inflated ALL variances ~52x for phase. Fixed: dte = rover[0].time.timediff(&base[0].time).
+2. **missing factor 2.0** in varerr — upstream var = 2.0*(a²+b²/sin²el+c²)+d² (the 2.0
+   accounts for both receivers in each single difference).
+
+VERIFICATION: after fix ri/rj match upstream trace BIT-FOR-BIT (ri=0.000039 rj=0.000250/
+0.000171...), epoch0 ratio 24.83 vs upstream 24.85, full-series vs rtk_reference_c.pos:
+mean 0.57mm median 0.20mm max 11.45mm, fixed epochs 119/119 BOTH sides (was 119 vs 120
+with 86cm first-epoch error). D1 (first-epoch ratio) RESOLVED. D2 reduced to tail residual.
+
+REMAINING D2-tail: last 4 epochs (t≥521820) diverge 6-11mm mostly vertical — mine ratio
+stays ~9.0 while upstream jumps to 350+ when satellite count drops at series end.
+DIAGNOSTIC HOOK: my s values are consistently ~2x upstream (3.22/79.98 vs 1.61/40.10 at
+epoch0) — since ratio is scale-invariant the early ratios still match, but the 2x means
+my Qb is HALF upstream's — covariance propagation missing a factor (suspect: initial
+ambiguity variance VAR_AMB or process noise prn[0] semantics per time unit — upstream
+prn is per sqrt-second and my propagation may use different dt scaling). The 2x Qb
+matters at re-fix epochs: smaller covariance → slower re-convergence → ratio 9 vs 350.
+NEXT: compare VAR_AMB init and udclock/udbias process-noise time scaling against upstream.
+
+methodology note: the forensic chain was varerr-value comparison (upstream trace prints
+R per measurement) — no instrumented build needed. the display-precision standard forced
+row-level value comparison that structural review never caught (dt hardcoded since the
+first RTK skeleton — the golden 6mm tolerance had masked it).

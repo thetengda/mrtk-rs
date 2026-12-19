@@ -129,8 +129,12 @@ fn varerr(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions) -> f64 {
         1.0
     };
     fact *= EFACT_GPS;
+    // fidelity: upstream varerr — a/b are pre-scaled by fact, and the leading 2.0
+    // accounts for BOTH receivers' measurements entering each single difference
     let sinel = el.sin().max(1e-3);
-    fact * fact * (a * a + b * b / (sinel * sinel) + c * c) + d * d
+    let af = fact * a;
+    let bf = fact * b;
+    2.0 * (af * af + bf * bf / (sinel * sinel) + c * c) + d * d
 }
 
 /// UD residuals per satellite per frequency. fidelity: zdres_sat (non-IFLC path)
@@ -597,6 +601,17 @@ fn ddres_x(
         }
         k0 += nbb;
     }
+    if std::env::var("RTK_DEBUG_RESAMB").is_ok() {
+        static mut DDNCALL: usize = 0;
+        unsafe {
+            DDNCALL += 1;
+            if DDNCALL == 1 {
+                for i in 0..nv.min(24) {
+                    eprintln!("DD row{} v={:.3} ri={:.6} rj={:.6}", i, v[i], ri.get(i).copied().unwrap_or(0.0), rj.get(i).copied().unwrap_or(0.0));
+                }
+            }
+        }
+    }
     (v, h, r, nv)
 }
 
@@ -1061,8 +1076,10 @@ pub fn process_epoch(
         for i in 0..nu * NFREQ {
             freq[i] = fr[i];
         }
+        // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
+        let dte = rover[0].time.timediff(&base[0].time);
         let (v, h, r, nv) = ddres_x(
-            rtk, rover, base, 30.0, &xp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+            rtk, rover, base, dte, &xp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
         );
         if nv < 4 {
             break;
@@ -1109,8 +1126,9 @@ pub fn process_epoch(
     for i in 0..nu * NFREQ {
         freq[i] = fr[i];
     }
+    let dte2 = rover[0].time.timediff(&base[0].time);
     let (v, _h, r, nv) = ddres_x(
-        rtk, rover, base, 30.0, &xp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+        rtk, rover, base, dte2, &xp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
     if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
         return None;
