@@ -1565,3 +1565,25 @@ utest vectors to wire later: utest_clas_l6 continuity/week-ref/discnt state mach
 4. ocean_tide_clasgrid 海洋负荷内插（依赖 tidedisp，量小）
 
 **架构判断**：CLAS 剩余工作已越过纯解码/内插边界，进入引擎集成区——zdres/corrmeas 的应用需要 PPP-RTK 滤波器骨架先立起来才有验证通路。下一步应从 ppp_rtk_pos 主循环骨架开始，自顶向下搭框架再填肉。
+
+## PPP-RTK 引擎移植进度（2026-12-19 22:10 更新）
+
+**mrtk-ppprtk crate 已立**（CI 绿，6 测试）：
+- state.rs — 状态布局骨架（NF/NP/NI/NT/NR/NB/NX + ii/it/ib 索引）+ initx + chisqr 表
+- doputil.rs — elsort/sddop/varerr
+- udstate.rs — udpos 块耦合协方差传播（iono 时间常数衰减）+ udtrop（zwd+梯度）+ udion（仰角缩放过程噪声+自适应钳制）+ udbias（common-bias 居中初始化+滑跳/中断重置链）
+- detslp.rs — LLI 标志 + GF 跳变 L1-L2/L1-L5 检测
+
+**下一精确任务（按依赖序）**：
+1. prectrop2（精密对流层模型+偏导，ddres 依赖）
+2. **ddres**（mrtk_ppp_rtk.c:1719，420 行）——双差残差核心：多通道 SSR 选择/参考卫星/系统对循环。最深的单件，建议整块专场移植
+3. ddmat + filter2（测量更新）+ resamb_LAMBDA（部分 AR）
+4. ppp_rtk_pos 主编排（行 2687，700 行）
+5. CLAS 侧接线：zdres/corrmeas 调用点、clas_ssr2osr VRS 合成
+
+**关键上游事实**（省重查）：
+- vflg 位布局：sat bits8-15, type bits4-7, freq bits0-3
+- udbias 初始化 common-bias 居中保零均值基准；init 值 (cp·lam-pr-com_bias)/lam
+- iono 状态在 PPP-RTK 初值 1e-6（非 GF 初始化——STEC 改正替代）
+- trop init INIT_ZWD=0.15，非 sbstropcorr（与单 PPP 不同！）
+- prtk_ctx 全局：use_ch/pre_use_ch 通道选择记忆、float_count/floatcnt_reset、tupd
