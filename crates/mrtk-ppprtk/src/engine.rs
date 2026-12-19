@@ -111,6 +111,7 @@ pub struct EpochInput<'a> {
     pub qzsmodear: i32,
     pub thresar: f64,
     pub posvar_ar_gate: f64,
+    pub maxinno: f64,
     pub minamb: usize,
 }
 
@@ -224,7 +225,50 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         }
     }
     let r = crate::ddres::ddcov(&block_counts(&out), &out.ri, &out.rj, nv);
-    let upd = match filter2_update(&eng.x, &eng.p, &h, &out.v, &r, nx, nv) {
+    // fidelity: filter2 — residual-test rejection before the update; the
+    // accepted subset rebuilds v/H/R and only those rows enter the gain
+    // fidelity: innovation gates use the full Q = H'·P·H + R — at startup the
+    // state covariance dominates and the gates are permissive, tightening as
+    // the filter converges
+    let mut q_full = vec![0.0f64; nv * nv];
+    for a in 0..nv {
+        for b in 0..nv {
+            let mut s2 = 0.0;
+            for i2 in 0..nx {
+                if h[i2 + a * nx] == 0.0 {
+                    continue;
+                }
+                for j2 in 0..nx {
+                    if h[j2 + b * nx] != 0.0 {
+                        s2 += h[i2 + a * nx] * eng.p[i2 + j2 * nx] * h[j2 + b * nx];
+                    }
+                }
+            }
+            q_full[a + b * nv] = s2 + r[a + b * nv];
+        }
+    }
+    let rt = crate::filter::residual_test(
+        &out.vflg,
+        &out.v,
+        &q_full,
+        nv,
+        inp.maxinno,
+        &crate::state::CHISQR,
+        3,
+        |_sat, _freq| true,
+    );
+    for &(si, fr) in &rt.rejected_phase {
+        if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+            eng.ssat[si].vsat[fr] = false;
+        }
+    }
+    let (v_acc, h_acc, r_acc) = crate::filter::select_rows(&out.v, &h, &r, &rt.iv, nx, nv);
+    let kacc = rt.iv.len();
+    if kacc == 0 {
+        eng.sol.stat = SOLQ_NONE;
+        return;
+    }
+    let upd = match filter2_update(&eng.x, &eng.p, &h_acc, &v_acc, &r_acc, nx, kacc) {
         Some(u) => u,
         None => {
             if std::env::var("PPRTK_DEBUG").is_ok() {

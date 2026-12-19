@@ -260,7 +260,15 @@ fn main() {
                 }
                 lams[f] = lam;
                 cp_pr[f] = (l, p);
-                codes[f] = o.code.get(f).copied().unwrap_or(0) as i32;
+                // obs.code slots store packed ASCII pairs — unpack and convert
+                // to the OBSCODES index the CSSR smode tables use
+                let packed = o.code.get(f).copied().unwrap_or(0);
+                if packed == 0 {
+                    continue;
+                }
+                let two = [(packed >> 8) as u8 as char, (packed & 0xFF) as u8 as char];
+                let label: String = two.iter().collect();
+                codes[f] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
             }
             if lams[0] == 0.0 {
                 continue;
@@ -364,6 +372,7 @@ fn main() {
             qzsmodear: 1,
             thresar: 3.0,
             posvar_ar_gate: 0.0,
+            maxinno: 30.0,
             minamb: 4,
         };
         let nx_dbg = eng.layout.nx();

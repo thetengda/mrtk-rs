@@ -184,3 +184,87 @@ mod tests {
         assert!((a[0] - 1.0).abs() < 1e-12 && (a[3] - 1.0).abs() < 1e-12);
     }
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: residual_test — measurement rejection before the update.
+// per-measurement innovation gate v² < Q_ii·inno², plus the chi-square
+// aggregate over accepted phase measurements. returns accepted row indices
+// and the normalized chi-square
+
+pub struct ResidTestOut {
+    pub iv: Vec<usize>,
+    pub chisq: f64,
+    /// vsat clearing per (sat-1, freq) — caller mirrors into tracking state
+    pub rejected_phase: Vec<(usize, usize)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn residual_test(
+    vflg: &[u32],
+    v: &[f64],
+    q: &[f64],
+    m: usize,
+    inno: f64,
+    chisqr_table: &[f64],
+    np: usize,
+    phase_vsat_ok: impl Fn(usize, usize) -> bool,
+) -> ResidTestOut {
+    let mut iv = Vec::new();
+    let mut vv = 0.0;
+    let mut cnt = 0usize;
+    let mut rejected_phase = Vec::new();
+    for i in 0..m {
+        let sat2 = ((vflg[i] >> 8) & 0xFF) as usize;
+        let ty = ((vflg[i] >> 4) & 0xF) as usize;
+        let freq = (vflg[i] & 0xF) as usize;
+        let qdiag = q[i + i * m];
+        let pass = qdiag == 0.0 || inno == 0.0 || v[i] * v[i] < qdiag * inno * inno;
+        if pass {
+            if ty == 0 {
+                if !phase_vsat_ok(sat2 - 1, freq) {
+                    continue;
+                }
+                vv += v[i] * v[i] / qdiag.max(1e-30);
+                cnt += 1;
+            }
+            iv.push(i);
+        } else if ty == 0 {
+            rejected_phase.push((sat2 - 1, freq));
+        }
+    }
+    let chisq = if cnt > np {
+        vv / chisqr_table[cnt - np - 1].max(1e-30)
+    } else {
+        0.0
+    };
+    ResidTestOut {
+        iv,
+        chisq,
+        rejected_phase,
+    }
+}
+
+// fidelity: filter2_ row selection — rebuild v/H/R over the accepted subset
+pub fn select_rows(
+    v: &[f64],
+    h: &[f64],
+    r: &[f64],
+    iv: &[usize],
+    n: usize,
+    m: usize,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let k = iv.len();
+    let mut v2 = vec![0.0; k];
+    let mut h2 = vec![0.0; n * k];
+    let mut r2 = vec![0.0; k * k];
+    for (a, &i) in iv.iter().enumerate() {
+        v2[a] = v[i];
+        for row in 0..n {
+            h2[row + a * n] = h[row + i * n];
+        }
+        for (b, &j) in iv.iter().enumerate() {
+            r2[a + b * k] = r[i + j * m];
+        }
+    }
+    (v2, h2, r2)
+}
