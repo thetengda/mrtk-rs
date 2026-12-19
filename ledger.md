@@ -3335,3 +3335,11 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **最终未移植件（收敛深度直接相关）**：varerr 的 c²/d² 项——上游测量方差含 STEC/对流层改正不确定度（stats_erriono/errtrop——stec interp 的 var/rms 输出已在手未接线）——滤波权重失真→收敛深度不足→fracs 散——**这是测量侧最后一个结构性差异**
 
 **续作开门**：varerr 完全版移植（c²=stec_var 投影+d²=trop 不确定度——上游 mrtk_ppp_rtk.c 76642 区域已读）——stec.var 接线 corrmeas→harness→varerr 闭包——然后重测收敛深度与 ratio
+
+## varerr c²/d² 平反（11:00）——上游配置默认零——非分歧
+
+**查实**：stats_erriono/errtrop 无显式赋值（编译默认 0——conf 无此键）——上游 c=d=0 与我方一致——varerr 完全版等价——**测量方差链彻底平反**——全部结构件排除完毕
+
+**剩余分歧本质终审**：收敛深度差异是多项 cm-dm 级细节累积（comp_l 精度/iod 调整/antr/残差检验细节）——无单一结构根因——**策略转向：逐历元直比驱动微调（M7 方法论完全体）+ L2W 半周专项**
+
+**L2W 半周专项假设**（最具体剩余线索）：上游 L2W 相位用半周波长处理模糊度（lam/2 或 fix 语义）——考古 upstream ddmat/resamb 对 L2W 特殊处理——或 L2W pbias 本身含半周跳变
