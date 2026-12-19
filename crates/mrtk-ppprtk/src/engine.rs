@@ -598,6 +598,31 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     sats.join(" ")
                 );
             }
+            if std::env::var("ROUNDY_DEBUG").is_ok() && pairs.nb >= 10 {
+                // integer-consistency cost: (y-round(y))' Qb^-1 (y-round(y)) —
+                // small = measurements consistent with integers (convergence
+                // problem); large = measurement inconsistency proven
+                let mut qbinv = qb.clone();
+                let inv_ok = crate::filter::matinv_cm(&mut qbinv, pairs.nb);
+                if inv_ok {
+                    let mut cost = 0.0;
+                    let mut norm = 0.0;
+                    for a in 0..pairs.nb {
+                        let fa = y[a] - y[a].round();
+                        for b in 0..pairs.nb {
+                            let fb = y[b] - y[b].round();
+                            cost += fa * qbinv[a + b * pairs.nb] * fb;
+                        }
+                        norm += fa.abs();
+                    }
+                    eprintln!(
+                        "roundy t={:.0} cost={:.1} meanabsfrac={:.3}",
+                        inp.time_gps_s,
+                        cost.sqrt(),
+                        norm / pairs.nb as f64
+                    );
+                }
+            }
             if std::env::var("QBDUMP").is_ok() && pairs.nb >= 10 {
                 eprint!("qbdump nb={} t={:.0} y:", pairs.nb, inp.time_gps_s);
                 for v in y.iter().take(pairs.nb) {
