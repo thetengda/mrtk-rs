@@ -330,3 +330,12 @@ already captured above. this is now a SMALL port — do it before t_clas_route.
 
 t_clas_route.c (255 lines): main-only structure — read spec next segment.
 CLAS engine remains the largest subsystem port in the project.
+
+## 2026-12-19 utest 31/33: t_ntrip PASS — chunk codec + http helpers complete
+
+mrtk-stream crate: chunk_decode incremental state machine (size/data/trail/final-trail
+states, extension freezing, output-limited resume, malformed rejection), chunk_encode,
+http_header_end/status_code/find_header — all byte-exact vectors from upstream passing.
+t_ntrip turned out to be codec-only (no live networking in the utest).
+
+remaining utest (1): t_clas_route — the CLAS engine routing test, largest subsystem.
