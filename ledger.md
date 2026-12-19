@@ -2052,3 +2052,16 @@ C. sat29 初始化失败链收尾
 **判决实验设计**：NO_WUP=1 门控（5 分钟实现）→ 漂移率变化即定位
 
 **全部探针门控**：ZERO_BASELINE/FREEZE_POS/V_TREND/NO_SLIP/CODE_ONLY/NO_IONO_EST/SD_DEBUG/ST8_DEBUG/BIASRESET_DEBUG/COV_DEBUG/SEED_WRONG/NO_ORB
+
+## 率字段死胡同 + 排除清单更新（22:50）
+
+**ddeph 零值是保真正确**——上游 CSSR ST2 轨道消息本身不带率字段（紧凑 SSR 设计，高频更新代替率传播：轨道 udi 30s/钟差 5s）。率假设死亡。windup 亦排除（NO_WUP 漂移不变）。
+
+**完整排除清单**（全部经实验）：matmul 结构、H 布局、种子链、过程噪声量级、重置循环、windup、率传播、iono 耦合单位链。
+
+**残余 7.8cm/s 漂移最后嫌疑**（按剩余概率）：
+1. **改正新鲜度对齐**——我方检索返回的改正是否系统性过期（bank 对齐/epoch-hop 细节）——判决实验：打印 corrmeas 用 t0 vs 当前 epoch 时滞分布，若系统性 30s+ 过期即实锤
+2. **SSR 钟差符号**——上游 dts += dclk/CLIGHT 已按此接线但 corrmeas 内部 clk_m 符号链未端到端验证（satcorr_compute 返回值的符号约定 vs zdres 的装配符号——一次负号即产生系统性钟差漂移=cm/s 级相位漂移，**与症状量级精确吻合**）
+3. trop 湿分量映射函数细节
+
+**单点下一动作**：trace 一颗星 60 历元的 dts 改正序列，对照广播钟差独立验证符号合理性

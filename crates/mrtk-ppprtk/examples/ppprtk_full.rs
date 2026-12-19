@@ -436,7 +436,7 @@ fn main() {
                 let rs6 = [sp.rs[0], sp.rs[1], sp.rs[2], 0.0, 0.0, 0.0];
                 let phw = phw_map.entry(o.sat).or_insert(0.0);
                 let wup_cyc = mrtk_ppp::ppp::phase_windup(time, &rs6, &rr0, phw);
-                let wup_l = wup_cyc * lams[f];
+                let wup_l = if std::env::var("NO_WUP").is_ok() { 0.0 } else { wup_cyc * lams[f] };
                 // ZERO-BASELINE experiment (env-gated): corrections disabled to
                 // isolate whether divergence lives in the correction chain or
                 // the filter/measurement assembly itself
