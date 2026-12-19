@@ -359,6 +359,14 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 eng.ssat[si].vsat[f] = true;
                 eng.ssat[si].lock[f] += 1;
             }
+            if std::env::var("LOCK_DEBUG").is_ok()
+                && (1566921620.0..=1566921640.0).contains(&inp.time_gps_s)
+            {
+                eprintln!(
+                    "lock t={:.0} sat{} l0={}",
+                    inp.time_gps_s, sat, eng.ssat[si].lock[0]
+                );
+            }
         }
     }
     if eng.sol.ns < 4 {
@@ -387,7 +395,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         );
         if std::env::var("AR_DEBUG").is_ok()
             && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
-            && (1566921626.0..=1566921635.0).contains(&inp.time_gps_s)
+            && (1566921636.0..=1566921660.0).contains(&inp.time_gps_s)
         {
             eprintln!(
                 "ar ep t={:.0} nb={} minamb={}",
@@ -403,7 +411,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             let mut s_out = vec![0.0f64; 2];
             if std::env::var("AR_DEBUG").is_ok()
                 && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
-                && (1566921626.0..=1566921635.0).contains(&inp.time_gps_s)
+                && (1566921636.0..=1566921660.0).contains(&inp.time_gps_s)
             {
                 let fracs: Vec<String> = y
                     .iter()
@@ -427,7 +435,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 );
                 if std::env::var("AR_DEBUG").is_ok()
                     && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
-                    && (1566921626.0..=1566921635.0).contains(&inp.time_gps_s)
+                    && (1566921636.0..=1566921660.0).contains(&inp.time_gps_s)
                 {
                     eprintln!("ar validate ratio={:.2} fixed={}", res.ratio, res.fixed);
                 }
