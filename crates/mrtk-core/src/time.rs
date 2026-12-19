@@ -205,3 +205,10 @@ mod tests {
         assert!((t.tow() - 259200.0).abs() < 1e-6);
     }
 }
+
+/// seconds-of-day and the same time at midnight. fidelity: mrtk_time.c time2sec
+pub fn time2sec(time: Gtime) -> (f64, Gtime) {
+    let ep = time2epoch(time);
+    let sec = ep[3] * 3600.0 + ep[4] * 60.0 + ep[5];
+    (sec, epoch2time(&[ep[0], ep[1], ep[2], 0.0, 0.0, 0.0]))
+}
