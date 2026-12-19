@@ -512,3 +512,183 @@ pub fn corr_bias_slot(smode: &[i32; MAXCODE], mode: i32) -> Option<usize> {
     }
     smode.iter().position(|&s| s == 0)
 }
+
+// fidelity: get_bias_save_point — exact-mode slot else first empty (per-satellite)
+fn bias_save_point(bias: &BiasBankEntry, sat_idx: usize, mode: i32) -> Option<usize> {
+    corr_bias_slot(&bias.smode[sat_idx], mode)
+}
+
+// fidelity: get_same_bias — same (time,network) entry across the shared bias ring
+// (upstream uses ONE ring for both families, distinguished by bflag bits)
+fn same_bias(entries: &[BiasBankEntry], time: f64, network: i32) -> Option<usize> {
+    entries
+        .iter()
+        .position(|e| e.in_use && e.time_gps_s == time && e.network == network)
+}
+
+// fidelity: set_cssr_bank_cbias — merge current dec_ssr code biases into the ring.
+// re-write clears the previous family contribution in the same entry (bflag xor).
+pub fn set_bank_cbias(
+    entries: &mut [BiasBankEntry],
+    next: &mut usize,
+    dec: &[DecSsr],
+    time: f64,
+    network: i32,
+) {
+    let idx = match same_bias(entries, time, network) {
+        Some(k) => k,
+        None => {
+            let k = *next;
+            *next = (*next + 1) % CLAS_BANK_NUM;
+            entries[k].in_use = true;
+            entries[k].time_gps_s = time;
+            entries[k].network = network;
+            entries[k].bflag = 0;
+            entries[k].smode.fill([0; MAXCODE]);
+            entries[k].sflag.fill([0; MAXCODE]);
+            entries[k].prn = [0; MAXSAT];
+            entries[k].discnt.fill([0; MAXCODE]);
+            k
+        }
+    };
+    let bias = &mut entries[idx];
+    if bias.bflag & 0x01 != 0 {
+        for i in 0..MAXSAT {
+            for j in 0..MAXCODE {
+                if bias.sflag[i][j] & 0x01 != 0 {
+                    bias.sflag[i][j] ^= 0x01;
+                    bias.cbias[i][j] = 0.0;
+                }
+            }
+        }
+        bias.bflag ^= 0x01;
+    }
+    for (i, ssr) in dec.iter().enumerate() {
+        if !ssr.update_cb || ssr.nsig <= 0 {
+            continue;
+        }
+        bias.prn[i] = (i + 1) as i32;
+        bias.bflag |= 0x01;
+        bias.udi[i] = ssr.udi[4];
+        bias.iod[i] = ssr.iod[4];
+        for j in 0..MAXCODE {
+            if ssr.smode[j] != 0 {
+                if let Some(pos) = bias_save_point(bias, i, ssr.smode[j]) {
+                    bias.cbias[i][pos] = ssr.cbias[(ssr.smode[j] - 1) as usize];
+                    bias.smode[i][pos] = ssr.smode[j];
+                    bias.sflag[i][pos] |= 0x01;
+                }
+            }
+        }
+    }
+}
+
+// fidelity: set_cssr_bank_pbias — phase family with discontinuity indicators
+pub fn set_bank_pbias(
+    entries: &mut [BiasBankEntry],
+    next: &mut usize,
+    dec: &[DecSsr],
+    time: f64,
+    network: i32,
+) {
+    let idx = match same_bias(entries, time, network) {
+        Some(k) => k,
+        None => {
+            let k = *next;
+            *next = (*next + 1) % CLAS_BANK_NUM;
+            entries[k].in_use = true;
+            entries[k].time_gps_s = time;
+            entries[k].network = network;
+            entries[k].bflag = 0;
+            entries[k].smode.fill([0; MAXCODE]);
+            entries[k].sflag.fill([0; MAXCODE]);
+            entries[k].prn = [0; MAXSAT];
+            entries[k].discnt.fill([0; MAXCODE]);
+            k
+        }
+    };
+    let bias = &mut entries[idx];
+    if bias.bflag & 0x02 != 0 {
+        for i in 0..MAXSAT {
+            for j in 0..MAXCODE {
+                if bias.sflag[i][j] & 0x02 != 0 {
+                    bias.sflag[i][j] ^= 0x02;
+                    bias.pbias[i][j] = 0.0;
+                    bias.discnt[i][j] = 0;
+                }
+            }
+        }
+        bias.bflag ^= 0x02;
+    }
+    for (i, ssr) in dec.iter().enumerate() {
+        if !ssr.update_pb || ssr.nsig <= 0 {
+            continue;
+        }
+        bias.prn[i] = (i + 1) as i32;
+        bias.bflag |= 0x02;
+        bias.udi[i] = ssr.udi[5];
+        bias.iod[i] = ssr.iod[5];
+        for j in 0..MAXCODE {
+            if ssr.smode[j] != 0 {
+                if let Some(pos) = bias_save_point(bias, i, ssr.smode[j]) {
+                    let si = (ssr.smode[j] - 1) as usize;
+                    bias.pbias[i][pos] = ssr.pbias[si];
+                    bias.discnt[i][pos] = ssr.discnt[si] as u8;
+                    bias.smode[i][pos] = ssr.smode[j];
+                    bias.sflag[i][pos] |= 0x02;
+                }
+            }
+        }
+    }
+}
+
+// fidelity: set_cssr_bank_trop — grid snapshot into the trop ring. invalid
+// trop/stec cells fall back to the latest-valid carry (latest-trop/iono chain,
+// simplified here to keeping zero — the carry layer lands with integration).
+pub fn set_bank_trop(
+    entries: &mut [TropBankEntry],
+    next: &mut usize,
+    ssrn: &crate::atmos::SsrNet,
+    time: f64,
+    network: i32,
+) {
+    use crate::atmos::{CSSR_MAX_LOCAL_SV, CSSR_TROP_INVALID_AS_F64};
+    let idx = match entries
+        .iter()
+        .position(|e| e.in_use && e.time_gps_s == time)
+    {
+        Some(k) => k,
+        None => {
+            let k = *next;
+            *next = (*next + 1) % CLAS_BANK_NUM;
+            entries[k].in_use = true;
+            entries[k].time_gps_s = time;
+            entries[k].gridnum = [0; CLAS_MAX_NETWORK];
+            entries[k].satnum.fill([0; CLAS_MAX_GP]);
+            k
+        }
+    };
+    if !(1..CLAS_MAX_NETWORK as i32).contains(&network) {
+        return;
+    }
+    let trop = &mut entries[idx];
+    let ni = (network - 1) as usize;
+    trop.gridnum[ni] = ssrn.ngp as i32;
+    for i in 0..ssrn.ngp.min(CLAS_MAX_GP) {
+        trop.gridpos[ni][i] = ssrn.grid[i];
+        trop.total[ni][i] = ssrn.trop_total[i] as f64;
+        trop.wet[ni][i] = ssrn.trop_wet[i] as f64;
+        trop.satnum[ni][i] = (ssrn.nsat[i].min(CSSR_MAX_LOCAL_SV)) as i32;
+        for j in 0..ssrn.nsat[i].min(CSSR_MAX_LOCAL_SV) {
+            // stec TECU → meters of L1 iono delay: 40.3e16/(f1*f2) factor (fidelity)
+            const FREQ1: f64 = 1.57542e9;
+            const FREQ2: f64 = 1.22760e9;
+            if ssrn.stec[i][j] as f64 == CSSR_TROP_INVALID_AS_F64 {
+                trop.iono[ni][i][j] = CSSR_TROP_INVALID_AS_F64;
+            } else {
+                trop.iono[ni][i][j] = 40.3e16 / (FREQ1 * FREQ2) * ssrn.stec[i][j] as f64;
+            }
+            trop.prn[ni][i][j] = ssrn.sat[i][j];
+        }
+    }
+}

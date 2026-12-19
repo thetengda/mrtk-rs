@@ -12,6 +12,7 @@ pub const CSSR_MAX_NET: usize = 32;
 pub const P2_S9_MAX: i32 = 255;
 pub const P2_S8_MAX: i32 = 127;
 pub const CSSR_TROP_HS_REF: f32 = 2.3;
+pub const CSSR_TROP_INVALID_AS_F64: f64 = -10000.0;
 const R2D: f64 = 180.0 / std::f64::consts::PI;
 const D2R: f64 = std::f64::consts::PI / 180.0;
 
