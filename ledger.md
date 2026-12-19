@@ -2640,3 +2640,16 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 **判别实验（续作首动作，廉价）**：打印 svmask 原始 hex + 逐 gnss 段比特宽记账，对照 upstream decode_cssr_mask 的段位布局——若位宽错则 H2 确诊；位宽对则 H1 确诊转 check_bit_width 移植
 
 **Galileo 链路其他已固事实**：freq-index 布局正确（lam0 0.19029/codes[12,26] 双频齐）；osr_entry 信号选择层未移植（影响偏差匹配精度非覆盖）；smode 编号体系一致（OBSCODES 经 sigmask2sig 映射表已核）
+
+## 上游插桩重放进行中（13:10 启动）
+
+**行动**：/tmp/upstream_run/work/rundir 后台执行 `mrtk run -s -p 18921 -o ../conf_trace.toml -r 2`（conf_trace.toml = conf.toml + files.trace="./rtkrcv_trace2.trace"）——目标：捕获上游 decode_cssr_mask/decode_cssr_stec 的 trace level2 输出与 "search_data: no iono" 行——**决定性回答上游 STEC 覆盖是否真含 E07/E15/E19/E21/J07**——运行约 10-15 分钟（x30 一小时数据）
+
+**若 trace 文件未生成**：检查 conf 中 trace 键位置（[files] 段）与级别键名——mrtk_toml.c 有 files.trace 映射——或需 -x/级别参数；备查 build/mrtk run --help
+
+**ST1 布局已逐位核对一致**（id4+svmask8+32+sigmask16+cmi1）——H2 位宽错位基本排除——重心倒向 H1 比特错位（inet=0 乱码实证）或**掩码解码正确但 STEC 网络播发真子集化+时序演化**——后者意味着覆盖差异是 retrieval 时序/快照合并问题而非解码问题
+
+**续作检查清单**：
+1. 上游 trace 就绪后：grep decode_cssr_mask 行收集 Galileo/QZS 掩码成员——与我方 mask 序列对比
+2. grep 'no iono' 看上游哪些卫星缺 STEC——若上游 E07 从不缺而我方缺→解码侧；若上游也缺但照样用→处理链差异（重启/时序容忍）
+3. check_bit_width_stec/grid/si 上游移植（mrtk_clas.c 已读——stec 宽度依赖 stec_type+ngp——移植规范直接照抄）
