@@ -156,7 +156,20 @@ fn main() {
         // fidelity: clas_get_grid_index order — grid selection by receiver
         // position FIRST determines the serving network, then corrections are
         // retrieved for that network specifically
-        let pos_llh = [pos0[0], pos0[1]];
+        // fidelity: the geometric model anchors at the CURRENT filter position
+        // estimate (upstream uses rtk->x propagated states and re-linearizes in
+        // the refinement iterations) — anchoring at the static approximate
+        // position freezes a metre-level position-shaped error into every
+        // residual and the estimate can never converge to truth
+        let rr_cur: [f64; 3] = if eng.x[0].abs() > 1e-9 {
+            [eng.x[0], eng.x[1], eng.x[2]]
+        } else {
+            rr0
+        };
+        let pos_llh = {
+            let p = ecef2pos(&rr_cur);
+            [p[0], p[1]]
+        };
         let empty_stat: Vec<Vec<i32>> = Vec::new();
         let cands0 = pickup_candidates(&grid_def.pos, &empty_stat, 0, pos_llh);
         let net = cands0.first().map(|c| c.network).unwrap_or(0);
@@ -345,7 +358,7 @@ fn main() {
                     );
                 }
                 if let Some((_orb_los, clk_m)) =
-                    mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr0)
+                    mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_cur)
                 {
                     // fidelity: satpos_ssr application — RAC-frame orbit with
                     // negative sign applied to the position, clock ADDED in
@@ -377,7 +390,7 @@ fn main() {
                     }
                 }
             }
-            let (r, e) = geodist(&rs_c, &rr0);
+            let (r, e) = geodist(&rs_c, &rr_cur);
             if r <= 0.0 {
                 continue;
             }
@@ -552,7 +565,7 @@ fn main() {
                 // fidelity: windupcorr — phase windup continuity per satellite
                 let rs6 = [sp.rs[0], sp.rs[1], sp.rs[2], 0.0, 0.0, 0.0];
                 let phw = phw_map.entry(o.sat).or_insert(0.0);
-                let wup_cyc = mrtk_ppp::ppp::phase_windup(time, &rs6, &rr0, phw);
+                let wup_cyc = mrtk_ppp::ppp::phase_windup(time, &rs6, &rr_cur, phw);
                 let wup_l = if std::env::var("NO_WUP").is_ok() {
                     0.0
                 } else {
@@ -659,7 +672,15 @@ fn main() {
         };
         let inp = EpochInput {
             time_gps_s: t,
-            sol_rr: [rr0[0], rr0[1], rr0[2], 0.0, 0.0, 0.0],
+            // fidelity: upstream passes rtk->sol.rr — the CURRENT best position
+            // which tracks the converged solution; a static seed would teleport
+            // the position back to the (metres-off) approximate position every
+            // time the large-variance reset fires
+            sol_rr: if eng.x[0].abs() > 1e-9 {
+                [eng.x[0], eng.x[1], eng.x[2], 0.0, 0.0, 0.0]
+            } else {
+                [rr0[0], rr0[1], rr0[2], 0.0, 0.0, 0.0]
+            },
             obs: ddobs,
             bias_obs,
             slip_obs,
