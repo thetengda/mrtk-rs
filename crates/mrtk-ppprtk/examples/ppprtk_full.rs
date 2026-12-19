@@ -576,6 +576,31 @@ fn main() {
                 cbias: cbias_x,
                 pbias: pbias_x,
             };
+            if std::env::var("BIASAGE_DEBUG").is_ok()
+                && (o.sat == 25 || o.sat == 26)
+                && n_epochs % 300 == 100
+            {
+                let row: Vec<String> = corr.smode[si]
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &v)| v != 0)
+                    .map(|(k, &v)| format!("{}:{}", k, v))
+                    .collect();
+                let pbrow: Vec<String> = corr.pbias[si]
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &v)| v > -9000.0)
+                    .map(|(k, &v)| format!("{}:{:.2}", k, v))
+                    .collect();
+                eprintln!(
+                    "biasage sat{} ep{} t6={:.0} smode_row={} pbrow={}",
+                    o.sat,
+                    n_epochs,
+                    t - corr.time[si][5],
+                    row.join(" "),
+                    pbrow.join(" ")
+                );
+            }
             // signal codes per frequency slot — slot resolution by freq index
             let mut codes = [0i32; 5];
             let mut lams = vec![0.0f64; 2];
