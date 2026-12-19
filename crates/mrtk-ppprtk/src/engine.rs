@@ -245,6 +245,17 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             );
         }
     }
+    // experiment: freeze position states by zeroing their H columns — if
+    // residuals then stay small the model is consistent and the fault is in
+    // the gain/weighting chain; if they grow the model itself is inconsistent
+    let mut h = h;
+    if std::env::var("FREEZE_POS").is_ok() {
+        for row in 0..nv {
+            for k in 0..3usize {
+                h[k + row * nx] = 0.0;
+            }
+        }
+    }
     if std::env::var("V_TREND").is_ok() {
         let meanv: f64 = out.v.iter().map(|x| x.abs()).sum::<f64>() / out.v.len().max(1) as f64;
         eprintln!(

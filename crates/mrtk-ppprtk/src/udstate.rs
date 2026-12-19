@@ -41,7 +41,18 @@ pub fn udpos(
     // initialization — position states zero
     if x[0].abs() < 1e-12 && x[1].abs() < 1e-12 && x[2].abs() < 1e-12 {
         for (i, &rr) in sol_rr.iter().take(3).enumerate() {
-            initx(x, p, nx, rr, VAR_POS, i);
+            initx(
+                x,
+                p,
+                nx,
+                rr,
+                if std::env::var("SMALL_VAR").is_ok() {
+                    1.0
+                } else {
+                    VAR_POS
+                },
+                i,
+            );
         }
         if dynamics {
             for (i, &rr) in sol_rr.iter().enumerate().take(6).skip(3) {
