@@ -1655,3 +1655,15 @@ mrtk-ppprtk（12 测试）：
 
 ## 两级检索回退验证（22:50）
 l6buf-time 回退（用最新 trop 时间为后备检索历元）将可用率 133→233/732（32%）。剩余空窗主要源于 trop 60s 时效与网络轮换周期——符合预期数据特性。注意：真实定位中还有 backup 机制（clas_backup_current/restore）填补间隙，未在探针中。
+
+## 段落收官快照（22:50 CI 绿）
+
+本段增量：zdres 改正公式层（PRC/CPC/shapiro/prectrop 精确版）+ epoch-hop 一致性 + 健康掩码 + **时间基系统修复**（unix 制统一——影响全局集成正确性的关键修复）+ 两级检索回退验证（可用率 18%→32%）+ backup 机制（180s 快照）+ set_init_pb + update_discnt + sat_lambda + epoch_harness 线束。
+
+**下段开工精确入口**：epoch_harness 扩展为完整定位循环——
+1. sigplan 解析接入（mrtk_io::sigplan 已就绪，含 sat_lambda）
+2. satpos 迭代（复用 spp 模式：发射时刻+地球自转）
+3. 每星 corrmeas 装配 → DdresObs 构造 → ppp_rtk_epoch 调用
+4. pos 输出对比金标 960627.*.pos
+5. backup restore 接入填补 32%→更高可用率
+全部依赖件已就位，纯拼装工作。
