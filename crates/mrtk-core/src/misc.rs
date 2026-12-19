@@ -53,3 +53,32 @@ pub fn reppath(path: &str, time: Gtime, rov: &str, base: &str) -> Result<(String
     }
     Ok((rpath, stat))
 }
+
+/// snr mask with per-frequency 9-bin elevation profile. fidelity: snrmask_t
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SnrMask {
+    /// [rover, base] enable flags
+    pub ena: [bool; 2],
+    /// mask[f][bin] minimum C/N0 dBHz at bin centers 5,15,...,85 deg
+    pub mask: [[f64; 9]; 5],
+}
+
+/// fidelity: testsnr — snr=0 means UNKNOWN C/N0 (absent in input), never masked.
+/// linear interpolation over 10-degree bins with edge clamping.
+pub fn testsnr(base: usize, idx: usize, el: f64, snr: f64, mask: &SnrMask) -> bool {
+    if base >= 2 || !mask.ena[base] || idx >= 5 || snr <= 0.0 {
+        return false;
+    }
+    let a = (el.to_degrees() + 5.0) / 10.0;
+    let i = a.floor() as i32;
+    let frac = a - i as f64;
+    let minsnr = if i < 1 {
+        mask.mask[idx][0]
+    } else if i > 8 {
+        mask.mask[idx][8]
+    } else {
+        let i = i as usize;
+        (1.0 - frac) * mask.mask[idx][i - 1] + frac * mask.mask[idx][i]
+    };
+    snr < minsnr
+}
