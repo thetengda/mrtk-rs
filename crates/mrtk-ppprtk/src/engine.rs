@@ -238,7 +238,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         && inp.time_gps_s > 1566923791.0
         && inp.time_gps_s < 1566923792.5
     {
-        for i in 0..nv.min(12) {
+        for i in 0..nv {
             let fl = out.vflg[i];
             eprintln!(
                 "sd[{i}] sati={} satj={} ty={} f={} v={:.3}",
