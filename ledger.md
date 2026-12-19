@@ -865,3 +865,18 @@ was not purely init-caused. REMAINING deviation concentrates in: marginal slip-e
 timing chain (ep52-class events) and possibly satellite exclusion decisions. next:
 re-run the per-epoch state comparison WITH the corrected lane and find the first
 divergence epoch fresh — the picture may have shifted after navsys+seed fixes.
+
+## 2026-12-19 D3 session 9c: current benchmark + open contradiction
+benchmark now: allmean 0.0681m steady 0.0716m max 0.279m; worst epochs t0 (+0.28),
+t60 (0.21), tail t2940-3000 (0.14-0.17). state-level comparison now shows mm-exact
+through ep51 with first divergence at ep52 (marginal G10 slip event class) — YET the
+pos-file comparison shows 27.9cm diff AT T0 where states matched mm. OPEN
+CONTRADICTION to resolve first next session: state dump xp vs written sol may differ
+upstream (ppp_ar xa overwrite? sol update path?) or epoch indexing off-by-one in the
+dumps. ep52-analysis: mine resets+reinits G10 at ep52 to 20.19 (continuous — correct
+for a marginal/no-real-slip case given GF jump only 0.057m); upstream moves to 17.22.
+if upstream's number is a reinit it implies a 3m phase discontinuity that GF does not
+show — so upstream's 17.22 is more likely a FILTER-UPDATE or exclusion side effect,
+not a reinit. next leads: (1) resolve xp-vs-sol contradiction; (2) dump upstream
+postfit/exclusion decisions at ep52+ (which sat rejected, iter counts); (3) compare
+upstream sol.rr write path after pppos (xa overwrite in float lane?).

@@ -420,7 +420,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
                 let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
                 if std::env::var("PPP_PROBE").is_ok() {
-                    eprintln!("probe bias-init sat{} f{} lf={:.3} pf={:.3} ion={:.4} k={:.4} bias={:.4}", sat, f, lf, pf, ion, (FREQ1 / freq) * (FREQ1 / freq), bias);
+                    eprintln!("probe bias-init ep{} sat{} f{} lf={:.3} pf={:.3} ion={:.4} bias={:.4}", EPOCH_NO.with(|e| e.get()), sat, f, lf, pf, ion, bias);
                 }
                 initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
             }
