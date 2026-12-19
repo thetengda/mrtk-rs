@@ -124,6 +124,8 @@ fn main() {
 
     let mut out = String::new();
     let mut n_epochs = 0usize;
+    let mut float_count = 0usize;
+    let mut n_resets = 0usize;
     let mut drop_corr = 0usize;
     let mut drop_grid = 0usize;
     let mut drop_series = 0usize;
@@ -159,10 +161,13 @@ fn main() {
             }
             frame_idx += 1;
             if std::env::var("MASK_DEBUG").is_ok() && frame_idx == 300 {
-            let sats = mrtk_clas::dispatch::mask_satlist(&ch.mask);
-            eprintln!("mask sats: {:?}", sats.iter().map(|s| s.0).collect::<Vec<i32>>());
-        }
-        if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx % 300 == 0 {
+                let sats = mrtk_clas::dispatch::mask_satlist(&ch.mask);
+                eprintln!(
+                    "mask sats: {:?}",
+                    sats.iter().map(|s| s.0).collect::<Vec<i32>>()
+                );
+            }
+            if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx % 300 == 0 {
                 let n7: Vec<f64> = ch
                     .bank
                     .trop
@@ -935,6 +940,29 @@ fn main() {
                 }
             }
         }
+        // fidelity: upstream resilience watchdogs (positioning.clas.resilience):
+        // float_count=15 — consecutive FLOAT epochs beyond the threshold reset
+        // the filter; kinematic mode zeroes ALL states (they re-initialize from
+        // the measurement chain next epoch). this is the structural mechanism
+        // that prevents pre-convergence divergence — without it estimation
+        // errors compound unbounded (ledger: 6->247m drift). SOLQ_NONE also
+        // resets (upstream resets states on failure).
+        if eng.sol.stat == SOLQ_FLOAT {
+            float_count += 1;
+        } else if eng.sol.stat == SOLQ_FIX {
+            float_count = 0;
+        }
+        let no_reset = std::env::var("NO_WATCHDOG").is_ok();
+        if !no_reset && (float_count >= 15 || eng.sol.stat == 0) {
+            // fidelity: upstream zeroes x only — the covariance stays; states
+            // re-initialize through the x==0 detection paths (udpos/udbias/
+            // udiono) which set both value and variance
+            for v in eng.x.iter_mut() {
+                *v = 0.0;
+            }
+            float_count = 0;
+            n_resets += 1;
+        }
         n_epochs += 1;
         match eng.sol.stat {
             SOLQ_FIX => n_fixed += 1,
@@ -949,7 +977,7 @@ fn main() {
             ));
         }
     }
-    println!("epochs run: {n_epochs} fixed: {n_fixed} float: {n_float}");
+    println!("epochs run: {n_epochs} fixed: {n_fixed} float: {n_float} resets: {n_resets}");
     println!("drops: corr={drop_corr} grid={drop_grid} series={drop_series} biasage={drop_biasage} iono={drop_iono} consistent={drop_consistent} nsat={drop_nsat}");
     println!("--- positions (first 10):");
     for line in out.lines().take(10) {
