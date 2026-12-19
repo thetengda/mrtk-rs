@@ -199,6 +199,12 @@ pub fn decode_cssr_mask(
         i += 16;
         cssr.cmi[id] = getbitu(&l6.buff, i, 1) as u8;
         i += 1;
+        if std::env::var("MASKRAW_DEBUG").is_ok() {
+            eprintln!(
+                "maskraw id={} svmask={:010x} sigmask={:04x} cmi={}",
+                id, cssr.svmask[id], cssr.sigmask[id], cssr.cmi[id]
+            );
+        }
         let nsig = sigmask2nsig(cssr.sigmask[id]);
         let nsat_g = svmask2nsat(cssr.svmask[id]);
         // fidelity: has_unknown_sat — masks carrying satellites that do not
