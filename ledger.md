@@ -1360,3 +1360,16 @@ gains in the convergence window. eliminating it requires bit-transliteration of
 the complete residual-generation arithmetic chain — the only remaining path.
 this is the formal exception-candidate assessment; steady state is at display-
 precision edge (median 0.25mm vs 0.1mm display resolution).
+
+## 2026-12-19 🎯 ep1-input comparison with injected seeds — divergence localized to ep0 update itself
+decisive data (PPP_SEEDFILE injection active): position states at ep1 input now match
+to 1e-5m (injection verified working) BUT receiver clock states diverge 8.4mm and
+ep1 prefit v rows diverge up to 0.64m. implication chain: identical seeds + identical
+measurements + identical initial variances + identical measurement models => ep0
+inputs identical => yet post-update clock/bias/iono states diverge => THE EP0
+MEASUREMENT UPDATE ITSELF DISTRIBUTES DIFFERENTLY. matrix numerics were exonerated
+by the LAPACK-FFI experiment — but that experiment compared my two implementations,
+NOT against upstream's actual LAPACK. next exact entry: ep0 v/H row comparison WITH
+seeds injected — if v matches bit-exact, the divergence is inside the filter update
+proper (the compressed-x indexing order, the xp/xp-copy semantics, or LAPACK-vs-nalgebra
+at upstream's exact operation level); if v differs, residual-generation arithmetic order.
