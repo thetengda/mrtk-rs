@@ -101,3 +101,43 @@ mod tests {
         assert!(s.abs() < 0.05 && s.abs() > 0.001, "shapiro {s}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: clas_osr_adjust_cpc/prc — clock-correction epoch-hop consistency.
+// when the pbias reference epoch advanced by exactly 30s past the tracked
+// epoch (or wrapped the week by the same), the sis discontinuity compensation
+// is subtracted once; any other offset leaves the correction untouched.
+pub fn adjust_epoch_hop(corr_val: f64, pbias_tow: f64, currtow: f64, sis: f64) -> f64 {
+    if pbias_tow == currtow {
+        return corr_val;
+    }
+    if currtow < pbias_tow && (currtow + 3600.0 * 24.0 * 7.0) - pbias_tow != 30.0 {
+        return corr_val;
+    }
+    if currtow - pbias_tow != 30.0
+        && !((currtow + 3600.0 * 24.0 * 7.0) - pbias_tow == 30.0 && currtow < pbias_tow)
+    {
+        return corr_val;
+    }
+    corr_val - sis
+}
+
+#[cfg(test)]
+mod hop_tests {
+    #[test]
+    fn exact_30s_hop_adjusts() {
+        // tracked epoch 30s ahead of the pbias epoch — hop happened
+        let out = super::adjust_epoch_hop(10.0, 1000.0, 1030.0, 0.5);
+        assert!((out - 9.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn no_hop_untouched() {
+        assert_eq!(super::adjust_epoch_hop(10.0, 1000.0, 1000.0, 0.5), 10.0);
+        assert_eq!(
+            super::adjust_epoch_hop(10.0, 1000.0, 1015.0, 0.5),
+            10.0,
+            "non-30s offset untouched"
+        );
+    }
+}
