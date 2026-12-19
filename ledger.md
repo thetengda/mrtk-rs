@@ -646,3 +646,22 @@ NEXT CONCRETE STEP: compare epoch0 POST-update state vector (x position/clk/ztd)
 upstream trace has x= dumps; print mine at epoch0 post-update and diff. the 7.15m
 epoch0 divergence lives in the first update's numerics (gain/scheduling), since
 inputs (meas/geom/dion/dtrp/bias-init) are now verified matching.
+
+## 2026-12-19 D4 session 4b: epoch0 iono init VERIFIED fully matching upstream
+upstream inits exactly 6 iono states at epoch0: G01 -3.5073 G07 -2.9663 G08 +0.0989
+G10 +1.3247 G27 +0.6353 G30 +2.0527. mine matches on 1/7/10/27/30 (cmp evidence);
+G02/14/16 correctly not initialized both sides. INPUTS NOW FULLY VERIFIED: meas(raw),
+geometry(mm-level from earlier audit), iono init, bias init, trop(dtrp cm-level),
+sig/varerr(utest vector-exact). => the 7.15m epoch0 divergence is inside the FIRST
+UPDATE numerics. remaining unverified links, in suspect order:
+ 1. position seed value: upstream seeds x[0..2] from pntpos-precise with nf=2 IONO-FREE
+    combination (conf frequency=l1+2) — is my CLI-lane seed using the same IF-combined
+    precise-SPP and the same weighting? seed error directly scales epoch0 output.
+ 2. init covariance values VAR_POS/CLK/ZTD/ION/BIAS — verify constants against upstream
+    #defines one more time (VAR_IONO 60² fix was found before; recheck POS/CLK).
+ 3. iteration count and whether upstream updates once or twice at epoch0 (ppp opt.niter).
+ 4. clk seed: upstream x[ic] = dtr[0] + dtr[0]? white-noise clock from SPP clock.
+CHEAPEST DECISIVE EXPERIMENT: print my epoch0 post-update x[0..2] position error AND
+the seed position error — if seed error ≈ output error, the first update contributes
+nothing and the seed chain is the whole story (then compare seed vs upstream's spp
+solution at epoch0 — upstream pos prints in ppp_ref.pos row 1 IS the post-update output).
