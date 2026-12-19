@@ -2355,3 +2355,8 @@ iono 原值:  v=-5.13   归零: v=-1.37   翻转: v=+2.39   → 完美线性 v(k
 - snr_mask 启用、iono_compensation="meas"（测量补偿时间变化——我方未实现）、exclude_eclipse、min_ambiguities=6（我方 4）
 
 **上游直跑资产全部备齐**：/tmp/upstream_run/ 已解包——全部输入+ref_L6_2CH_RT.nmea/rtkrcv_clas_ref.nmea 参考+clas_grid.def+vrs obs——mrtk 二进制在 /home/ubuntu/repos/mrtklib/build/mrtk——conf/claslib/rtkrcv.toml 为实时车道配置——run_rtkrcv_test.sh 为运行范例
+
+## 车道结构最终澄清（06:10）
+
+观测文件 GPS 全信号在位（C1C/L1C+C2X/L2X+C2W/L2W+C5X/L5X）——上游配置 signals GPS 仅 G1C+G2W 即 **GPS=L1+L2W 车道**、QZS=J1C+J5Q+J2X 混合——我方全 L1+L5X（SLOT_MAP=[0,2]）——**平价要求必须同车道：GPS 改 L1+L2W**——且 29/31 在 L5 车道完美说明 L5 车道本身自洽但非上游车道
+**bias_smode 回退嫌疑**：缺精确 L5 bias 的星被回退到同频其他信号 bias——逐星错误的另一候选机制——对照上游 smode 匹配严格度
