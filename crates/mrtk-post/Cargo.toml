@@ -1,0 +1,12 @@
+[package]
+name = "mrtk-post"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mrtk-core = { path = "../mrtk-core" }
+mrtk-io = { path = "../mrtk-io" }
+mrtk-nav = { path = "../mrtk-nav" }
+mrtk-spp = { path = "../mrtk-spp" }
+mrtk-opt = { path = "../mrtk-opt" }

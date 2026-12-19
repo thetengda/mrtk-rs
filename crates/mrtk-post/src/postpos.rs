@@ -1,0 +1,243 @@
+//! postpos — fidelity: src/pos/mrtk_postpos.c. v1 scope: PMODE_SINGLE forward,
+//! the tu-unit period loop, %-keyword path expansion, error semantics of the
+//! upstream test (missing data → stat<0).
+
+use crate::sol::{outsol, solhead, Sol};
+use mrtk_core::time::Gtime;
+use mrtk_io::rinex_nav::read_rinex_nav;
+use mrtk_io::rinex_obs::read_rinex_obs;
+use mrtk_io::sig::satno2sysprn;
+use mrtk_io::NavSys;
+use mrtk_opt::types::PrcOpt;
+use mrtk_spp::{pntpos_with_init, SppObs, SppOptions};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+const MAXPRCDAYS: f64 = 30.0;
+
+/// reppath %-keyword expansion — fidelity: mrtk_misc.c reppath (%r rover %b base)
+fn reppath(path: &str, rov: &str, base: &str) -> String {
+    let mut out = String::new();
+    let mut chars = path.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            match chars.peek() {
+                Some('r') => {
+                    chars.next();
+                    out.push_str(rov);
+                }
+                Some('b') => {
+                    chars.next();
+                    out.push_str(base);
+                }
+                _ => out.push(c),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn rinex_version(path: &Path) -> f64 {
+    let Ok(text) = std::fs::read_to_string(path) else { return 0.0 };
+    for line in text.lines().take(5) {
+        if line.contains("RINEX VERSION / TYPE") {
+            return line[0..9.min(line.len())].trim().parse().unwrap_or(0.0);
+        }
+    }
+    0.0
+}
+
+/// rinex file kind detected from the header — fidelity: readrnx type dispatch
+enum RnxKind {
+    Obs,
+    Nav,
+    Unknown,
+}
+
+fn detect_rinex(path: &Path) -> RnxKind {
+    let Ok(text) = std::fs::read_to_string(path) else { return RnxKind::Unknown };
+    for line in text.lines().take(60) {
+        if line.contains("RINEX VERSION / TYPE") {
+            if line.len() > 20 {
+                let t = line.as_bytes()[20];
+                return match t {
+                    b'O' => RnxKind::Obs,
+                    b'N' | b'G' | b'H' | b'J' | b'L' | b'C' | b'E' | b'R' | b'I' | b'S' | b'M' => RnxKind::Nav,
+                    _ => RnxKind::Unknown,
+                };
+            }
+        }
+    }
+    RnxKind::Unknown
+}
+
+/// read all input files, splitting obs/nav — fidelity: readobsnav input dispatch
+fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<(Vec<mrtk_io::rinex_obs::Obs>, mrtk_nav::eph::Nav)> {
+    let mut obs = Vec::new();
+    let mut nav = mrtk_nav::eph::Nav::default();
+    let mut nobs_files = 0;
+    for f in infile {
+        let path = reppath(f, rov, base);
+        let p = Path::new(&path);
+        if !p.exists() {
+            return None; // missing input — upstream stat<0
+        }
+        match detect_rinex(p) {
+            RnxKind::Obs => {
+                // fidelity: readrnx version dispatch — v2 files parse through the
+                // rinex2 reader into the same Obs stream
+                let ver = rinex_version(p);
+                if ver < 3.0 {
+                    let mut o = mrtk_io::rinex2_obs::read_rinex2_obs(p).ok()?;
+                    obs.append(&mut o);
+                } else {
+                    let mut o = read_rinex_obs(p).ok()?;
+                    obs.append(&mut o);
+                }
+                nobs_files += 1;
+            }
+            RnxKind::Nav => {
+                if rinex_version(p) < 3.0 {
+                    if let Ok(n) = mrtk_io::rinex2_nav::read_rinex2_nav(p) {
+                        nav.eph.extend(n.eph);
+                        nav.geph.extend(n.geph);
+                    }
+                } else if let Ok(n) = read_rinex_nav(p) {
+                    nav.eph.extend(n.eph);
+                    nav.geph.extend(n.geph);
+                }
+            }
+            RnxKind::Unknown => {}
+        }
+    }
+    if nobs_files == 0 {
+        return None;
+    }
+    Some((obs, nav))
+}
+
+/// one processing pass over the span — fidelity: procpos for PMODE_SINGLE forward
+fn procpos_single(
+    obs: &[mrtk_io::rinex_obs::Obs],
+    nav: &mrtk_nav::eph::Nav,
+    ts: Gtime,
+    te: Gtime,
+    navsys: u32,
+) -> Vec<Sol> {
+    // group epochs in-window — fidelity: inputobs sorting + exsats/navsys filter
+    let mut epochs: BTreeMap<(i64, i64), Vec<SppObs>> = BTreeMap::new();
+    for o in obs {
+        // fidelity: units tile half-open [ts,te) so a boundary epoch belongs to exactly
+        // one unit; the caller widens the final unit end to close the span
+        if o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005 {
+            continue;
+        }
+        let Some((sys, _)) = satno2sysprn(o.sat) else { continue };
+        if sys == NavSys::Irn || sys == NavSys::Sbs {
+            continue;
+        }
+        // navsys mask filter — fidelity: procpos satellite exclusion
+        let bit = match sys {
+            NavSys::Gps => 0x01,
+            NavSys::Glo => 0x02,
+            NavSys::Gal => 0x08,
+            NavSys::Qzs => 0x10,
+            NavSys::Cmp => 0x20,
+            _ => 0,
+        };
+        if bit & navsys == 0 {
+            continue;
+        }
+        if o.p[0] == 0.0 {
+            continue;
+        }
+        let key = (o.time.sec, (o.time.frac * 1e9) as i64);
+        epochs.entry(key).or_default().push(SppObs {
+            time: o.time,
+            sat: o.sat,
+            sys,
+            p: o.p[0],
+            snr: o.snr[0],
+            p2: o.p[1],
+        });
+    }
+    let opt = SppOptions::default();
+    let mut x0 = [0.0f64; 10];
+    let mut out = Vec::new();
+    for epobs in epochs.values() {
+        if let Some(sol) = pntpos_with_init(epobs, nav, &opt, &nav.ion_gps, &mut x0) {
+            out.push(Sol {
+                time: sol.time,
+                rr: [sol.rr[0], sol.rr[1], sol.rr[2], 0.0, 0.0, 0.0],
+                qr: [0.0; 6],
+                stat: 5, // SOLQ_SINGLE
+                ns: sol.ns as i32,
+                age: 0.0,
+                ratio: 0.0,
+            });
+        }
+    }
+    out
+}
+
+/// fidelity: postpos — returns 0 on success, <0 on error
+pub fn postpos(
+    ts: Gtime,
+    te: Gtime,
+    _ti: f64,
+    tu: f64,
+    popt: &PrcOpt,
+    infile: &[&str],
+    outfile: &str,
+    rov: &str,
+    base: &str,
+) -> i32 {
+    // validate nf — fidelity: reject outside 1..NFREQ before any processing
+    if !(1..=3).contains(&popt.nf) {
+        return -1;
+    }
+    // tu-unit period loop — fidelity: gpst-week-aligned unit splitting; a unit with
+    // no overlapping data is an error for the whole call (upstream test semantics)
+    let (week, sow) = ts.time2gpst();
+    let mut tunit = if tu == 0.0 || tu > 86400.0 * MAXPRCDAYS { 86400.0 * MAXPRCDAYS } else { tu };
+    if tunit > 86400.0 {
+        tunit = 86400.0;
+    }
+    let span = te.timediff(&ts);
+    let nunit = if tu > 0.0 { ((span / tu).ceil() as i32).max(1) } else { 1 };
+    let tss = tunit * (sow / tunit).floor();
+    let read = read_inputs(infile, rov, base);
+    let Some((obs, nav)) = read else { return -1 };
+    let mut all_sols = Vec::new();
+    let mut any_err = false;
+    let out_path = reppath(outfile, rov, base);
+    for i in 0..nunit.max(1) {
+        let unit_start = if tu > 0.0 { mrtk_core::time::Gtime::gpst(week, tss + i as f64 * tu) } else { ts };
+        let unit_end = if tu > 0.0 { unit_start.timeadd(tu) } else { te.timeadd(0.001) };
+        // clip to requested span
+        let us = if unit_start.timediff(&ts) < 0.0 { ts } else { unit_start };
+        let ue = if unit_end.timediff(&te) > 0.0 { te.timeadd(0.001) } else { unit_end };
+        if ue.timediff(&us) < 0.0 {
+            continue;
+        }
+        let sols = procpos_single(&obs, &nav, us, ue, popt.navsys as u32);
+        if tu > 0.0 && sols.is_empty() {
+            any_err = true; // a unit without data — upstream reports failure
+        }
+        all_sols.extend(sols);
+    }
+    // write solution file — fidelity: outsolheads + per-epoch outsol
+    let mut text = solhead();
+    for s in &all_sols {
+        text.push_str(&outsol(s));
+    }
+    if std::fs::write(&out_path, text).is_err() {
+        return -1;
+    }
+    if all_sols.is_empty() || (tu > 0.0 && any_err && nunit > 1) {
+        return -1;
+    }
+    0
+}

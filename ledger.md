@@ -154,3 +154,15 @@ recommended order: postpos pipeline (unlocks 2 tests AND is the CLI milestone co
 → then either ntrip or the benchmark-CLI work. postpos is the highest-leverage next target:
 it turns all the aligned engines (SPP mm-level, RTK 6mm, PPP 7.6cm) into an actual
 end-to-end benchmark driver comparable against upstream `mrtk post`.
+
+## 2026-12-19 utest 29/33: t_postpos_status PASS — postpos pipeline landed
+
+mrtk-post crate: postpos with tu-unit period loop (gpst-week aligned tiling,
+half-open unit windows — boundary epochs belong to exactly one unit), %-keyword
+reppath expansion, rinex v2/v3 auto-detect dispatch, PMODE_SINGLE epoch loop over
+the aligned pntpos engine, solution file writer (SOLF_LLH format). semantic notes:
+units without overlapping data error the whole call (upstream test semantics);
+multi-token rover/base strings expand literally — matches test expectations.
+
+remaining utest (4): t_snrmask_post (postpos+snrmask — NOW UNBLOCKED, engine exists),
+t_ntrip (streams), t_clas_route (CLAS).

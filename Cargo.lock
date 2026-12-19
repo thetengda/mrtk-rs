@@ -43,6 +43,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mrtk-post"
+version = "0.1.0"
+dependencies = [
+ "mrtk-core",
+ "mrtk-io",
+ "mrtk-nav",
+ "mrtk-opt",
+ "mrtk-spp",
+]
+
+[[package]]
 name = "mrtk-ppp"
 version = "0.1.0"
 dependencies = [
