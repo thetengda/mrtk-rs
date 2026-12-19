@@ -52,7 +52,15 @@ pub struct PppRtkEngine {
 
 impl PppRtkEngine {
     pub fn new(nf: usize, iono_est: bool, trop_est: i32) -> Self {
-        let layout = StateLayout::new(nf, false, iono_est, trop_est);
+        Self::new_dyn(nf, false, iono_est, trop_est)
+    }
+
+    /// fidelity: upstream claslib lane runs kinematic (dynamics=true in
+    /// rtkrcv.toml) — velocity states inflate the position covariance each
+    /// epoch so the large-variance reset re-anchors positions to the per-epoch
+    /// SPP seed; the static lane is kept for the reference/experiment path
+    pub fn new_dyn(nf: usize, dynamics: bool, iono_est: bool, trop_est: i32) -> Self {
+        let layout = StateLayout::new(nf, dynamics, iono_est, trop_est);
         let nx = layout.nx();
         Self {
             gf_mem: vec![[0.0; 2]; 300],
@@ -94,6 +102,7 @@ use crate::udstate::{udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, Udion
 
 /// per-epoch inputs the caller (integration layer) must resolve
 pub struct EpochInput<'a> {
+    pub dynamics: bool,
     pub time_gps_s: f64,
     /// single-solution position seed (SPP) for initialization
     pub sol_rr: [f64; 6],
@@ -138,7 +147,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         &eng.layout,
         &inp.sol_rr,
         tt,
-        false,
+        inp.dynamics,
         inp.stats_tconstiono,
     );
     // experiment: upstream probe shows P0/P1/P2 pre-update exactly VAR_POS

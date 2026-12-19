@@ -927,13 +927,37 @@ fn main() {
             }
             v
         };
+        // fidelity: per-epoch SPP seed chain — upstream kinematic lane
+        // re-anchors positions to the single-point solution each epoch via
+        // the large-variance reset (sol.rr/sol.qr semantics)
+        let spp_rr = {
+            let spobs: Vec<mrtk_spp::SppObs> = epobs
+                .iter()
+                .filter(|o| o.p[0] != 0.0)
+                .filter_map(|o| {
+                    mrtk_io::sig::satno2sysprn(o.sat).map(|(sys, _)| mrtk_spp::SppObs {
+                        time: o.time,
+                        sat: o.sat,
+                        sys,
+                        p: o.p[0],
+                        p2: 0.0,
+                        snr: o.snr[0],
+                    })
+                })
+                .collect();
+            mrtk_spp::pntpos(&spobs, &nav, &mrtk_spp::SppOptions::default(), &nav.ion_gps)
+                .map(|s| s.rr)
+        };
         let inp = EpochInput {
+            dynamics: true,
             time_gps_s: t,
             // fidelity: upstream passes rtk->sol.rr — the CURRENT best position
             // which tracks the converged solution; a static seed would teleport
             // the position back to the (metres-off) approximate position every
             // time the large-variance reset fires
-            sol_rr: if eng.x[0].abs() > 1e-9 {
+            sol_rr: if let Some(rr) = spp_rr {
+                [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0]
+            } else if eng.x[0].abs() > 1e-9 {
                 [eng.x[0], eng.x[1], eng.x[2], 0.0, 0.0, 0.0]
             } else {
                 [rr0[0], rr0[1], rr0[2], 0.0, 0.0, 0.0]
