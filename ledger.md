@@ -1390,3 +1390,14 @@ final decisive chain (all with seed injection active):
 next exact entry: dump upstream per-satellite correction terms at ep0 (the model
 chain in ppp_res prints nothing by default — instrument upstream corr_meas/model
 to output per-satellite trop/clock/range components) and compare against mine.
+
+## 2026-12-19 trop chain exonerated — remaining candidates narrowed
+tropmapf verified: upstream builds WITHOUT IERS_MODEL => NMF both sides, identical
+trop_model_prec formula (m_h*zhd + m_w*(x0-zhd)) both sides. NOT the v-gap cause.
+remaining v-gap candidates (0.17m uniform-per-satellite at ep0, inputs identical):
+(a) satellite clock evaluation in the PPP residual path (timebase/relcorr sign),
+(b) earth-rotation correction in geodist for precise orbits,
+(c) satellite antenna PCO/phase offsets applied or not (posopt off both — unlikely),
+(d) the exact sigplan frequency used for iono/bias coefficients in the residual.
+upstream instrument entry: dump per-satellite dts/r/relcorr components at ep0 in
+ppp_res (MRTK_CORRDUMP) — then direct comparison settles it in one step.
