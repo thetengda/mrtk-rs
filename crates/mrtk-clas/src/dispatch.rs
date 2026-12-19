@@ -370,7 +370,24 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 if let Some((_end, inet)) =
                     decode_cssr_stec(&mut ch.l6, &mut scratch, &mut svmask_out, &ctx, start)
                 {
-                    ch.nets[inet as usize] = scratch;
+                    // fidelity: upstream ssrn[inet] is ONE persistent struct
+                    // shared by ST8 (coefficients a/sat_f/quality_f — fresh
+                    // from this message) and ST9 (grid residuals — preserved
+                    // from the existing entry)
+                    {
+                        let dst = &mut ch.nets[inet as usize];
+                        scratch.grid = dst.grid;
+                        scratch.stec = dst.stec;
+                        scratch.stec0 = dst.stec0;
+                        scratch.sat = dst.sat;
+                        scratch.nsat = dst.nsat;
+                        scratch.trop_wet = dst.trop_wet;
+                        scratch.trop_total = dst.trop_total;
+                        scratch.ngp = dst.ngp;
+                        scratch.t0[0] = dst.t0[0];
+                        scratch.quality = dst.quality;
+                        *dst = scratch;
+                    }
                     ch.net_svmasks[inet as usize] = svmask_out;
                     ch.nmsg[8] += 1;
                     count += 1;
@@ -407,7 +424,21 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                         inet,
                     );
                     ch.bank.next_trop = nx;
-                    ch.nets[inet as usize] = scratch;
+                    // fidelity: ST9 preserves the ST8-owned coefficient fields
+                    // (a/sat_f/quality_f + their timestamps) — the polynomial
+                    // base the grid reconstruction depends on (the cm-only-STEC
+                    // root cause — ledger)
+                    {
+                        let dst = &mut ch.nets[inet as usize];
+                        scratch.a = dst.a;
+                        scratch.sat_f = dst.sat_f;
+                        scratch.quality_f = dst.quality_f;
+                        scratch.nsat_f = dst.nsat_f;
+                        scratch.t0[1] = dst.t0[1];
+                        scratch.udi[1] = dst.udi[1];
+                        scratch.iod[1] = dst.iod[1];
+                        *dst = scratch;
+                    }
                     ch.net_svmasks[inet as usize] = svmask_out;
                     ch.nmsg[9] += 1;
                     count += 1;

@@ -859,6 +859,16 @@ fn main() {
                         "ycomp sat{} f{} cpc={:.3} prc={:.3} iono={:.3}",
                         o.sat, f, cm.cpc, cm.prc, iono_c
                     );
+                    if f == 0 {
+                        for (k, se) in series.iter().enumerate().take(2) {
+                            if let Some(e) = se.data.iter().find(|d| d.sat == o.sat) {
+                                eprintln!(
+                                    "ycomp-series sat{} ser{} iono={:.3} rate={:.4} t={:.0}",
+                                    o.sat, k, e.iono, e.rate, e.time_gps_s
+                                );
+                            }
+                        }
+                    }
                 }
                 let (modl_ph, modl_pr) = model_rows(r, dts_c, &cm);
                 // fidelity: clas_osr_zdres — y = meas − modl RESIDUALS (not
