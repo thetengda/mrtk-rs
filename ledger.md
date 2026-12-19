@@ -273,3 +273,25 @@ not a new divergence. fixed-epoch agreement consistent with the 6mm golden.
 remaining cli fidelity gaps: rtk engine options not yet plumbed from popt (uses
 RtkOptions::default which matches the reference conf), -r/-l explicit base pos,
 solopt timef/timeu formats, soltype backward/combined, PPP mode dispatch.
+
+## 2026-12-19 PPP dispatch wiring spec (in progress when segment ended)
+
+ppp engine api: ppp_epoch(ppp: &mut Ppp, time, obs: &[&Obs], rs: &[[f64;3]],
+  dts: &[f64], rr0: &[f64;3], dtr: &[f64;NC]) -> Option<(pos, stat)> — needs
+  PRECISE satellite positions/clocks per epoch (pephpos/pephclk on sp3+clk data).
+driver pattern: crates/mrtk-ppp/examples/pppseries.rs — full chain:
+  read_sp3 + read_clk → per-sat BTreeMap peph lists; per epoch pephpos() each sat;
+  lsq_seed/pntpos_ext precise-spp for the seed; osb.BIA loading with negation+ns->m
+  conversion (udsatcb/udsatpb semantics); PPP_NOOSB env diagnostic lane.
+
+postpos integration steps:
+1. read_inputs: detect .sp3/.clk/.BIA/.bia files by extension (upstream readobsnav
+   does this via file type dispatch too) — return them alongside obs/nav
+2. procpos_ppp mirroring pppseries example, driven by popt (mode 5..7)
+3. VALIDATION BENCHMARK: ppp.conf in pppwork + references already exist —
+   ppp_osb.pos (osb lane, steady 0.076m golden) and the multi reference.
+   upstream: mrtk post -k ppp.conf ECJ02.obs BRDM.rnx sp3 clk osb — infile count 5
+   (upstream accepts mixed inputs in any order)
+4. PPP stat = 6 (SOLQ_PPP)
+
+files in pppwork: COD sp3/clk/OSB.BIA + ppp.conf — exact names in pppseries example
