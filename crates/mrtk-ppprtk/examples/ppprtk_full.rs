@@ -104,12 +104,12 @@ fn main() {
         std1: 0.01,
         prn1: 1e-3,
         prnionomax: 0.05,
-        maxout: 5,
+        maxout: 1, // fidelity: upstream out_count=1
         adaptive: false,
     };
     let udbias_params = mrtk_ppprtk::udstate::UdbiasParams {
         maxout: 5,
-        minlock: 10,
+        minlock: 5, // fidelity: upstream lock_count=5
         prn0: 1e-4,
         std0: 10.0,
         modear_inst: false,
