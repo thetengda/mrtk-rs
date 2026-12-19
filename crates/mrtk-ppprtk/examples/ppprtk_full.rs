@@ -41,10 +41,14 @@ fn navsys_code(sys: NavSys) -> i32 {
 }
 
 fn main() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests");
-    let obs = read_rinex_obs(Path::new(&format!("{dir}/0627239Q.obs"))).unwrap();
-    let nav = read_rinex_nav(Path::new(&format!("{dir}/sept_2019239.nav"))).unwrap();
-    let l6 = std::fs::read(format!("{dir}/2019239Q.l6")).unwrap();
+    let dir = std::env::var("DATA_DIR")
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests").to_string());
+    let obs_name = std::env::var("OBS_FILE").unwrap_or_else(|_| "0627239Q.obs".to_string());
+    let obs = read_rinex_obs(Path::new(&format!("{dir}/{obs_name}"))).unwrap();
+    let nav_name = std::env::var("NAV_FILE").unwrap_or_else(|_| "sept_2019239.nav".to_string());
+    let nav = read_rinex_nav(Path::new(&format!("{dir}/{nav_name}"))).unwrap();
+    let l6_name = std::env::var("L6_FILE").unwrap_or_else(|_| "2019239Q.l6".to_string());
+    let l6 = std::fs::read(format!("{dir}/{l6_name}")).unwrap();
     let grid_text = std::fs::read_to_string(format!("{dir}/clas_grid.def")).unwrap();
     let grid_def = mrtk_clas::griddef::read_grid_def(&grid_text).unwrap();
     // receiver antenna pcv — upstream conf receiver_type="Trimble NetR9" whose
@@ -163,6 +167,11 @@ fn main() {
     let mut n_float = 0usize;
     let tropmapf_base = vec![0.3f64; 64];
 
+    // gps week derived from the first observation epoch — the stream
+    // timebase must match the dataset (hardcoding broke cross-year datasets)
+    let week = ((epochs.iter().next().map(|(s, _)| *s).unwrap_or(0) as f64 - 315964800.0)
+        / 604800.0)
+        .floor() as i32;
     for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
         if idx > 3599 {
             break;
@@ -183,7 +192,7 @@ fn main() {
                 break;
             }
             for &b in &l6[frame_idx * 250..(frame_idx + 1) * 250] {
-                feed_byte(&mut ch, b, 2068);
+                feed_byte(&mut ch, b, week);
             }
             frame_idx += 1;
             if std::env::var("MASK_DEBUG").is_ok() && frame_idx % 400 == 300 {
