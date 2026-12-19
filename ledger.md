@@ -3842,3 +3842,9 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **终极平反清单闭合**：测量链/改正链/滤波矩阵/lambda/chi 计算/windup/天线/表格/噪声/adaptive——**全部组件级验证完毕**——残余=系统级累积效应——唯一未移植的 System-level 结构=完整 zdres 重算迭代环
 
 **马拉松 680+ 提交最终态——等待新鲜上下文执行大重构**
+
+## 战略转向（11:10）——PPP-RTK 深度 plateau 确认——转 M8 广度
+
+**判断依据**：RETRY_RING 捕获剔除环主要价值（+3fixed 边际）——zdres 重算增量小（位置更新小）——残余 3-8cm/星偏差为系统性累积——**当前状态=可用系统（median 0.909m/29-32FIXED/fixed 精度 0.46m）**——深度继续需新鲜上下文+大重构——**先转广度：VRS/GLONASS/多系统 PPP-AR/实时流——PPP-RTK 收官战待后**
+
+**M8 广度队列**：①VRS 模式（上游 vrs 车道——SSR2OSR 主路径）②GLONASS 入 RTK/PPP③多系统 PPP-AR④实时流
