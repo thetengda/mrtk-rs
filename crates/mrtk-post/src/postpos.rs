@@ -439,13 +439,18 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
     let mut last_time: Option<Gtime> = None;
     let mut prev_sol: Option<[f64; 3]> = None;
     let mut out = Vec::new();
-    let seed_override: Option<Vec<[f64; 3]>> = std::env::var("PPP_SEEDFILE").ok().and_then(|p| {
+    let seed_override: Option<Vec<[f64; 4]>> = std::env::var("PPP_SEEDFILE").ok().and_then(|p| {
         std::fs::read_to_string(p).ok().map(|txt| {
             txt.lines()
                 .filter_map(|l| {
                     let f: Vec<&str> = l.split_whitespace().collect();
                     if f.len() >= 5 {
-                        Some([f[2].parse().ok()?, f[3].parse().ok()?, f[4].parse().ok()?])
+                        Some([
+                            f[2].parse().ok()?,
+                            f[3].parse().ok()?,
+                            f[4].parse().ok()?,
+                            if f.len() >= 6 { f[5].parse().unwrap_or(0.0) } else { 0.0 },
+                        ])
                     } else {
                         None
                     }
@@ -580,14 +585,19 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         };
         // experiment: PPP_SEEDFILE=<path> overrides the per-epoch seed with the upstream
         // seed series (decisive test: does the residual transient vanish with exact seeds?)
-        let rr0 = if let Some(seeds) = seed_override.as_ref() {
+        let (rr0, dtr) = if let Some(seeds) = seed_override.as_ref() {
             if epoch_idx < seeds.len() {
-                seeds[epoch_idx]
+                let sv = seeds[epoch_idx];
+                let mut d = dtr;
+                if sv[3] != 0.0 {
+                    d[0] = sv[3];
+                }
+                ([sv[0], sv[1], sv[2]], d)
             } else {
-                rr0
+                (rr0, dtr)
             }
         } else {
-            rr0
+            (rr0, dtr)
         };
         let time = used[0].time;
         epoch_idx += 1;
