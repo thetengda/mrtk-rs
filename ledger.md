@@ -757,3 +757,19 @@ FINDINGS at epoch0:
    irrelevant since position is white-noise free-fit each epoch, but investigate later.
 5. upstream runs exactly 2 filter() calls per epoch (238/119): one in pppos + one in
    ppp_ar (AR search runs even in float lane without fixing). structure matches mine.
+
+## 2026-12-19 D3 session 7b: R matrix VERIFIED CORRECT — row-order confound resolved
+upstream R = varerr + vart where vart = SQR(0.01) constant from trop_model_prec.
+verification: upstream G01 (el57) phase R 1.2177e-4 == varerr(el57) 2.18e-5 + 1e-4 exact;
+mine sat30-first-row (el28) 1.499e-4 == varerr(el28) 4.98e-5 + 1e-4 exact. code rows
+verify the same way (eratio 100 fact). R IS CONSISTENT — the apparent 2.3× mismatch
+was comparing different satellites at different elevations. H differences are likewise
+row-order (mine used-vector order vs upstream obs order) + state-index-layout artifacts.
+IMPORTANT methodology: row-matched comparison requires reordering one side by satellite.
+REMAINING for next session: (1) regenerate dumps at a LATER epoch (t=600+, where drift
+has accrued) — current dumps are epoch0 where positions already match within 0.25m;
+(2) row-match H/v properly by satellite and compare at that epoch; the drift lives in
+covariance evolution, so compare P diagonals of iono/trop/bias states over time —
+upstream P not in text dump beyond epoch0 — extend instrumentation to dump per-epoch P
+diagonals for key states (IT/II/IB) to text, then compare against mine epoch by epoch.
+that pinpoints whether covariance inflation/deflation rates diverge.
