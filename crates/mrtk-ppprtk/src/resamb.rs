@@ -422,8 +422,7 @@ pub fn holdamb(
                 ssat[si].fix[f] = 3;
                 index.push(ib);
             }
-            for k in 1..group.len() {
-                let ib = group[k].1;
+            for (k, &(_si, ib)) in group.iter().enumerate().skip(1) {
                 v.push((xa[ref_ib] - xa[ib]) - (x[ref_ib] - x[ib]));
                 rows[ridx].push(k); // marker
                 let mut row = vec![0.0f64; nx];
