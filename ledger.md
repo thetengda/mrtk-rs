@@ -2271,3 +2271,19 @@ clas_osr_adjust_cpc 语义捕获：维护逐星 satcorr 上下文（currtow/prev
 3. adjust_r_dts（参考星历几何/钟差重算——内部调 satpos）
 4. zdres 装配接线 iodeflag 分支
 **验收**：移植后冻结残差应降 cm 级、AR nb 上升、位置收敛——若不收敛则剩余仅为编排细节
+
+## SIS 跟踪机制完整规范（03:35 移植全部素材齐）
+
+**更新逻辑**（satcorr 计算通路内每星每历元调用）：
+```
+dclk/orbit 为钟差/轨道改正值
+25s 边界（clk_tow - orb_tow == 25 即轨道比钟差旧 25s）且 prevtow 变化:
+    prevtow = clk_tow; prevsis = -dclk + orbit; previode = ssr.iode
+对齐时刻（orb_tow == clk_tow）且 currtow 未记:
+    周回绕/5s 间隔检查失败则弃
+    currsis = (-dclk + orbit) - prevsis; currtow = clk_tow
+posopt[9] 置位则跳过全部 SIS 跟踪
+```
+**adjust_cpc/prc**：pbias 改正历元 != currtow 且恰好差 30s（周回绕处理）→ iode 变则 iodeflag=1 且 cpc/prc -= currsis
+**adjust_r_dts**（iodeflag 时）：seleph 取 previode 旧星历 → ephpos 重算 rs/dts → RAC 帧轨道改正应用（负号）→ retr=geodist、retdts=dts+dclk/CLIGHT
+**zdres 接线**：iodeflag 时 modl 用 tmp_r/tmp_dts（参考星历）计算，CPC/PRC 回填差值补偿
