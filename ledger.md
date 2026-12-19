@@ -469,3 +469,19 @@ methodology note: the forensic chain was varerr-value comparison (upstream trace
 R per measurement) — no instrumented build needed. the display-precision standard forced
 row-level value comparison that structural review never caught (dt hardcoded since the
 first RTK skeleton — the golden 6mm tolerance had masked it).
+
+### D2-tail continuation spec (next segment):
+- mine ratio ~9 vs upstream ~350 in final 4 epochs — upstream covariance shrinks much
+  more across the series. VERIFIED mine uses xa for output only, never commits xa/Pa
+  into x/P — BUT upstream continuous mode also continues float (fix-hold is a separate
+  modear). so the divergence is in covariance GROWTH/SHRINKAGE rates across epochs:
+  suspects (ranked): (1) VAR_AMB initial variance when new ambiguity states init —
+  compare initx variance in udbias (mine vs upstream) — upstream inits x[bias]=cp/λ
+  with variance opt.std[0]²?? — READ the udbias tail initx call; (2) process noise
+  prn[0]²·|tt| scaling — mine may use wrong tt (epoch interval vs since-start);
+  (3) missing detslp_dop — doppler slip detection absent in mine, GF present;
+  (4) lock[] credit mechanism (minlock) unimplemented — affects fix flags in ddidx.
+- ALSO: s quadratic forms exactly ~2x upstream at epoch0 (3.22/1.61, 79.98/40.10) —
+  since R now bit-matches and ratios match, this implies uniform Qb factor 1/2;
+  candidate: upstream posvar gate manage_amb or initial position variance 60²? vs
+  mine — check what variance position states init with in rtk initx path.
