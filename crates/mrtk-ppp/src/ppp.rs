@@ -90,6 +90,10 @@ pub struct PppSsat {
     pub ionc: f64,
     /// geometry-free phase memory for slip detection (fidelity: ssat.gf)
     pub gf: f64,
+    /// epoch of the last gf value (fidelity: ssat.gft)
+    pub gft: Gtime,
+    /// learned gf rate m/s (fidelity: ssat.gfr)
+    pub gfr: f64,
     /// AR fix status per frequency, 0=float 1=WL-fixed 2=NL-fixed (fidelity: ssat.fix)
     pub fix: [u8; NFREQ],
 }
@@ -248,6 +252,25 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
     }
 }
 
+/// geometry-free slip detection with rate learning.
+/// fidelity: mrtk_ppp.c ppp_gfslip — a steady gf rate over a long interval is learned and
+/// extrapolated; short intervals never inherit a rate (GF_RATE_MINDT=30.5s). signed dt so
+/// backward passes see the same intervals.
+pub fn ppp_gfslip(ssat: &mut PppSsat, time: Gtime, g1: f64, thres: f64) -> bool {
+    const GF_RATE_MINDT: f64 = 30.5;
+    let g0 = ssat.gf;
+    let dg = g1 - g0;
+    let rate = ssat.gfr;
+    let dt = if g0 != 0.0 { time.timediff(&ssat.gft) } else { 0.0 };
+    ssat.gf = g1;
+    ssat.gft = time;
+    ssat.gfr = if dt.abs() > GF_RATE_MINDT { dg / dt } else { 0.0 };
+    if g0 == 0.0 || dg.abs() <= thres {
+        return false;
+    }
+    dt.abs() <= GF_RATE_MINDT || (dg - rate * dt).abs() > thres
+}
+
 /// fidelity: udbias_ppp core — process noise + init bias as L-P difference (IFLC v1: per freq non-iflc)
 fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
     let tt = ppp.tt.abs();
@@ -258,13 +281,9 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
         let mut gf_slip = false;
         if o.l[0] != 0.0 && o.l[1] != 0.0 {
             let g1 = o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2;
-            let g0 = ppp.ssat[(sat - 1) as usize].gf;
-            ppp.ssat[(sat - 1) as usize].gf = g1;
-            if g0 != 0.0 && (g1 - g0).abs() > 0.05 {
-                gf_slip = true;
-                if std::env::var("PPP_DEBUG").is_ok() {
-                    eprintln!("GF slip sat{} jump={:.3}", sat, g1 - g0);
-                }
+            gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
+            if gf_slip && std::env::var("PPP_DEBUG").is_ok() {
+                eprintln!("GF slip sat{}", sat);
             }
         }
         for f in 0..NFREQ {
