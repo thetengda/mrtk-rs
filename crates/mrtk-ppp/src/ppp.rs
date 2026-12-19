@@ -71,6 +71,8 @@ pub struct PppSsat {
     pub phw: f64,
     /// phase-derived iono delay memory for steering update (fidelity: ssat.ionc)
     pub ionc: f64,
+    /// geometry-free phase memory for slip detection (fidelity: ssat.gf)
+    pub gf: f64,
 }
 
 pub struct Ppp {
@@ -183,13 +185,27 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
     let tt = ppp.tt.abs();
     for (k, &sat) in sats.iter().enumerate() {
         let o = obs[k];
+        // fidelity: detslp_gf — geometry-free phase jump detection (thresslip=0.05m default);
+        // a jump marks slip on both frequencies, resetting the biases below
+        let mut gf_slip = false;
+        if o.l[0] != 0.0 && o.l[1] != 0.0 {
+            let g1 = o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2;
+            let g0 = ppp.ssat[(sat - 1) as usize].gf;
+            ppp.ssat[(sat - 1) as usize].gf = g1;
+            if g0 != 0.0 && (g1 - g0).abs() > 0.05 {
+                gf_slip = true;
+                if std::env::var("PPP_DEBUG").is_ok() {
+                    eprintln!("GF slip sat{} jump={:.3}", sat, g1 - g0);
+                }
+            }
+        }
         for f in 0..NFREQ {
             let j = ib(sat, f);
             if ppp.x[j] != 0.0 {
                 ppp.p[j + j * NX] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
             }
-            // slip reset
-            if o.lli[f] & 1 != 0 {
+            // slip reset — LLI flag or GF jump
+            if o.lli[f] & 1 != 0 || gf_slip {
                 initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
             }
             // init new bias — fidelity: udbias_ppp — bias = L - P + 2*ion*(freq1/freq3)^2
@@ -489,7 +505,7 @@ fn ppp_res(
         // fidelity: trop_model_prec — hydrostatic zenith from model, wet residual from state:
         // dtrp = m_h*zhd + m_w*(ztd_state - zhd); H partial dtdx[0] = m_w (wet mapping)
         let mapel = [0.0, el];
-        let (m_h, m_w) = mrtk_models::atmos::nmf(mrtk_core::time::Gtime::default(), &pos, &mapel);
+        let (m_h, m_w) = mrtk_models::atmos::nmf(obs[0].time, &pos, &mapel);
         let zhd = tropmodel(&pos, &zazel0, 0.0);
         let ztd_state = x[it()];
         let dtrp = m_h * zhd + m_w * (ztd_state - zhd);

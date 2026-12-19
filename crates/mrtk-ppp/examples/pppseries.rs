@@ -102,7 +102,11 @@ fn main() {
                 d
             };
             rs.push(r);
-            if std::env::var("PPP_DEBUG_V").is_ok() && _n == 2 {
+            if std::env::var("PPP_DUMP_AT")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                == Some(_n)
+            {
                 eprintln!(
                     "satpos sat{} rs={:.3} {:.3} {:.3} dtsm={:.3}",
                     o.sat,
