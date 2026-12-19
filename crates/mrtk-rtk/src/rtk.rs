@@ -738,6 +738,27 @@ fn resamb_lambda(rtk: &mut Rtk) -> usize {
         return 0;
     }
     rtk.ratio = if sv[0] > 0.0 { sv[1] / sv[0] } else { 0.0 };
+    if std::env::var("RTK_DEBUG_RESAMB").is_ok() {
+        static mut NCALL: usize = 0;
+        unsafe {
+            NCALL += 1;
+            if NCALL <= 2 {
+                eprintln!("RESAMB nb={} ratio={:.2} s={:.2}/{:.2}", nb, rtk.ratio, sv[0], sv[1]);
+                eprint!("Y  =");
+                for v in y.iter().take(nb) { eprint!(" {:.3}", v); }
+                eprintln!();
+                eprint!("QBd=");
+                for i in 0..nb { eprint!(" {:.6}", qb[i + i * nb]); }
+                eprintln!();
+                eprint!("N1 =");
+                for i in 0..nb { eprint!(" {:.3}", bmat[i]); }
+                eprintln!();
+                eprint!("N2 =");
+                for i in 0..nb { eprint!(" {:.3}", bmat[nb + i]); }
+                eprintln!();
+            }
+        }
+    }
     if sv[0] <= 0.0 || sv[1] / sv[0] < rtk.opt.arthres {
         return 0;
     }

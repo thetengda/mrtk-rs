@@ -406,3 +406,37 @@ the default assumption is implementation deviation, to be eliminated by debuggin
   Check FIRST whether upstream's epoch0 uses RINEX approx pos seed while ours starts
   cold — the read_approx_pos seeding was added for CLI but verify the PPP lane path
   actually receives it (the seeds pass through Inputs not postpos()).
+
+## 2026-12-19 D1 BREAKTHROUGH EVIDENCE: RTK epoch0 ratio gap isolated to Qb covariance structure
+
+upstream trace level-4 capture (/tmp/rtkup.pos.trace, regeneration command:
+`mrtk post -k rtk_reference.conf 07590920.05o 30400920.05o 07590920.05n -o out.pos -x 4`
+— NOTE -ts flag breaks obs loading, omit it; epochs process 2005/04/02?? dates in
+upstream stderr are wrong-looking but .pos output correct — the 07590920 data).
+
+epoch0 comparison (nb=12 both, same 7+1 sats, same L1+L2):
+- N(1) integer vectors IDENTICAL both sides (-36682456 -45341840 -75417490 ...)
+- upstream s=1.61/40.10 ratio=24.85; mine s=2.27/6.40 ratio=2.81
+- upstream N(2) differs from N(1) by up to 8-9 cycles per entry; mine N(2) adjacent ±1
+- my QBd diag: 1.3-6.7 cycles² — need upstream Qb for comparison (NOT in trace)
+
+ANALYSIS: ratio test s1/s0 is invariant to uniform Qb scaling — the difference is
+STRUCTURAL: correlation structure of the DD covariance. LAMBDA's integer reduction
+exploits correlations; upstream's Qb evidently has stronger off-diagonal correlation
+(sharper discrimination after reduction) OR a different magnitude distribution across
+entries. my per-entry s contributions are dominated by fractional parts of y vs a
+nearly-uncorrelated Qb. NEXT CONCRETE STEPS:
+1. capture upstream y/Qb — requires instrumented upstream build (trace lacks them);
+   instrument resamb_LAMBDA in mrtklib src/pos/mrtk_rtkpos.c to dump y/Qb for epoch0,
+   rebuild upstream, rerun. technique: fresh build from CURRENT upstream source (the
+   old libmrtklib.a is FDUMP-contaminated per audit rule).
+2. ALSO compare ddres R values: upstream epoch0 prints R=0.000039/0.000250(phase,sat-dep)
+   P1 R=0.385238/2.499377 — check what the two columns are in upstream ddres source and
+   compare against our measurement variance formation. variance errors propagate into P
+   and hence Qb correlation structure.
+3. check varerr()/ddcov formation fidelity: upstream `ddcov` trace line present — our
+   covariance-of-measurements assembly may be missing the elevation-dependent term or
+   the reference-satellite correlation terms (DD measurements share the reference sat,
+   creating OFF-DIAGONAL R correlations — if our R is diagonal where upstream's is not,
+   that alone explains the correlation-structure difference!). PRIME SUSPECT: DD noise
+   covariance off-diagonal terms from the common reference satellite.
