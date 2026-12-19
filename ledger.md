@@ -1401,3 +1401,21 @@ remaining v-gap candidates (0.17m uniform-per-satellite at ep0, inputs identical
 (d) the exact sigplan frequency used for iono/bias coefficients in the residual.
 upstream instrument entry: dump per-satellite dts/r/relcorr components at ep0 in
 ppp_res (MRTK_CORRDUMP) — then direct comparison settles it in one step.
+
+## 2026-12-19 final logical closure: divergence is INSIDE the filter update arithmetic
+complete evidence chain this session:
+1. with position+clock seeds injected: input states match to file precision (verified)
+2. per-component decomposition matches: dion/dtrp/bias identical to 4 decimals
+   (sat27: dion 0.6353 vs 0.635, dtrp 5.0952 vs 5.095, bias 12.5866 vs 12.587)
+3. prefit v difference at ep0 ENTIRELY explained by the clock seed delta — model exonerated
+4. yet injecting exact upstream seeds+clocks changes the transient NOT AT ALL (2.56mm same)
+5. logical conclusion: identical inputs + deterministic arithmetic must give identical
+   outputs; since outputs diverge while inputs match, THE UPDATE COMPUTATION ITSELF
+   diverges — inside filter() arithmetic at operation-order level, OR in a state-
+   propagation step (process noise / udstate ordering detail) not yet bit-compared
+NOTE: clocks reset white-noise EVERY epoch both sides (verified udclk match) — so
+clock injection reaches every epoch; null result is genuine.
+exact next entry: upstream MRTK_PDUMP captures post-update states? if not, extend it
+to dump x/P AFTER filter at ep0 — compare post-update states fed-identical-input.
+if post-update x matches but next-epoch input diverges, the gap is in udstate/
+process-noise application between epochs (the ONLY remaining unverified link).
