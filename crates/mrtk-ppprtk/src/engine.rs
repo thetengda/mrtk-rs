@@ -384,6 +384,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     }
     eng.x = upd.xp;
     eng.p = upd.pp;
+    // experiment: upstream runs a second filter pass per epoch (SND stage) —
+    // cheap approximation without zdres recompute: reapply the same
+    // measurement set once more. convergence weight doubles
+    if std::env::var("TWO_PASS").is_ok() {
+        if let Some(upd2) = filter2_update(&eng.x, &eng.p, &h_acc, &v_acc, &r_acc, nx, kacc) {
+            eng.x = upd2.xp;
+            eng.p = upd2.pp;
+        }
+    }
     // fidelity: upstream symmetrizes the covariance after every update —
     // roundoff asymmetry otherwise accumulates into the AR covariance chain
     for i in 0..nx {
