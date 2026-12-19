@@ -815,3 +815,17 @@ before upstream test-suite runs); mine PPP_PDUMP writes /tmp/rsstates.txt.
 - gfmeas uses RAW observations upstream (matches mine). thresslip 0.05 both.
 - remaining detector gaps: detslp_ll proper upstream semantics, detslp_dop/code/ssr,
   outc counting for absent satellites (upstream counts ALL MAXSAT per epoch).
+
+## 2026-12-19 D3 session 8b: CRITICAL — harness vs CLI lane divergence isolated
+at ep1/t30: harness internal ECEF states match upstream to 1mm (diff 0.001/-0.0007/-0.0008)
+but the CLI-lane pos output at the same epoch has height off by 4.66cm (60.2138 vs
+60.2604) while lat/lon match to 1.5mm. => THE EXAMPLE HARNESS IS MM-EXACT in early
+epochs; THE POSTPOS/CLI LANE CARRIES AN ADDITIONAL DEFECT. the harness pppseries and
+postpos differ in: seed construction chain, satellite admission order, epoch filtering,
+or the spp-seed handling. NEXT SESSION FIRST TASK: diff the two drivers line by line
+(postpos.rs PPP dispatch vs pppseries.rs) and find what postpos does differently —
+candidates: (1) precise-SPP seed implementation details, (2) satellite ordering into
+ppp_epoch (affects row order but not math), (3) rr0 seed timing — postpos may seed
+from broadcast-SPP or reuse stale position, (4) the glo_fcn/freq wiring. once the CLI
+lane reproduces the harness's mm-level early behavior, the remaining work is purely
+the marginal slip-event chain (detector completeness).
