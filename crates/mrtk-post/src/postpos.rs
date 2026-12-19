@@ -89,6 +89,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<(Vec<mrtk_io::r
             RnxKind::Obs => {
                 // fidelity: readrnx version dispatch — v2 files parse through the
                 // rinex2 reader into the same Obs stream
+                let prev_len = obs.len();
                 let ver = rinex_version(p);
                 if ver < 3.0 {
                     let mut o = mrtk_io::rinex2_obs::read_rinex2_obs(p).ok()?;
@@ -97,8 +98,10 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<(Vec<mrtk_io::r
                     let mut o = read_rinex_obs(p).ok()?;
                     obs.append(&mut o);
                 }
-                // fidelity: readobsnav — obs inputs are receiver-tagged in order (rcv 1,2)
-                for o in obs.iter_mut().filter(|o| o.rcv == 0) {
+                // fidelity: readobsnav — obs inputs are receiver-tagged in order (rcv 1,2);
+                // readers default rcv=1 so retag the just-appended range explicitly
+                let total = obs.len();
+                for o in obs[prev_len..total].iter_mut() {
                     o.rcv = rcv;
                 }
                 rcv += 1;
