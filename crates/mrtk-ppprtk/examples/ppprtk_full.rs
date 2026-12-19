@@ -71,6 +71,7 @@ fn main() {
         epochs.entry(o.time.sec).or_default().push(o);
     }
 
+    let mut compst = mrtk_clas::compdisp::CompState::default();
     let mut ch = ChannelState {
         grid_pos: mrtk_clas::griddef::read_grid_def(&grid_text).unwrap(),
         ..Default::default()
@@ -679,7 +680,7 @@ fn main() {
                 gmat: None,
                 emat: None,
             };
-            let osr = match corrmeas_assemble(&corr, &g2, &ssr, o.sat, t, sysc, &codes) {
+            let mut osr = match corrmeas_assemble(&corr, &g2, &ssr, o.sat, t, sysc, &codes) {
                 Ok(v) => v,
                 Err(e) => {
                     if std::env::var("GAL_DEBUG").is_ok()
@@ -704,6 +705,39 @@ fn main() {
                     continue;
                 }
             };
+            // fidelity: clas_osr_compensatedisp — time-variation compensation
+            // of signal bias + ionosphere (posopt[5]=1 meas path). comp_l is
+            // per-frequency and enters CPC additively downstream
+            {
+                let stec_time = series
+                    .first()
+                    .and_then(|se| se.data.iter().find(|d| d.sat == o.sat))
+                    .map(|d| d.time_gps_s);
+                let pb: Vec<f64> = osr.pbias[..2].to_vec();
+                let lamv: Vec<f64> = lams.to_vec();
+                let smode_row: Vec<i32> = corr.smode[(o.sat - 1) as usize][..2].to_vec();
+                let cl = mrtk_clas::compdisp::compensatedisp(
+                    &mut compst,
+                    stec_time,
+                    t,
+                    o.sat,
+                    osr.iono,
+                    &pb,
+                    &lamv,
+                    &[false, false],
+                    sysc,
+                    &smode_row,
+                );
+                for f in 0..2 {
+                    osr.comp_l[f] = cl[f];
+                }
+                if std::env::var("COMP_DEBUG").is_ok() && n_epochs % 200 == 100 && o.sat == 25 {
+                    eprintln!(
+                        "comp sat25 ep{} cl={:?} coef={} stec_time={:?} t={}",
+                        n_epochs, cl, compst.comp_coef[24], stec_time, t
+                    );
+                }
+            }
             // assemble corrections per freq → y vector (phase m, code m)
             for f in 0..2usize {
                 if cp_pr[f].1 == 0.0 {

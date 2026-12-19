@@ -3,6 +3,7 @@
 pub mod atmos;
 pub mod bank;
 pub mod bytestream;
+pub mod compdisp;
 pub mod corr;
 pub mod corrmeas;
 pub mod decode;

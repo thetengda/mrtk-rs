@@ -2795,3 +2795,14 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 **移植目标**：crates/mrtk-clas/src/corrmeas.rs 或新 compdisp.rs——状态挂引擎持久层——在 CPC 装配处加 compL 项（当前为 0）
 
 **上下文耗尽收尾——本节全部推送 master CI 绿——续作从 compensatedisp 移植+osr_entry 层开始——ledger 完整取证链**
+
+## compensatedisp 移植落地（16:50）——激活但非充分条件
+
+**已移植接线**：crates/mrtk-clas/src/compdisp.rs（2 测试绿）——状态机/位移系数/速率门/pbreset 语义全照上游——harness 接线 comp_l 入 CPC——COMP_DEBUG 实证激活：compL cm 级时变（±0.0002~0.08m 随历元）系数 coef 量级正确
+
+**判决**：轨迹零变化（median 13.38 不变）——**cm 级 compL 对米级主误差是二阶修正**——移植必要非充分——主误差源仍在他处
+
+**测量质量战役剩余嫌疑重排**：
+1. **相位偏差系统性错误**——半周偏置签名未解——osr_entry 信号选择层缺失导致的 smode 错配仍是头号嫌疑（X 码观测按配置码匹配）
+2. 模糊度初始化/重置链——udbias 初值系统性
+3. 双差构造的卫星对选择/参考星——结构性
