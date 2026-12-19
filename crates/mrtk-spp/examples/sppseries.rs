@@ -17,7 +17,7 @@ fn main() {
         let Some((sys, _)) = satno2sysprn(o.sat) else {
             continue;
         };
-        if sys == NavSys::Irn || sys == NavSys::Sbs || sys == NavSys::Glo {
+        if sys == NavSys::Irn || sys == NavSys::Sbs {
             continue;
         }
         if o.p[0] == 0.0 {

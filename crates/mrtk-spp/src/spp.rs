@@ -184,11 +184,14 @@ fn rescode(
     mask[0] = false;
     let mut ns = 0usize;
 
+    let mut drop_stat = [0usize; 8];
     for i in 0..n {
         if !sd[i].ok {
+            drop_stat[0] += 1;
             continue;
         }
         let Some(si) = sys_index_or_base(obs[i].sys) else {
+            drop_stat[1] += 1;
             continue;
         };
         let (r, e) = geodist(&sd[i].rs, &rr);
@@ -295,6 +298,12 @@ fn rescode(
         let vari =
             varerr(opt, azel[1], obs[i].sys) + sd[i].var + vion + vtrp + ERR_CBIAS * ERR_CBIAS;
         var.push(vari);
+    }
+    if std::env::var("SPP_DROP").is_ok() {
+        eprintln!(
+            "drop: sd_bad={} sysidx={} total_in={} ns={}",
+            drop_stat[0], drop_stat[1], n, ns
+        );
     }
     // constraint rows to avoid rank deficiency. fidelity: rescode tail
     for i in 0..NT {
