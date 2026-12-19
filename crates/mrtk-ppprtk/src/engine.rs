@@ -104,6 +104,9 @@ use crate::udstate::{udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, Udion
 
 /// per-epoch inputs the caller (integration layer) must resolve
 pub struct EpochInput<'a> {
+    pub adaptive_iono: bool,
+    pub forgetion: f64,
+    pub afgainion: f64,
     pub elmaskhold: f64,
     pub varholdamb: f64,
     pub partial_ar: bool,
@@ -349,6 +352,22 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             return;
         }
     };
+    // fidelity: adaptive ionosphere process noise (IONOOPT_EST_ADPT) —
+    // vd = K·v is exactly the state correction xp-x; Qp[j,j]=vd[j]^2 feeds the
+    // forgetting-factor recursion Q = forgetion·Q + (1-forgetion)·afgainion²·Qp
+    // (upstream ppp_rtk_pos epilogue, conf iono_forgetting=0.3 iono_gain=3.0)
+    if inp.adaptive_iono && eng.layout.ni > 0 {
+        for sat in 1..=300usize {
+            let j = eng.layout.ii(sat);
+            if j < nx && eng.x[j] != 0.0 {
+                let vd = upd.xp[j] - eng.x[j];
+                let qp = vd * vd;
+                let qq = eng.q[j + j * nx];
+                eng.q[j + j * nx] =
+                    inp.forgetion * qq + (1.0 - inp.forgetion) * inp.afgainion * inp.afgainion * qp;
+            }
+        }
+    }
     eng.x = upd.xp;
     eng.p = upd.pp;
     // fidelity: upstream symmetrizes the covariance after every update —

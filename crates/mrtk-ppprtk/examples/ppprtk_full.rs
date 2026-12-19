@@ -105,7 +105,7 @@ fn main() {
         prn1: 1e-3,
         prnionomax: 0.05,
         maxout: 1, // fidelity: upstream out_count=1
-        adaptive: false,
+        adaptive: true,
     };
     let udbias_params = mrtk_ppprtk::udstate::UdbiasParams {
         maxout: 5,
@@ -118,7 +118,7 @@ fn main() {
     let ddopt = DdresOpt {
         nf: 2,
         iono_est: iono_flag,
-        trop_est: true,
+        trop_est: false, // fidelity: upstream tropopt=off — zero trop states
         trop_estg: false,
         glomodear: 0,
         qzsmodear: if std::env::var("NO_QZSAR").is_ok() {
@@ -1039,6 +1039,11 @@ fn main() {
             partial_ar: std::env::var("NO_PAR").is_err(),
             // fidelity: upstream hold_elevation=30°, variance=0.001
             elmaskhold: 30.0f64.to_radians(),
+            // fidelity: upstream ionosphere=est-adaptive, conf iono_forgetting=0.3
+            // iono_gain=3.0
+            adaptive_iono: true,
+            forgetion: 0.3,
+            afgainion: 3.0,
             varholdamb: 0.001,
             dynamics: true,
             time_gps_s: t,
