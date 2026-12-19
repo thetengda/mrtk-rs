@@ -536,6 +536,85 @@ pub fn sub_get_close_cssr(
     })
 }
 
+/// fidelity: add_base_value_to_cbias/pbias — compact SSR transmits absolute
+/// base biases in the entry at each 30-second boundary and delta-only values
+/// in between. retrieval composes final = delta + base, matching signals by
+/// smode value. returns None when the entry IS the base or no base entry with
+/// the family flag exists at the boundary (composition is then a no-op).
+/// `family` is 0x01 for code, 0x02 for phase.
+pub fn add_base_value(
+    bank: &BankCtrl,
+    entry_idx: usize,
+    family: i32,
+    req_network: i32,
+) -> Option<BiasBankEntry> {
+    let e = &bank.bias[entry_idx];
+    let basetime = e.time_gps_s - (e.time_gps_s % 30.0);
+    if (basetime - e.time_gps_s).abs() < 1e-9 {
+        return None;
+    }
+    // fidelity: upstream pairs across the network-0 boundary — a network-0
+    // entry composes with the requested network's base; a network-specific
+    // entry composes with the network-0 base
+    let base_net = if e.network == 0 { req_network } else { 0 };
+    let base = bank
+        .bias
+        .iter()
+        .find(|b| b.in_use && b.time_gps_s == basetime && b.network == base_net)?;
+    if base.bflag & family != family {
+        return None;
+    }
+    let mut out = BiasBankEntry {
+        in_use: e.in_use,
+        time_gps_s: e.time_gps_s,
+        network: e.network,
+        bflag: e.bflag,
+        prn: e.prn,
+        udi: e.udi,
+        iod: e.iod,
+        smode: e.smode.clone(),
+        sflag: e.sflag.clone(),
+        cbias: e.cbias.clone(),
+        pbias: e.pbias.clone(),
+        discnt: e.discnt.clone(),
+    };
+    let (src_field, dst_is_phase) = if family == 0x02 {
+        (&base.pbias, true)
+    } else {
+        (&base.cbias, false)
+    };
+    let _ = dst_is_phase;
+    for i in 0..MAXSAT {
+        if out.prn[i] == 0 || base.prn[i] == 0 {
+            continue;
+        }
+        for j in 0..MAXCODE {
+            if base.smode[i][j] == 0 || (base.sflag[i][j] & family) == 0 {
+                continue;
+            }
+            // find the slot in the delta entry holding the same signal mode
+            let Some(pos) = (0..MAXCODE).find(|&p| out.smode[i][p] == base.smode[i][j]) else {
+                continue;
+            };
+            let base_v = src_field[i][j];
+            let dst = if family == 0x02 {
+                &mut out.pbias[i][pos]
+            } else {
+                &mut out.cbias[i][pos]
+            };
+            // sentinel-invalid propagates; valid pairs sum
+            if *dst > -9000.0 && base_v > -9000.0 {
+                *dst += base_v;
+            } else {
+                *dst = -10000.0;
+            }
+            out.discnt[i][pos] |= base.discnt[i][j];
+            out.sflag[i][pos] |= family;
+        }
+    }
+    Some(out)
+}
+
 // fidelity: corr_bias_slot — exact mode slot else first empty
 pub fn corr_bias_slot(smode: &[i32; MAXCODE], mode: i32) -> Option<usize> {
     if let Some(i) = smode.iter().position(|&s| s == mode) {

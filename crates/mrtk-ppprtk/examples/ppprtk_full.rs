@@ -164,6 +164,28 @@ fn main() {
             drop_corr += 1;
             continue;
         }
+        if std::env::var("BANKTIME_DEBUG").is_ok() && n_epochs == 30 {
+            let mut rows: Vec<String> = ch
+                .bank
+                .bias
+                .iter()
+                .filter(|e| e.in_use)
+                .take(12)
+                .map(|e| {
+                    format!(
+                        "t%30={:.0} net{} bflag{} pb25={:.2}",
+                        e.time_gps_s % 30.0,
+                        e.network,
+                        e.bflag,
+                        e.pbias[24][0]
+                    )
+                })
+                .collect();
+            rows.sort();
+            for r in rows {
+                eprintln!("banktime {}", r);
+            }
+        }
         let mut corr = None;
         for &tt in &[t, tf] {
             if tt <= 0.0 {

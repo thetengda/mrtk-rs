@@ -127,8 +127,26 @@ pub fn bank_get_close(bank: &BankCtrl, time: f64, network: i32, fastfix: bool) -
     }
     let set = sub_get_close_cssr(bank, time, network, fastfix)?;
     let mut corr = ClasCorr::default();
-    let pb = &bank.bias[set.pbias];
-    let cb = &bank.bias[set.cbias];
+    // fidelity: sub_get_close_cssr composes delta+base biases before use —
+    // the composed copies only materialize when a 30 s-boundary base entry
+    // exists; otherwise the raw bank entries are already absolute
+    // BASE_COMPOSE experiment: the delta+base composition regressed frozen-truth
+    // residuals (sat26 -5.1->-6.2, QZS -0.3->+5.5) — either the pairing semantics
+    // differ from the upstream reading or the stream carries absolute values.
+    // gated off pending upstream-instrumented verification; see ledger.
+    let compose = std::env::var("BASE_COMPOSE").is_ok();
+    let pb_owned = if compose {
+        crate::bank::add_base_value(bank, set.pbias, 0x02, network)
+    } else {
+        None
+    };
+    let cb_owned = if compose {
+        crate::bank::add_base_value(bank, set.cbias, 0x01, network)
+    } else {
+        None
+    };
+    let pb = pb_owned.as_ref().unwrap_or(&bank.bias[set.pbias]);
+    let cb = cb_owned.as_ref().unwrap_or(&bank.bias[set.cbias]);
     let ob = &bank.orbits[set.orbit];
     let ck = &bank.clocks[set.clock];
     let tr = &bank.trop[set.trop];
