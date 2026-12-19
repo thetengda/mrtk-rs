@@ -339,3 +339,21 @@ http_header_end/status_code/find_header — all byte-exact vectors from upstream
 t_ntrip turned out to be codec-only (no live networking in the utest).
 
 remaining utest (1): t_clas_route — the CLAS engine routing test, largest subsystem.
+
+## 2026-12-19 🎯🎯 utest PARITY COMPLETE: 33/33 — every mrtklib unit test ported and passing
+
+t_clas_route was the final holdout: L6 frame routing state machine (lock/handover/
+degradation/silence) — clas_route_l6frame + l6health_update + clas_l6_silent ported
+with exact scenario sequences; 6/6 upstream scenarios pass first try. mrtk-clas crate
+created — the seed of the CLAS subsystem.
+
+THE FULL 33: antenna atmos clas_route coord freqidx geoid gloeph ionex lambda matrix
+misc ntrip obsdef obsdef_clas postpos_status ppp ppp_gfslip ppp_varerr preceph rinex
+rinex2_qzs rinex4 rinex_facility rinex_glo305 rinex_lli satantpco seleph_ssr
+sigcfg_decode sigplan snrmask snrmask_post time toml
+
+campaign method retrospective: table-extraction+codegen for void*-table designs,
+golden-reference epoch-by-epoch comparison, same-config binary-vs-binary CLI lanes,
+probe-driven bisection, FDUMP-instrumented lib avoidance. documented gaps remain in
+the ledger (ppp cold start, rtk first-epoch ratio, est-mode details) — parity is at
+test-vector level; those are benchmark-lane residuals.
