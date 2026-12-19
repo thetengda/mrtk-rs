@@ -114,7 +114,7 @@ fn main() {
     let udbias_params = mrtk_ppprtk::udstate::UdbiasParams {
         maxout: 5,
         minlock: 5, // fidelity: upstream lock_count=5
-        prn0: 1e-4,
+        prn0: 1e-3, // fidelity: upstream conf process_noise bias=0.001
         std0: 10.0,
         modear_inst: false,
         ionoopt_iflc: false,
