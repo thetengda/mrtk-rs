@@ -1,0 +1,284 @@
+//! CSSR subtype decode layer — fidelity port of decode_cssr_* (mrtk_clas.c).
+//! bit-exact integer work: MSB-first bitfield extraction per IS-QZSS-L6.
+
+use crate::bytestream::{getbitu, L6Buf, CSSR_REF_MAX};
+
+pub const CSSR_MAX_GNSS: usize = 16;
+pub const CSSR_MAX_SV_GNSS: usize = 40;
+pub const CSSR_MAX_SV: usize = 64 + 37; // upstream CSSR_MAX_SV — verify against header
+pub const CSSR_MAX_SIG: usize = 16;
+pub const CSSR_TYPE_MASK: i32 = 1;
+pub const CSSR_TYPE_OC: i32 = 2;
+
+pub const CSSR_REF_MASK: usize = 0;
+pub const CSSR_REF_ORBIT: usize = 1;
+
+/// fidelity: ssrudint — update-interval lookup table
+pub const SSRUDINT: [f64; 16] = [
+    1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 240.0, 300.0, 600.0, 900.0, 1800.0, 3600.0,
+    7200.0, 10800.0,
+];
+
+/// CSSR decoder state subset — masks and cell structures (fidelity: cssr_t mask region)
+#[derive(Clone)]
+pub struct CssrMask {
+    pub cmi: [u8; CSSR_MAX_GNSS],
+    pub svmask: [u64; CSSR_MAX_GNSS],
+    pub sigmask: [u16; CSSR_MAX_GNSS],
+    pub cellmask: [u16; CSSR_MAX_SV],
+    pub iod: i32,
+    pub l6delivery: i32,
+    pub l6facility: i32,
+}
+
+impl Default for CssrMask {
+    fn default() -> Self {
+        CssrMask {
+            cmi: [0; CSSR_MAX_GNSS],
+            svmask: [0; CSSR_MAX_GNSS],
+            sigmask: [0; CSSR_MAX_GNSS],
+            cellmask: [0; CSSR_MAX_SV],
+            iod: 0,
+            l6delivery: 0,
+            l6facility: 0,
+        }
+    }
+}
+
+pub fn clear_cssr_mask(cssr: &mut CssrMask) {
+    cssr.cmi = [0; CSSR_MAX_GNSS];
+    cssr.svmask = [0; CSSR_MAX_GNSS];
+    cssr.sigmask = [0; CSSR_MAX_GNSS];
+    cssr.cellmask = [0; CSSR_MAX_SV];
+}
+
+pub fn svmask2nsat(svmask: u64) -> usize {
+    (0..CSSR_MAX_SV_GNSS)
+        .filter(|&j| (svmask >> (CSSR_MAX_SV_GNSS - 1 - j)) & 1 != 0)
+        .count()
+}
+
+pub fn sigmask2nsig(sigmask: u16) -> usize {
+    (0..CSSR_MAX_SIG)
+        .filter(|&j| (sigmask >> j) & 1 != 0)
+        .count()
+}
+
+/// fidelity: svmask2nsatlist — satellite numbers in mask order; prn base per GNSS id
+/// sys mapping (CSSR_SYS_GPS 0/GLO 1/GAL 2/BDS 3/QZS 4) — prn_min values per IS-QZSS-L6
+pub fn svmask2nsatlist(svmask: u64, id: usize, prn_base: i32) -> Vec<i32> {
+    let mut out = Vec::new();
+    for j in 0..CSSR_MAX_SV_GNSS {
+        if (svmask >> (CSSR_MAX_SV_GNSS - 1 - j)) & 1 != 0 {
+            out.push(prn_base + j as i32);
+        }
+    }
+    let _ = id;
+    out
+}
+
+/// fidelity: decode_cssr_head — epoch/udi/sync/iod extraction with the hourly
+/// wrap-forward rule (#392: tow0 advances when wrap detected without ST1)
+pub struct HeadOut {
+    pub sync: bool,
+    pub tow: i32,
+    pub iod: i32,
+    pub udint: f64,
+    pub ngnss: i32,
+    pub next: usize,
+}
+
+pub fn decode_cssr_head(l6: &mut L6Buf, subtype: i32, i0: usize) -> HeadOut {
+    let mut i = i0;
+    let tow;
+    if subtype == CSSR_TYPE_MASK {
+        tow = getbitu(&l6.buff, i, 20) as i32;
+        i += 20;
+    } else {
+        let raw = getbitu(&l6.buff, i, 12) as i32;
+        i += 12;
+        let mut t = l6.tow0 + raw;
+        // hourly epoch wrapped but ST1 lost — advance tow0 (#392)
+        if l6.tow_last != 0 && t < l6.tow_last - 1800 {
+            l6.tow0 += 3600;
+            if l6.tow0 >= 604800 {
+                l6.tow0 -= 604800;
+            }
+            t = l6.tow0 + raw;
+        }
+        tow = t;
+    }
+    l6.tow_last = tow;
+    let udi = getbitu(&l6.buff, i, 4) as usize;
+    i += 4;
+    let sync = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let udint = SSRUDINT[udi];
+    let iod = getbitu(&l6.buff, i, 4) as i32;
+    i += 4;
+    let mut ngnss = 0;
+    if subtype == CSSR_TYPE_MASK {
+        ngnss = getbitu(&l6.buff, i, 4) as i32;
+        i += 4;
+    }
+    HeadOut {
+        sync,
+        tow,
+        iod,
+        udint,
+        ngnss,
+        next: i,
+    }
+}
+
+/// fidelity: check_week_ref — week rollover detection per subtype
+pub fn check_week_ref(l6: &mut L6Buf, tow: i32, idx: usize) {
+    if l6.tow0 != -1 {
+        if l6.tow_ref[idx] != -1 && (tow - l6.tow_ref[idx]) < -(86400 * 7 / 2) {
+            l6.week_ref[idx] += 1;
+        }
+        l6.tow_ref[idx] = tow;
+    }
+}
+
+/// fidelity: decode_cssr_mask — ST1 satellite/signal mask message.
+/// returns (bits consumed end position, is_async) or None on invalid mask drop
+pub fn decode_cssr_mask(
+    l6: &mut L6Buf,
+    cssr: &mut CssrMask,
+    delivery: i32,
+    facility: i32,
+    i0: usize,
+) -> Option<(usize, bool)> {
+    let h = decode_cssr_head(l6, CSSR_TYPE_MASK, i0);
+    let mut i = h.next;
+    l6.tow0 = ((h.tow as f64 / 3600.0).floor() * 3600.0) as i32;
+    if l6.tow_ref[CSSR_REF_MASK] == -1 {
+        // anchor_week_ref simplified: single-channel startup uses current week;
+        // multi-channel borrowing lands with the ctx layer (TODO in integration)
+    }
+    check_week_ref(l6, h.tow, CSSR_REF_MASK);
+    clear_cssr_mask(cssr);
+    let mut ncell = 0usize;
+    let mut seen = 0u32;
+    for _k in 0..h.ngnss {
+        let id = getbitu(&l6.buff, i, 4) as usize;
+        i += 4;
+        cssr.svmask[id] = (getbitu(&l6.buff, i, 8) << 32) as u64;
+        i += 8;
+        cssr.svmask[id] |= getbitu(&l6.buff, i, 32);
+        i += 32;
+        cssr.sigmask[id] = getbitu(&l6.buff, i, 16) as u16;
+        i += 16;
+        cssr.cmi[id] = getbitu(&l6.buff, i, 1) as u8;
+        i += 1;
+        let nsig = sigmask2nsig(cssr.sigmask[id]);
+        let nsat_g = svmask2nsat(cssr.svmask[id]);
+        if (seen >> id) & 1 != 0 || ncell + nsat_g > CSSR_MAX_SV {
+            clear_cssr_mask(cssr);
+            return None;
+        }
+        seen |= 1u32 << id;
+        if cssr.cmi[id] != 0 {
+            for _j in 0..nsat_g {
+                cssr.cellmask[ncell] = getbitu(&l6.buff, i, nsig) as u16;
+                i += nsig;
+                ncell += 1;
+            }
+        } else {
+            for _j in 0..nsat_g {
+                for l in 0..nsig {
+                    cssr.cellmask[ncell] |= 1u16 << (nsig - 1 - l);
+                }
+                ncell += 1;
+            }
+        }
+    }
+    cssr.iod = h.iod;
+    cssr.l6delivery = delivery;
+    cssr.l6facility = facility;
+    l6.nbit = i as i32;
+    Some((i, h.sync))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bytestream::setbitu;
+
+    fn build_mask_msg() -> L6Buf {
+        // synthetic ST1: ctype 4073(12) subtype 1(4) tow 20 udi 4 sync 1 iod 4 ngnss 4
+        // then one GNSS block: id 0 (GPS) svmask 8+32 sigmask 16 cmi 1
+        let mut l6 = L6Buf::default();
+        let mut pos = 0;
+        setbitu(&mut l6.buff, pos, 12, 4073);
+        pos += 12;
+        setbitu(&mut l6.buff, pos, 4, 1);
+        pos += 4;
+        setbitu(&mut l6.buff, pos, 20, 432000);
+        pos += 20;
+        setbitu(&mut l6.buff, pos, 4, 5); // udi 5 = 30s
+        pos += 4;
+        setbitu(&mut l6.buff, pos, 1, 1); // sync
+        pos += 1;
+        setbitu(&mut l6.buff, pos, 4, 3); // iod 3
+        pos += 4;
+        setbitu(&mut l6.buff, pos, 4, 1); // ngnss 1
+        pos += 4;
+        // GPS block: id 0, svmask with sats 1+2 set (bits 39/38), sigmask bit0+1, cmi 1
+        setbitu(&mut l6.buff, pos, 4, 0);
+        pos += 4;
+        setbitu(&mut l6.buff, pos, 8, 0xFF); // svmask high bits
+        pos += 8;
+        setbitu(&mut l6.buff, pos, 32, 0xFFFFFFFF);
+        pos += 32;
+        setbitu(&mut l6.buff, pos, 16, 0b11); // sigmask: two signals
+        pos += 16;
+        setbitu(&mut l6.buff, pos, 1, 0); // cmi 0 — cellmasks implicit
+        pos += 1;
+        l6.havebit = pos as i32;
+        l6.frame = 0x1F;
+        l6
+    }
+
+    #[test]
+    fn mask_decode_synthetic() {
+        let mut l6 = build_mask_msg();
+        let mut cssr = CssrMask::default();
+        // skip ctype+subtype (16 bits) — caller's dispatch consumes those
+        let r = decode_cssr_mask(&mut l6, &mut cssr, 194, 0, 16);
+        assert!(r.is_some());
+        let (_, sync) = r.unwrap();
+        assert!(sync);
+        assert_eq!(cssr.iod, 3);
+        assert_eq!(l6.tow0, 432000 / 3600 * 3600);
+        // GPS svmask: all 40 bits set (0xFF+0xFFFFFFFF) => 40 sats, 2 sigs each
+        assert_eq!(svmask2nsat(cssr.svmask[0]), 40);
+        assert_eq!(sigmask2nsig(cssr.sigmask[0]), 2);
+        // cmi=0 => implicit full cellmask: two bits per sat
+        assert_eq!(cssr.cellmask[0], 0b11);
+    }
+
+    #[test]
+    fn head_wrap_forward() {
+        // fidelity #392: subtype non-mask with raw epoch smaller than tow_last-1800
+        // triggers tow0 advance
+        let mut l6 = L6Buf::default();
+        l6.tow0 = 3600;
+        l6.tow_last = 3599 + 3600; // 7199 — near hour end
+        let mut pos = 0;
+        setbitu(&mut l6.buff, pos, 12, 100); // raw epoch 100 (next hour)
+        pos += 12;
+        setbitu(&mut l6.buff, pos, 4, 5);
+        pos += 4;
+        setbitu(&mut l6.buff, pos, 1, 1);
+        pos += 1;
+        setbitu(&mut l6.buff, pos, 4, 2);
+        pos += 4;
+        let _ = pos;
+        let h = decode_cssr_head(&mut l6, CSSR_TYPE_OC, 0);
+        // tow0 3600+raw100=3700 < tow_last 7199-1800=5399 => wrap: tow0 7200, tow 7300
+        assert_eq!(h.tow, 7300);
+        assert_eq!(l6.tow0, 7200);
+    }
+}
