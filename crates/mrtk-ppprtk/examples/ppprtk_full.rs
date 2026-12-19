@@ -434,12 +434,14 @@ fn main() {
             let mut lams = vec![0.0f64; 2];
             let mut yv = vec![0.0f64; 4];
             let mut cp_pr = [(0.0f64, 0.0f64); 2];
-            // fidelity: the claslib golden lane runs L1+L5 with L1-only fallback
-            // for satellites lacking L5 — frequency index 1 maps to the L5 slot
-            let SLOT_MAP: [usize; 2] = if std::env::var("L2_LANE").is_ok() {
-                [0, 1]
-            } else {
+            // fidelity: the upstream golden lane runs GPS on L1+L2W (conf
+            // signals G1C+G2W) — frequency index 1 maps to the L2 slot. the L5
+            // lane stays behind L5_LANE for experiment; its bias resolution
+            // proved inconsistent on this dataset
+            let SLOT_MAP: [usize; 2] = if std::env::var("L5_LANE").is_ok() {
                 [0, 2]
+            } else {
+                [0, 1]
             };
             for f in 0..2usize {
                 let slot = SLOT_MAP[f];
