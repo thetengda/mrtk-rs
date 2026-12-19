@@ -2331,3 +2331,17 @@ iono 原值:  v=-5.13   归零: v=-1.37   翻转: v=+2.39   → 完美线性 v(k
 **验证路径**：对照上游 decode_cssr_stec/grid 的卫星顺序语义——网络掩码 bit 序 vs prn 序——quick win 候选；或上游插桩转储逐星 stec 值直接对比
 
 **附带证据**：即使 iono 归零 sat26 仍 -1.37m 残余——轨道/钟差/pbias 层还有次要错误（或该星就该被排除——上游 11 星选择问题仍未解）
+
+## 苏醒行动计划——上游插桩运行是唯一决定性路径（05:45 会议终）
+
+**为何必须上游直跑**：残差分析已到推断极限——k* 零交叉分析被轨道/pbias 残差混杂，逐星归因不再可靠。需要上游在相同输入（0627239Q.obs + 2019239Q.l6 + sept nav + clas_grid.def）的逐星改正值转储（stec/trop/pbias/cbias/deph/dclk）直接数值对比
+
+**上游运行资产**：/home/ubuntu/repos/mrtklib/build/mrtk 二进制已存在（ver 0.7.20 含 post 命令=rnx2rtkp）——claslib 参考生成脚本在 tests/data/claslib/generate_reference.sh（用上游 claslib util/rnx2rtkp+kinematic.conf，上游目录不在本地——mrtk post 可直接替代）——toml 配置样本在 tests/data/claslib/*.toml
+**步骤**：1) 解 tar 包取 0627239Q.bnx/nav 2) mrtk post 配置 PPPRTK 车道跑通复现 ref_L6.nmea 3) 重编译加 TRACE/插桩转储逐星改正值 4) 逐值对比定位错误分量
+
+**已确证事实锚点**（全部实验证据在案）：
+- iode 匹配星历选择修复（初始误差 4.3→0.7m）✓ 已提交
+- 电离层改正如归零 sat25/26 残差减半——STEC 链值错误（但混有其他残差）
+- sat29/31 全链完美——引擎/装配/改正框架本身正确
+- STEC 解码位序/卫星索引语义与上游逐字一致（已对照排除）
+- sat96 iono=-1.12 负值可疑（slant TEC 应正——或 STEC 是相对基准的残差语义——解码 stec0+dstec 合成时再核对）
