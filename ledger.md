@@ -584,3 +584,19 @@ lane needs harness untangling (golden test tolerances still pass; mean3d 0.221 n
 0.115 in golden lane measurement). NEXT: (a) verify epoch0 G10 broadcast clock vs
 upstream trace (satpos lines), (b) why G01/G07/G08 missing from my epoch0 satellite
 set — prime suspect for remaining position divergence since upstream converges with 6.
+
+## 2026-12-19 D4 satellite-dropout investigation partial (in progress state):
+FACTS: epoch0 obs HAS G01/07/08/02/14/16 with full C1C/L1C/C2L/L2L. precise orbit/clock
+evaluation SUCCEEDS for all (satpos probe prints sat1/2/7/8/10/14/16/27/30 with valid
+rs/dtsm). satellite clock values verified correct against CLK file (G10 -0.587ms matches
+both broadcast and precise). yet only sats 10/27/30 produce cmp rows at epoch0.
+probe (PPP_PROBE=1) shows persistent "no iono state" drops for sat2/22/16 — iono states
+NEVER initialize for them across all epochs; sats 1/7/8 produce NO probe lines at all
+(neither el-mask nor no-iono) yet no cmp rows — unresolved contradiction, NEXT: probe
+the udiono init path itself (freq_of zero? p slots empty at obs level? exclusion at
+prefit iteration 0 before print?). ALSO: my residual path still applies OSB corrections
+in measurement formation (meas = raw + osb_corr) — upstream empirically does NOT
+(ionp proof) — if corr_meas OSB is option-gated upstream, the residual path must match;
+VERIFY whether removing it changes steady state — quickest experiment next session.
+IMPORTANT HARNESS NOTE: pppseries is a DEBUG harness — its epochs keys start 432000,
+sat sets differ from the golden/postpos lanes. validate final numbers on the CLI lane.

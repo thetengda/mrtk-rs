@@ -823,10 +823,12 @@ fn ppp_res(
         let sat = o.sat;
         let (r0, e) = geodist(&rs[i], &rr);
         if r0 <= 0.0 {
+            if std::env::var("PPP_PROBE").is_ok() { eprintln!("probe sat{} drop: r0<=0", sat); }
             continue;
         }
         let (el, _az) = satazel(&pos, &e);
         if el < ppp.opt.elmin {
+            if std::env::var("PPP_PROBE").is_ok() { eprintln!("probe sat{} drop: el {:.1} < mask", sat, el.to_degrees()); }
             continue;
         }
         // fidelity: trop_model_prec — hydrostatic zenith from model, wet residual from state:
@@ -869,8 +871,8 @@ fn ppp_res(
             let dion = if x[ii(sat)] != 0.0 {
                 x[ii(sat)]
             } else {
-                if std::env::var("PPP_DEBUG_V").is_ok() {
-                    eprintln!("skip sat{} no iono", sat);
+                if std::env::var("PPP_DEBUG_V").is_ok() || std::env::var("PPP_PROBE").is_ok() {
+                    eprintln!("probe sat{} drop: no iono state", sat);
                 }
                 continue;
             };
