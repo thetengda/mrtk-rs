@@ -384,9 +384,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             eng.ssat[(o.sat - 1) as usize].sys = o.sys;
             eng.ssat[(o.sat - 1) as usize].el = o.azel[1];
         }
-        if std::env::var("IBX_DEBUG").is_ok()
-            && (1566921639.0 - inp.time_gps_s).abs() < 0.5
-        {
+        if std::env::var("IBX_DEBUG").is_ok() && (1566921639.0 - inp.time_gps_s).abs() < 0.5 {
             for sat in [26usize, 29, 32] {
                 let i0 = eng.layout.ib(sat, 0);
                 let i1 = eng.layout.ib(sat, 1);

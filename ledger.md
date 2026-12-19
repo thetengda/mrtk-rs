@@ -3115,3 +3115,14 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 3. 以对比指标驱动 AR/reset/fracs 攻坚——每个修复用显示精度差异量化
 
 **本段战役终态**：median 13.4→1.24m——单调收敛实证——watchdog/AR/fracs 三件套在案——全部探针/插桩/回放基础设施完备
+
+## ★ benchmark 对齐基础设施打通（01:10）——vs-upstream median 0.96m
+
+**对齐指标确立**：上游 $POS golden（2097历元——tow230485起 2032 历元 FIXED）vs 我方 ppprtk_full.pos——逐历元 ecef 差——**median 0.96m / p10 0.44 / min 0.24**——重置垃圾历元已修（last_valid 兜底——sol.rr 持久化语义）
+
+**差距结构**：上游 FIXED 厘米级 vs 我方 FLOAT 米级——**最后 1 米 = AR 固定**——fracs/reset 鸡生蛋链在案
+
+**续作开门三项**：
+1. 对比脚本固化（本段 python 内联版入 tools/ 或 examples——M7 compare 模式）
+2. reset 循环破解——holdamb/fix-and-hold 机制移植（上游 mode=fix-and-hold 配置在案——hold 一旦固定即保持——我方未移植）——**fix-and-hold 可能是上游破局的钥匙机制**
+3. 上游 elmaskar=20°/hold_elevation=30°/partial_ar 配置对齐核查

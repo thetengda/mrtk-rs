@@ -137,6 +137,7 @@ fn main() {
     };
 
     let mut out = String::new();
+    let mut last_valid = [rr0[0], rr0[1], rr0[2]];
     let mut n_epochs = 0usize;
     let mut float_count = 0usize;
     let mut n_resets = 0usize;
@@ -1088,9 +1089,21 @@ fn main() {
         }
         if eng.sol.stat == SOLQ_FIX || eng.sol.stat == SOLQ_FLOAT {
             let x = &eng.x;
+            // fidelity: upstream writes sol.rr which persists across reset
+            // epochs — a zeroed filter state must not reach the output as an
+            // earth-centre garbage position (hold the last valid coordinate)
+            let norm = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
+            if norm > 6.0e6 && norm < 7.0e6 {
+                last_valid = [x[0], x[1], x[2]];
+            }
+            let (ox, oy, oz) = if norm > 6.0e6 && norm < 7.0e6 {
+                (x[0], x[1], x[2])
+            } else {
+                (last_valid[0], last_valid[1], last_valid[2])
+            };
             out.push_str(&format!(
                 "{} {:.4} {:.4} {:.4} {} {:.2}\n",
-                sec, x[0], x[1], x[2], eng.sol.stat, eng.sol.ratio
+                sec, ox, oy, oz, eng.sol.stat, eng.sol.ratio
             ));
         }
     }
