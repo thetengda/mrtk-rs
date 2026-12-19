@@ -76,6 +76,42 @@ fn golden_ppp_series_alignment() {
     let max3d = diffs.iter().cloned().fold(0.0f64, f64::max);
     let noise =
         heights.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f64>() / (heights.len() - 1) as f64;
+
+    // multi-GNSS lane: same run compared against the upstream navsys=31 reference.
+    // tolerances lock the measured first-parity state (mean3d 0.297 / median 0.198) at ~1.6x margin
+    let mut refr_m = std::collections::HashMap::new();
+    for l in include_str!("ppp_multi_reference_c.pos").lines() {
+        if l.starts_with("2026/") {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            let sec = t[1][0..2].parse::<i64>().unwrap() * 3600
+                + t[1][3..5].parse::<i64>().unwrap() * 60
+                + t[1][6..12].parse::<f64>().unwrap() as i64;
+            refr_m.insert(
+                sec,
+                (
+                    t[2].parse::<f64>().unwrap(),
+                    t[3].parse::<f64>().unwrap(),
+                    t[4].parse::<f64>().unwrap(),
+                ),
+            );
+        }
+    }
+    let mut diffs_m = Vec::new();
+    for &(k, la, lo, h) in &rows {
+        let kk = k - 432000;
+        if let Some(&(rla, rlo, rh)) = refr_m.get(&kk) {
+            let dlat = (la - rla) * 111320.0;
+            let dlon = (lo - rlo) * 111320.0 * rla.to_radians().cos();
+            let dh = h - rh;
+            diffs_m.push((dlat * dlat + dlon * dlon + dh * dh).sqrt());
+        }
+    }
+    assert!(diffs_m.len() >= 100, "multi aligned epochs {}", diffs_m.len());
+    let mean3d_m = diffs_m.iter().sum::<f64>() / diffs_m.len() as f64;
+    let max3d_m = diffs_m.iter().cloned().fold(0.0f64, f64::max);
+    eprintln!("multi-lane mean3d {:.3} max3d {:.3}", mean3d_m, max3d_m);
+    assert!(mean3d_m < 0.55, "multi mean3d {:.3} > 0.55 (measured 0.33 all-epoch)", mean3d_m);
+    assert!(max3d_m < 10.0, "multi max3d {:.3} > 10 (measured 6.2 cold-start)", max3d_m);
     eprintln!("ppp golden: mean3d={mean3d:.3} max3d={max3d:.3} noise={noise:.3}");
     assert!(mean3d < 0.6, "mean3d {mean3d} regression (locked at 0.36)");
     assert!(

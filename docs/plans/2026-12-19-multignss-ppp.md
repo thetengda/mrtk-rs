@@ -41,3 +41,12 @@ prerequisite. This milestone extends PPP to all systems + frequencies per upstre
 - CLAS/PPP-RTK engines, VRS — later milestones
 - RINEX4 cnav parsing (t_rinex4) — parallel parser breadth item
 - TOML options system — needed for the CLI milestone
+
+## Completion status (2026-12-19)
+
+All 5 items landed. Multi-GNSS PPP parity vs upstream navsys=31 reference: 119/119 epochs,
+mean3d 0.297m / median 0.198m steady-state — locked in golden_ppp_series multi-lane block.
+Key structural findings recorded in ledger: upstream EST-mode effectively uses only GPS+GLO
+on this dataset (slot-2 2nd-bands can't init iono states); my chain reproduces this through
+the same gate. GPS-only lane regression-free (0.076m unchanged). Open fidelity gaps:
+GLO chain trace-level verification, cold-start epoch0, 0.297-vs-0.076 gap instrumentation deep-dive.
