@@ -457,16 +457,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
             if info == 0 {
                 let b: Vec<f64> = f_out[..pairs.nb].to_vec();
-                let res = resamb_validate(
-                    &eng.x,
-                    &eng.p,
-                    &eng.layout,
-                    &pairs,
-                    nx,
-                    &b,
-                    &s_out,
-                    inp.thresar,
-                );
+                // fidelity: upstream thres=qf[alphaar][nb-1] — F-test table
+                // (alphaar=4 for the claslib 10% config), not a fixed 3.0
+                let thres = if pairs.nb >= 2 && pairs.nb - 1 < 60 {
+                    crate::resamb::QF[4][pairs.nb - 1]
+                } else {
+                    inp.thresar
+                };
+                let res =
+                    resamb_validate(&eng.x, &eng.p, &eng.layout, &pairs, nx, &b, &s_out, thres);
                 if std::env::var("AR_DEBUG").is_ok()
                     && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
                     && (1566921636.0..=1566921660.0).contains(&inp.time_gps_s)

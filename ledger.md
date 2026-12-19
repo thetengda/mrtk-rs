@@ -3192,3 +3192,11 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 3. **partial_ar**：validation 失败后的子集重试机制（config true）——未移植——**打破首固定僵局的概率倍增器**
 
 **续作开门**：qf 表值确认→阈值对齐→partial AR 移植→holdamb——此四件是 AR 战役全部剩余结构件
+
+## qf 阈值对齐落地（03:30）——alphaar=4(10%) QF 表移植——ratio 1.1-1.25 仍不及 1.93——阈值非瓶颈实证
+
+**结论**：fracs 质量本身是硬瓶颈——partial AR/收敛深度是唯一路径——QF 表已移植（resamb.rs QF[6][60] 逐值）——调用侧 alphaar=4 接线——零固定证实阈值对齐非充分条件
+
+**下一会话开门两件**：
+1. **partial AR 移植**——上游 validation 失败分支的子集剔除重试——breaking first-fix 的概率倍增器——机制在 resamb_LAMBDA 尾部（mrtk_ppp_rtk.c 续读）
+2. 收敛深度解剖——上游 float 窗 fracs 对比（上游插桩 resamb 内 y+na 打印——基础设施在）——**直接量化我方 fracs 与上游差距**——决定性问题：同样收敛阶段上游 fracs 多紧
