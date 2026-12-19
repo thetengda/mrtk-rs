@@ -334,9 +334,15 @@ pub fn ppp_epoch(
             eprintln!("ppp iter nv={} vmax={:.2} x0={:.2}", nv, vmax, xp[0]);
         }
         if nv == 0 {
+            if std::env::var("PPP_FAIL").is_ok() {
+                eprintln!("fail: nv=0 at iter");
+            }
             return None;
         }
         if !filter_update(&mut xp, &mut pp, &h, &v, &r, nv) {
+            if std::env::var("PPP_FAIL").is_ok() {
+                eprintln!("fail: filter");
+            }
             return None;
         }
         // diagnostic: extra re-linearized updates within the epoch (PPP_MULTI=count)
@@ -356,8 +362,8 @@ pub fn ppp_epoch(
         }
     }
     if !ok {
-        if std::env::var("PPP_DEBUG").is_ok() {
-            eprintln!("ppp no convergence");
+        if std::env::var("PPP_FAIL").is_ok() {
+            eprintln!("fail: no convergence");
         }
         return None;
     }
