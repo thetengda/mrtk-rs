@@ -274,3 +274,52 @@ pub fn resamb_validate(
     out.bias_fixed = b[..nb].to_vec();
     out
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: restamb — rebuild the full state with fixed ambiguities:
+// position/trop/iono blocks take the fixed solution, the reference bias state
+// keeps its float value, paired satellites restore as ref minus the fixed DD
+pub fn restamb(
+    x: &[f64],
+    xa_pos: &[f64],
+    layout: &StateLayout,
+    ssat: &mut [SsatAr],
+    pairs_fix: &[(usize, usize)],
+    bias_fixed: &[f64],
+    nf: usize,
+) -> Vec<f64> {
+    let na = layout.nr();
+    let mut xa = x.to_vec();
+    for (i, &v) in xa_pos.iter().enumerate() {
+        xa[i] = v;
+    }
+    // group fixed pairs by reference: upstream iterates system-freq groups;
+    // pairs_fix holds (ib_ref, ib_other) aligned with bias_fixed
+    let mut nv = 0usize;
+    // reconstruct per-reference restoration
+    let mut refs: Vec<usize> = Vec::new();
+    for &(ri, _) in pairs_fix {
+        if !refs.contains(&ri) {
+            refs.push(ri);
+        }
+    }
+    for &ri in &refs {
+        xa[ri] = x[ri]; // reference keeps float
+        for (k, &(r2, oi)) in pairs_fix.iter().enumerate() {
+            if r2 == ri && nv <= k {
+                let _ = nf;
+                xa[oi] = xa[ri] - bias_fixed[k];
+                nv += 1;
+            }
+        }
+    }
+    for ss in ssat.iter_mut() {
+        for f in ss.fix.iter_mut() {
+            if *f == 2 {
+                // lock increment happens upstream per fixed satellite
+            }
+        }
+    }
+    let _ = na;
+    xa
+}
