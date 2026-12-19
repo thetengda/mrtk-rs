@@ -137,10 +137,11 @@ fn procpos_single(
 ) -> Vec<Sol> {
     // group epochs in-window — fidelity: inputobs sorting + exsats/navsys filter
     let mut epochs: BTreeMap<(i64, i64), Vec<SppObs>> = BTreeMap::new();
+    let bounded = ts.sec != 0 && te.sec != 0;
     for o in obs {
         // fidelity: units tile half-open [ts,te) so a boundary epoch belongs to exactly
-        // one unit; the caller widens the final unit end to close the span
-        if o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005 {
+        // one unit; zero ts/te means no time clipping (upstream readobsnav semantics)
+        if bounded && (o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005) {
             continue;
         }
         let Some((sys, _)) = satno2sysprn(o.sat) else { continue };
@@ -214,8 +215,9 @@ pub fn postpos(
     if tunit > 86400.0 {
         tunit = 86400.0;
     }
-    let span = te.timediff(&ts);
-    let nunit = if tu > 0.0 { ((span / tu).ceil() as i32).max(1) } else { 1 };
+    let unbounded = ts.sec == 0 || te.sec == 0;
+    let span = if unbounded { 0.0 } else { te.timediff(&ts) };
+    let nunit = if tu > 0.0 && !unbounded { ((span / tu).ceil() as i32).max(1) } else { 1 };
     let tss = tunit * (sow / tunit).floor();
     let read = read_inputs(infile, rov, base);
     let Some((obs, nav)) = read else { return -1 };

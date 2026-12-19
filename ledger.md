@@ -220,3 +220,7 @@ post-test-campaign priorities (the broader mission — full rewrite + benchmarks
 3. benchmark reproduction: run same-config upstream binary vs mrtk-rs on the standard
    datasets, compare pos files epoch-by-epoch — the engine goldens already pin this
    numerically, CLI would make it end-to-end.
+
+## 2026-12-19 WORK ITEM (user-reported): GitHub CI fails on every push — investigate
+## and fix the workflow. User asked this be queued in future work. Check .github/workflows,
+## run the CI commands locally, fix root cause. Priority: high (noise hides real regressions).
