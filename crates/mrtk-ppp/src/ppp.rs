@@ -306,7 +306,8 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             // fidelity: udiono_ppp — elevation-scaled process noise + phase steering:
             // the slant iono state is stepped by the change in carrier-derived iono (mm-precision
             // phase evolution) so the state tracks ionospheric drift between measurement updates
-            let sinel = azels[k][1].sin().max(0.1);
+            // fidelity: udiono_ppp — elevation clamped BEFORE sin: sin(max(el,5deg))
+            let sinel = azels[k][1].max(5.0f64.to_radians()).sin();
             ppp.p[i + i * NX] += (ppp.opt.prn[1] / sinel) * (ppp.opt.prn[1] / sinel) * ppp.tt.abs();
             if o.l[0] == 0.0 || o.l[1] == 0.0 {
                 continue;
@@ -642,7 +643,11 @@ pub fn ppp_epoch(
             return None;
         }
         if std::env::var("PPP_DUMP_FILTER").is_ok()
-            && EPOCH_NO.with(|e| e.get()) == std::env::var("PPP_DUMP_AT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1)
+            && EPOCH_NO.with(|e| e.get())
+                == std::env::var("PPP_DUMP_AT")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(1)
             && _iter == 0
             && !DUMP_DONE.with(|d| d.replace(true))
         {
@@ -733,16 +738,25 @@ pub fn ppp_epoch(
     if std::env::var("PPP_ELV").is_ok() {
         for (i, o) in obs.iter().enumerate() {
             if i < exc.len() && !exc[i] {
-                eprintln!("elv ep{} sat{} el {:.1} ex{}", EPOCH_NO.with(|e| e.get()), o.sat, azels[i][1].to_degrees(), exc[i] as u8);
+                eprintln!(
+                    "elv ep{} sat{} el {:.1} ex{}",
+                    EPOCH_NO.with(|e| e.get()),
+                    o.sat,
+                    azels[i][1].to_degrees(),
+                    exc[i] as u8
+                );
             }
         }
     }
     if std::env::var("PPP_ROWS").is_ok() {
-        let (_nv, _v, _h, _r, _) = (0,0,0,0,0);
+        let (_nv, _v, _h, _r, _) = (0, 0, 0, 0, 0);
         let mut used_sats: Vec<i32> = obs
             .iter()
             .filter(|o| {
-                let idx = obs.iter().position(|x| x.sat == o.sat).unwrap_or(usize::MAX);
+                let idx = obs
+                    .iter()
+                    .position(|x| x.sat == o.sat)
+                    .unwrap_or(usize::MAX);
                 idx < exc.len() && !exc[idx]
             })
             .map(|o| o.sat)
@@ -1068,7 +1082,11 @@ fn ppp_res(
         }
         let (el, _az) = satazel(&pos, &e);
         if std::env::var("PPP_ELMINDBG").is_ok() && EPOCH_NO.with(|e| e.get()) == 1 {
-            eprintln!("elmin value {:.4} rad ({:.1} deg)", ppp.opt.elmin, ppp.opt.elmin.to_degrees());
+            eprintln!(
+                "elmin value {:.4} rad ({:.1} deg)",
+                ppp.opt.elmin,
+                ppp.opt.elmin.to_degrees()
+            );
         }
         if el < ppp.opt.elmin {
             if std::env::var("PPP_PROBE").is_ok() {
