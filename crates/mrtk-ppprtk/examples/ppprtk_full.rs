@@ -158,6 +158,29 @@ fn main() {
                 feed_byte(&mut ch, b, 2068);
             }
             frame_idx += 1;
+            if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx % 300 == 0 {
+                let n7: Vec<f64> = ch
+                    .bank
+                    .trop
+                    .iter()
+                    .filter(|e| e.in_use && e.gridnum[7] > 0)
+                    .map(|e| e.time_gps_s)
+                    .collect();
+                let all: Vec<f64> = ch
+                    .bank
+                    .trop
+                    .iter()
+                    .filter(|e| e.in_use)
+                    .map(|e| e.time_gps_s)
+                    .collect();
+                eprintln!(
+                    "n7trop f{} n7count={} allcount={} allfirst={:.0}",
+                    frame_idx,
+                    n7.len(),
+                    all.len(),
+                    all.iter().copied().fold(f64::MAX, f64::min).min(0.0)
+                );
+            }
             if std::env::var("IOD_DEBUG").is_ok() && frame_idx % 200 == 0 {
                 eprintln!("iod frame{} ch.iod={}", frame_idx, ch.iod);
             }

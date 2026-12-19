@@ -73,7 +73,8 @@ pub fn getbitu(buff: &[u8], pos: usize, len: usize) -> u64 {
     let mut v = 0u64;
     for i in 0..len {
         let p = pos + i;
-        v = (v << 1) | (((buff[p / 8] >> (7 - p % 8)) & 1) as u64);
+        let byte = if p / 8 < buff.len() { buff[p / 8] } else { 0 };
+        v = (v << 1) | (((byte >> (7 - p % 8)) & 1) as u64);
     }
     v
 }

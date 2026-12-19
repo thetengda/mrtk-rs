@@ -462,6 +462,16 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
             }
             _ => break,
         }
+        // bit-width guard: a message straddling the end of the assembled bits
+        // must not be consumed — reads past havebit are zero-padded garbage and
+        // corrupt the bit position (and can overrun the bit buffer). roll the
+        // read position back; the message retries once more frames assemble.
+        // upstream solves this with per-type check_bit_width_* pre-checks —
+        // porting those exactly is queued (ledger); this guard is the safety net
+        if ch.l6.nbit as usize > ch.l6.havebit as usize {
+            ch.l6.nbit = before;
+            break;
+        }
         if ch.l6.nbit == before {
             break; // no progress — avoid spinning
         }
