@@ -279,3 +279,49 @@ pub fn select_rows(
     }
     (v2, h2, r2)
 }
+
+#[cfg(test)]
+mod matrix_golden_tests {
+    use crate::filter::filter2_update;
+
+    /// golden: numpy reference for a 3-state 2-measurement update — verifies
+    /// the matmul layout conventions, gain formation, and Joseph covariance
+    /// end to end. values in the ledger 2026-12-19 session.
+    #[test]
+    fn filter2_matches_numpy_reference() {
+        let x = vec![1.0, 2.0, 3.0];
+        // column-major symmetric P
+        let p = vec![
+            4.0, 0.5, 0.0, // col 0
+            0.5, 2.0, 0.1, // col 1
+            0.0, 0.1, 1.0, // col 2
+        ];
+        // column-per-measurement H (n×m): meas0 = states 0+1, meas1 = state 2
+        let h = vec![
+            1.0, 1.0, 0.0, // meas0 column
+            0.0, 0.0, 1.0, // meas1 column
+        ];
+        let v = vec![0.5, -0.3];
+        let r = vec![0.25, 0.0, 0.0, 0.09];
+        let out = filter2_update(&x, &p, &h, &v, &r, 3, 2).expect("update");
+        let exp_xp = [1.327843, 2.153944, 2.725372];
+        for i in 0..3 {
+            assert!(
+                (out.xp[i] - exp_xp[i]).abs() < 1e-5,
+                "xp[{i}]={} exp {}",
+                out.xp[i],
+                exp_xp[i]
+            );
+        }
+        let exp_diag = [1.203358, 1.133988, 0.082559];
+        for i in 0..3 {
+            assert!(
+                (out.pp[i + i * 3] - exp_diag[i]).abs() < 1e-5,
+                "pp[{i},{i}]={} exp {}",
+                out.pp[i + i * 3],
+                exp_diag[i]
+            );
+        }
+        assert!((out.pp[0 + 1 * 3] - (-1.047989)).abs() < 1e-4, "pp01={}", out.pp[0 + 1 * 3]);
+    }
+}
