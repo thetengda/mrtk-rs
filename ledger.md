@@ -1652,3 +1652,6 @@ mrtk-ppprtk（12 测试）：
 - trop 60s 时效（MAXAGESSR_TROP）vs 网络轮换周期决定的固有空窗
 
 **剩余集成**（ledger 前条清单不变）+ 新增：l6buf-time 回退检索逻辑
+
+## 两级检索回退验证（22:50）
+l6buf-time 回退（用最新 trop 时间为后备检索历元）将可用率 133→233/732（32%）。剩余空窗主要源于 trop 60s 时效与网络轮换周期——符合预期数据特性。注意：真实定位中还有 backup 机制（clas_backup_current/restore）填补间隙，未在探针中。
