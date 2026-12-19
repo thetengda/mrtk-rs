@@ -2500,3 +2500,13 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 2. 上游看门狗移植（mrtk_ppp_rtk.c regularly/floatcnt）——发散结构性对策
 3. 逐星残差对比战役（$SAT 插桩齐备）
 4. check_bit_width_* 上游精确移植替换钳位守护
+
+## 电离层缺失解剖进展（10:05 精确病灶）
+
+**实证**：STEC series 每网格点仅 11 星且**全部 QZS 缺失**——样本 [14,25,26,29,31,32,66,86...]——66/86 是 sys2 卫星（非 QZS）——观测侧 QZS sat96-102 全部 lookup 落空
+**编号体系已验证正确**：qzs prn193→satno96 双向对照无误——病灶在 **STEC 解码的卫星覆盖提取**（svmask 位序/系统归属/掩码排序）而非编号
+**上游对照**：stec type=2 从 tow 230400 连续——类型多项式配置差异待核
+**旁证疑问**：上游位置重依赖 QZS——其 STEC 必覆盖 QZS——我方系列无 QZS 即解码错误实锤
+
+**苏醒第一动作**：ST8 decode_cssr_stec 逐位对照上游——重点 svmask→satellite 映射与 type2 系数布局——upstream 参考 mrtk_clas.c decode_cssr_stec 全文——探针 IONO_DEBUG 在案
+**次动作**：发散形态的看门狗结构差距（regularly/floatcnt 未移植）

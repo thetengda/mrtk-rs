@@ -654,7 +654,15 @@ fn main() {
                 Err(e) => {
                     match e {
                         mrtk_clas::corrmeas::CorrmeasErr::BiasAge => drop_biasage += 1,
-                        mrtk_clas::corrmeas::CorrmeasErr::IonoMissing => drop_iono += 1,
+                        mrtk_clas::corrmeas::CorrmeasErr::IonoMissing => {
+                            drop_iono += 1;
+                            if std::env::var("IONO_DEBUG").is_ok() && drop_iono % 300 == 1 {
+                                for (k, se) in series.iter().enumerate() {
+                                    let sats: Vec<i32> = se.data.iter().map(|d| d.sat).collect();
+                                    eprintln!("iono-miss sat{} series[{}] nsats={} has_sat={} sample={:?}", o.sat, k, sats.len(), sats.contains(&o.sat), &sats[..sats.len().min(8)]);
+                                }
+                            }
+                        }
                         _ => drop_consistent += 1,
                     }
                     continue;
