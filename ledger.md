@@ -2181,3 +2181,8 @@ numpy 参照 3 状态 2 测量确定性用例：xp/pp 对角/非对角全部 1e-
 
 上游 bias 初始化：`bias = cp·lami - pr`（原始相位米−原始伪距），com_bias 用**已有 bias 状态的卫星**居中（x[IB]≠0 的子集），initx((bias-com_bias)/lami)。**验证任务**：我方 ppprtk udbias 是否 (a) 用原始 cp/pr 非改正值 (b) 居中子集语义一致。M7 曾在 mrtk-ppp 修过同类（原始/改正混用）但 ppprtk crate 是独立移植未验证
 validobs/valid_zd_sig 语义已捕获：y 零值排除 + test_sys/lambda 有效性——对照我方 ddres 门控完备性
+
+## udbias 初始化验证清白（01:30）
+居中逻辑/原始cp·lami-pr/子集语义全部与上游一致——udbias 排除。
+
+**最后未验证结构段**（苏醒唯一主线）：**我方 ddres 的 y 测量流入路径**——harness 计算的改正如何/在哪里注入 ddres 的双差残差。上游：y[] 数组在 zdres 装配（meas - (r - c·dts + CPC/PRC)），ddres 只做双差。我方 harness 逐星算 yv 传入——**逐行对照 yv 的符号/组成与上游 zdres 是最后的未开凿面**。具体怀疑点：cp/pr 的改正应用是否对相位/码分别正确使用 CPC/PRC（混用即产生系统性频率间误差——与 f=1 残差 0.95m 症状相容）
