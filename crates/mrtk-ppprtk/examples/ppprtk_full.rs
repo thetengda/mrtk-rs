@@ -1041,7 +1041,7 @@ fn main() {
             elmaskhold: 30.0f64.to_radians(),
             // fidelity: upstream ionosphere=est-adaptive, conf iono_forgetting=0.3
             // iono_gain=3.0
-            adaptive_iono: true,
+            adaptive_iono: std::env::var("ADPT").is_ok(), // implemented but hurts fix-rate as-ported — semantics under review; tropoff-only is the better interim
             forgetion: 0.3,
             afgainion: 3.0,
             varholdamb: 0.001,
