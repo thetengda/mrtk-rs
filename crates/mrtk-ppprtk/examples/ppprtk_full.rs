@@ -424,6 +424,9 @@ fn main() {
                 // filter states carry the post-correction residual iono/trop/amb
                 yv[f] = cp_pr[f].0 * lams[f] - modl_ph;
                 yv[2 + f] = cp_pr[f].1 - modl_pr;
+                if std::env::var("CODE_ONLY").is_ok() {
+                    yv[f] = 0.0;
+                }
                 bias_obs[f].push((o.sat, cp_pr[f].0, cp_pr[f].1, lams[f]));
             }
             slip_obs.push(mrtk_ppprtk::detslp::SlipObs {
@@ -511,6 +514,16 @@ fn main() {
                 .filter(|&i| eng.x[i] != 0.0)
                 .count();
             println!("probe ep5: bias states nonzero {nb_nonzero} iono nonzero {ni_nonzero} trop zwd {:.4}", eng.x[layout.it()]);
+            for &sat in &[26i32, 29] {
+                let si = (sat - 1) as usize;
+                for f in 0..2usize {
+                    let ib = eng.layout.ib(si, f);
+                    println!(
+                        "  sat{sat} f{f} ib={ib} x={:.4}",
+                        eng.x.get(ib).copied().unwrap_or(0.0)
+                    );
+                }
+            }
         }
         n_epochs += 1;
         match eng.sol.stat {

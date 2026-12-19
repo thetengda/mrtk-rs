@@ -224,6 +224,22 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             h[r + col * nx] = val;
         }
     }
+    if std::env::var("SD_DEBUG").is_ok()
+        && inp.time_gps_s > 1566923811.0
+        && inp.time_gps_s < 1566923812.5
+    {
+        for i in 0..nv.min(12) {
+            let fl = out.vflg[i];
+            eprintln!(
+                "sd[{i}] sati={} satj={} ty={} f={} v={:.3}",
+                (fl >> 16) & 0xFF,
+                (fl >> 8) & 0xFF,
+                (fl >> 4) & 0xF,
+                fl & 0xF,
+                out.v[i]
+            );
+        }
+    }
     let r = crate::ddres::ddcov(&out.nb, &out.ri, &out.rj, nv);
     // fidelity: filter2 — residual-test rejection before the update; the
     // accepted subset rebuilds v/H/R and only those rows enter the gain
