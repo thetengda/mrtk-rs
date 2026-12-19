@@ -234,7 +234,7 @@ pub fn residual_test(
         let sat2 = ((vflg[i] >> 8) & 0xFF) as usize;
         let ty = ((vflg[i] >> 4) & 0xF) as usize;
         let freq = (vflg[i] & 0xF) as usize;
-        if ty == 0 && sat2 >= 1 && sat2 <= 300 && freq < nf {
+        if ty == 0 && (1..=300).contains(&sat2) && freq < nf {
             resc[(sat2 - 1) * nf + freq] = v[i];
             resp[(sat2 - 1) * nf + freq] = q[i + i * m];
         }
