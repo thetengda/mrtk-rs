@@ -555,6 +555,13 @@ fn main() {
                 // isolate whether divergence lives in the correction chain or
                 // the filter/measurement assembly itself
                 let zero_mode = std::env::var("ZERO_BASELINE").is_ok();
+                let iono_c = if std::env::var("NO_IONO_CORR").is_ok() {
+                    0.0
+                } else if std::env::var("FLIP_IONO").is_ok() {
+                    -osr.iono
+                } else {
+                    osr.iono
+                };
                 let cm = if zero_mode {
                     assemble_corrections(0.0, 0.0, 0.0, 0.0, fi, 0.0, 0.0, 0.0, 0.0)
                 } else {
@@ -562,7 +569,7 @@ fn main() {
                         trop_corr,
                         0.0,
                         0.0,
-                        osr.iono,
+                        iono_c,
                         fi,
                         osr.cbias[f],
                         osr.pbias[f],
