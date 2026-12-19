@@ -1170,3 +1170,12 @@ residual is in the WL-constrained xa chain itself: which satellites WL-fix at co
 start and the constraint application. next session entry: upstream ppp_ar WL/NL
 fix decisions per-epoch dump (which sats fixed, ratios) vs mine at ep0-10. also
 viable quick check: mine's WL validation logic vs upstream readdata/ppparvec.
+
+## 2026-12-19 cold-start final isolation before context turnover
+mine DOES write xa at ep0+ in the OSB lane (AR-vs-NOAR horizontal positions differ
+50-130mm at cold start — the WL constraint is active and strong). therefore the
+52mm AR-lane ep0 residual is in the WL FIX DECISION details: which satellites get
+WL-fixed in the first epochs and the exact constraint values — upstream vs mine.
+entry point next session: dump upstream ppp_ar per-epoch fixed-satellite set +
+ratios (instrument ppparvec/rescue), compare mine ep0-10. note the float lane at
+ep0 is only 2.1mm off — that part may be plain init-variance numerics.
