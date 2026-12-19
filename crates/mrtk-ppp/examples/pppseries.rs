@@ -174,7 +174,13 @@ fn main() {
         // upstream navsys mask; the ECJ02 rinex carries G/R/E/C/J
         let gps: Vec<_> = ep
             .iter()
-            .filter(|o| o.sat >= 1 && o.sat as usize <= mrtk_ppp::ppp::MAXSAT)
+            .filter(|o| {
+                if std::env::var("PPP_GPSONLY").is_ok() {
+                    (1..=32).contains(&o.sat)
+                } else {
+                    o.sat >= 1 && o.sat as usize <= mrtk_ppp::ppp::MAXSAT
+                }
+            })
             .copied()
             .collect();
         if gps.len() < 4 {
