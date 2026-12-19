@@ -70,8 +70,17 @@ impl Default for ClockBankEntry {
 pub struct BankCtrl {
     pub orbits: Vec<OrbitBankEntry>,
     pub clocks: Vec<ClockBankEntry>,
+    pub cbias: Vec<BiasBankEntry>,
+    pub pbias: Vec<BiasBankEntry>,
+    pub trop: Vec<TropBankEntry>,
     pub next_orbit: usize,
     pub next_clock: usize,
+    pub next_cbias: usize,
+    pub next_pbias: usize,
+    pub next_trop: usize,
+    /// network separation bitmap — bit (net-1) set when net-specific combos arrive
+    pub separation: u32,
+    pub in_use: bool,
 }
 
 impl Default for BankCtrl {
@@ -79,8 +88,16 @@ impl Default for BankCtrl {
         BankCtrl {
             orbits: vec![OrbitBankEntry::default(); CLAS_BANK_NUM],
             clocks: vec![ClockBankEntry::default(); CLAS_BANK_NUM],
+            cbias: vec![BiasBankEntry::default(); CLAS_BANK_NUM],
+            pbias: vec![BiasBankEntry::default(); CLAS_BANK_NUM],
+            trop: vec![TropBankEntry::default(); CLAS_BANK_NUM],
             next_orbit: 0,
             next_clock: 0,
+            next_cbias: 0,
+            next_pbias: 0,
+            next_trop: 0,
+            separation: 0,
+            in_use: true,
         }
     }
 }
@@ -197,4 +214,293 @@ mod tests {
         set_bank_clock(&mut b2, &dec, 32.0, 0, 195);
         assert_eq!(b2.next_clock, n); // no advance on same-epoch refresh
     }
+}
+
+use crate::atmos::{CLAS_MAX_GP, CSSR_MAX_LOCAL_SV};
+use crate::griddef::CLAS_MAX_NETWORK;
+use crate::ssr::MAXCODE;
+
+/// fidelity: clas_bias_bank_t — one ring entry of bias corrections
+#[derive(Clone)]
+pub struct BiasBankEntry {
+    pub in_use: bool,
+    pub time_gps_s: f64,
+    pub network: i32,
+    pub bflag: i32,
+    pub prn: [i32; MAXSAT],
+    pub udi: [f64; MAXSAT],
+    pub iod: [i32; MAXSAT],
+    pub smode: [[i32; MAXCODE]; MAXSAT],
+    pub sflag: [[i32; MAXCODE]; MAXSAT],
+    pub cbias: [[f64; MAXCODE]; MAXSAT],
+    pub pbias: [[f64; MAXCODE]; MAXSAT],
+    pub discnt: [[u8; MAXCODE]; MAXSAT],
+}
+
+impl Default for BiasBankEntry {
+    fn default() -> Self {
+        BiasBankEntry {
+            in_use: false,
+            time_gps_s: 0.0,
+            network: 0,
+            bflag: 0,
+            prn: [0; MAXSAT],
+            udi: [0.0; MAXSAT],
+            iod: [0; MAXSAT],
+            smode: [[0; MAXCODE]; MAXSAT],
+            sflag: [[0; MAXCODE]; MAXSAT],
+            cbias: [[0.0; MAXCODE]; MAXSAT],
+            pbias: [[0.0; MAXCODE]; MAXSAT],
+            discnt: [[0; MAXCODE]; MAXSAT],
+        }
+    }
+}
+
+/// fidelity: clas_trop_bank_t — trop+stec grid snapshot ring entry
+#[derive(Clone)]
+pub struct TropBankEntry {
+    pub in_use: bool,
+    pub time_gps_s: f64,
+    pub gridnum: [i32; CLAS_MAX_NETWORK],
+    pub gridpos: [[[f64; 3]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+    pub total: [[f64; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+    pub wet: [[f64; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+    pub satnum: [[i32; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+    pub prn: [[[i32; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+    pub iono: [[[f64; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+    pub iono0: [[[f64; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+    pub quality: [f32; CLAS_MAX_NETWORK],
+    pub quality_f: [[f32; CSSR_MAX_LOCAL_SV]; CLAS_MAX_NETWORK],
+}
+
+impl Default for TropBankEntry {
+    fn default() -> Self {
+        TropBankEntry {
+            in_use: false,
+            time_gps_s: 0.0,
+            gridnum: [0; CLAS_MAX_NETWORK],
+            gridpos: [[[0.0; 3]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+            total: [[0.0; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+            wet: [[0.0; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+            satnum: [[0; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+            prn: [[[0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+            iono: [[[0.0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+            iono0: [[[0.0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+            quality: [0.0; CLAS_MAX_NETWORK],
+            quality_f: [[0.0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_NETWORK],
+        }
+    }
+}
+
+// fidelity: get_close_orbit — latest orbit entry at-or-before `time` within `age`,
+// network-separated partition preferred with global (net=0) fallback (#218)
+pub fn get_close_orbit(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Option<usize> {
+    let sep = if (1..CLAS_MAX_NETWORK as i32).contains(&network)
+        && (bank.separation & (1u32 << (network - 1))) != 0
+    {
+        network
+    } else {
+        0
+    };
+    let trysearch = if sep != 0 { vec![sep, 0] } else { vec![0] };
+    for search in trysearch {
+        let mut pos: Option<usize> = None;
+        for i in 0..CLAS_BANK_NUM {
+            let e = &bank.orbits[i];
+            if !e.in_use || e.network != search {
+                continue;
+            }
+            if (time - e.time_gps_s).abs() > age {
+                continue;
+            }
+            if let Some(p) = pos {
+                // prefer the LATEST entry
+                if bank.orbits[p].time_gps_s > e.time_gps_s {
+                    continue;
+                }
+            }
+            pos = Some(i);
+        }
+        if pos.is_some() {
+            return pos;
+        }
+    }
+    None
+}
+
+// fidelity: get_close_clock — same network fallback shape; entries valid when
+// within age of the orbit epoch and not after the observation time
+pub fn get_close_clock(
+    bank: &BankCtrl,
+    obstime: f64,
+    time: f64,
+    network: i32,
+    age: f64,
+) -> Option<usize> {
+    let sep = if (1..CLAS_MAX_NETWORK as i32).contains(&network)
+        && (bank.separation & (1u32 << (network - 1))) != 0
+    {
+        network
+    } else {
+        0
+    };
+    let trysearch = if sep != 0 { vec![sep, 0] } else { vec![0] };
+    for search in trysearch {
+        let mut pos: Option<usize> = None;
+        for i in 0..CLAS_BANK_NUM {
+            let e = &bank.clocks[i];
+            if !e.in_use || e.network != search {
+                continue;
+            }
+            if (time - e.time_gps_s).abs() > age {
+                continue;
+            }
+            if obstime - e.time_gps_s < 0.0 {
+                continue;
+            }
+            if let Some(p) = pos {
+                if bank.clocks[p].time_gps_s > e.time_gps_s {
+                    continue;
+                }
+            }
+            pos = Some(i);
+        }
+        if pos.is_some() {
+            return pos;
+        }
+    }
+    None
+}
+
+// fidelity: get_close_cbias/pbias shared shape — latest within age of reference
+fn get_close_bias(entries: &[BiasBankEntry], time: f64, network: i32, age: f64) -> Option<usize> {
+    let mut pos: Option<usize> = None;
+    for (i, e) in entries.iter().enumerate() {
+        if !e.in_use || e.network != network {
+            continue;
+        }
+        if (time - e.time_gps_s).abs() > age {
+            continue;
+        }
+        if let Some(p) = pos {
+            if entries[p].time_gps_s > e.time_gps_s {
+                continue;
+            }
+        }
+        pos = Some(i);
+    }
+    pos
+}
+
+// fidelity: get_close_net_cbias — net partition preferred, global fallback
+pub fn get_close_net_cbias(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Option<usize> {
+    if network != 0 {
+        get_close_bias(&bank.cbias, time, network, age)
+            .or_else(|| get_close_bias(&bank.cbias, time, 0, age))
+    } else {
+        get_close_bias(&bank.cbias, time, 0, age)
+    }
+}
+
+pub fn get_close_net_pbias(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Option<usize> {
+    if network != 0 {
+        get_close_bias(&bank.pbias, time, network, age)
+            .or_else(|| get_close_bias(&bank.pbias, time, 0, age))
+    } else {
+        get_close_bias(&bank.pbias, time, 0, age)
+    }
+}
+
+// fidelity: get_close_trop — latest within age of reference; tropless mode rejects
+// entries after the observation time
+pub fn get_close_trop(
+    bank: &BankCtrl,
+    obstime: f64,
+    time: f64,
+    network: i32,
+    age: f64,
+    tropless: bool,
+) -> Option<usize> {
+    if !(1..CLAS_MAX_NETWORK as i32).contains(&network) {
+        return None;
+    }
+    let mut pos: Option<usize> = None;
+    for i in 0..CLAS_BANK_NUM {
+        let e = &bank.trop[i];
+        if !e.in_use {
+            continue;
+        }
+        if (time - e.time_gps_s).abs() > age {
+            continue;
+        }
+        if let Some(p) = pos {
+            if bank.trop[p].time_gps_s > e.time_gps_s {
+                continue;
+            }
+        }
+        if tropless && obstime - e.time_gps_s < 0.0 {
+            continue;
+        }
+        if e.gridnum[(network - 1) as usize] > 0 {
+            pos = Some(i);
+        }
+    }
+    pos
+}
+
+/// retrieval outcome — indices into the bank rings, temporally aligned
+pub struct CloseSet {
+    pub orbit: usize,
+    pub clock: usize,
+    pub cbias: usize,
+    pub pbias: usize,
+    pub trop: usize,
+}
+
+// fidelity: sub_get_close_cssr — cross-bank temporal alignment. trop anchors the
+// set; pbias re-aligns into [0,30s) of trop; clock ties to the orbit epoch.
+pub fn sub_get_close_cssr(
+    bank: &BankCtrl,
+    time: f64,
+    network: i32,
+    orbit: Option<usize>,
+    pbias: Option<usize>,
+    cbias: Option<usize>,
+    fastfix: bool,
+) -> Option<CloseSet> {
+    let orbit = orbit?;
+    let mut pbias = pbias?;
+    let trop = get_close_trop(
+        bank,
+        time,
+        bank.orbits[orbit].time_gps_s,
+        network,
+        30.0,
+        !fastfix,
+    )?;
+    let trop_t = bank.trop[trop].time_gps_s;
+    let pb_t = bank.pbias[pbias].time_gps_s;
+    if trop_t - pb_t < 0.0 || trop_t - pb_t >= 30.0 {
+        pbias = get_close_net_pbias(bank, trop_t, network, 0.0)?;
+    }
+    let cbias = match cbias {
+        Some(c) if bank.pbias[pbias].time_gps_s - bank.cbias[c].time_gps_s <= 0.0 => c,
+        _ => get_close_net_cbias(bank, bank.pbias[pbias].time_gps_s, network, 30.0)?,
+    };
+    let clock = get_close_clock(bank, time, bank.orbits[orbit].time_gps_s, network, 30.0)?;
+    Some(CloseSet {
+        orbit,
+        clock,
+        cbias,
+        pbias,
+        trop,
+    })
+}
+
+// fidelity: corr_bias_slot — exact mode slot else first empty
+pub fn corr_bias_slot(smode: &[i32; MAXCODE], mode: i32) -> Option<usize> {
+    if let Some(i) = smode.iter().position(|&s| s == mode) {
+        return Some(i);
+    }
+    smode.iter().position(|&s| s == 0)
 }
