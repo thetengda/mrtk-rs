@@ -162,6 +162,12 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
                     -1.0 * (o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
             }
         } else {
+            // fidelity: GAP_RESION=120 — reset the slant iono state after a long phase outage
+            // so it re-initializes from the GF code combination on re-acquisition
+            if ppp.ssat[(sat - 1) as usize].outc[0] > 120 {
+                initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, i);
+                continue;
+            }
             // fidelity: udiono_ppp — elevation-scaled process noise + phase steering:
             // the slant iono state is stepped by the change in carrier-derived iono (mm-precision
             // phase evolution) so the state tracks ionospheric drift between measurement updates
@@ -201,8 +207,18 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
         }
         for f in 0..NFREQ {
             let j = ib(sat, f);
+            // fidelity: ssat.outc — phase outage counter; reset bias when it exceeds maxout=5
+            // (a bias held across a long gap is meaningless: the ambiguity is effectively new)
+            if o.l[f] == 0.0 {
+                ppp.ssat[(sat - 1) as usize].outc[f] += 1;
+            } else {
+                ppp.ssat[(sat - 1) as usize].outc[f] = 0;
+            }
             if ppp.x[j] != 0.0 {
                 ppp.p[j + j * NX] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
+            }
+            if ppp.ssat[(sat - 1) as usize].outc[f] > 5 {
+                initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
             }
             // slip reset — LLI flag or GF jump
             if o.lli[f] & 1 != 0 || gf_slip {
