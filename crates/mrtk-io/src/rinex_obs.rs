@@ -20,6 +20,11 @@ pub struct Obs {
     pub lli: [u8; NFREQ],
     /// RINEX obs-type code per slot (two chars packed, 0 = none)
     pub code: [u16; NFREQ],
+    /// receiver number that read the record — fidelity: obsd_t.rcv (1-based)
+    pub rcv: u8,
+    /// facility id of the epoch line (0 when blank) — fidelity: obsd_t.facility,
+    /// the trailing column after the satellite count in RINEX 3 epoch headers
+    pub facility: u8,
 }
 
 impl Default for Obs {
@@ -33,6 +38,8 @@ impl Default for Obs {
             snr: [0.0; NFREQ],
             lli: [0; NFREQ],
             code: [0; NFREQ],
+            rcv: 1,
+            facility: 0,
         }
     }
 }
@@ -181,6 +188,16 @@ fn parse_field3(line: &str, idx: usize) -> (f64, u8, u8) {
 
 
 /// Read a RINEX 3.x observation file into per-satellite epoch observations.
+/// fidelity: readrnx rcv parameter — receiver number stored on every record (VRS
+/// multi-receiver files distinguish batches by it). read_rinex_obs delegates with rcv=1.
+pub fn read_rinex_obs_rcv(path: &Path, rcv: u8) -> Result<Vec<Obs>, MrtkError> {
+    let mut v = read_rinex_obs(path)?;
+    for o in v.iter_mut() {
+        o.rcv = rcv;
+    }
+    Ok(v)
+}
+
 pub fn read_rinex_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
     let bytes = std::fs::read(path)?;
     let text = String::from_utf8_lossy(&bytes);
@@ -206,6 +223,8 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
         let time = epoch2time(&ep);
         let flag: i32 = padded[31..32].trim().parse().unwrap_or(0);
         let nsat: usize = padded[32..35].trim().parse().unwrap_or(0);
+        // fidelity: decode_obsepoch — optional facility id trailing the satellite count
+        let facility: u8 = padded[35..38].trim().parse().unwrap_or(0);
         if flag > 1 || nsat == 0 {
             // event flag: skip nsat following lines
             for _ in 0..nsat {
@@ -238,6 +257,7 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
             let mut obs = Obs {
                 time,
                 sat,
+                facility,
                 ..Default::default()
             };
             let Some((_, types, poss)) = header.obs_types.iter().find(|(s, _, _)| *s == sys) else {
