@@ -1686,3 +1686,15 @@ harness 复用 golden_mask_utest BitWriter/input_subframe + 新增 put_atmos(ST1
 2. 移植映射到 osrutil，替换近似版
 3. harness 接入正确翻译 → y 非零 → 引擎首批解
 4. vsat/lock 记账语义对齐（引擎内 ssat 简化持久化问题）
+
+## 端到端首批 FLOAT 解 + 剩余断点（23:45）
+
+**里程碑**：引擎在真实数据产出连续 SOLQ_FLOAT 解——信号翻译修复后测量全通，residual_test 移植后滤波结构正确（方差正常收缩）。
+
+**当前断点**（按序攻坚）：
+1. **位置系统偏差 ~140m 稳态不收敛**——残差结构有系统误差源。嫌疑排序：(a) 对流层改正零产出（zwd 插值空——ZwdGrid index 对齐或数据为空）；(b) 模糊度状态未初始化（udbias 的 bias_obs 接线参数可能全零——cp/pr 传递但 lam 顺序?)；(c) y 残差过大导致滤波被粗差主导（residual_test 简化版未做频率一致性检查）；(d) tropmapf 干/湿映射混用（tropmapf 返回干映射 .0，我同时用作干湿）
+2. tdvd/twvd 硬编码 2.3/0.15——应接 get_stTv 季节气象（已存在于 interp）
+3. nx=904 全状态性能——每历元 ~1s，将来需 na/nx 分离或稀疏化
+4. 引擎 ssat outc/gf 跨历元记忆简化为每历元新建——影响滑跳检测连续性
+
+**验证资产**：ppprtk_full 完整线束（观测/L6/网格/改正/引擎全链），dbg 输出就位
