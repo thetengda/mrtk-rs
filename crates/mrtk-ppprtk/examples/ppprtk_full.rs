@@ -59,7 +59,15 @@ fn main() {
     let frames = l6.len() / 250;
     let mut frame_idx = 0usize;
 
-    let rr0 = [-3957240.1233, 3310370.8778, 3737527.7041];
+    // experiment gate: seed at the converged (wrong) fixed point to test basin
+    // self-consistency — if residuals are small and position stable there, the
+    // measurement model is self-consistent at a wrong position (model defect);
+    // if it drifts away, no fixed point exists (gain/dynamics defect)
+    let rr0 = if std::env::var("SEED_WRONG").is_ok() {
+        [-3957206.68, 3310358.06, 3737546.72]
+    } else {
+        [-3957240.1233, 3310370.8778, 3737527.7041]
+    };
     let pos0 = ecef2pos(&rr0);
 
     let iono_flag = std::env::var("NO_IONO_EST").is_err();
