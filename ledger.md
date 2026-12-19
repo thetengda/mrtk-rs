@@ -1080,3 +1080,22 @@ OPEN THEORIES for next session (ranked):
 baseline restored: allmean 0.0213m max 0.081m. PPP_NOOSB note: the benchmark lane
 runs WITHOUT bia both sides (float reference); steering corrections in this lane are
 raw-observation equal so osb does not confound.
+
+## 2026-12-19 D3 session 16b: slip-flag timing verified identical — mystery deepens
+upstream udbias_ppp clears ssat.slip[j]=0 for all sats at its start, then runs
+detslp_ll/gf/mw/... — same as mine. udiono runs before udbias — same as mine.
+therefore flags visible in udiono at epoch t are from epoch t-1 detection in BOTH
+implementations. the literal gate behavior should be identical — yet gate-on
+regresses end-to-end parity (0.021->0.032, twice). implies a deeper difference:
+  - upstream slip[] also carries LLI (detslp_ll, ASSIGNMENT =1 at line 1018) plus
+    dop/code/ssr detector outputs mine lacks — the upstream skip pattern is a
+    SUPERSET of what my gate implements. if upstream skips steering on many more
+    epochs, its effective steering behavior may approximate my gate-off baseline
+    for entirely different reasons (skipping almost always ≈ never correcting).
+  - DECISIVE EXPERIMENT (next session, infrastructure half-built): instrument
+    upstream udiono to dump per-epoch per-sat: ionc, dion, applied/not, slip flags
+    visible. dump mine identically. compare sat10/sat27 across ep45-60. this shows
+    EXACTLY which epochs upstream steers/skips and the magnitudes — no more theory.
+PPP lane state: allmean 0.0213m max 0.081m, all semantics verified bit-exact except
+the steering-skip pattern. everything documented; matrix/input/decision chain
+bit-exact; residual purely from steering-chain interaction on ~5 marginal epochs.
