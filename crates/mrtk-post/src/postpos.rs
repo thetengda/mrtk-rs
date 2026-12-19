@@ -108,17 +108,15 @@ pub struct Inputs {
     pub nav: mrtk_nav::eph::Nav,
     pub sp3: Vec<mrtk_nav::peph::Peph>,
     pub clk: Vec<mrtk_io::clk::Pclk>,
+    pub bia: Vec<mrtk_io::bias_sinex::BiasOsb>,
 }
 
-fn read_inputs(
-    infile: &[&str],
-    rov: &str,
-    base: &str,
-) -> Option<Inputs> {
+fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
     let mut sp3: Vec<mrtk_nav::peph::Peph> = Vec::new();
     let mut clk: Vec<mrtk_io::clk::Pclk> = Vec::new();
+    let mut bia = Vec::new();
     let mut nobs_files = 0;
     let mut rcv = 1u8;
     for f in infile {
@@ -138,6 +136,12 @@ fn read_inputs(
         if lower.ends_with(".clk") {
             if let Ok(mut v) = mrtk_io::clk::read_clk(p) {
                 clk.append(&mut v);
+            }
+            continue;
+        }
+        if lower.ends_with(".bia") {
+            if let Ok(mut v) = mrtk_io::bias_sinex::read_bias_sinex(p) {
+                bia.append(&mut v);
             }
             continue;
         }
@@ -186,7 +190,13 @@ fn read_inputs(
     if nobs_files == 0 {
         return None;
     }
-    Some(Inputs { obs, nav, sp3, clk })
+    Some(Inputs {
+        obs,
+        nav,
+        sp3,
+        clk,
+        bia,
+    })
 }
 
 /// one processing pass over the span — fidelity: procpos for PMODE_SINGLE forward
@@ -340,6 +350,186 @@ fn procpos_rtk(
     out
 }
 
+/// ppp pass — fidelity: procpos for PMODE_PPP-family; precise orbits/clocks per
+/// epoch (pephpos/pephclk on sp3+clk), precise-spp seed (pntpos_ext), continuous
+/// ppp filter. driver pattern ported from crates/mrtk-ppp/examples/pppseries.rs
+fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime) -> Vec<Sol> {
+    use mrtk_core::coord::CLIGHT;
+    use mrtk_nav::peph::{pephclk, pephpos, Peph};
+    use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
+    use mrtk_spp::{pntpos_ext, SatData};
+    use std::collections::BTreeMap;
+    let obs = &inputs.obs;
+    let nav = &inputs.nav;
+    let bounded = ts.sec != 0 && te.sec != 0;
+    let mut peps: BTreeMap<i32, Vec<Peph>> = BTreeMap::new();
+    for p in &inputs.sp3 {
+        peps.entry(p.sat).or_default().push(*p);
+    }
+    let mut pclks: BTreeMap<i32, Vec<Peph>> = BTreeMap::new();
+    for c in &inputs.clk {
+        pclks.entry(c.sat).or_default().push(Peph {
+            time: c.time,
+            sat: c.sat,
+            pos: [0.0; 3],
+            clock: Some(c.clock),
+            std: [0.0, 0.0, 0.0, (c.std / CLIGHT) as f32],
+        });
+    }
+    let mut epochs: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
+    for o in obs {
+        if o.rcv != 1 && o.rcv != 0 {
+            continue; // rover only — fidelity: ppp has no base
+        }
+        if bounded && (o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005) {
+            continue;
+        }
+        epochs
+            .entry((o.time.sec, (o.time.frac * 1e6) as i64))
+            .or_default()
+            .push(o);
+    }
+    let mut ppp = Ppp::new(PppOptions::default());
+    // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m
+    for b in &inputs.bia {
+        let bm = -b.bias * CLIGHT / 1e9;
+        if b.code1[0] == b'C' {
+            ppp.osb_code.push((b.sat, b.code1, bm));
+        } else if b.code1[0] == b'L' {
+            ppp.osb_phase.push((b.sat, b.code1, bm));
+        }
+    }
+    let opt = SppOptions::default();
+    let mut last_time: Option<Gtime> = None;
+    let mut prev_sol: Option<[f64; 3]> = None;
+    let mut out = Vec::new();
+    for ep in epochs.values() {
+        let cands: Vec<_> = ep
+            .iter()
+            .filter(|o| o.sat >= 1 && (o.sat as usize) <= mrtk_ppp::ppp::MAXSAT)
+            .copied()
+            .collect();
+        if cands.len() < 4 {
+            continue;
+        }
+        let mut rs = Vec::new();
+        let mut dts = Vec::new();
+        let mut used: Vec<&mrtk_io::rinex_obs::Obs> = Vec::new();
+        for o in &cands {
+            let Some(pe) = peps.get(&o.sat) else { continue };
+            let pr = if o.p[0] != 0.0 { o.p[0] } else { o.p[1] };
+            if pr == 0.0 {
+                continue;
+            }
+            let mut t_tx = o.time.timeadd(-pr / CLIGHT);
+            // broadcast clock as the first correction iteration — fidelity: pppseries
+            let bdt = if let Some(eph) = nav.eph_for(o.sat, t_tx) {
+                let Some(b) = mrtk_nav::ephclk::ephclk_with(t_tx, eph) else {
+                    continue;
+                };
+                b
+            } else if let Some(g) = nav.geph_for(o.sat, t_tx) {
+                let mut t = t_tx.timediff(&g.toe);
+                for _ in 0..2 {
+                    t = t_tx.timediff(&g.toe) - (-g.taun + g.gamn * t);
+                }
+                -g.taun + g.gamn * t
+            } else {
+                continue;
+            };
+            t_tx = t_tx.timeadd(-bdt);
+            let Some((r, d, _vare, _varc)) = pephpos(t_tx, pe) else {
+                continue;
+            };
+            let dclk = if let Some(pc) = pclks.get(&o.sat) {
+                pephclk(t_tx, pc, 0.0).map(|(d2, _v)| d2).unwrap_or(d)
+            } else {
+                d
+            };
+            rs.push(r);
+            // relativistic correction from orbit velocity — fidelity: pppseries chain
+            let t_tx2 = t_tx.timeadd(1e-3);
+            let Some((r2, ..)) = pephpos(t_tx2, pe) else {
+                continue;
+            };
+            let vel = [
+                (r2[0] - r[0]) / 1e-3,
+                (r2[1] - r[1]) / 1e-3,
+                (r2[2] - r[2]) / 1e-3,
+            ];
+            let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
+            dts.push(dclk - relcorr);
+            used.push(*o);
+        }
+        if used.len() < 4 {
+            continue;
+        }
+        let mut spobs: Vec<SppObs> = Vec::new();
+        let mut sd: Vec<SatData> = Vec::new();
+        for (i, o) in used.iter().enumerate() {
+            if o.p[0] == 0.0 {
+                continue;
+            }
+            let Some((sys, _)) = satno2sysprn(o.sat) else {
+                continue;
+            };
+            spobs.push(SppObs {
+                time: o.time,
+                sat: o.sat,
+                sys,
+                p: o.p[0],
+                p2: 0.0,
+                snr: o.snr[0],
+            });
+            sd.push(SatData {
+                rs: rs[i],
+                dts: dts[i],
+                var: 0.0,
+                ok: true,
+            });
+        }
+        let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
+            continue;
+        };
+        let mut xseed = [
+            spp.rr[0], spp.rr[1], spp.rr[2], spp.dtr[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
+        let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
+        let (rr0, dtr) = match pspp {
+            Some(s) => (s.rr, s.dtr),
+            None => match prev_sol {
+                Some(pr) => (pr, spp.dtr),
+                None => (spp.rr, spp.dtr),
+            },
+        };
+        let time = used[0].time;
+        if let Some(lt) = last_time {
+            ppp.tt = (time.sec - lt.sec) as f64 + (time.frac - lt.frac);
+        }
+        for o in &used {
+            if let Some(g) = nav.geph_for(o.sat, o.time) {
+                ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
+            }
+        }
+        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, &dtr) {
+            prev_sol = Some(rr);
+            last_time = Some(time);
+            out.push(Sol {
+                time,
+                rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
+                qr: [0.0; 6],
+                stat: 6, // SOLQ_PPP
+                ns: used.len() as i32,
+                age: 0.0,
+                ratio: 0.0,
+            });
+        } else {
+            last_time = Some(time);
+        }
+    }
+    out
+}
+
 /// fidelity: postpos — returns 0 on success, <0 on error
 #[allow(clippy::too_many_arguments)] // fidelity: upstream postpos takes 13 args
 pub fn postpos(
@@ -377,13 +567,15 @@ pub fn postpos(
     };
     let tss = tunit * (sow / tunit).floor();
     let read = read_inputs(infile, rov, base);
-    let Some(Inputs { obs, nav, sp3, clk }) = read else { return -1 };
+    let Some(inputs) = read else { return -1 };
+    let obs = &inputs.obs;
+    let nav = &inputs.nav;
     // fidelity: warn_snrmask_no_cn0 — once per postpos call, per receiver, when the
     // mask is enabled but the receiver's observations carry no C/N0 anywhere
     {
         let mut has_obs = [false; 2];
         let mut has_snr = [false; 2];
-        for o in &obs {
+        for o in obs.iter() {
             let r = o.rcv as usize;
             if !(1..=2).contains(&r) {
                 continue;
@@ -440,10 +632,12 @@ pub fn postpos(
         if ue.timediff(&us) < 0.0 {
             continue;
         }
-        let sols = if popt.mode == 0 {
+        let sols = if (5..=7).contains(&popt.mode) {
+            procpos_ppp(&inputs, us, ue)
+        } else if popt.mode == 0 {
             procpos_single(
-                &obs,
-                &nav,
+                obs,
+                nav,
                 us,
                 ue,
                 popt.navsys as u32,
@@ -466,7 +660,7 @@ pub fn postpos(
                     }
                 }
             }
-            procpos_rtk(&obs, &nav, us, ue, popt.navsys as u32, bpos)
+            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos)
         };
         if tu > 0.0 && sols.is_empty() {
             any_err = true; // a unit without data — upstream reports failure

@@ -295,3 +295,22 @@ postpos integration steps:
 4. PPP stat = 6 (SOLQ_PPP)
 
 files in pppwork: COD sp3/clk/OSB.BIA + ppp.conf — exact names in pppseries example
+
+## 2026-12-19 🎯 THREE-ENGINE CLI PARITY — full post-processing benchmark lane aligned
+
+same-invocation CLI comparisons vs upstream `mrtk post` (identical conf+inputs):
+- SPP (spp.conf, ECJ02): 119/119, 0.0mm mean/max — identical within display precision
+- RTK (rtk_reference.conf, 0759/3040): 120/120, mean 1.3cm, 119/120 fixed — max is
+  the documented first-epoch ratio gap
+- PPP (ppp.conf+SP3/CLK/OSB, ECJ02): 119/119, steady(20+) 6.5cm, mean 0.166m — max
+  3.6m is the documented cold-start transient tail (epoch0 convergence gap)
+
+postpos now dispatches: single(0) → spp; dgps/kinema-family(1-4) → rtk; ppp(5-7) →
+ppp engine with precise products. Inputs bundle reads obs/nav/sp3/clk/bia through
+the mixed infile list with extension+content dispatch. OSB applied per udsatcb/
+udsatpb fidelity (negated, ns→m).
+
+remaining documented gaps: cold-start epoch0 tail (~3.6m first epochs), first-epoch
+rtk ratio, rtk/ppp engine options not yet plumbed from popt (defaults match the
+reference confs), soltype backward/combined, solopt time formats, -r/-l base pos,
+snrmask tables application, true DGPS code-DD. utest residuals: t_ntrip, t_clas_route.

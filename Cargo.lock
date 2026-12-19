@@ -59,6 +59,7 @@ dependencies = [
  "mrtk-io",
  "mrtk-nav",
  "mrtk-opt",
+ "mrtk-ppp",
  "mrtk-rtk",
  "mrtk-spp",
 ]
