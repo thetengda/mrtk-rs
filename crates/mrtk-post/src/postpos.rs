@@ -292,6 +292,7 @@ fn procpos_rtk(
     te: Gtime,
     navsys: u32,
     base_pos: [f64; 3],
+    pop: &PrcOpt,
 ) -> Vec<Sol> {
     use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
     use std::collections::BTreeMap;
@@ -311,7 +312,19 @@ fn procpos_rtk(
         }
     }
     let _ = navsys;
-    let mut rtk = Rtk::new(base_pos, RtkOptions::default());
+    // fidelity: engine parameters flow from the processing options (sysopts chain)
+    let ropt = RtkOptions {
+        elmin: pop.elmin,
+        eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
+        err: pop.err,
+        std: pop.std,
+        prn: [pop.prn[0], pop.prn[1], pop.prn[2]],
+        arthres: pop.thresar[0],
+        maxout: pop.maxout as u32,
+        minlock: pop.minlock,
+        sclkstab: pop.sclkstab,
+    };
+    let mut rtk = Rtk::new(base_pos, ropt);
     let opt = SppOptions::default();
     let mut out = Vec::new();
     for (robs, bobs) in re.values().zip(be.values()) {
@@ -353,7 +366,7 @@ fn procpos_rtk(
 /// ppp pass — fidelity: procpos for PMODE_PPP-family; precise orbits/clocks per
 /// epoch (pephpos/pephclk on sp3+clk), precise-spp seed (pntpos_ext), continuous
 /// ppp filter. driver pattern ported from crates/mrtk-ppp/examples/pppseries.rs
-fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime) -> Vec<Sol> {
+fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> {
     use mrtk_core::coord::CLIGHT;
     use mrtk_nav::peph::{pephclk, pephpos, Peph};
     use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
@@ -389,7 +402,14 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime) -> Vec<Sol> {
             .or_default()
             .push(o);
     }
-    let mut ppp = Ppp::new(PppOptions::default());
+    let mut ppp = Ppp::new(PppOptions {
+        elmin: pop.elmin,
+        err: pop.err,
+        eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
+        thresar: [pop.thresar[0], pop.thresar[1]],
+        elmaskar: pop.elmaskar,
+        ..PppOptions::default()
+    });
     // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m
     for b in &inputs.bia {
         let bm = -b.bias * CLIGHT / 1e9;
@@ -633,7 +653,7 @@ pub fn postpos(
             continue;
         }
         let sols = if (5..=7).contains(&popt.mode) {
-            procpos_ppp(&inputs, us, ue)
+            procpos_ppp(&inputs, us, ue, popt)
         } else if popt.mode == 0 {
             procpos_single(
                 obs,
@@ -660,7 +680,7 @@ pub fn postpos(
                     }
                 }
             }
-            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos)
+            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, popt)
         };
         if tu > 0.0 && sols.is_empty() {
             any_err = true; // a unit without data — upstream reports failure
