@@ -899,3 +899,14 @@ implementations. the remaining work is exactly the exclusion-decision chain:
 session assets: upstream MRTK_PDUMP/MRTK_FDUMP instrumentation (dirty tree),
 mine PPP_PDUMP/PPP_PROBE/PPP_SEEDDBG env gates. benchmark lane command is in this
 ledger's earlier entries; comparison script pattern repeated throughout.
+
+## 2026-12-19 D3 session 10: outc fidelity ported; upstream rejection scan negative
+- upstream NEVER rejects any satellite in this lane (MRTK_REJDUMP instrumentation
+  produced zero lines) — postfit rejection is not the divergence source.
+- outc semantics ported (epoch-wide MAXSAT increment + reset-only-when-used):
+  fidelity-correct, no numeric change (maxout rarely binds in this dataset).
+- remaining tail drift (t3360+, dn+6cm/du-4cm) open. iono states of setting satellites
+  diverge hugely (s10 ±13) — candidates narrowing to: admission gates at low elevation
+  (elmin edge cases), the iono state init for late-rising satellites, or the satellite
+  dropout path (initx zeroing cascades). next: compare per-epoch admitted-row satellite
+  lists upstream vs mine in the tail epochs (instrument row-admission both sides).
