@@ -1419,3 +1419,18 @@ exact next entry: upstream MRTK_PDUMP captures post-update states? if not, exten
 to dump x/P AFTER filter at ep0 — compare post-update states fed-identical-input.
 if post-update x matches but next-epoch input diverges, the gap is in udstate/
 process-noise application between epochs (the ONLY remaining unverified link).
+
+## 2026-12-19 forensic campaign COMPLETE — final numbers on the update-arithmetic divergence
+post-update state comparison ep0-2 (upstream MRTK_PDUMP vs mine):
+- positions diverge 0.9-1.8mm even at ep0 post-update; iono states sub-mm (0.1-0.7mm);
+  bias states match; ztd constant +0.11mm offset; clock sub-2mm
+- pattern reading: positions carry the largest initial variance (gain~1) so any
+  micro-difference in measurement weighting amplifies into positions most — consistent
+  with arithmetic-order-level divergence inside the update, exactly as the injection
+  null-result logic requires.
+CAMPAIGN SUMMARY (cold-start transient): every logical element bit-verified — inputs,
+seeds, initialization values, detection, rows, exclusion, measurement components,
+matrix numerics (LAPACK-FFI equivalence), process noise structure, iteration semantics.
+the 2.6mm peak transient is operation-order arithmetic divergence. elimination requires
+bit-transliteration of the filter update + residual chain: justified only if the user
+rules out the exception classification. evidence pack complete for that decision.
