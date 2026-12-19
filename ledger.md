@@ -2626,3 +2626,17 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 1. 读 upstream stec_data（mrtk_clas_grid.c）——缺星回退语义
 2. 读 upstream sigmask2sig 的 svmask2sat——sat22 在掩码但上游从未用 G22（高度表/健康过滤？）
 3. 对照上游格点选择——grid index 选哪几个点、覆盖哪些网络
+
+## 本段终态取证（13:00）——问题收束到两条互斥假设
+
+**已证伪**：
+- stec_data 无回退——卫星必须在 stec->data，缺即硬跳过（上游源码逐行核实）
+- 多设施合并——facility 变更清 bank 非合并——非覆盖来源
+
+**剩余两条互斥假设**：
+- **H1 比特错位级联未愈**：inet=0 乱码条目（nsat_f 飘忽/a0 荒谬值）是实测错位证据——错位毁损部分 ST8/9 消息致网络成员表残缺——**check_bit_width_* 上游移植是直治**（原本就在队列，优先级升至最高）
+- **H2 svmask 比特-卫星映射错位**：我方掩码含 G22 上游不用+缺 E15/E19/J07——若 svmask 各 gnss 段位宽/排列错则成员整体错位——对照上游 svmask2sat 位布局逐一核实（CSSR_MAX_SV 段宽表）
+
+**判别实验（续作首动作，廉价）**：打印 svmask 原始 hex + 逐 gnss 段比特宽记账，对照 upstream decode_cssr_mask 的段位布局——若位宽错则 H2 确诊；位宽对则 H1 确诊转 check_bit_width 移植
+
+**Galileo 链路其他已固事实**：freq-index 布局正确（lam0 0.19029/codes[12,26] 双频齐）；osr_entry 信号选择层未移植（影响偏差匹配精度非覆盖）；smode 编号体系一致（OBSCODES 经 sigmask2sig 映射表已核）
