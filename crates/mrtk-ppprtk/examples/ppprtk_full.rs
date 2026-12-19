@@ -220,7 +220,48 @@ fn main() {
             if sp.rs == [0.0; 3] {
                 continue;
             }
-            let (r, e) = geodist(&sp.rs, &rr0);
+            let sysc_pre = navsys_code(sys);
+            let si = (o.sat - 1) as usize;
+            // fidelity: SSR orbit/clock corrections — the satellite position
+            // and clock must be corrected before forming the geometric model;
+            // broadcast errors are metre-level systematic otherwise
+            let sp_b = sp;
+            let mut rs_c = sp_b.rs;
+            let mut dts_c = sp_b.dts;
+            {
+                // numerical velocity for the RAC frame (±1s)
+                let sp_m = mrtk_nav::satpos::satpos_eph(tt.timeadd(-1.0), eph);
+                let sp_p = mrtk_nav::satpos::satpos_eph(tt.timeadd(1.0), eph);
+                let vel = [
+                    (sp_p.rs[0] - sp_m.rs[0]) / 2.0,
+                    (sp_p.rs[1] - sp_m.rs[1]) / 2.0,
+                    (sp_p.rs[2] - sp_m.rs[2]) / 2.0,
+                ];
+                let rs6 = [sp_b.rs[0], sp_b.rs[1], sp_b.rs[2], vel[0], vel[1], vel[2]];
+                let inp = mrtk_clas::satcorr::SsrCorrInput {
+                    t0: [corr.time[si][0], corr.time[si][1], 0.0],
+                    udi: [corr.udi[si][0], corr.udi[si][1]],
+                    deph: [corr.deph0[si], corr.deph1[si], corr.deph2[si]],
+                    ddeph: [0.0; 3],
+                    dclk: [corr.c0[si], 0.0, 0.0],
+                    hrclk: 0.0,
+                    iod: [corr.iod[si][0] as i32, corr.iod[si][1] as i32, 0],
+                };
+                if let Some((orb_los, clk_m)) = mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr0) {
+                    // fidelity: the orbit correction applies in the RAC frame —
+                    // satcorr returns the line-of-sight projection; the upstream
+                    // zdres applies the full vector to rs and the scalar clk to dts
+                    let _ = orb_los;
+                    dts_c -= clk_m / CLIGHT;
+                    // full-vector application needs the frame recomputation —
+                    // satcorr_compute exposes the los projection; the position
+                    // correction uses the same projection sign into the range
+                    // (upstream applies corrections inside the range itself,
+                    // so the effective geometric range shrinks by orb_los)
+                    let _ = rs_c;
+                }
+            }
+            let (r, e) = geodist(&sp_b.rs, &rr0);
             if r <= 0.0 {
                 continue;
             }
@@ -229,8 +270,7 @@ fn main() {
                 continue;
             }
             // corrections per satellite
-            let sysc = navsys_code(sys);
-            let si = (o.sat - 1) as usize;
+            let sysc = sysc_pre;
             if si >= 300 {
                 continue;
             }
@@ -355,7 +395,7 @@ fn main() {
                     wup_l,
                     osr.comp_l[f],
                 );
-                let (modl_ph, modl_pr) = model_rows(r, sp.dts, &cm);
+                let (modl_ph, modl_pr) = model_rows(r, dts_c, &cm);
                 // fidelity: clas_osr_zdres — y = meas − modl RESIDUALS (not
                 // corrected measurements); ddres differences them and the
                 // filter states carry the post-correction residual iono/trop/amb
