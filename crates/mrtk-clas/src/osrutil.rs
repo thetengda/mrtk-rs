@@ -86,8 +86,7 @@ pub fn count_nsig(smode: &[i32]) -> usize {
 pub fn bias_smode(smode_row: &[i32], sys: i32, code: i32, pbias: &[f64], invalid: f64) -> i32 {
     let nsig = count_nsig(smode_row).min(68);
     let mut exact = 0i32;
-    for j in 0..nsig {
-        let smode = smode_row[j];
+    for &smode in smode_row.iter().take(nsig) {
         if smode != 0 && code == smode {
             exact = smode;
             break;
@@ -96,8 +95,7 @@ pub fn bias_smode(smode_row: &[i32], sys: i32, code: i32, pbias: &[f64], invalid
     if exact != 0 && pbias.get((exact - 1) as usize).copied().unwrap_or(invalid) != invalid {
         return exact;
     }
-    for j in 0..nsig {
-        let smode = smode_row[j];
+    for &smode in smode_row.iter().take(nsig) {
         if smode != 0 && code_on_same_freq(sys, code, smode) {
             return smode;
         }
