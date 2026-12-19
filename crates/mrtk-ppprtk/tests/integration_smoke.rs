@@ -11,7 +11,7 @@ fn corrections_flow_with_real_data() {
     let l6 = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/2019239Q.l6")).unwrap();
     let mut ch = ChannelState::default();
     let grid_text =
-        std::fs::read_to_string("/home/ubuntu/repos/mrtk-rs/crates/mrtk-clas/tests/clas_grid.def")
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/clas_grid.def"))
             .unwrap();
     ch.grid_pos = mrtk_clas::griddef::read_grid_def(&grid_text).unwrap();
     let frames = l6.len() / 250;
