@@ -1255,3 +1255,17 @@ NEXT ACTION (exact): port the enhanced-seed chain — at minimum the C/N0-depend
 weighting in SPP (err[6] semantics) and the iteration/QC structure upstream pntpos
 uses with these options; TDCP velocity QC is the larger piece. verify by seed-series
 comparison first (target: seeds match cm-level), then end-to-end noise floor.
+
+## 2026-12-19 seed theory strengthened by noise-signature consistency argument
+the per-epoch position noise is STATIONARY (non-accumulating, no random-walk growth)
+— exactly the signature of per-epoch injection, since positions are white-noise states
+reset to the seed every epoch. state-evolution divergence would accumulate; it doesn't.
+therefore the seed/linearization chain remains the leading explanation despite VAR_POS
+dilution. KEY leverage: my SPP engine is already bit-exact vs upstream in the SPP lane
+— the 0.3m seed difference must come from INPUT/WIRING differences in the PPP seed path
+(precise-orbit handling inside SPP, ionoopt=est semantics in the SPP context, atmosphere
+corrections applied or not, iteration count), not from the core solver. next session
+exact entry: dump upstream seed-path details — sat count used, corrections applied —
+for ep0 (trace level 3 has pntpos internals: rerun upstream with trace and compare
+against my seed probe ep0). target: seeds match cm-level => noise floor should collapse.
+also pending user decision on exception-class for the residual (asked, unanswered).
