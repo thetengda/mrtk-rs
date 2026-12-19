@@ -517,9 +517,9 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 sat: o.sat,
                 sys,
                 p: o.p[0],
-                // fidelity: single-frequency seed — p2 iono-free combination regressed the
-                // lane (allmean 0.056->0.068); upstream seed behavior is single-freq here
-                p2: 0.0,
+                // fidelity: dual-frequency seed — matches upstream ztd-init exactly
+                // (2.47838 vs upstream 2.4782); single-freq seeds were 7.5m off in height
+                p2: o.p[1],
                 snr: o.snr[0],
             });
             sd.push(SatData {
