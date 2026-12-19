@@ -19,8 +19,10 @@ fn main() {
     let first_obs_sec = *epochs.keys().next().unwrap();
     println!("rover epochs: {} first={first_obs_sec}", epochs.len());
 
-    let mut ch = ChannelState::default();
-    ch.grid_pos = mrtk_clas::griddef::read_grid_def(&grid_text).unwrap();
+    let mut ch = ChannelState {
+        grid_pos: mrtk_clas::griddef::read_grid_def(&grid_text).unwrap(),
+        ..Default::default()
+    };
     let frames = l6.len() / 250;
     let mut frame_idx = 0usize;
 
