@@ -121,7 +121,21 @@ fn main() {
         if idx > 3599 {
             break;
         }
-        while frame_idx < frames && frame_idx as i64 <= idx as i64 {
+        // fidelity: realtime alignment — feed frames until the bank's newest
+        // clock correction covers the current observation epoch. the stream is
+        // self-timestamped so this self-aligns regardless of the obs/stream
+        // start offset (the epoch-index mapping was systematically 20-36s stale)
+        while frame_idx < frames {
+            let newest = ch
+                .bank
+                .clocks
+                .iter()
+                .filter(|e| e.in_use)
+                .map(|e| e.time_gps_s)
+                .fold(0.0f64, f64::max);
+            if newest >= sec as f64 {
+                break;
+            }
             for &b in &l6[frame_idx * 250..(frame_idx + 1) * 250] {
                 feed_byte(&mut ch, b, 2068);
             }
