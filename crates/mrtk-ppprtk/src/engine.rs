@@ -411,15 +411,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             .map(|i| eng.x.get(i).copied().unwrap_or(0.0) - pre_x.get(i).copied().unwrap_or(0.0))
             .collect();
         let mut v2 = v_acc.clone();
-        for row in 0..kacc {
+        for (row, v2r) in v2.iter_mut().enumerate().take(kacc) {
             let mut corr = 0.0;
-            for c in 0..nx {
+            for (c, &dc) in dx.iter().enumerate().take(nx) {
                 let hv = h_acc.get(c + row * nx).copied().unwrap_or(0.0);
                 if hv != 0.0 {
-                    corr += hv * dx[c];
+                    corr += hv * dc;
                 }
             }
-            v2[row] -= corr;
+            *v2r -= corr;
         }
         if let Some(upd2) = filter2_update(&eng.x, &eng.p, &h_acc, &v2, &r_acc, nx, kacc) {
             eng.x = upd2.xp;
