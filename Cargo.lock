@@ -23,6 +23,8 @@ name = "mrtk-models"
 version = "0.1.0"
 dependencies = [
  "mrtk-core",
+ "mrtk-io",
+ "mrtk-nav",
 ]
 
 [[package]]

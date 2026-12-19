@@ -8,3 +8,5 @@ rust-version.workspace = true
 
 [dependencies]
 mrtk-core = { path = "../mrtk-core" }
+mrtk-nav = { path = "../mrtk-nav" }
+mrtk-io = { path = "../mrtk-io" }
