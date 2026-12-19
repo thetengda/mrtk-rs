@@ -379,6 +379,9 @@ fn main() {
                     continue;
                 }
                 let fi = lams[f] / lams[0];
+                if n_epochs == 0 && f == 0 {
+                    println!("sat{} probe: r={r:.1} dts={:.3e} cdts={:.2}", o.sat, sp_b.dts, CLIGHT * sp_b.dts);
+                }
                 // fidelity: windupcorr — phase windup continuity per satellite
                 let rs6 = [sp.rs[0], sp.rs[1], sp.rs[2], 0.0, 0.0, 0.0];
                 let phw = phw_map.entry(o.sat).or_insert(0.0);
