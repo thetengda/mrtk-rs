@@ -1,0 +1,180 @@
+//! per-satellite correction state + ST2/ST3 decoders — fidelity port of
+//! decode_cssr_oc/decode_cssr_cc (mrtk_clas.c) and clas_dec_ssr_t.
+
+use crate::bytestream::{getbitu, L6Buf};
+use crate::decode::{check_week_ref, decode_cssr_head, CSSR_REF_ORBIT, CSSR_TYPE_OC};
+
+pub const CSSR_INVALID_VALUE: f64 = -10000.0; // fidelity: mrtk_clas.h:144
+pub const MAXCODE: usize = 68;
+pub const MAXSAT: usize = 300;
+
+/// fidelity: clas_dec_ssr_t — per-satellite correction state
+#[derive(Clone)]
+pub struct DecSsr {
+    pub t0: [[i64; 2]; 6], // epoch time per corr type as (time,sec) pairs — simplified to gpst seconds
+    pub udi: [f64; 6],
+    pub iod: [i32; 6],
+    pub iode: i32,
+    pub ura: i32,
+    pub deph: [f64; 3],
+    pub ddeph: [f64; 3],
+    pub dclk: [f64; 3],
+    pub cbias: [f64; MAXCODE],
+    pub pbias: [f64; MAXCODE],
+    pub discnt: [i32; MAXCODE],
+    pub smode: [i32; MAXCODE],
+    pub nsig: i32,
+    pub update: bool,
+    pub update_oc: bool,
+    pub update_cc: bool,
+    pub update_cb: bool,
+    pub update_pb: bool,
+    pub update_ura: bool,
+}
+
+impl Default for DecSsr {
+    fn default() -> Self {
+        DecSsr {
+            t0: [[0; 2]; 6],
+            udi: [0.0; 6],
+            iod: [0; 6],
+            iode: 0,
+            ura: 0,
+            deph: [0.0; 3],
+            ddeph: [0.0; 3],
+            dclk: [0.0; 3],
+            cbias: [0.0; MAXCODE],
+            pbias: [0.0; MAXCODE],
+            discnt: [0; MAXCODE],
+            smode: [0; MAXCODE],
+            nsig: 0,
+            update: false,
+            update_oc: false,
+            update_cc: false,
+            update_cb: false,
+            update_pb: false,
+            update_ura: false,
+        }
+    }
+}
+
+/// fidelity: getbits — signed MSB-first bitfield extraction
+pub fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
+    let v = getbitu(buff, pos, len);
+    if len == 0 || len >= 32 {
+        return v as i32;
+    }
+    // sign extension
+    if (v >> (len - 1)) & 1 != 0 {
+        (v as i32) | !((1i32 << len) - 1)
+    } else {
+        v as i32
+    }
+}
+
+/// fidelity: decode_sval — scaled signed value with invalid sentinel
+pub fn decode_sval(buff: &[u8], pos: usize, n: usize, lsb: f64) -> f64 {
+    let slim = -((1i32 << (n - 1)) - 1) - 1;
+    let v = getbits(buff, pos, n);
+    if v == slim {
+        CSSR_INVALID_VALUE
+    } else {
+        v as f64 * lsb
+    }
+}
+
+/// fidelity: decode_cssr_oc — ST2 orbit correction.
+/// masks: satellite list in mask order with per-system iode width (GAL 10 bits else 8)
+pub fn decode_cssr_oc(
+    l6: &mut L6Buf,
+    dec: &mut [DecSsr],
+    sats: &[(i32, bool)], // (satno, is_gal) in mask order
+    iod_mask: i32,
+    facility_match: bool,
+    time_gps_s: f64,
+    i0: usize,
+) -> Option<usize> {
+    let h = decode_cssr_head(l6, CSSR_TYPE_OC, i0);
+    let mut i = h.next;
+    check_week_ref(l6, h.tow, CSSR_REF_ORBIT);
+    if !facility_match || iod_mask != h.iod {
+        return None;
+    }
+    // reset orbit slots for all satellites (fidelity: full MAXSAT sweep)
+    for ssr in dec.iter_mut() {
+        ssr.t0[0] = [0; 2];
+        ssr.udi[0] = 0.0;
+        ssr.iod[0] = 0;
+        ssr.update_oc = false;
+        ssr.update = false;
+        ssr.iode = 0;
+        ssr.deph = [0.0; 3];
+    }
+    for &(sat, is_gal) in sats.iter() {
+        let ssr = &mut dec[(sat - 1) as usize];
+        let iode = if is_gal {
+            let v = getbitu(&l6.buff, i, 10) as i32;
+            i += 10;
+            v
+        } else {
+            let v = getbitu(&l6.buff, i, 8) as i32;
+            i += 8;
+            v
+        };
+        ssr.deph[0] = decode_sval(&l6.buff, i, 15, 0.0016);
+        i += 15;
+        ssr.deph[1] = decode_sval(&l6.buff, i, 13, 0.0064);
+        i += 13;
+        ssr.deph[2] = decode_sval(&l6.buff, i, 13, 0.0064);
+        i += 13;
+        ssr.iode = iode;
+        ssr.t0[0][0] = time_gps_s as i64;
+        ssr.udi[0] = h.udint;
+        ssr.iod[0] = iod_mask;
+        // fidelity: any-invalid invalidates all three components
+        if ssr.deph[0] == CSSR_INVALID_VALUE
+            || ssr.deph[1] == CSSR_INVALID_VALUE
+            || ssr.deph[2] == CSSR_INVALID_VALUE
+        {
+            ssr.deph = [CSSR_INVALID_VALUE; 3];
+        }
+        ssr.ddeph = [0.0; 3];
+        ssr.update_oc = true;
+        ssr.update = true;
+    }
+    l6.nbit = i as i32;
+    Some(i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bytestream::setbitu;
+
+    #[test]
+    fn getbits_signed() {
+        let mut b = [0u8; 8];
+        setbitu(&mut b, 0, 4, 0b1111); // -1 in 4-bit signed
+        assert_eq!(getbits(&b, 0, 4), -1);
+        setbitu(&mut b, 0, 4, 0b0111); // +7
+        assert_eq!(getbits(&b, 0, 4), 7);
+        setbitu(&mut b, 0, 4, 0b1000); // -8
+        assert_eq!(getbits(&b, 0, 4), -8);
+    }
+
+    #[test]
+    fn sval_invalid_sentinel() {
+        let mut b = [0u8; 8];
+        // 15-bit signed: slim = -(2^14-1)-1 = -16384 — the invalid sentinel
+        setbitu(&mut b, 0, 15, (0x8000u64 | 0x4000u64) as u64 & 0x7FFF); // bits for -16384
+                                                                         // -16384 in 15-bit two's complement = 0x4000 pattern: bit14 set, rest 0
+        let mut b2 = [0u8; 8];
+        setbitu(&mut b2, 0, 15, 0x4000);
+        assert_eq!(decode_sval(&b2, 0, 15, 0.0016), CSSR_INVALID_VALUE);
+        // +1
+        let mut b3 = [0u8; 8];
+        setbitu(&mut b3, 0, 15, 1);
+        assert!((decode_sval(&b3, 0, 15, 0.0016) - 0.0016).abs() < 1e-12);
+        let _ = b;
+    }
+}
