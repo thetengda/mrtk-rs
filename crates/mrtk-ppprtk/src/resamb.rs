@@ -387,6 +387,7 @@ mod tests {
 // variance varholdamb, pulling the float biases onto the integers every epoch.
 // satellites at fix[f]==2 enter the hold set and become fix[f]==3
 
+#[allow(clippy::too_many_arguments)]
 pub fn holdamb(
     x: &mut [f64],
     p: &mut [f64],
@@ -408,8 +409,7 @@ pub fn holdamb(
     let mut rows: Vec<Vec<usize>> = Vec::new();
     for f in 0..nf {
         let mut group: Vec<(usize, usize)> = Vec::new(); // (sat-1, ib)
-        for i in 0..maxsat {
-            let s = &ssat[i];
+        for (i, s) in ssat.iter().enumerate().take(maxsat) {
             if s.fix[f] == 2 && s.vsat[f] && s.el >= elmaskhold {
                 group.push((i, layout.ib(i + 1, f))); // ib is absolute (nr+MAXSAT*f+s-1)
             }
