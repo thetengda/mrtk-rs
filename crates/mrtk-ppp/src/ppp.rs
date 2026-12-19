@@ -1422,6 +1422,16 @@ fn ppp_res(
                 // used in the filter — pairs with the epoch-wide increment in udbias
                 ppp.ssat[(sat - 1) as usize].outc[f] = 0;
             }
+            if std::env::var("PPP_TAGDBG").is_ok() && prefit {
+                eprintln!(
+                    "tag ep{} sat{} j{} {} yv {:.10e}",
+                    EPOCH_NO.with(|e| e.get()),
+                    sat,
+                    j,
+                    if is_phase { "resc" } else { "resp" },
+                    yv
+                );
+            }
             v.push(yv);
             msat.push(i);
             // variance

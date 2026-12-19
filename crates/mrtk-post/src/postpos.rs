@@ -320,6 +320,7 @@ fn procpos_rtk(
         std: pop.std,
         prn: [pop.prn[0], pop.prn[1], pop.prn[2]],
         arthres: pop.thresar[0],
+        thresar1: pop.thresar[1],
         maxout: pop.maxout as u32,
         minlock: pop.minlock,
         sclkstab: pop.sclkstab,

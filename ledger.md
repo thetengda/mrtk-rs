@@ -1225,3 +1225,13 @@ satellites in obs order vs mine sorted order, and the row layout within satellit
 3. remaining noise: allmean 0.9mm both lanes, random-ish per epoch. next decisive
    experiment: row-TAGGED prefit residual comparison (sat/freq/phase labels in both
    dumps) — reveals which measurement type carries the difference.
+
+## 2026-12-19 D2r progress: posvar gate halves ratio divergence (19->10 epochs)
+manage_amb_LAMBDA posvar gate ported (thresar[1]=0.9999 default — AR skipped when
+mean position variance exceeds). RTK positions remain bit-exact (mean/max 0.0).
+remaining 10/120 epochs: ratios large both sides (78-vs-142 early, 247-vs-347 late)
+— covariance-path micro-divergence amplified in s1/s0 ratio. positions unaffected
+because fixes far above threshold either way. remaining candidates: arfilter rerun
+logic (default off?), prev_ratio tracking, partial-AR exclusion (mindropsats),
+resamb internal covariance handling. NOT position-critical — documented as the
+last open RTK item.

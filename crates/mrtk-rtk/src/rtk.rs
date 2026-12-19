@@ -35,7 +35,10 @@ pub struct RtkOptions {
     pub err: [f64; 8],    // measurement error model params
     pub std: [f64; 3],    // initial phase bias std
     pub prn: [f64; 3],    // process noise
-    pub arthres: f64,     // ratio test threshold
+    pub arthres: f64,     // ratio test threshold (thresar[0])
+    /// fidelity: prcopt thresar[1] — posvar gate: AR skipped when mean position variance
+    /// exceeds this (default 0.9999 upstream); <=0 disables the gate
+    pub thresar1: f64,
     pub maxout: u32,
     pub minlock: i32,
     pub sclkstab: f64,
@@ -50,6 +53,7 @@ impl Default for RtkOptions {
             std: [30.0, 0.03, 30.0],
             prn: [1e-4, 1e-3, 1e-4],
             arthres: 3.0,
+            thresar1: 0.9999,
             maxout: 5,
             minlock: 0,
             sclkstab: 5e-12,
@@ -1186,8 +1190,22 @@ pub fn process_epoch(
             rtk.ssat[si].outc[f] = 0;
         }
     }
-    // ambiguity resolution attempt (fidelity: resamb_LAMBDA chain)
-    let nbfix = resamb_lambda(rtk);
+    // fidelity: manage_amb_LAMBDA posvar gate — AR is skipped entirely when the mean
+    // position variance exceeds thresar[1] (default 0.9999); ratio is zeroed in that case.
+    // skipping the gate made ratio differ from upstream exactly in high-covariance epochs
+    // (ledger D2r); positions unaffected because the fixed solution was rejected anyway.
+    let mut posvar = 0.0f64;
+    for i in 0..3 {
+        posvar += rtk.p[i + i * NX];
+    }
+    posvar /= 3.0;
+    let armode_on = rtk.opt.arthres >= 1.0;
+    let nbfix = if armode_on && (rtk.opt.thresar1 <= 0.0 || posvar <= rtk.opt.thresar1) {
+        resamb_lambda(rtk)
+    } else {
+        rtk.ratio = 0.0;
+        0
+    };
     let fixed = nbfix > 0;
     rtk.tt = time.sec as f64 + time.frac;
     let rr = if fixed {
