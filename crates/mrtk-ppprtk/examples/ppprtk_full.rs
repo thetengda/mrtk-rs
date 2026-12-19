@@ -250,23 +250,38 @@ fn main() {
                     hrclk: 0.0,
                     iod: [corr.iod[si][0] as i32, corr.iod[si][1] as i32, 0],
                 };
-                if let Some((orb_los, clk_m)) =
+                if let Some((_orb_los, clk_m)) =
                     mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr0)
                 {
-                    // fidelity: the orbit correction applies in the RAC frame —
-                    // satcorr returns the line-of-sight projection; the upstream
-                    // zdres applies the full vector to rs and the scalar clk to dts
-                    let _ = orb_los;
-                    dts_c -= clk_m / CLIGHT;
-                    // full-vector application needs the frame recomputation —
-                    // satcorr_compute exposes the los projection; the position
-                    // correction uses the same projection sign into the range
-                    // (upstream applies corrections inside the range itself,
-                    // so the effective geometric range shrinks by orb_los)
-                    let _ = rs_c;
+                    // fidelity: satpos_ssr application — RAC-frame orbit with
+                    // negative sign applied to the position, clock ADDED in
+                    // seconds (dclk metres / CLIGHT)
+                    let vn = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+                    if vn > 0.0 {
+                        let ea = [vel[0] / vn, vel[1] / vn, vel[2] / vn];
+                        let rc = [
+                            sp_b.rs[1] * vel[2] - sp_b.rs[2] * vel[1],
+                            sp_b.rs[2] * vel[0] - sp_b.rs[0] * vel[2],
+                            sp_b.rs[0] * vel[1] - sp_b.rs[1] * vel[0],
+                        ];
+                        let rn = (rc[0] * rc[0] + rc[1] * rc[1] + rc[2] * rc[2]).sqrt();
+                        if rn > 0.0 {
+                            let ec = [rc[0] / rn, rc[1] / rn, rc[2] / rn];
+                            let er = [
+                                ea[1] * ec[2] - ea[2] * ec[1],
+                                ea[2] * ec[0] - ea[0] * ec[2],
+                                ea[0] * ec[1] - ea[1] * ec[0],
+                            ];
+                            let deph = inp.deph;
+                            for k in 0..3 {
+                                rs_c[k] += -(er[k] * deph[0] + ea[k] * deph[1] + ec[k] * deph[2]);
+                            }
+                        }
+                    }
+                    dts_c += clk_m / CLIGHT;
                 }
             }
-            let (r, e) = geodist(&sp_b.rs, &rr0);
+            let (r, e) = geodist(&rs_c, &rr0);
             if r <= 0.0 {
                 continue;
             }
