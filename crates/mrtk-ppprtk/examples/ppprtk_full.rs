@@ -384,17 +384,25 @@ fn main() {
                 let phw = phw_map.entry(o.sat).or_insert(0.0);
                 let wup_cyc = mrtk_ppp::ppp::phase_windup(time, &rs6, &rr0, phw);
                 let wup_l = wup_cyc * lams[f];
-                let cm = assemble_corrections(
-                    trop_corr,
-                    0.0,
-                    0.0,
-                    osr.iono,
-                    fi,
-                    osr.cbias[f],
-                    osr.pbias[f],
-                    wup_l,
-                    osr.comp_l[f],
-                );
+                // ZERO-BASELINE experiment (env-gated): corrections disabled to
+                // isolate whether divergence lives in the correction chain or
+                // the filter/measurement assembly itself
+                let zero_mode = std::env::var("ZERO_BASELINE").is_ok();
+                let cm = if zero_mode {
+                    assemble_corrections(0.0, 0.0, 0.0, 0.0, fi, 0.0, 0.0, 0.0, 0.0)
+                } else {
+                    assemble_corrections(
+                        trop_corr,
+                        0.0,
+                        0.0,
+                        osr.iono,
+                        fi,
+                        osr.cbias[f],
+                        osr.pbias[f],
+                        wup_l,
+                        osr.comp_l[f],
+                    )
+                };
                 let (modl_ph, modl_pr) = model_rows(r, dts_c, &cm);
                 // fidelity: clas_osr_zdres — y = meas − modl RESIDUALS (not
                 // corrected measurements); ddres differences them and the

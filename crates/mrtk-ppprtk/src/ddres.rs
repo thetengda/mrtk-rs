@@ -89,10 +89,8 @@ pub fn ddres_single_channel(
         resp: Vec::new(),
     };
     // per-obs iono mapping + trop partials
-    let im: Vec<f64> = obs
-        .iter()
-        .map(|o| crate::ddres::ionmapf_simple(o.azel))
-        .collect();
+    let pos_llh = crate::ddres::ecef2pos_min(x);
+    let im: Vec<f64> = obs.iter().map(|o| mrtk_models::atmos::ionmapf(&pos_llh, &o.azel)).collect();
     let tropu: Vec<(f64, [f64; 3])> = obs
         .iter()
         .enumerate()
@@ -201,10 +199,9 @@ pub fn ddres_single_channel(
     out
 }
 
-// simplified ionosphere mapping (placeholder for ionmapf — thin shell mapping)
-fn ionmapf_simple(azel: [f64; 2]) -> f64 {
-    let el = azel[1].max(0.01);
-    1.0 / (1.0 - (0.9782 / (1.0 + 0.2) * el.cos()).powi(2)).sqrt() // approximate; refined with models integration
+// minimal ecef→llh for the ionosphere shell geometry — delegates to core
+pub fn ecef2pos_min(x: &[f64]) -> [f64; 3] {
+    mrtk_core::coord::ecef2pos(&[x[0], x[1], x[2]])
 }
 
 // fidelity: ddcov — blockwise covariance: every pair inside a block shares the

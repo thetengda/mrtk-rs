@@ -11,3 +11,4 @@ mrtk-nav = { path = "../mrtk-nav" }
 mrtk-clas = { path = "../mrtk-clas" }
 mrtk-rtk = { path = "../mrtk-rtk" }
 mrtk-ppp = { path = "../mrtk-ppp" }
+mrtk-spp = { path = "../mrtk-spp" }

@@ -95,6 +95,7 @@ dependencies = [
  "mrtk-nav",
  "mrtk-ppp",
  "mrtk-rtk",
+ "mrtk-spp",
 ]
 
 [[package]]
