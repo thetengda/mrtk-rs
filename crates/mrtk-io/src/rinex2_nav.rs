@@ -119,10 +119,81 @@ fn adjweek2(t: Gtime, toc: Gtime) -> Gtime {
     tt
 }
 
+/// decode one RINEX2 GLONASS nav record (head + 3 rows, 15 fields).
+/// fidelity: mrtk_rinex.c decode_geph ver<=299 path — Toc rounded to 15 min UTC,
+/// tof from UTC seconds-of-day, taun negated, km to m.
+fn decode_geph2(head: &str, rows: &mut dyn Iterator<Item = String>) -> Option<mrtk_nav::eph::Geph> {
+    let padded = format!("{:<80}", head);
+    let prn: i32 = padded[0..2].trim().parse().unwrap_or(0);
+    if prn <= 0 {
+        return None;
+    }
+    let y2: i32 = padded[3..5].trim().parse().unwrap_or(0);
+    let year = if y2 >= 80 { 1900 + y2 } else { 2000 + y2 } as f64;
+    let ep = [
+        year,
+        padded[6..8].trim().parse().unwrap_or(0.0),
+        padded[9..11].trim().parse().unwrap_or(0.0),
+        padded[12..14].trim().parse().unwrap_or(0.0),
+        padded[15..17].trim().parse().unwrap_or(0.0),
+        str2num(&padded[17..22]),
+    ];
+    let toc_raw = epoch2time(&ep);
+    // NOTE rinex2 timestamps are UTC (GLONASS) — convert through gpst leap handling as upstream
+    let mut data = [0.0f64; 15];
+    let f0line = format!("{:<80}", head);
+    for (k, fld) in fields19(&f0line[22.min(f0line.len())..]).iter().enumerate().take(3) {
+        data[k] = str2num(fld);
+    }
+    for row in 0..3 {
+        let line = rows.next()?;
+        let padded = format!("{:<80}", line);
+        for (k, fld) in fields19(&padded[3.min(padded.len())..]).iter().enumerate().take(4) {
+            data[3 + row * 4 + k] = str2num(fld);
+        }
+    }
+    // fidelity: decode_geph exact order — round to 15 min in the RAW (utc) frame first,
+    // then convert to gpst. swapping the order loses the leap offset to the floor rounding.
+    let (week, tow) = toc_raw.time2gpst();
+    let toc_r = Gtime::gpst(week, ((tow + 450.0) / 900.0).floor() * 900.0);
+    let dow = (tow / 86400.0).floor();
+    let tof_r = Gtime::gpst(week, data[2] + dow * 86400.0);
+    // adjday in the raw frame against the rounded toc
+    let mut tof_r = tof_r;
+    if tof_r.timediff(&toc_r) > 43200.0 {
+        tof_r = tof_r.timeadd(-86400.0);
+    } else if tof_r.timediff(&toc_r) < -43200.0 {
+        tof_r = tof_r.timeadd(86400.0);
+    }
+    let toc = toc_r.utc2gpst();
+    let tof = tof_r.utc2gpst();
+    let mut frq = data[10] as i32;
+    if frq > 128 {
+        frq -= 256;
+    }
+    Some(mrtk_nav::eph::Geph {
+        sat: satno(NavSys::Glo, prn),
+        iode: ((tow + 10800.0) % 86400.0 / 900.0 + 0.5) as i32,
+        frq,
+        svh: data[6] as i32,
+        sva: 0,
+        age: data[14] as i32,
+        toe: toc,
+        tof,
+        pos: [data[3] * 1e3, data[7] * 1e3, data[11] * 1e3],
+        vel: [data[4] * 1e3, data[8] * 1e3, data[12] * 1e3],
+        acc: [data[5] * 1e3, data[9] * 1e3, data[13] * 1e3],
+        taun: -data[0],
+        gamn: data[1],
+        dtaun: 0.0,
+    })
+}
+
 pub fn read_rinex2_nav(path: &Path) -> Result<Nav, MrtkError> {
     let bytes = std::fs::read(path)?;
     let text = String::from_utf8_lossy(&bytes);
     let mut nav = Nav::default();
+    let mut is_glo = false;
     let mut lines = text.lines().peekable();
     for line in lines.by_ref() {
         if line.contains("ION ALPHA") {
@@ -137,6 +208,9 @@ pub fn read_rinex2_nav(path: &Path) -> Result<Nav, MrtkError> {
         }
         if line.contains("END OF HEADER") {
             break;
+        }
+        if line.contains("GLONASS") {
+            is_glo = true;
         }
     }
     while let Some(line) = lines.next() {
@@ -153,11 +227,17 @@ pub fn read_rinex2_nav(path: &Path) -> Result<Nav, MrtkError> {
         let head = line.to_string();
         let rows = (&mut lines).map(|s| s.to_string());
         let mut it = rows;
-        match decode2(&head, &mut it) {
-            Ok(e) => nav.eph.push(e),
-            Err(_) => {
-                for _ in 0..7 {
-                    lines.next();
+        if is_glo {
+            if let Some(g) = decode_geph2(&head, &mut it) {
+                nav.geph.push(g);
+            }
+        } else {
+            match decode2(&head, &mut it) {
+                Ok(e) => nav.eph.push(e),
+                Err(_) => {
+                    for _ in 0..7 {
+                        lines.next();
+                    }
                 }
             }
         }
