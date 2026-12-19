@@ -393,13 +393,23 @@ fn main() {
                 );
             }
         }
+        // fidelity: per-satellite wet mapping at the actual elevation — the
+        // constant placeholder left the trop state invisible to measurements
+        let tropmapf_epoch: Vec<f64> = {
+            let mut v = Vec::new();
+            for d in ddobs.iter() {
+                let (_, mw) = mrtk_models::atmos::nmf(time, &pos0, &[d.azel[0], d.azel[1]]);
+                v.push(mw);
+            }
+            v
+        };
         let inp = EpochInput {
             time_gps_s: t,
             sol_rr: [rr0[0], rr0[1], rr0[2], 0.0, 0.0, 0.0],
             obs: ddobs,
             bias_obs,
             slip_obs,
-            tropmapf_base: tropmapf_base.clone(),
+            tropmapf_base: tropmapf_epoch,
             ddopt: DdresOpt {
                 ..ddopt_copy(&ddopt)
             },
@@ -434,7 +444,9 @@ fn main() {
             let layout = &eng.layout;
             let nr = layout.nr();
             let nb_nonzero = (nr..eng.layout.nx()).filter(|&i| eng.x[i] != 0.0).count();
-            let ni_nonzero = (layout.np..layout.np + layout.ni).filter(|&i| eng.x[i] != 0.0).count();
+            let ni_nonzero = (layout.np..layout.np + layout.ni)
+                .filter(|&i| eng.x[i] != 0.0)
+                .count();
             println!("probe ep5: bias states nonzero {nb_nonzero} iono nonzero {ni_nonzero} trop zwd {:.4}", eng.x[layout.it()]);
         }
         n_epochs += 1;
