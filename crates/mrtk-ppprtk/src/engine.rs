@@ -30,6 +30,7 @@ pub struct Solution {
 
 /// engine persistent state — the rtk_t equivalent for the PPP-RTK lane
 pub struct PppRtkEngine {
+    pub chisq: f64,
     /// persistent geometry-free slip-detection memory across epochs —
     /// fidelity: upstream keeps gf in ssat; recreating it empty each epoch
     /// flags every satellite as slipping and perpetually resets the biases
@@ -63,6 +64,7 @@ impl PppRtkEngine {
         let layout = StateLayout::new(nf, dynamics, iono_est, trop_est);
         let nx = layout.nx();
         Self {
+            chisq: 0.0,
             gf_mem: vec![[0.0; 2]; 300],
             layout,
             x: vec![0.0; nx],
@@ -323,6 +325,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         3,
         |_sat, _freq| true,
     );
+    eng.chisq = rt.chisq;
     for &(si, fr) in &rt.rejected_phase {
         if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
             eng.ssat[si].vsat[fr] = false;
@@ -537,7 +540,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     eprintln!("ar validate ratio={:.2} fixed={}", res.ratio, res.fixed);
                 }
                 eng.sol.ratio = res.ratio;
-                let mut fixed_final = res.fixed;
+                // fidelity: upstream validates the fix by post-fix chi-square
+                // (thres 5.0) — ratio alone passes wrong integers on noise
+                let mut fixed_final = res.fixed && (eng.chisq < 5.0 || eng.chisq == 0.0);
                 let mut res_final = res;
                 // fidelity: upstream partial AR (posopt[6]) — elevation-ascending
                 // satellite exclusion trials when the full set fails validation;
@@ -609,7 +614,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                     &s2,
                                     thres2,
                                 );
-                                if res2.fixed {
+                                if res2.fixed && (eng.chisq < 5.0 || eng.chisq == 0.0) {
                                     if std::env::var("AR_DEBUG").is_ok() {
                                         eprintln!(
                                             "par ok: excluded sat{} ratio={:.2}",
