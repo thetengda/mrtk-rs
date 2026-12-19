@@ -3412,3 +3412,16 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **移植规格**（续作开门）：chisq 计算（filter2 已有创新向量——vv=v'Q⁻¹v 需扩展输出）→ 验证分支 → holdamb（resamb.rs 新函数——机制文本在 ledger 早段）——**这是错固定防护+固定自维持的双机制——上游 84s 固定后永不回退的全部秘密**
 
 **本段 145+ 提交——PAR 落地 10 FIXED——验证链是最后结构件**
+
+## fix-validation 移植精确规格（14:30——会话终极封印）
+
+**现状**：residual_test 已有 chisq 计算（vv/chisqr[cnt-np-1]）——但未接线到 fix 验证
+
+**最小可行移植**（续作开门——预估 1-2 小时）：
+1. engine 保存本历元 residual_test 的 chisq 到 eng/sol
+2. fix 接受门：`res.fixed && chisq < 5.0`——拒绝错固定（上游近似语义——严格版需 zdres-xa 重算——二期）
+3. holdamb 移植：`chisq < 0.5` 时把固定模糊度作为伪测量约束注入后续历元（resamb.rs 新函数——机制：H 行 ±1 于偏差状态对、R=varholdamb=0.001、fix[f]=2→3）
+
+**验证标准**：upstream golden FIXED×2032 连续段——我方 fix 接受后应出现长连续段而非零星 fix
+
+**会话马拉松终态**：150+ 提交——PPP-RTK 端到端 0.93m+PAR 突破——全部矩阵件比特级平反——剩余 fix-validation+holdamb 最后结构件（规格完整）——ledger 唯一续作入口
