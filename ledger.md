@@ -1160,3 +1160,13 @@ next experiment: instrument upstream update_stat/ppp_ar to log per-epoch whether
 or x is written (and WL/NL validation results) at ep0-10, compare against mine.
 one-liner of context budget advice: the state dumps, matrix dumps, steer/slip/gf
 dumps are ALL in place both sides and documented in sessions 14-17 — reuse them.
+
+## 2026-12-19 write-path mechanism confirmed, AR-lane cold-start reframed
+update_stat verified: xa written when stat is SOLQ_FIX **or SOLQ_FIX_WL**, and WL
+fixes are DISPLAYED as SOLQ_PPP (q6) — so q6 everywhere proves nothing about which
+state was written. float lane (no OSB, no AR, always x) ep0 residual is only 2.1mm
+consistent with the x-state mm-level match. therefore the AR lane's 52mm ep0
+residual is in the WL-constrained xa chain itself: which satellites WL-fix at cold
+start and the constraint application. next session entry: upstream ppp_ar WL/NL
+fix decisions per-epoch dump (which sats fixed, ratios) vs mine at ep0-10. also
+viable quick check: mine's WL validation logic vs upstream readdata/ppparvec.
