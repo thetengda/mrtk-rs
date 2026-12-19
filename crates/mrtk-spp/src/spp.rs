@@ -406,7 +406,7 @@ fn pntpos_core(
     let mut ns = 0;
 
     for iter in 0..opt.max_iter {
-        let (v, h, var, az, _vsat, n) = rescode(iter, obs, &sd, &x, opt, ion_gps, nav);
+        let (v, h, var, az, _vsat, n) = rescode(iter, obs, sd, &x, opt, ion_gps, nav);
         azels = az;
         ns = n;
         if ns < 4 {
