@@ -550,3 +550,203 @@ pub fn code2freq_idx(sys: u32, code: u8, plan: Option<&SigPlan>) -> i32 {
     let fn_ = code2freq_num(code);
     freq_num2freq_idx(sys, fn_, plan)
 }
+
+// ============================================================================
+// sigcfg — per-constellation signal configuration driving decoder code
+// selection (#189). fidelity: mrtk_obs.c mrtk_sigcfg_*
+// ============================================================================
+
+pub const MRTK_NSYS: usize = 7;
+pub const MRTK_MAXSIG_PER_SYS: usize = 7;
+/// sentinel: system not configured — caller keeps legacy behaviour
+pub const SIGCFG_NOOPINION: i32 = -2;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SigCfgEntry {
+    pub band: Band,
+    pub preferred_code: u8,
+}
+
+impl Default for Band {
+    fn default() -> Self {
+        Band::Unknown
+    }
+}
+
+/// per-constellation signal config. fidelity: mrtk_sigcfg_t
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SigCfg {
+    pub sig: [SigCfgEntry; MRTK_MAXSIG_PER_SYS],
+    pub nsig: usize,
+}
+
+/// fidelity: mrtk_band_to_freq_num — reverse of rinex_freq_to_band
+pub fn band_to_freq_num(sys: u32, band: Band) -> i32 {
+    match sys {
+        SYS_GPS => match band {
+            Band::GpsL1 => 1,
+            Band::GpsL2 => 2,
+            Band::GpsL5 => 5,
+            _ => 0,
+        },
+        SYS_GLO => match band {
+            Band::GloG1 => 1,
+            Band::GloG2 => 2,
+            Band::GloG3 => 3,
+            _ => 0,
+        },
+        SYS_GAL => match band {
+            Band::GalE1 => 1,
+            Band::GalE5a => 5,
+            Band::GalE5b => 7,
+            Band::GalE6 => 6,
+            Band::GalE5ab => 8,
+            _ => 0,
+        },
+        SYS_QZS => match band {
+            Band::QzsL1 => 1,
+            Band::QzsL2 => 2,
+            Band::QzsL5 => 5,
+            Band::QzsL6 => 6,
+            _ => 0,
+        },
+        SYS_SBS => match band {
+            Band::SbsL1 => 1,
+            Band::SbsL5 => 5,
+            _ => 0,
+        },
+        SYS_CMP => match band {
+            Band::BdsB1c => 1,
+            Band::BdsB1i => 2,
+            Band::BdsB2a => 5,
+            Band::BdsB2b => 7,
+            Band::BdsB2ab => 8,
+            Band::BdsB3 => 6,
+            _ => 0,
+        },
+        SYS_IRN => match band {
+            Band::IrnL5 => 5,
+            Band::IrnS => 9,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// fidelity: mrtk_parse_signal_str — "G1C" -> (sys, band, code)
+pub fn parse_signal_str(s: &str) -> Option<(u32, Band, u8)> {
+    let b = s.as_bytes();
+    if b.len() < 3 {
+        return None;
+    }
+    let sys = match b[0] {
+        b'G' => SYS_GPS,
+        b'R' => SYS_GLO,
+        b'E' => SYS_GAL,
+        b'J' => SYS_QZS,
+        b'S' => SYS_SBS,
+        b'C' => SYS_CMP,
+        b'I' => SYS_IRN,
+        _ => return None,
+    };
+    let freq_digit = b[1] as i32 - '0' as i32;
+    if !(1..=9).contains(&freq_digit) {
+        return None;
+    }
+    let band = rinex_freq_to_band(sys, freq_digit);
+    if band == Band::Unknown {
+        return None;
+    }
+    let obs_str = format!("{}{}", b[1] as char, b[2] as char);
+    let code = obs2code(&obs_str);
+    if code == 0 {
+        return None;
+    }
+    Some((sys, band, code))
+}
+
+fn sys2sigcfg_idx(sys: u32) -> i32 {
+    match sys {
+        SYS_GPS => 0,
+        SYS_GLO => 1,
+        SYS_GAL => 2,
+        SYS_QZS => 3,
+        SYS_SBS => 4,
+        SYS_CMP => 5,
+        SYS_IRN => 6,
+        _ => -1,
+    }
+}
+
+/// fidelity: mrtk_sigcfg_from_signals — Err(()) on invalid/duplicate/overflow
+pub fn sigcfg_from_signals(sigs: &[&str]) -> Result<([SigCfg; MRTK_NSYS], usize), ()> {
+    let mut cfg = [SigCfg::default(); MRTK_NSYS];
+    if sigs.is_empty() {
+        return Err(());
+    }
+    for s in sigs {
+        let Some((sys, band, code)) = parse_signal_str(s) else { return Err(()) };
+        let idx = sys2sigcfg_idx(sys);
+        if idx < 0 {
+            return Err(());
+        }
+        let c = &mut cfg[idx as usize];
+        if c.nsig >= MRTK_MAXSIG_PER_SYS {
+            return Err(());
+        }
+        // duplicate bands within one constellation are rejected
+        if c.sig[..c.nsig].iter().any(|e| e.band == band) {
+            return Err(());
+        }
+        c.sig[c.nsig] = SigCfgEntry { band, preferred_code: code };
+        c.nsig += 1;
+    }
+    let nf = cfg.iter().map(|c| c.nsig).max().unwrap_or(0);
+    Ok((cfg, nf))
+}
+
+/// fidelity: mrtk_sigcfg_to_obsdef — configured constellations only
+pub fn sigcfg_to_obsdef(cfg: &[SigCfg; MRTK_NSYS], plan: &mut SigPlan) -> Result<(), ()> {
+    const SYS_LIST: [u32; MRTK_NSYS] = [SYS_GPS, SYS_GLO, SYS_GAL, SYS_QZS, SYS_SBS, SYS_CMP, SYS_IRN];
+    for (i, c) in cfg.iter().enumerate() {
+        if c.nsig == 0 {
+            continue;
+        }
+        let mut freq_nums = [0i32; MAXFREQ];
+        for (j, e) in c.sig.iter().take(c.nsig.min(MAXFREQ)).enumerate() {
+            freq_nums[j] = band_to_freq_num(SYS_LIST[i], e.band);
+            if freq_nums[j] == 0 {
+                return Err(());
+            }
+        }
+        set_obsdef(plan, SYS_LIST[i], &freq_nums);
+    }
+    Ok(())
+}
+
+/// fidelity: mrtk_sigcfg_freq_idx — configured constellation: only the preferred
+/// code of a configured band survives at its obsdef slot; NOOPINION when the
+/// system has no sigcfg entry
+pub fn sigcfg_freq_idx(sys: u32, code: u8, cfg: &[SigCfg; MRTK_NSYS], plan: Option<&SigPlan>) -> i32 {
+    const NFREQ_SLOTS: i32 = 3;
+    let idx = sys2sigcfg_idx(sys);
+    if idx < 0 {
+        return SIGCFG_NOOPINION;
+    }
+    let c = &cfg[idx as usize];
+    if c.nsig == 0 {
+        return SIGCFG_NOOPINION;
+    }
+    let fn_ = code2freq_num(code);
+    for e in c.sig.iter().take(c.nsig) {
+        if band_to_freq_num(sys, e.band) != fn_ {
+            continue;
+        }
+        if e.preferred_code == 0 || e.preferred_code == code {
+            let base = code2freq_idx(sys, code, plan);
+            return if (0..NFREQ_SLOTS).contains(&base) { base } else { -1 };
+        }
+        return -1;
+    }
+    -1
+}
