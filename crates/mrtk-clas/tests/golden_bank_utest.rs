@@ -165,7 +165,7 @@ fn scenario5_multi_signal_slot_ordering() {
         "L2W code+phase"
     );
     assert!(
-        (corr.cbias[SAT - 1][k5] - 1.5).abs() < 1e-12 && corr.pbias[SAT - 1][k5] == 0.0,
-        "L5Q code only"
+        (corr.cbias[SAT - 1][k5] - 1.5).abs() < 1e-12 && corr.pbias[SAT - 1][k5] <= -9000.0,
+        "L5Q code only — absent phase bias carries the invalid sentinel"
     );
 }

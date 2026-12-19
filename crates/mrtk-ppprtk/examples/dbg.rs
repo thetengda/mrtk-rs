@@ -31,7 +31,10 @@ fn main() {
             .fold(0.0f64, f64::max);
         println!("t={t:.0}: bank newest clk={newest_clk:.1} orb={newest_orb:.1}");
         if let Some(corr) = mrtk_clas::corr::bank_get_close(&ch.bank, t, 7, false) {
-            println!("  retrieval returned: clk_t0={:.1} orb_t0={:.1}", corr.time[25][1], corr.time[25][0]);
+            println!(
+                "  retrieval returned: clk_t0={:.1} orb_t0={:.1}",
+                corr.time[25][1], corr.time[25][0]
+            );
         } else {
             println!("  retrieval returned NONE");
         }
