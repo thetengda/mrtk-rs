@@ -6,5 +6,7 @@
 //! benchmark vectors.
 
 pub mod doputil;
+pub mod state;
 
 pub use doputil::*;
+pub use state::*;

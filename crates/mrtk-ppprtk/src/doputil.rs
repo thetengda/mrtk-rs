@@ -111,3 +111,55 @@ mod tests {
         assert!(d < 5.0, "reasonable dop {d}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// measurement noise variance
+// fidelity: mrtk_ppp_rtk.c varerr — elevation-dependent a+b/sin²(el) form with
+// system/eratio/iono-trop-estimation factoring. type 0=code? upstream uses
+// type 1=phase(eratio), 2/3 iono/trop virtual rows (zero variance here)
+
+pub const EFACT_GPS: f64 = 1.0;
+pub const EFACT_GLO: f64 = 2.0;
+pub const EFACT_GAL: f64 = 1.0;
+pub const EFACT_QZS: f64 = 1.0;
+pub const EFACT_CMP: f64 = 2.0;
+pub const EFACT_SBS: f64 = 1.0;
+pub const EFACT_IRN: f64 = 1.0;
+
+pub struct VarerrOpt {
+    pub eratio1: f64,
+    pub err1: f64,
+    pub err2: f64,
+    pub ionoopt_iflc: bool,
+    pub ionoopt_est: bool,
+    pub tropopt_est: bool,
+    pub stats_erriono: f64,
+    pub stats_errtrop: f64,
+}
+
+// fidelity: varerr — type 0/1 measurements; iono/trop virtual rows carry zero
+pub fn varerr(sys_efact: f64, el: f64, typ: i32, opt: &VarerrOpt) -> f64 {
+    if typ == 2 || typ == 3 {
+        return 0.0;
+    }
+    let mut fact = 1.0f64;
+    if typ == 1 {
+        fact *= opt.eratio1;
+    }
+    fact *= sys_efact;
+    if opt.ionoopt_iflc {
+        fact *= 3.0;
+    }
+    let a = fact * opt.err1;
+    let b = fact * opt.err2;
+    let mut c = 0.0f64;
+    if opt.ionoopt_est {
+        c = opt.stats_erriono;
+    }
+    let mut d = 0.0f64;
+    if opt.tropopt_est {
+        d = opt.stats_errtrop;
+    }
+    let sinel = el.sin();
+    a * a + b * b / sinel / sinel + c * c + d * d
+}
