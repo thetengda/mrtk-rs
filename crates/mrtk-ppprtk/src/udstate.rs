@@ -100,12 +100,16 @@ pub fn udpos(
     for i in 0..na {
         fx[i + i * na] = 1.0;
     }
-    if dynamics {
-        for i in 0..6.min(na - 3) {
+    if dynamics && na >= 9 {
+        for i in 0..6 {
             fx[i + (i + 3) * na] = tt;
         }
         for i in 0..3 {
             fx[i + (i + 6) * na] = tt * tt / 2.0;
+        }
+    } else if dynamics && na >= 6 {
+        for i in 0..3 {
+            fx[i + (i + 3) * na] = tt;
         }
     }
     // state propagation x_pos = Fx·x_pos ; x_iono *= ki
