@@ -178,3 +178,141 @@ mod tests {
         let _ = b;
     }
 }
+
+// fidelity: decode_cssr_cc — ST3 clock correction. same dispatch shape as ST2:
+// full-sweep reset then per-mask-satellite extraction, 15-bit 0.0016m scaled.
+pub fn decode_cssr_cc(
+    l6: &mut L6Buf,
+    dec: &mut [DecSsr],
+    sats: &[i32],
+    iod_mask: i32,
+    facility_match: bool,
+    time_gps_s: f64,
+    i0: usize,
+) -> Option<usize> {
+    let h = decode_cssr_head(l6, 3, i0);
+    let mut i = h.next;
+    check_week_ref(l6, h.tow, 2); // CSSR_REF_CLOCK
+    if !facility_match || iod_mask != h.iod {
+        return None;
+    }
+    for ssr in dec.iter_mut() {
+        ssr.t0[1] = [0; 2];
+        ssr.udi[1] = 0.0;
+        ssr.iod[1] = 0;
+        ssr.update_cc = false;
+        ssr.update = false;
+        ssr.dclk[0] = 0.0;
+    }
+    for &sat in sats.iter() {
+        let ssr = &mut dec[(sat - 1) as usize];
+        ssr.t0[1][0] = time_gps_s as i64;
+        ssr.udi[1] = h.udint;
+        ssr.iod[1] = iod_mask;
+        ssr.dclk[0] = decode_sval(&l6.buff, i, 15, 0.0016);
+        i += 15;
+        ssr.dclk[1] = 0.0;
+        ssr.dclk[2] = 0.0;
+        ssr.update_cc = true;
+        ssr.update = true;
+    }
+    l6.nbit = i as i32;
+    Some(i)
+}
+
+// fidelity: decode_cssr_cb — ST4 code bias. per-signal 11-bit 0.02m values indexed
+// by the cellmask signal expansion (sig list per satellite).
+pub fn decode_cssr_cb(
+    l6: &mut L6Buf,
+    dec: &mut [DecSsr],
+    sats: &[i32],
+    nsig: &[usize],
+    sig: &[Vec<i32>], // per-satellite signal numbers in cellmask order
+    iod_mask: i32,
+    facility_match: bool,
+    time_gps_s: f64,
+    i0: usize,
+) -> Option<usize> {
+    let h = decode_cssr_head(l6, 4, i0);
+    let mut i = h.next;
+    check_week_ref(l6, h.tow, 3); // CSSR_REF_CBIAS
+    if !facility_match || iod_mask != h.iod {
+        return None;
+    }
+    for ssr in dec.iter_mut() {
+        ssr.t0[4] = [0; 2];
+        ssr.udi[4] = 0.0;
+        ssr.iod[4] = 0;
+        ssr.update_cb = false;
+        ssr.update = false;
+        ssr.nsig = 0;
+        ssr.cbias = [0.0; MAXCODE];
+        ssr.smode = [0; MAXCODE];
+    }
+    for (k, &sat) in sats.iter().enumerate() {
+        let ssr = &mut dec[(sat - 1) as usize];
+        ssr.t0[4][0] = time_gps_s as i64;
+        ssr.udi[4] = h.udint;
+        ssr.iod[4] = iod_mask;
+        ssr.update_cb = true;
+        ssr.update = true;
+        for j in 0..nsig[k] {
+            let s = sig[k][j] as usize;
+            ssr.cbias[s - 1] = decode_sval(&l6.buff, i, 11, 0.02);
+            i += 11;
+            ssr.smode[j] = s as i32;
+        }
+        ssr.nsig = nsig[k] as i32;
+    }
+    l6.nbit = i as i32;
+    Some(i)
+}
+
+// fidelity: decode_cssr_pb — ST5 phase bias. 15-bit 0.001m + 2-bit discontinuity.
+pub fn decode_cssr_pb(
+    l6: &mut L6Buf,
+    dec: &mut [DecSsr],
+    sats: &[i32],
+    nsig: &[usize],
+    sig: &[Vec<i32>],
+    iod_mask: i32,
+    facility_match: bool,
+    time_gps_s: f64,
+    i0: usize,
+) -> Option<usize> {
+    let h = decode_cssr_head(l6, 5, i0);
+    let mut i = h.next;
+    check_week_ref(l6, h.tow, 4); // CSSR_REF_PBIAS
+    if !facility_match || iod_mask != h.iod {
+        return None;
+    }
+    for ssr in dec.iter_mut() {
+        ssr.t0[5] = [0; 2];
+        ssr.udi[5] = 0.0;
+        ssr.iod[5] = 0;
+        ssr.update_pb = false;
+        ssr.update = false;
+        ssr.nsig = 0;
+        ssr.pbias = [0.0; MAXCODE];
+        ssr.smode = [0; MAXCODE];
+    }
+    for (k, &sat) in sats.iter().enumerate() {
+        let ssr = &mut dec[(sat - 1) as usize];
+        ssr.t0[5][0] = time_gps_s as i64;
+        ssr.udi[5] = h.udint;
+        ssr.iod[5] = iod_mask;
+        ssr.update_pb = true;
+        ssr.update = true;
+        for j in 0..nsig[k] {
+            let s = sig[k][j] as usize;
+            ssr.pbias[s - 1] = decode_sval(&l6.buff, i, 15, 0.001);
+            i += 15;
+            ssr.discnt[s - 1] = getbitu(&l6.buff, i, 2) as i32;
+            i += 2;
+            ssr.smode[j] = s as i32;
+        }
+        ssr.nsig = nsig[k] as i32;
+    }
+    l6.nbit = i as i32;
+    Some(i)
+}
