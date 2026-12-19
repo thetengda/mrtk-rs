@@ -511,3 +511,15 @@ the matrix-level row comparison (ledger line-68 spec: first-iteration capture,
 per-row v/H/R decomposition vs upstream trace). PPP varerr already vector-exact
 (t_ppp_varerr). PRIORITY QUEUE: 1. D2r ratio residual (19/119) — VAR_POS init /
 posvar manage gate / ssat azel timing; 2. D3/D4 PPP matrix compare; 3. M8 breadth.
+
+### D2r ratio-residual analysis partial (2026-12-19):
+upstream manage_amb_LAMBDA (mrtk_rtkpos.c:1866) wrapper NOT yet ported — posvar gate
+(mean diag position variance vs thresar[1], inactive when thresar[1]=0 as in ref conf),
+partial-AR satellite exclusion cascade (mindropsats), prev_ratio1/prev_ratio2 tracking,
+excsat state. since positions are already bit-exact these mechanisms only affect the
+ratio COLUMN residual. mismatch pattern: mid-series sustained rust 142 vs ref 78
+(mine HIGHER), tail 247 vs 346 (mine LOWER) — mixed signs, so not a simple scale.
+NEXT concrete step: port manage_amb_LAMBDA faithfully incl. sol.prev_ratio tracking
+and the exact validation/fallback path in relpos after resamb (restamb call ordering),
+plus check whether upstream recomputes ratio after partial-AR exclusion re-runs LAMBDA.
+then D3/D4 PPP matrix-compare session (line-68 spec).
