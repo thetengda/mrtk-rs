@@ -165,7 +165,7 @@ fn main() {
                 feed_byte(&mut ch, b, 2068);
             }
             frame_idx += 1;
-            if std::env::var("MASK_DEBUG").is_ok() && frame_idx == 300 {
+            if std::env::var("MASK_DEBUG").is_ok() && frame_idx % 400 == 300 {
                 let sats = mrtk_clas::dispatch::mask_satlist(&ch.mask);
                 eprintln!(
                     "mask sats: {:?}",

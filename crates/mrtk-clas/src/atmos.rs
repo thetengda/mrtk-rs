@@ -166,7 +166,8 @@ pub fn decode_cssr_stec(
         let nonzero = net.a.iter().filter(|a| a[0] != 0.0).count();
         eprintln!(
             "st8 decode: inet={inet} nsat_f={s} nonzero_a0={nonzero} sats={:?} first={:.3}",
-            &net.sat_f[..s], net.a.first().map(|a| a[0]).unwrap_or(0.0)
+            &net.sat_f[..s],
+            net.a.first().map(|a| a[0]).unwrap_or(0.0)
         );
     }
     l6.nbit = i as i32;
