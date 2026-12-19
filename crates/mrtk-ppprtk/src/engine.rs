@@ -224,7 +224,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             h[r + col * nx] = val;
         }
     }
-    let r = crate::ddres::ddcov(&block_counts(&out), &out.ri, &out.rj, nv);
+    let r = crate::ddres::ddcov(&out.nb, &out.ri, &out.rj, nv);
     // fidelity: filter2 — residual-test rejection before the update; the
     // accepted subset rebuilds v/H/R and only those rows enter the gain
     // fidelity: innovation gates use the full Q = H'·P·H + R — at startup the

@@ -114,6 +114,7 @@ pub fn ddres_single_channel(
         }
         // frequency loop: phase slots then code slots
         for f in 0..nf * 2 {
+            let block_start = out.v.len();
             // reference selection — highest elevation valid satellite
             let mut iref: Option<usize> = None;
             for (j, o) in obs.iter().enumerate() {
@@ -189,6 +190,11 @@ pub fn ddres_single_channel(
                         | ((if f < nf { 0u32 } else { 1 }) << 4)
                         | (f % nf) as u32,
                 );
+            }
+            // fidelity: ddcov blocks — one per (system,freq) sharing the reference
+            let cnt = out.v.len() - block_start;
+            if cnt > 0 {
+                out.nb.push(cnt);
             }
         }
     }
