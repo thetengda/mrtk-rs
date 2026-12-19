@@ -9,6 +9,83 @@ use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// minimal iterative weighted-LSQ position+clock solution on precise orbits/clocks.
+/// fidelity: upstream uses full pntpos with precise ephemeris for the PPP seed — this is the
+/// same chain minus atmospheric corrections (decimetre-level, absorbed by the filter seed anyway)
+fn lsq_seed(obs: &[&mrtk_io::rinex_obs::Obs], rs: &[[f64; 3]], dts: &[f64], rr0: &[f64; 3]) -> Option<([f64; 3], f64)> {
+    use mrtk_core::coord::CLIGHT;
+    let mut x = [rr0[0], rr0[1], rr0[2], 0.0];
+    for _ in 0..8 {
+        let mut ata = [[0.0f64; 4]; 4];
+        let mut atv = [0.0f64; 4];
+        let mut nused = 0;
+        for (i, o) in obs.iter().enumerate() {
+            if o.p[0] == 0.0 {
+                continue;
+            }
+            let dx = [rs[i][0] - x[0], rs[i][1] - x[1], rs[i][2] - x[2]];
+            let rng = (dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2]).sqrt();
+            if rng == 0.0 {
+                continue;
+            }
+            let e = [dx[0] / rng, dx[1] / rng, dx[2] / rng];
+            let v = o.p[0] - (rng + x[3] - CLIGHT * dts[i]);
+            let h = [-e[0], -e[1], -e[2], 1.0];
+            // simple elevation weighting
+            let up = dx[2] / rng;
+            let w = 1.0f64 / ((0.3f64 * 0.3) / (up.abs() + 0.3)).max(0.09);
+            for a in 0..4 {
+                for b in 0..4 {
+                    ata[a][b] += h[a] * h[b] * w;
+                }
+                atv[a] += h[a] * v * w;
+            }
+            nused += 1;
+        }
+        if nused < 4 {
+            return None;
+        }
+        // solve 4x4 by gaussian elimination
+        let mut a = ata;
+        let mut b = atv;
+        for c in 0..4 {
+            let mut piv = c;
+            for r2 in (c + 1)..4 {
+                if a[r2][c].abs() > a[piv][c].abs() {
+                    piv = r2;
+                }
+            }
+            if a[piv][c].abs() < 1e-12 {
+                return None;
+            }
+            a.swap(c, piv);
+            b.swap(c, piv);
+            for r2 in (c + 1)..4 {
+                let f = a[r2][c] / a[c][c];
+                for c2 in c..4 {
+                    a[r2][c2] -= f * a[c][c2];
+                }
+                b[r2] -= f * b[c];
+            }
+        }
+        let mut dx = [0.0f64; 4];
+        for c in (0..4).rev() {
+            let mut acc = b[c];
+            for c2 in (c + 1)..4 {
+                acc -= a[c][c2] * dx[c2];
+            }
+            dx[c] = acc / a[c][c];
+        }
+        for i in 0..4 {
+            x[i] += dx[i];
+        }
+        if dx.iter().map(|d| d.abs()).fold(0.0, f64::max) < 1e-4 {
+            break;
+        }
+    }
+    Some(([x[0], x[1], x[2]], x[3]))
+}
+
 fn main() {
     let obs = read_rinex_obs(Path::new("/home/ubuntu/pppwork/ECJ02_26050100_01H.obs")).unwrap();
     let sp3 = read_sp3(Path::new(
@@ -151,9 +228,12 @@ fn main() {
         };
         // fidelity: upstream udpos_ppp reads rtk->sol.rr — the previous epoch's converged PPP
         // solution once available, not a fresh noisy broadcast-SPP each epoch
-        // position seeds from previous converged PPP epoch (upstream sol.rr semantics);
-        // clock from per-epoch broadcast-SPP: it carries the receiver clock drift (~150 m/s here)
-        // which a stale seed would leak into every prefit residual and trip the rejection gate
+        // fidelity: upstream seeds from pntpos with PRECISE ephemeris (sateph=precise for PPP),
+        // giving cm-dm accurate position and drift-accurate clock — broadcast-SPP seeds are
+        # [allow(unused)]
+        // metres off and poison cold-start convergence
+        // position seed: previous converged PPP epoch (upstream sol.rr semantics);
+        // clock seed: per-epoch broadcast-SPP (carries the receiver clock drift)
         let (rr0, dtr0) = match prev_sol {
             Some((pr, _pd)) => (pr, spp.dtr[0]),
             None => (spp.rr, spp.dtr[0]),
