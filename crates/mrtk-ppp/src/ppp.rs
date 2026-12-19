@@ -451,9 +451,11 @@ pub fn filter_update(
     m: usize,
 ) -> bool {
     let n = NX;
+    // fidelity: mrtk_mat.c filter — state selection requires BOTH nonzero value and
+    // positive variance; zero-valued states are excluded even with valid covariance
     let mut ix = Vec::new();
     for i in 0..n {
-        if p[i + i * n] > 0.0 {
+        if x[i] != 0.0 && p[i + i * n] > 0.0 {
             ix.push(i);
         }
     }
