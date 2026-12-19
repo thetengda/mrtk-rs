@@ -908,7 +908,13 @@ fn main() {
                         osr.comp_l[f],
                     )
                 };
-                if std::env::var("YCOMP_DEBUG").is_ok()
+                if std::env::var("CPCSERIES_DEBUG").is_ok() && o.sat == 29 {
+                eprintln!(
+                    "cpcseries t={:.0} pb0={:.3} pb1={:.3} cb0={:.3} iono={:.3}",
+                    t, osr.pbias[0], osr.pbias[1], osr.cbias[0], osr.iono
+                );
+            }
+            if std::env::var("YCOMP_DEBUG").is_ok()
                     && (((1566921645.0 - t).abs() < 1.5)
                         || ((1566922200.0 - t).abs() < 1.5)
                         || ((1566922800.0 - t).abs() < 1.5))
