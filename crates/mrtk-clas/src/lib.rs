@@ -10,5 +10,6 @@ pub mod griddef;
 pub mod gridsel;
 pub mod interp;
 pub mod l6;
+pub mod osrutil;
 pub mod route;
 pub mod ssr;
