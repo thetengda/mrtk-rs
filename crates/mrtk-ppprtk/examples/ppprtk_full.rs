@@ -692,6 +692,12 @@ fn main() {
                 let label: String = two.iter().collect();
                 codes[f] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
             }
+            if std::env::var("SLOT_DEBUG").is_ok() && n_epochs == 100 {
+                eprintln!(
+                    "slotprobe sat{} sys{:?} codes={:?} l0={:.2} l1={:.2} p0={:.1} p1={:.1}",
+                    o.sat, sys, codes, cp_pr[0].0, cp_pr[1].0, cp_pr[0].1, cp_pr[1].1
+                );
+            }
             if std::env::var("GAL_DEBUG").is_ok() && n_epochs == 100 && sys == NavSys::Gal {
                 eprintln!(
                     "galprobe sat{} lam0={} cp0={:?} codes={:?} ol={:?} oc={:?}",
