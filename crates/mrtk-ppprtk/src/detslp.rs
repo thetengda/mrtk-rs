@@ -131,3 +131,57 @@ mod tests {
         assert_eq!(out2.slip[4][1] & 1, 1);
     }
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: update_discnt — phase-discontinuity counter tracking. counters
+// live at two shift positions (network/global); a change is flagged when both
+// previous and current are valid and the 2-bit counter advanced. the previous
+// value updates with the new valid bits present in cur
+pub const CLAS_DISC_NET: u32 = 0;
+pub const CLAS_DISC_GLB: u32 = 4;
+pub const CLAS_DISC_VALID: u8 = 0x04; // bit 2 of each 3-bit field marks validity
+
+pub fn update_discnt(prev: &mut u8, cur: u8) -> bool {
+    let shift = [CLAS_DISC_NET, CLAS_DISC_GLB];
+    let mut changed = false;
+    for &sh in &shift {
+        if (cur >> sh) & CLAS_DISC_VALID == 0 {
+            continue;
+        }
+        if (*prev >> sh) & CLAS_DISC_VALID != 0 && ((*prev ^ cur) >> sh) & 3 != 0 {
+            changed = true;
+        }
+        // merge the new valid bits into prev (fidelity: "update the valid bits
+        // present in cur into prev")
+        let mask = (CLAS_DISC_VALID | 3) << sh;
+        *prev = (*prev & !mask) | (cur & mask);
+    }
+    changed
+}
+
+#[cfg(test)]
+mod discnt_tests {
+    use super::*;
+
+    #[test]
+    fn counter_advance_detected() {
+        let mut prev = 0x04u8; // valid, counter 0 at net position
+        assert!(!update_discnt(&mut prev, 0x04), "same counter no change");
+        assert!(update_discnt(&mut prev, 0x05), "counter +1 detected");
+    }
+
+    #[test]
+    fn invalid_current_no_change() {
+        let mut prev = 0x04u8;
+        assert!(!update_discnt(&mut prev, 0x00), "invalid cur never flags");
+    }
+
+    #[test]
+    fn first_valid_no_change() {
+        let mut prev = 0x00u8; // no valid history
+        assert!(
+            !update_discnt(&mut prev, 0x07),
+            "first valid sample can't compare"
+        );
+    }
+}
