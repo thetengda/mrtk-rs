@@ -3387,3 +3387,7 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **ratio 矛盾最终分析**：同 fracs+同 Qb 应同 ratio——2.5× 差只能用**比较历元不对应**解释——上游 nb=0 早期（lock 时序不同）——pairs 形成时刻即接近固定时刻——**上游 lock 链提速嫌疑**——minlock/bias 初始化时序差异——upstream lock 起点或 minlock 值配置考古是唯一遗留——conf minlock 值未核！
 
 **续作开门一字符候选**：upstream conf minlock 值——若上游 minlock<10 则 pairs 早形成数历元——固定窗内优势——grep conf 即判
+
+## minlock/maxout 对齐（13:00）——5/1 保真移植——非约束实证——ratio 堵塞在收敛质量终证
+
+**实验**：minlock=5/maxout=1 后仍零 fixed——lock 时序非瓶颈——ratio=收敛质量函数——唯一战场再确认
