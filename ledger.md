@@ -1884,3 +1884,14 @@ dts[0] += dclk / CLIGHT                                       # 正号！我 har
 - trop 链同时复查：换算正确性已验证（3.5m 合理）
 
 **两病分解状态**：改正链数据完好但 STEC 数值层存疑 + 滤波增益链独立存疑——两者都可能解释残余漂移
+
+## STEC 根因收窄——多项式基底丢失实锤（19:10 精确断点）
+
+**单位链完全理清**：bank 存储时换算 `iono = 40.3E16/(FREQ1·FREQ2)·stec`（0.2084 m/TECU，上游 L1L2 约定）。bank 实测 ±0.0083m → 反推原始 stec ~0.04 TECU = **恰为 dstec 残差量子**——**多项式基底 stec0 完全缺失**（应为 5-30 TECU 量级）。decode 合成公式正确但 a[ii][*] 系数实际为零。
+
+**下一精确任务**（唯一剩余数据病）：
+1. 探 ST8 系数消息是否真解码——打印 decode 后 net.a[*][0] 值。若全零：(a) ST8 subtype 未分发（dispatch subtype 表核对）；(b) ii 卫星索引错位（多项式按网络星掩码计数 vs stec 网格的 sat 索引）；(c) stec_type 读取位错位
+2. 修复后 iono 应升至米级 → 冻结位置残差应降至分米级
+3. 然后唯一剩余病：滤波增益链矩阵级对照
+
+**会话资产完整**：harness 全套探针门控（ZERO_BASELINE/FREEZE_POS/V_TREND/NO_SLIP/CODE_ONLY/NO_IONO_EST/SD_DEBUG）
