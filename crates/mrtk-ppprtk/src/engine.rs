@@ -361,7 +361,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             inp.qzsmodear,
         );
         if std::env::var("AR_DEBUG").is_ok() && inp.time_gps_s % 60.0 < 1.0 {
-            eprintln!("ar ep t={:.0} nb={} minamb={}", inp.time_gps_s, pairs.nb, inp.minamb);
+            eprintln!(
+                "ar ep t={:.0} nb={} minamb={}",
+                inp.time_gps_s, pairs.nb, inp.minamb
+            );
         }
         if pairs.nb >= inp.minamb.max(2) {
             let (y, mut qb, _qab) = resamb_assemble(&eng.x, &eng.p, &eng.layout, &pairs, nx);
