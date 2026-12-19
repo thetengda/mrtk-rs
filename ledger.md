@@ -1945,3 +1945,16 @@ d = stats_errtrop（对流层改正不确定度）
 2. harness varerr 闭包补全四项完整公式 + sys 因子
 3. process noise prn[0-4] 精确值对照（上游槽位语义已捕获：prn[3] iono/prn[4] trop/prn[2] bias/prn[0]？）
 4. 重跑 → 残差若稳定化即破案
+
+## 🎯 码/相残差分解——破案临门（20:40 决定性证据链）
+
+**SD_DEBUG 决定性证据**（epoch0 冻结真值）：
+- **相位残差 3-7mm 完美**——测量模型/几何/改正链对相位完全正确
+- **码残差 2-5m 系统错**——唯一码侧缺项 cbias
+- cbias bank 实况：slot1-3 有值（0.66/1.04/-0.18），**slot0（L1C）恒空**；pbias 四槽全有值——相位因此完美
+- corrmeas 配对逻辑本身经 utest 金标 5/5 验证——断点在更上游：**CSSR cbias 消息解码的信号掩码解释**（哪个掩码位=哪个信号）
+
+**下一精确任务**（单点）：对照上游 decode_cssr_cbias 信号掩码位序与我方——L1C 的掩码位解码错位嫌疑最高（L1C/A vs L1C 信号变体区分）
+**次要验证**：harness codes[] 是否真产出 index 1（obs2code("1C")）
+
+**若修复**：码残差应降至分米级 → epoch0 位置暴力消除 → 25m 稳态误差主体瓦解
