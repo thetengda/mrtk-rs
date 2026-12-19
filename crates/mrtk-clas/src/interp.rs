@@ -5,7 +5,7 @@
 //! (Gmat/Emat Gram-style) and the weighted-average fallback.
 
 /// MAXAGESSR for iono/trop entries (fidelity: upstream constants)
-pub const MAXAGESSR_IONO: f64 = 60.0;
+pub const MAXAGESSR_IONO: f64 = 120.0; // fidelity: mrtk_clas_grid.c — 120s with rate extrapolation covers network-rotation gaps
 pub const MAXAGESSR_TROP: f64 = 60.0;
 
 /// per-satellite STEC entry at one grid point
@@ -31,9 +31,24 @@ fn stec_data(series: &StecSeries, time: f64, sat: i32) -> Option<(f64, f64, f64,
     if series.data.is_empty() {
         return None;
     }
-    let e = series.data.iter().find(|d| d.sat == sat)?;
+    let e = match series.data.iter().find(|d| d.sat == sat) {
+        Some(e) => e,
+        None => {
+            if std::env::var("STECWHY_DEBUG").is_ok() {
+                eprintln!(
+                    "stecwhy sat{} no-sat-in-series n={}",
+                    sat,
+                    series.data.len()
+                );
+            }
+            return None;
+        }
+    };
     let tt = time - e.time_gps_s;
     if tt.abs() > MAXAGESSR_IONO {
+        if std::env::var("STECWHY_DEBUG").is_ok() {
+            eprintln!("stecwhy sat{} age tt={:.0}", sat, tt);
+        }
         return None;
     }
     Some((e.iono + e.rate * tt, e.rate, e.rms, e.slip))
