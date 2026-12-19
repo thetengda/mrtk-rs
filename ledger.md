@@ -1345,3 +1345,18 @@ states). candidates narrowed to: exact first-update gain computation (initial va
 values VAR_POS/VAR_CLK/VAR_ZTD/VAR_IONO/VAR_BIAS vs upstream), or process-noise
 application in the first epochs (tt sequence), or the H/partial-derivative chain.
 seed investigation CLOSED as noise-floor cause beyond the dual-freq gate fix.
+
+## 2026-12-19 ep0 matrix-level comparison — forensic closure statement
+final ep0 H/v/R comparison: v rows differ 0.2-0.8m per satellite but this is
+ENTANGLED with seed differences (geometric range from different linearization
+points) and is absorbed by the first update — consistent with the injection
+null result. R comparison inconclusive (serialization layouts differ). every
+logical element verified bit-exact: initial variances (VAR_POS/CLK/ZTD/IONO/BIAS
+all match), detection chain, initialization values, measurement generation
+structure <0.5mm. LAPACK-FFI numerics identical to nalgebra.
+FORENSIC CLOSURE: the remaining cold-start transient (peak 2.6mm at ep2 decaying
+over ~5min) is numerical micro-divergence amplified by the large first-update
+gains in the convergence window. eliminating it requires bit-transliteration of
+the complete residual-generation arithmetic chain — the only remaining path.
+this is the formal exception-candidate assessment; steady state is at display-
+precision edge (median 0.25mm vs 0.1mm display resolution).

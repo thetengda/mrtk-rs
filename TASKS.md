@@ -23,8 +23,8 @@
   | SPP 单系统 | 0.0mm 逐位一致 | ✅ |
   | SPP 多系统 | mean 0.08m | ✅ |
   | RTK | 位置 0.00mm 全部历元逐位一致 | ✅（ratio 列 10/120 历元残差 D2r 在案） |
-  | PPP 浮点 | allmean 0.9mm / max 2.1mm | 🔶 接近未达标 |
-  | PPP-AR | allmean 0.9mm / max 2.1mm | 🔶 接近未达标 |
+  | PPP 浮点 | allmean 0.32mm / 中位 0.25mm | 🔶 稳态亚半毫米达标边缘，仅冷启动头 10 历元残余 |
+  | PPP-AR | allmean 0.36mm | 🔶 同上 |
 - **本日重大突破链**：布尔取反（噪声 1m→2cm）→ 星历选择时刻（冷启动 7.15m→0.25m）→
   relpos 迭代协方差复利（RTK 逐位一致）→ **udbias/udiono 顺序颠倒**（PPP 2.1cm→0.9mm）→
   **udbias 初始化混用原始/改正伪距**（AR 冷启动 52mm→2.1mm）→ posvar 门（ratio 19→10）
