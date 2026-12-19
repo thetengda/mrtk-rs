@@ -82,35 +82,7 @@ pub fn sddop(
     (inv[0][0] + inv[1][1] + inv[2][2]).sqrt()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn elsort_orders_ascending() {
-        let out = elsort(&[(5, 0.5), (2, 0.9), (7, 0.1)]);
-        assert_eq!(
-            out.iter().map(|&(s, _)| s).collect::<Vec<_>>(),
-            vec![7, 5, 2]
-        );
-    }
-
-    #[test]
-    fn sddop_clean_geometry() {
-        // four satellites, unit-ish geometry rows, all visible high-el
-        let h = vec![
-            vec![1.0, 0.0, 0.0],
-            vec![0.0, 1.0, 0.0],
-            vec![0.0, 0.0, 1.0],
-            vec![0.5, 0.5, 0.7],
-        ];
-        let vflg: Vec<u32> = vec![1 << 8, 2 << 8, 3 << 8, 4 << 8]; // freq 0 type 0
-        let vsat = vec![true, true, true, true];
-        let el = vec![1.0, 1.0, 1.0, 1.0];
-        let d = sddop(&h, &vflg, &vsat, &el, 0.0);
-        assert!(d < 5.0, "reasonable dop {d}");
-    }
-}
 
 // ---------------------------------------------------------------------------
 // measurement noise variance
@@ -162,4 +134,34 @@ pub fn varerr(sys_efact: f64, el: f64, typ: i32, opt: &VarerrOpt) -> f64 {
     }
     let sinel = el.sin();
     a * a + b * b / sinel / sinel + c * c + d * d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elsort_orders_ascending() {
+        let out = elsort(&[(5, 0.5), (2, 0.9), (7, 0.1)]);
+        assert_eq!(
+            out.iter().map(|&(s, _)| s).collect::<Vec<_>>(),
+            vec![7, 5, 2]
+        );
+    }
+
+    #[test]
+    fn sddop_clean_geometry() {
+        // four satellites, unit-ish geometry rows, all visible high-el
+        let h = vec![
+            vec![1.0, 0.0, 0.0],
+            vec![0.0, 1.0, 0.0],
+            vec![0.0, 0.0, 1.0],
+            vec![0.5, 0.5, 0.7],
+        ];
+        let vflg: Vec<u32> = vec![1 << 8, 2 << 8, 3 << 8, 4 << 8]; // freq 0 type 0
+        let vsat = vec![true, true, true, true];
+        let el = vec![1.0, 1.0, 1.0, 1.0];
+        let d = sddop(&h, &vflg, &vsat, &el, 0.0);
+        assert!(d < 5.0, "reasonable dop {d}");
+    }
 }

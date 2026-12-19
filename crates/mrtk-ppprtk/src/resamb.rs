@@ -143,41 +143,7 @@ pub fn resamb_assemble(
     (y, qb, qab)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn ddmat_reference_pairing() {
-        let layout = StateLayout::new(2, false, true, 1);
-        let nx = layout.nx();
-        let mut x = vec![0.0f64; nx];
-        // satellites 1,2,3 tracked on f0 — biases nonzero
-        for s in 1..=3usize {
-            x[layout.ib(s, 0)] = 1.0;
-        }
-        let mut ssat = Vec::new();
-        for _ in 0..300 {
-            ssat.push(SsatAr {
-                sys: 0,
-                lock: vec![0, 0],
-                slip: vec![0, 0],
-                vsat: vec![false, false],
-                el: 0.0,
-                fix: vec![0, 0],
-            });
-        }
-        for s in 1..=3usize {
-            ssat[s - 1].sys = 1; // GPS
-            ssat[s - 1].lock = vec![100, 100];
-            ssat[s - 1].vsat = vec![true, true];
-            ssat[s - 1].el = 0.5;
-        }
-        let pairs = ddmat(&x, &layout, &ssat, 2, 0.1, 1, 1);
-        assert_eq!(pairs.nb, 2, "sat1 anchors, sat2/sat3 pair");
-        assert_eq!(pairs.ind_i.len(), 2);
-    }
-}
 
 // ---------------------------------------------------------------------------
 // fidelity: resamb_LAMBDA validation + fixed-solution transform:
@@ -322,4 +288,40 @@ pub fn restamb(
     }
     let _ = na;
     xa
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ddmat_reference_pairing() {
+        let layout = StateLayout::new(2, false, true, 1);
+        let nx = layout.nx();
+        let mut x = vec![0.0f64; nx];
+        // satellites 1,2,3 tracked on f0 — biases nonzero
+        for s in 1..=3usize {
+            x[layout.ib(s, 0)] = 1.0;
+        }
+        let mut ssat = Vec::new();
+        for _ in 0..300 {
+            ssat.push(SsatAr {
+                sys: 0,
+                lock: vec![0, 0],
+                slip: vec![0, 0],
+                vsat: vec![false, false],
+                el: 0.0,
+                fix: vec![0, 0],
+            });
+        }
+        for s in 1..=3usize {
+            ssat[s - 1].sys = 1; // GPS
+            ssat[s - 1].lock = vec![100, 100];
+            ssat[s - 1].vsat = vec![true, true];
+            ssat[s - 1].el = 0.5;
+        }
+        let pairs = ddmat(&x, &layout, &ssat, 2, 0.1, 1, 1);
+        assert_eq!(pairs.nb, 2, "sat1 anchors, sat2/sat3 pair");
+        assert_eq!(pairs.ind_i.len(), 2);
+    }
 }
