@@ -1737,3 +1737,16 @@ ep5: bias 非零 16（8 星×2 频精确正确）、iono 非零 8——**模糊�
 tropmapf 常量→逐星湿映射修复后 trop 状态激活，但 zwd 发散至 -9.27m（物理 absurd）——滤波在用 trop 吸收系统误差。**证实存在符号/约定层不一致**：CLAS 改正符号 vs ddres prectrop 减法方向 vs 状态残差语义。这正是 M7 矩阵级对比方法论适用层。
 
 **建议下段方法论**：上游插桩转储单历元逐星 trop/iono/改正项，与我方同历元对比——符号错误会立即现形（参考 M7 布尔取反战役）。探针资产已就位。
+
+## 完整剩余接线规范——SSR 轨道/钟差改正（16:20 精确入口）
+
+**断点实锤**：harness 的 model_rows 仅用广播 sp.dts——**SSR 轨道/钟差改正完全未应用**。广播星历米级误差正是垂直 263m 系统偏差的主源（trop 状态被迫吸收发散至 -9m 是症状非病因）。
+
+**精确接线步骤**：
+1. SatPos 缺速度项——RAC 系需要卫星速度。选项：(a) 扩展 satpos_eph 返回速度（上游eph2pos 计算 rs[3:6]）；(b) 数值差分（±0.5s 两位求值）。上游 mrtklib 的 satpos 输出 6 维——我方截断了
+2. corr.deph0/1/2[i] 是轨道改正径/切/法分量（米），c0 是钟差改正。c0 单位注意：SsrCorrInput 注释"已 c 缩放"——需核对上游 c0 存储是米还是秒
+3. 接线点：satpos 后 geodist 前——rs_corrected = rs + dorb(ecef)；dts_corrected = dts - c0/CLIGHT（符号上游 sign-flipped application 注释）
+4. udi/t0 对齐：corr.time[si][0]=orbit epoch [1]=clock epoch；MAXAGESSR_SIS 窗口
+5. 验证判据：接线后 zwd 应回到 0.1-0.3m 物理范围，垂直偏差大幅下降
+
+**符号陷阱**：satcorr_compute 内 dorb 已含负号（sign-flipped application）——rs_corrected = rs + dorb 直接加，不要再翻
