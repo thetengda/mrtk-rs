@@ -86,6 +86,8 @@ pub fn matinv_cm(a: &mut [f64], n: usize) -> bool {
 }
 
 pub struct FilterOut {
+    /// inverse innovation covariance Q⁻¹ (m×m column-major) — for v′Q⁻¹v validation
+    pub q_inv: Vec<f64>,
     pub xp: Vec<f64>,
     pub pp: Vec<f64>,
     pub accepted: usize,
@@ -168,6 +170,7 @@ pub fn filter2_update(
         }
     }
     Some(FilterOut {
+        q_inv: q,
         xp,
         pp,
         accepted: m,
