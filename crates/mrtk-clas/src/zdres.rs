@@ -141,3 +141,59 @@ mod hop_tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: clas_osr_healthexclude — non-QZS unhealthy satellites dropped
+// wholesale; QZS applies per-band health bits (L1 0x20 / L2 0x08 / L5 0x04)
+// masking only the affected signals
+pub enum Health {
+    Ok,
+    Exclude,
+    MaskBands(u32),
+}
+
+pub fn healthexclude(is_qzss: bool, svh: i32) -> Health {
+    if svh == 0 {
+        return Health::Ok;
+    }
+    if !is_qzss {
+        return Health::Exclude;
+    }
+    if svh & 0x2C == 0 {
+        return Health::Ok;
+    }
+    let mut mask = 0u32;
+    if svh & 0x20 != 0 {
+        mask |= 1; // L1 affected
+    }
+    if svh & 0x08 != 0 {
+        mask |= 2; // L2
+    }
+    if svh & 0x04 != 0 {
+        mask |= 5; // L5 — bit position carries the band number upstream-style
+    }
+    Health::MaskBands(mask)
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+
+    #[test]
+    fn healthy_passes() {
+        assert!(matches!(healthexclude(false, 0), Health::Ok));
+    }
+
+    #[test]
+    fn gps_unhealthy_excluded() {
+        assert!(matches!(healthexclude(false, 0x3F), Health::Exclude));
+    }
+
+    #[test]
+    fn qzss_band_masked() {
+        match healthexclude(true, 0x20) {
+            Health::MaskBands(m) => assert!(m & 1 != 0, "L1 bit set"),
+            _ => panic!("expected band mask"),
+        }
+    }
+}
