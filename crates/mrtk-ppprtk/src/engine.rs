@@ -357,9 +357,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     // forgetting-factor recursion Q = forgetion·Q + (1-forgetion)·afgainion²·Qp
     // (upstream ppp_rtk_pos epilogue, conf iono_forgetting=0.3 iono_gain=3.0)
     if inp.adaptive_iono && eng.layout.ni > 0 {
-        for sat in 1..=300usize {
-            let j = eng.layout.ii(sat);
-            if j < nx && eng.x[j] != 0.0 {
+        // fidelity: upstream applies the recursion only to the epoch's
+        // OBSERVED satellites — unobserved states keep their Q un-decayed
+        for o in inp.obs.iter() {
+            let j = eng.layout.ii(o.sat as usize);
+            if j < nx {
                 let vd = upd.xp[j] - eng.x[j];
                 let qp = vd * vd;
                 let qq = eng.q[j + j * nx];
