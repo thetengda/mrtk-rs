@@ -2910,3 +2910,11 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 3. resamb 参考星持久化细节
 
 **续作路线图**：移植 sigplan_resolve/osr_entry 层（上游 mrtk_sigplan.c + clas_osr.c osr_entry——配置信号驱动的槽位解析）——这是测量链最后一块未移植的上游语义
+
+## osr_entry/sigplan 平反（19:30）——上游竟是恒等映射
+
+**决定性发现**：上游 mrtk_sigplan_resolve 当前版本就是**恒等映射**（slot f→entry f——信号解析在读取器槽位分配已完成）——osr_entry 层无实质语义——**我方直读槽位与上游完全一致**——信号选择层理论死亡
+
+**测量链平反清单终态**：比特解码/掩码/通道/覆盖/装配公式/pbias施加/compL/初始化机械/几何H/电离层H/方差结构/信号解析——**全部逐项无罪**——剩余未核仅：ddmat D矩阵/resamb细节/**filter2 增益装配**——以及 zdres 改正测量生成中 antr/selfreqpair 等细节
+
+**方法论反思（续作重要）**：逐件平反已尽——残余分歧必在**数值级而非结构级**——转向直接数值对比：上游插桩（重编译或 tracelevel）输出首历元更新增益矩阵 K 的位置块/或直接对比同历元 x 状态演化——本项目已有上游 replay 基础设施——**build mrtklib with trace 插入到 ppp_rtk 主循环是唯一高效路径**（上游源码在本地可改可编）
