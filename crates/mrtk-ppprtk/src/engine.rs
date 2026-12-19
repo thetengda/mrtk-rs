@@ -354,34 +354,6 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     eng.prev_time = inp.time_gps_s;
 }
 
-fn block_counts(out: &crate::ddres::DdresOut) -> Vec<usize> {
-    // contiguous blocks per (system,freq) — ddres pushes measurements grouped;
-    // reconstruct block sizes from vflg transitions
-    let mut counts: Vec<usize> = Vec::new();
-    let mut cur: Option<(u32, u32)> = None;
-    let mut cnt = 0usize;
-    for &fl in &out.vflg {
-        let key = (fl & 0xF, (fl >> 4) & 0xF);
-        // grouping key is freq+type; system boundaries align because the
-        // system loop is outermost in ddres
-        if cur == Some(key) {
-            cnt += 1;
-        } else {
-            if cnt > 0 {
-                counts.push(cnt);
-            }
-            cur = Some(key);
-            cnt = 1;
-        }
-    }
-    if cnt > 0 {
-        counts.push(cnt);
-    }
-    let _ = counts;
-    // fallback: single block (correct when one system-frequency dominates)
-    vec![out.v.len()]
-}
-
 fn lambda_search(
     nb: usize,
     y: &[f64],
