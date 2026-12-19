@@ -200,3 +200,40 @@ fn ionmapf_simple(azel: [f64; 2]) -> f64 {
     let el = azel[1].max(0.01);
     1.0 / (1.0 - (0.9782 / (1.0 + 0.2) * el.cos()).powi(2)).sqrt() // approximate; refined with models integration
 }
+
+// fidelity: ddcov — blockwise covariance: every pair inside a block shares the
+// REFERENCE variance Ri (covariance coupling), rover variance Rj diagonal only
+pub fn ddcov(nb: &[usize], ri: &[f64], rj: &[f64], nv: usize) -> Vec<f64> {
+    let mut r = vec![0.0f64; nv * nv];
+    let mut k = 0usize;
+    for &cnt in nb {
+        if cnt == 0 {
+            continue;
+        }
+        for i in 0..cnt {
+            for j in 0..cnt {
+                r[k + i + (k + j) * nv] = ri[k + i] + if i == j { rj[k + i] } else { 0.0 };
+            }
+        }
+        k += cnt;
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ddcov_shares_reference_variance() {
+        // one block of two measurements: ref var 0.1, rover var 0.2/0.3
+        let nb = vec![2usize];
+        let ri = vec![0.1, 0.1];
+        let rj = vec![0.2, 0.3];
+        let r = ddcov(&nb, &ri, &rj, 2);
+        assert!((r[0] - 0.3).abs() < 1e-12, "diag 0.1+0.2");
+        assert!((r[1] - 0.1).abs() < 1e-12, "offdiag shared ref var only");
+        assert!((r[2] - 0.1).abs() < 1e-12);
+        assert!((r[3] - 0.4).abs() < 1e-12, "diag 0.1+0.3");
+    }
+}
