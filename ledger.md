@@ -1913,3 +1913,16 @@ bank 内 cbias 存在但 L1 槽缺失（slot1-3 有值 0.66/1.04/-0.18）——L
 - RAC 系负号轨道改正进 rs、正号钟差进 dts、geodist 用改正后位置
 - y 误差 -22→-10m 改善。当前误差画像：x +26m / y -10m / z +26m 振荡稳定
 - 剩余：滤波增益链矩阵级对照（唯一主病）+ comp_l/antr 缺失项（米级）+ cbias L1 槽（次级）
+
+## 会话深潜完整快照（20:00 续作总入口）
+
+**当前精度**：x+26/y-10/z+26m 振荡稳定（起点 mm 级发散史已终结）。trop zwd 0.6 合理、iono 改正 6.5m 正常。
+
+**下一开工精确顺序**：
+1. **滤波增益链矩阵级对照**（唯一主病）——方法：构造微型合成用例（3 星 2 历元），手算/上游插桩对照 filter2 中间量（F=P·H、Q、K、dx）——上游 matmul("NN")/("TN") BLAS 约定与我手写列主序循环的语义对应是首要对照点
+2. sat29 永不初始化之谜——在 ddobs/bias_obs 但 udbias 不触发，疑似 outc/lock 重置循环或 init 条件细节
+3. comp_l/antr 接线（米级系统项，satantoff 已存在于 mrtk-models）
+4. cbias L1 槽配对链（次级）
+5. 以上清零后：对照上游金标 ref_L6.nmea/960627.pos 做显示精度战役（终点线）
+
+**探针资产**：ZERO_BASELINE/FREEZE_POS/V_TREND/NO_SLIP/CODE_ONLY/NO_IONO_EST/SD_DEBUG/ST8_DEBUG 全部 env 门控在位
