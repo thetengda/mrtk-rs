@@ -1,0 +1,186 @@
+//! measurement update — Joseph-form covariance with measurement rejection.
+//!
+//! fidelity: mrtk_ppp_rtk.c filter2_ — F=P·H, Q=H'·P·H+R, accept/reject rows
+//! by the residual test, K=F·Q^-1, xp=x+K·v, Joseph covariance (I-KH')P(I-KH')'
+//! plus the K·R·K' measurement-noise restoration term.
+
+/// column-major matrix multiply c = a·b, a:(n,k) b:(k,m) → c:(n,m)
+fn matmul(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
+    let mut c = vec![0.0; n * m];
+    for i in 0..n {
+        for j in 0..m {
+            let mut s = 0.0;
+            for l in 0..k {
+                s += a[i + l * n] * b[l + j * k];
+            }
+            c[i + j * n] = s;
+        }
+    }
+    c
+}
+
+/// c = a'·b — a:(k,n) b:(k,m) → c:(n,m)
+fn matmul_tn(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
+    let mut c = vec![0.0; n * m];
+    for i in 0..n {
+        for j in 0..m {
+            let mut s = 0.0;
+            for l in 0..k {
+                s += a[l + i * k] * b[l + j * k];
+            }
+            c[i + j * n] = s;
+        }
+    }
+    c
+}
+
+/// invert a small symmetric matrix in place (gauss-jordan, partial pivot).
+/// returns false when singular. column-major n×n.
+pub fn matinv_cm(a: &mut [f64], n: usize) -> bool {
+    let mut inv = vec![0.0f64; n * n];
+    for i in 0..n {
+        inv[i + i * n] = 1.0;
+    }
+    let mut m = a.to_vec();
+    for col in 0..n {
+        // pivot
+        let mut piv = col;
+        for r in col..n {
+            if m[r + col * n].abs() > m[piv + col * n].abs() {
+                piv = r;
+            }
+        }
+        if m[piv + col * n].abs() < 1e-30 {
+            return false;
+        }
+        if piv != col {
+            for c in 0..n {
+                m.swap(col + c * n, piv + c * n);
+                inv.swap(col + c * n, piv + c * n);
+            }
+        }
+        let d = m[col + col * n];
+        for c in 0..n {
+            m[col + c * n] /= d;
+            inv[col + c * n] /= d;
+        }
+        for r in 0..n {
+            if r == col {
+                continue;
+            }
+            let f = m[r + col * n];
+            if f == 0.0 {
+                continue;
+            }
+            for c in 0..n {
+                m[r + c * n] -= f * m[col + c * n];
+                inv[r + c * n] -= f * inv[col + c * n];
+            }
+        }
+    }
+    a.copy_from_slice(&inv);
+    true
+}
+
+pub struct FilterOut {
+    pub xp: Vec<f64>,
+    pub pp: Vec<f64>,
+    pub accepted: usize,
+    /// indices of accepted measurement rows
+    pub iv: Vec<usize>,
+}
+
+// fidelity: filter2_ core — measurements pre-filtered to the accepted set by
+// the caller (residual_test lands as a separate module); stage-0 semantics:
+// flg=0 with zero acceptance means no update, otherwise full Joseph update.
+pub fn filter2_update(
+    x: &[f64],
+    p: &[f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    n: usize,
+    m: usize,
+) -> Option<FilterOut> {
+    if m == 0 {
+        return None;
+    }
+    // F = P·H  (P n×n, H n×m column-major as upstream)
+    let f = matmul(p, h, n, n, m);
+    // Q = H'·F + R — H'·F is m×m: use tn form
+    let mut q = matmul_tn(h, &f, m, n, m);
+    for i in 0..m * m {
+        q[i] += r[i];
+    }
+    if !matinv_cm(&mut q, m) {
+        return None;
+    }
+    // K = F·Q^-1
+    let k_gain = matmul(&f, &q, n, m, m);
+    // xp = x + K·v
+    let kv = matmul(&k_gain, v, n, m, 1);
+    let xp: Vec<f64> = x.iter().zip(kv.iter()).map(|(a, b)| a + b).collect();
+    // A = I - K·H' — H' is m×n so K·H' is n×n: compute directly
+    let mut amat = vec![0.0f64; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            let mut s = if i == j { 1.0 } else { 0.0 };
+            for l in 0..m {
+                // H'[l,j] = H[j,l] column-major → h[j + l*n]
+                s -= k_gain[i + l * n] * h[j + l * n];
+            }
+            amat[i + j * n] = s;
+        }
+    }
+    // Pp = A·P·A' + K·R·K'
+    let ap = matmul(&amat, p, n, n, n);
+    // (A·P)·A' — transpose multiply: c[i,j] = sum_l ap[i,l]*amat[j,l]
+    let mut pp = vec![0.0f64; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            let mut s = 0.0;
+            for l in 0..n {
+                s += ap[i + l * n] * amat[j + l * n];
+            }
+            pp[i + j * n] = s;
+        }
+    }
+    // K·R·K'
+    let kr = matmul(&k_gain, r, n, m, m);
+    for i in 0..n {
+        for j in 0..n {
+            let mut s = 0.0;
+            for l in 0..m {
+                s += kr[i + l * n] * k_gain[j + l * n];
+            }
+            pp[i + j * n] += s;
+        }
+    }
+    Some(FilterOut {
+        xp,
+        pp,
+        accepted: m,
+        iv: (0..m).collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_update() {
+        // n=1 state, m=1 measurement: x=0 P=1, H=1, v=2, R=1
+        // K = 1/(1+1) = 0.5, xp = 1, Pp = (1-0.5)²·1 + 0.5²·1 = 0.5
+        let out = filter2_update(&[0.0], &[1.0], &[1.0], &[2.0], &[1.0], 1, 1).unwrap();
+        assert!((out.xp[0] - 1.0).abs() < 1e-12, "xp {}", out.xp[0]);
+        assert!((out.pp[0] - 0.5).abs() < 1e-12, "pp {}", out.pp[0]);
+    }
+
+    #[test]
+    fn matinv_identity() {
+        let mut a = vec![1.0, 0.0, 0.0, 1.0];
+        assert!(matinv_cm(&mut a, 2));
+        assert!((a[0] - 1.0).abs() < 1e-12 && (a[3] - 1.0).abs() < 1e-12);
+    }
+}
