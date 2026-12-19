@@ -3252,3 +3252,11 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 1. 上游 L2W pbias 应用考古——clas_osr_corrmeas 的 smode 匹配对 L2W 信号——上游 osrlog 或插桩给 sat25/26 L2 pbias 值 vs 我方（ycomp-det 已打印——上游对照提取）
 2. 半周残差成分分析——若恰为 pbias 差则可数值对齐
 3. AR_L1ONLY 目前为实验门——固化决策待 L2 修复——或上游 qzsmodear/gps 车道配置再核
+
+## pbias/comp_l 终审（06:20）——系统性 L2 偏差嫌疑收敛于 smode 匹配
+
+**已排除**：comp_l 活跃（mm-cm 级——非零回归系误读——量级不足解释 0.1m  anyway）——pbias 我方 11.18/5.62 vs 上游 11.35/5.69——差 0.07-0.16m——cbias 差仅 0.02——**pbias 系统性偏差而 cbias 准确——相位偏差专属的匹配链病**
+
+**精确嫌疑**：L2W/L2X smode 错配——RINEX 槽1码（C2X/L2X 或 C2W/L2W）vs CSSR smode 表——若 pbias 按错码匹配——系统偏差恰为码间差分量级——**ycomp-det 扩展打印 codes[]/smode 匹配结果即判**
+
+**本段会战最终态**：median 0.93m/FIXED 70 历元/L2W 半周根因链收窄至 pbias 匹配——全基础设施完备——80+提交 CI 绿
