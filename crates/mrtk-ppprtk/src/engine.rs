@@ -360,6 +360,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             inp.glomodear,
             inp.qzsmodear,
         );
+        if std::env::var("AR_DEBUG").is_ok() && inp.time_gps_s % 60.0 < 1.0 {
+            eprintln!("ar ep t={:.0} nb={} minamb={}", inp.time_gps_s, pairs.nb, inp.minamb);
+        }
         if pairs.nb >= inp.minamb.max(2) {
             let (y, mut qb, _qab) = resamb_assemble(&eng.x, &eng.p, &eng.layout, &pairs, nx);
             // lambda integer search — reuse the mrtk-rtk implementation through
@@ -380,6 +383,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     &s_out,
                     inp.thresar,
                 );
+                if std::env::var("AR_DEBUG").is_ok() && inp.time_gps_s % 60.0 < 1.0 {
+                    eprintln!("ar validate ratio={:.2} fixed={}", res.ratio, res.fixed);
+                }
                 eng.sol.ratio = res.ratio;
                 if res.fixed {
                     for (i, &v) in res.xa.iter().enumerate() {
