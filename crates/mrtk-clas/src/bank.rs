@@ -501,10 +501,7 @@ pub fn sub_get_close_cssr(
     // at-or-before pbias (age 0); if missing or older than pbias, take the
     // newest entry within 30s forward of pbias that is not after the obs time
     let pbtime = bank.bias[pbias].time_gps_s;
-    let mut cbias = match get_close_net_cbias(bank, pbtime, network, 0.0) {
-        Some(c) if bank.bias[pbias].time_gps_s - bank.bias[c].time_gps_s <= 0.0 => Some(c),
-        other => other,
-    };
+    let mut cbias = get_close_net_cbias(bank, pbtime, network, 0.0);
     let needs_forward =
         cbias.is_none() || bank.bias[pbias].time_gps_s - bank.bias[cbias.unwrap()].time_gps_s > 0.0;
     if needs_forward {
