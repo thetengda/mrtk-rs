@@ -12,3 +12,6 @@ mrtk-rtk = { path = "../mrtk-rtk" }
 
 [dev-dependencies]
 mrtk-spp = { path = "../mrtk-spp" }
+
+[features]
+lapack-ffi = []

@@ -1211,3 +1211,17 @@ be visible as systematic per-row-type offsets (model detail) or uniform noise
 (numerics). also worth checking first — CHEAP: whether upstream ppp_res iterates
 satellites in obs order vs mine sorted order, and the row layout within satellite
 (L1,P1,L2,P2 vs L1,L2,P1,P2) — read ppp_res loop structure both sides.
+
+## 2026-12-19 numerics EXONERATED + tt fidelity fix
+1. LAPACK-FFI experiment: replicated upstream filter_ exactly with the SAME system
+   liblapack (dgemm/dgetrf/dgetri, exact operation sequence, column-major) —
+   result IDENTICAL to nalgebra baseline (0.00093 vs 0.00091 mean). matrix numerics
+   is NOT the noise source. the residual must be tiny input-side differences
+   (v/H/R generation) — a small model detail still unfound. lapack-ffi feature kept
+   (non-default, PPP_LAPACK env gate) as permanent infrastructure.
+2. tt fidelity fixed: upstream tt=0 at first epoch (no process noise), actual epoch
+   interval after — mine was hardcoded 30.0 always. no numeric change (fidelity-
+   correct regardless; the process noise at ep0 barely matters with huge init variance).
+3. remaining noise: allmean 0.9mm both lanes, random-ish per epoch. next decisive
+   experiment: row-TAGGED prefit residual comparison (sat/freq/phase labels in both
+   dumps) — reveals which measurement type carries the difference.

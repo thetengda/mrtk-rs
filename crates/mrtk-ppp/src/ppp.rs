@@ -141,6 +141,9 @@ pub struct Ppp {
     pub xa: Vec<f64>,
     pub pa: Vec<f64>,
     pub tt: f64,
+    /// previous epoch time for tt computation (fidelity: rtkpos — tt = timediff(sol.time,
+    /// prev_time), zero on the first epoch so no process noise is applied there)
+    pub prev_time: Option<Gtime>,
     pub ssat: Vec<PppSsat>,
     /// last AR ratio-test value (fidelity: rtk->sol.ratio)
     pub ratio: f32,
@@ -183,6 +186,7 @@ impl Ppp {
             xa: vec![0.0; NX],
             pa: vec![0.0; NX * NX],
             tt: 0.0,
+            prev_time: None,
             osb_code: Vec::new(),
             osb_phase: Vec::new(),
             ssat: vec![PppSsat::default(); MAXSAT],
@@ -854,7 +858,14 @@ pub fn ppp_epoch(
             (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]).sqrt()
         );
     }
-    ppp.tt = 30.0; // nominal epoch interval; refined by caller
+    // fidelity: rtkpos — tt is the actual epoch interval; ZERO on the first epoch
+    // (upstream keeps the initial 0.0 when no previous time exists), so no process
+    // noise is applied before the first filter update
+    ppp.tt = match ppp.prev_time {
+        Some(pt) => time.timediff(&pt),
+        None => 0.0,
+    };
+    ppp.prev_time = Some(time);
 
     // fidelity: mrtk_ppp.c pppos tail — ambiguity resolution on xp/Pp, validated by a
     // postfit ppp_res pass (iter=9); fixed states land in xa/Pa, quality 6 when NL-fixed
@@ -887,6 +898,144 @@ pub fn ppp_epoch(
     Some(([out[0], out[1], out[2]], quality))
 }
 
+// LAPACK FFI — the upstream reference binary links system LAPACK/BLAS; replicating
+// the exact operation sequence (dgemm/dgetrf/dgetri) bit-for-bit removes matrix
+// numerics as a divergence source. enabled with PPP_LAPACK=1.
+#[cfg(feature = "lapack-ffi")]
+mod lapack_ffi {
+    extern "C" {
+        fn dgemm_(
+            transa: *const u8,
+            transb: *const u8,
+            m: *const i32,
+            n: *const i32,
+            k: *const i32,
+            alpha: *const f64,
+            a: *const f64,
+            lda: *const i32,
+            b: *const f64,
+            ldb: *const i32,
+            beta: *const f64,
+            c: *mut f64,
+            ldc: *const i32,
+        );
+        fn dgetrf_(
+            m: *const i32,
+            n: *const i32,
+            a: *mut f64,
+            lda: *const i32,
+            ipiv: *mut i32,
+            info: *mut i32,
+        );
+        fn dgetri_(
+            n: *const i32,
+            a: *mut f64,
+            lda: *const i32,
+            ipiv: *const i32,
+            work: *mut f64,
+            lwork: *const i32,
+            info: *mut i32,
+        );
+    }
+    unsafe fn gemm(
+        ta: u8,
+        tb: u8,
+        m: i32,
+        n: i32,
+        k: i32,
+        alpha: f64,
+        a: &[f64],
+        b: &[f64],
+        beta: f64,
+        c: &mut [f64],
+    ) {
+        let (lda, ldb, ldc) = (
+            if ta == b'N' { m.max(1) } else { k.max(1) },
+            if tb == b'N' { k.max(1) } else { m.max(1) },
+            m.max(1),
+        );
+        dgemm_(
+            &ta,
+            &tb,
+            &m,
+            &n,
+            &k,
+            &alpha,
+            a.as_ptr(),
+            &lda,
+            b.as_ptr(),
+            &ldb,
+            &beta,
+            c.as_mut_ptr(),
+            &ldc,
+        );
+    }
+    /// exact replica of upstream filter_ (mrtk_mat.c) — column-major throughout
+    pub fn filter_lapack(
+        x: &[f64],
+        p: &[f64],
+        h: &[f64],
+        v: &[f64],
+        r: &[f64],
+        n: usize,
+        m: usize,
+        xp: &mut [f64],
+        pp: &mut [f64],
+    ) -> bool {
+        unsafe {
+            let (ni, mi) = (n as i32, m as i32);
+            let mut f = vec![0.0; n * m];
+            let mut q = r.to_vec();
+            let mut k_ = vec![0.0; n * m];
+            let mut a_eye = vec![0.0; n * n];
+            for i in 0..n {
+                a_eye[i + i * n] = 1.0;
+            }
+            let mut ap = vec![0.0; n * n];
+            // F = P*H
+            gemm(b'N', b'N', ni, mi, ni, 1.0, p, h, 0.0, &mut f);
+            // Q = H'*F + R
+            gemm(b'T', b'N', mi, mi, ni, 1.0, h, &f, 1.0, &mut q);
+            // invert Q in place
+            let mut ipiv = vec![0i32; m];
+            let mut info = 0i32;
+            dgetrf_(&mi, &mi, q.as_mut_ptr(), &mi, ipiv.as_mut_ptr(), &mut info);
+            if info != 0 {
+                return false;
+            }
+            let lwork = m * 16;
+            let mut work = vec![0.0; lwork];
+            dgetri_(
+                &mi,
+                q.as_mut_ptr(),
+                &mi,
+                ipiv.as_ptr(),
+                work.as_mut_ptr(),
+                &(lwork as i32),
+                &mut info,
+            );
+            if info != 0 {
+                return false;
+            }
+            // K = F*Qinv
+            gemm(b'N', b'N', ni, mi, mi, 1.0, &f, &q, 0.0, &mut k_);
+            // xp = x + K*v
+            xp[..n].copy_from_slice(&x[..n]);
+            gemm(b'N', b'N', ni, 1, mi, 1.0, &k_, v, 1.0, xp);
+            // A = I - K*H'
+            gemm(b'N', b'T', ni, ni, mi, -1.0, &k_, h, 1.0, &mut a_eye);
+            // AP = A*P
+            gemm(b'N', b'N', ni, ni, ni, 1.0, &a_eye, p, 0.0, &mut ap);
+            // Pp = AP*A'
+            gemm(b'N', b'T', ni, ni, ni, 1.0, &ap, &a_eye, 0.0, pp);
+            // F = K*R ; Pp += F*K'
+            gemm(b'N', b'N', ni, mi, mi, 1.0, &k_, r, 0.0, &mut f);
+            gemm(b'N', b'T', ni, ni, mi, 1.0, &f, &k_, 1.0, pp);
+            true
+        }
+    }
+}
+
 /// fidelity: filter Joseph-form (same as mrtk-rtk)
 pub fn filter_update(
     x: &mut [f64],
@@ -908,6 +1057,33 @@ pub fn filter_update(
     let k = ix.len();
     if k == 0 {
         return false;
+    }
+    #[cfg(feature = "lapack-ffi")]
+    if std::env::var("PPP_LAPACK").is_ok() {
+        let mut xs = vec![0.0; k];
+        let mut ps = vec![0.0; k * k];
+        let mut hs = vec![0.0; k * m];
+        for (a, &ii2) in ix.iter().enumerate() {
+            xs[a] = x[ii2];
+            for (b, &jj) in ix.iter().enumerate() {
+                ps[a + b * k] = p[ii2 + jj * n];
+            }
+            for j in 0..m {
+                hs[a + j * k] = h[ii2 + j * n];
+            }
+        }
+        let mut xp2 = vec![0.0; k];
+        let mut pp2 = vec![0.0; k * k];
+        if !lapack_ffi::filter_lapack(&xs, &ps, &hs, v, r, k, m, &mut xp2, &mut pp2) {
+            return false;
+        }
+        for (a, &ii2) in ix.iter().enumerate() {
+            x[ii2] = xp2[a];
+            for (b, &jj) in ix.iter().enumerate() {
+                p[ii2 + jj * n] = pp2[a + b * k];
+            }
+        }
+        return true;
     }
     let mut xs = vec![0.0; k];
     let mut ps = vec![0.0; k * k];
