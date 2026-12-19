@@ -70,16 +70,12 @@ pub fn freq_num2ant_idx(sys: NavSys, freq_num: i32) -> i32 {
     }
 }
 
+/// fidelity: decodef — whitespace-separated fields scaled mm to m (x1e-3)
 fn decodef(p: &str, n: usize) -> Vec<f64> {
-    let mut v = Vec::new();
-    let b = p.as_bytes();
-    let mut i = 0usize;
-    while v.len() < n && i + 8 <= b.len() {
-        let fld = &p[i..(i + 8).min(p.len())];
-        v.push(fld.trim().parse().unwrap_or(0.0));
-        i += 8;
-    }
-    v
+    p.split_whitespace()
+        .take(n)
+        .map(|v| v.parse::<f64>().unwrap_or(0.0) * 1e-3)
+        .collect()
 }
 
 /// fidelity: decodefn — resample the zenith grid onto the uniform output grid with
