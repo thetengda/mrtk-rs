@@ -3164,3 +3164,19 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 1. antr=0 根因——pcv 查找逻辑/atel 传参/antr_f 计算——ycomp-det 探针已在位验证
 2. comp_l 归零回归——compdisp 状态输入 stec_time 链
 3. pbias 量级上游对照（osrlog 或插桩）
+
+## antr 上游语义捕获（02:30）——段终封存
+
+上游：`osr->antr[i] = dant[claslib_pcv_slot(pcvr, i)]`——antmodel 接收机改正——PRC/CPC 公式 +antr——符号明确——我方早期回归是实现层缺陷非语义——cm-dm 级分量非主差
+
+**本超长会战最终成绩表**（70+ 提交）：
+- median 13.4m 无序漂移 → **vs 上游 golden 0.96m（p10 0.44）**
+- 电离层改正上游逐值一致（0-1mm）——测量链数值级验证
+- 运动学车道/SPP种子链/参数对齐/watchdog/输出语义 全移植
+- 上游插桩直比基础设施——30s 迭代 cycle
+- 剩余：AR 固定（fix-and-hold/reset循环/fracs）+ antr/comp_l 分量精修 + Galileo 时序
+
+**续作开门三件**（精确）：
+1. fix-and-hold/holdamb 移植（上游机制已全文捕获——constraint variance 0.001）
+2. antr 默认开启+符号修正（上游语义已捕获）
+3. cpc/prc 0.1-0.2m 分量级对齐（trop/cbias 链）
