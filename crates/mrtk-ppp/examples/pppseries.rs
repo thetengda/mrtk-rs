@@ -293,7 +293,7 @@ fn main() {
         if let Some(lt) = last_time {
             ppp.tt = (time.sec - lt.sec) as f64 + (time.frac - lt.frac);
         }
-        if let Some(rr) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, dtr0) {
+        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, dtr0) {
             last_time = Some(time);
             prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic()]));
             if let Ok(target) = std::env::var("PPP_DUMP_AT") {

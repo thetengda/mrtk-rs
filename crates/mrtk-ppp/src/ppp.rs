@@ -48,6 +48,16 @@ pub struct PppOptions {
     pub err: [f64; 8],
     pub eratio: [f64; 3],
     pub prn: [f64; 6],
+    /// AR ratio-test threshold and position-std gate — fidelity: opt.thresar[0..1],
+    /// defaults 3.0/0.9999 per upstream prcopt_default
+    pub thresar: [f64; 2],
+    /// narrow-lane partial-AR iterations — fidelity: opt.armaxiter, default 1
+    pub armaxiter: usize,
+    /// elevation mask for AR satellite selection — fidelity: opt.elmaskar, default 0
+    pub elmaskar: f64,
+    /// enable PPP-AR integer resolution — upstream default modear=FIXHOLD passes the
+    /// ARMODE_CONT gate, so AR is on by default in the reference pipeline
+    pub ar: bool,
 }
 
 impl Default for PppOptions {
@@ -57,6 +67,10 @@ impl Default for PppOptions {
             err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
             eratio: [100.0, 100.0, 100.0],
             prn: [1e-4, 1e-3, 1e-4, 1e-1, 1e-2, 0.0],
+            thresar: [3.0, 0.9999],
+            armaxiter: 1,
+            elmaskar: 0.0,
+            ar: true,
         }
     }
 }
@@ -72,6 +86,8 @@ pub struct PppSsat {
     pub ionc: f64,
     /// geometry-free phase memory for slip detection (fidelity: ssat.gf)
     pub gf: f64,
+    /// AR fix status per frequency, 0=float 1=WL-fixed 2=NL-fixed (fidelity: ssat.fix)
+    pub fix: [u8; NFREQ],
 }
 
 pub struct Ppp {
@@ -86,6 +102,10 @@ pub struct Ppp {
     pub pa: Vec<f64>,
     pub tt: f64,
     pub ssat: Vec<PppSsat>,
+    /// last AR ratio-test value (fidelity: rtk->sol.ratio)
+    pub ratio: f32,
+    /// AR iterations used (fidelity: rtk->sol.age)
+    pub age: f32,
 }
 
 fn initx(x: &mut [f64], p: &mut [f64], xi: f64, var: f64, i: usize) {
@@ -108,6 +128,8 @@ impl Ppp {
             osb_code: Vec::new(),
             osb_phase: Vec::new(),
             ssat: vec![PppSsat::default(); MAXSAT],
+            ratio: 0.0,
+            age: 0.0,
         }
     }
 }
@@ -266,7 +288,7 @@ pub fn ppp_epoch(
     dts: &[f64],
     rr0: &[f64; 3],
     dtr0: f64,
-) -> Option<[f64; 3]> {
+) -> Option<([f64; 3], u8)> {
     let n = obs.len();
     if n < 4 {
         return None;
@@ -281,7 +303,15 @@ pub fn ppp_epoch(
     let azels: Vec<[f64; 2]> = rs
         .iter()
         .map(|r| {
-            let e = [r[0] - rr0[0], r[1] - rr0[1], r[2] - rr0[2]];
+            let mut e = [r[0] - rr0[0], r[1] - rr0[1], r[2] - rr0[2]];
+            // fidelity: satazel expects a unit line-of-sight vector; unnormalized input
+            // makes asin(enu[2]) NaN, silently breaking elevation-dependent logic
+            let nrm = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+            if nrm > 0.0 {
+                e[0] /= nrm;
+                e[1] /= nrm;
+                e[2] /= nrm;
+            }
             mrtk_core::coord::satazel(&pos0, &e).1
         })
         .collect();
@@ -335,11 +365,38 @@ pub fn ppp_epoch(
     ppp.x.copy_from_slice(&xp);
     ppp.p.copy_from_slice(&pp);
     ppp.tt = 30.0; // nominal epoch interval; refined by caller
-    Some([ppp.x[0], ppp.x[1], ppp.x[2]])
+
+    // fidelity: mrtk_ppp.c pppos tail — ambiguity resolution on xp/Pp, validated by a
+    // postfit ppp_res pass (iter=9); fixed states land in xa/Pa, quality 6 when NL-fixed
+    let mut quality = 5u8;
+    let ret = crate::ar::ppp_ar(ppp, obs, &exc, &azels, &mut xp, &mut pp);
+    if ret > 0 {
+        let (nv9, _v9, _h9, _r9, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc.clone());
+        if nv9 > 0 {
+            ppp.xa.copy_from_slice(&xp);
+            ppp.pa.copy_from_slice(&pp);
+            if ret > 1 {
+                quality = 6;
+            }
+        }
+    }
+    let out = if quality == 6 {
+        ppp.xa.clone()
+    } else {
+        ppp.x.clone()
+    };
+    Some(([out[0], out[1], out[2]], quality))
 }
 
 /// fidelity: filter Joseph-form (same as mrtk-rtk)
-fn filter_update(x: &mut [f64], p: &mut [f64], h: &[f64], v: &[f64], r: &[f64], m: usize) -> bool {
+pub fn filter_update(
+    x: &mut [f64],
+    p: &mut [f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    m: usize,
+) -> bool {
     let n = NX;
     let mut ix = Vec::new();
     for i in 0..n {
@@ -484,7 +541,7 @@ fn ppp_varerr(el: f64, f: usize, is_phase: bool, opt: &PppOptions) -> f64 {
 /// returns (nv, v, H col-major nx×nv, R diag nv×nv, rr)
 #[allow(clippy::type_complexity)]
 fn ppp_res(
-    ppp: &Ppp,
+    ppp: &mut Ppp,
     prefit: bool,
     obs: &[&Obs],
     rs: &[[f64; 3]],
@@ -618,6 +675,11 @@ fn ppp_res(
                     f + 1,
                     yv
                 );
+            }
+            // fidelity: mrtk_ppp.c:1812 — phase rows surviving rejection mark the
+            // satellite/frequency valid for AR (vsat), gate of gen_sat_sd
+            if is_phase {
+                ppp.ssat[(sat - 1) as usize].vsat[f] = 1;
             }
             v.push(yv);
             msat.push(i);

@@ -1,0 +1,415 @@
+//! PPP-AR integer ambiguity resolution — fidelity port of mrtk_ppp_ar.c.
+//!
+//! Three-step ILS cascade: extra wide-lane (nf>=3 only), wide-lane (L1-L2 rounding),
+//! narrow-lane (full LAMBDA search with ratio test and partial-AR exclusion). Fixed
+//! integers enter the filter as pseudo-measurement constraints with CONST_AMB variance.
+use crate::ppp::{filter_update, ib, Ppp, NX};
+use mrtk_core::coord::CLIGHT;
+use mrtk_io::rinex_obs::Obs;
+
+const MIN_AMB_RES: usize = 4;
+const CONST_AMB: f64 = 0.01;
+const MAX_STD_FIX: f64 = 0.15;
+const MIN_MATCH_RATE: f64 = 0.10;
+const REL_MATCH_RATE: f64 = 0.90;
+const MAX_FRAC_WL_FIX: f64 = 0.20;
+const MAX_STD_WL_FIX: f64 = 1.00;
+/// fidelity: GPS L1/L2 wavelengths (sat2freq of the signal plan; GPS-only v1)
+const LAM: [f64; 2] = [CLIGHT / 1.57542e9, CLIGHT / 1.22760e9];
+
+fn sqr(x: f64) -> f64 {
+    x * x
+}
+
+/// fidelity: gen_sat_sd — per system pick the highest-elevation valid satellite as
+/// reference, pair the rest sorted by descending elevation. GPS-only for v1 scope.
+fn gen_sat_sd(
+    ppp: &Ppp,
+    obs: &[&Obs],
+    exc: &[bool],
+    azel: &[[f64; 2]],
+    sat1: &mut [i32],
+    sat2: &mut [i32],
+    el1: &mut [f64],
+    el2: &mut [f64],
+) -> usize {
+    let elmask = ppp.opt.elmin.max(ppp.opt.elmaskar);
+    let n = obs.len();
+    let mut ns = 0;
+    // highest elevation reference among non-excluded, dual-frequency valid sats
+    let mut maxsat = 0i32;
+    let mut maxel = 0.0f64;
+    for j in 0..n {
+        if std::env::var("PPP_AR_DEBUG").is_ok() {
+            eprintln!(
+                "sd cand sat{} exc={} el={:.1} l1={:.1} l2={:.1} vsat={}",
+                obs[j].sat,
+                exc[j],
+                azel[j][1].to_degrees(),
+                obs[j].l[0],
+                obs[j].l[1],
+                ppp.ssat[(obs[j].sat - 1) as usize].vsat[0]
+            );
+        }
+        if exc[j] || azel[j][1] < elmask {
+            continue;
+        }
+        if obs[j].l[0] == 0.0 || obs[j].l[1] == 0.0 {
+            continue;
+        }
+        if ppp.ssat[(obs[j].sat - 1) as usize].vsat[0] == 0 {
+            continue;
+        }
+        if azel[j][1] > maxel {
+            maxel = azel[j][1];
+            maxsat = obs[j].sat;
+        }
+    }
+    if maxsat == 0 {
+        return 0;
+    }
+    // collect the rest, sorted by elevation descending (selection sort, upstream order)
+    let mut sats: Vec<(i32, f64)> = Vec::new();
+    for j in 0..n {
+        if exc[j] || azel[j][1] < elmask {
+            continue;
+        }
+        if obs[j].l[0] == 0.0 || obs[j].l[1] == 0.0 {
+            continue;
+        }
+        if obs[j].sat == maxsat {
+            continue;
+        }
+        if ppp.ssat[(obs[j].sat - 1) as usize].vsat[0] == 0 {
+            continue;
+        }
+        sats.push((obs[j].sat, azel[j][1]));
+    }
+    sats.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    for &(s, e) in &sats {
+        if ns >= sat1.len() {
+            break;
+        }
+        el1[ns] = e;
+        el2[ns] = maxel;
+        sat1[ns] = s;
+        sat2[ns] = maxsat;
+        ns += 1;
+    }
+    ns
+}
+
+/// fidelity: search_amb_wl — round the widelane float ambiguity per SD pair;
+/// reject when fraction or std exceeds thresholds. Returns count fixed.
+#[allow(clippy::too_many_arguments)]
+fn search_amb_wl(
+    ppp: &mut Ppp,
+    x: &[f64],
+    p: &[f64],
+    sat1: &mut [i32],
+    sat2: &mut [i32],
+    ns: usize,
+    sat1s: &mut [i32],
+    sat2s: &mut [i32],
+    a: &mut [f64],
+    nn: &mut [f64],
+    d: &mut [f64],
+) -> usize {
+    let mut na = 0usize;
+    for i in 0..ns {
+        if sat1[i] <= 0 || sat2[i] <= 0 {
+            continue;
+        }
+        let j1 = ib(sat1[i], 0);
+        let j2 = ib(sat1[i], 1);
+        let k1 = ib(sat2[i], 0);
+        let k2 = ib(sat2[i], 1);
+        if x[j1] == 0.0 || x[j2] == 0.0 || x[k1] == 0.0 || x[k2] == 0.0 {
+            sat1[i] = 0;
+            sat2[i] = 0;
+            continue;
+        }
+        let b = (x[j1] / LAM[0] - x[j2] / LAM[1]) - (x[k1] / LAM[0] - x[k2] / LAM[1]);
+        let n = b.round();
+        let frac = (n - b).abs();
+        let mut var = p[j1 + j1 * NX] / sqr(LAM[0]) + p[j2 + j2 * NX] / sqr(LAM[1])
+            - 2.0 * p[j1 + j2 * NX] / (LAM[0] * LAM[1]);
+        var += p[k1 + k1 * NX] / sqr(LAM[0]) + p[k2 + k2 * NX] / sqr(LAM[1])
+            - 2.0 * p[k1 + k2 * NX] / (LAM[0] * LAM[1]);
+        if var.sqrt() > MAX_STD_WL_FIX || frac > MAX_FRAC_WL_FIX {
+            sat1[i] = 0;
+            sat2[i] = 0;
+            continue;
+        }
+        sat1s[na] = sat1[i];
+        sat2s[na] = sat2[i];
+        a[na] = b;
+        nn[na] = n;
+        d[j1 + na * NX] = 1.0 / LAM[0];
+        d[j2 + na * NX] = -1.0 / LAM[1];
+        d[k1 + na * NX] = -1.0 / LAM[0];
+        d[k2 + na * NX] = 1.0 / LAM[1];
+        ppp.ssat[(sat1s[na] - 1) as usize].fix[1] = 1;
+        ppp.ssat[(sat2s[na] - 1) as usize].fix[1] = 1;
+        na += 1;
+    }
+    na
+}
+
+/// fidelity: gen_sd_matrix_n1 — N1 (L1) narrow-lane SD design matrix plus a=D'x, Q=D'PD
+#[allow(clippy::too_many_arguments)]
+fn gen_sd_matrix_n1(
+    x: &[f64],
+    p: &[f64],
+    sat1: &[i32],
+    sat2: &[i32],
+    ns: usize,
+    sat1s: &mut [i32],
+    sat2s: &mut [i32],
+    a: &mut [f64],
+    q: &mut [f64],
+    d: &mut [f64],
+) -> usize {
+    for v in d.iter_mut() {
+        *v = 0.0;
+    }
+    let mut na = 0usize;
+    let mut ind = Vec::new();
+    for i in 0..ns {
+        if sat1[i] <= 0 || sat2[i] <= 0 {
+            continue;
+        }
+        let j = ib(sat1[i], 0);
+        let k = ib(sat2[i], 0);
+        if x[j] == 0.0 || x[k] == 0.0 {
+            continue;
+        }
+        sat1s[na] = sat1[i];
+        sat2s[na] = sat2[i];
+        d[j + na * NX] = 1.0 / LAM[0];
+        d[k + na * NX] = -1.0 / LAM[0];
+        ind.push((j, k));
+        na += 1;
+    }
+    for jj in 0..na {
+        let (j0, j1) = ind[jj];
+        a[jj] = d[j0 + jj * NX] * x[j0] + d[j1 + jj * NX] * x[j1];
+        for ii in jj..na {
+            let (i0, i1) = ind[ii];
+            let mut qq = d[i0 + ii * NX] * p[i0 + j0 * NX] * d[j0 + jj * NX];
+            qq += d[i0 + ii * NX] * p[i0 + j1 * NX] * d[j1 + jj * NX];
+            qq += d[i1 + ii * NX] * p[i1 + j0 * NX] * d[j0 + jj * NX];
+            qq += d[i1 + ii * NX] * p[i1 + j1 * NX] * d[j1 + jj * NX];
+            q[ii + jj * na] = qq;
+            q[jj + ii * na] = qq;
+        }
+    }
+    na
+}
+
+/// fidelity: search_amb_lambda — LAMBDA ILS with ratio test, match-rate threshold
+/// adaptation, per-satellite exclusion flags for partial AR
+#[allow(clippy::too_many_arguments)]
+fn search_amb_lambda(
+    ppp: &mut Ppp,
+    sat1s: &[i32],
+    sat2s: &[i32],
+    q: &[f64],
+    a: &[f64],
+    nn: &mut [f64],
+    na: usize,
+    exc_sat_flag: &mut [bool],
+) -> usize {
+    const THRES_FACT: [f64; 5] = [5.0, 5.0, 3.0, 2.0, 1.5];
+    for f in exc_sat_flag.iter_mut() {
+        *f = false;
+    }
+    let mut s = [0.0f64; 2];
+    let info = mrtk_rtk::lambda::lambda(na, 2, &a[..na], &q[..na * na], &mut nn[..na * 2], &mut s);
+    if info != 0 || s[0] <= 0.0 {
+        for i in 0..na {
+            exc_sat_flag[(sat1s[i] - 1) as usize] = true;
+        }
+        return 0;
+    }
+    let mut thres = ppp.opt.thresar[0];
+    if na - MIN_AMB_RES < THRES_FACT.len() {
+        thres *= THRES_FACT[na - MIN_AMB_RES];
+    }
+    let mut nm = 0usize;
+    for i in 0..na {
+        if (nn[i] - nn[i + na]).abs() < 0.001 {
+            nm += 1;
+        } else {
+            exc_sat_flag[(sat1s[i] - 1) as usize] = true;
+        }
+    }
+    let rate = nm as f64 / na as f64;
+    if rate > REL_MATCH_RATE {
+        thres *= 0.8;
+    }
+    if rate < MIN_MATCH_RATE {
+        thres = 99.99;
+    }
+    ppp.ratio = (s[1] / s[0]).min(999.9) as f32;
+    if s[1] / s[0] < thres {
+        return 0;
+    }
+    for i in 0..na {
+        ppp.ssat[(sat1s[i] - 1) as usize].fix[0] = 2;
+        ppp.ssat[(sat2s[i] - 1) as usize].fix[0] = 2;
+    }
+    na
+}
+
+/// fidelity: update_states — integer constraints as pseudo-measurements, b=N-a,
+/// R=CONST_AMB^2 diagonal, one filter update
+fn update_states(
+    x: &mut [f64],
+    p: &mut [f64],
+    d: &[f64],
+    nn: &[f64],
+    a: &[f64],
+    na: usize,
+) -> bool {
+    if na == 0 {
+        return true;
+    }
+    let mut b = vec![0.0; na];
+    let mut r = vec![0.0; na * na];
+    for i in 0..na {
+        b[i] = nn[i] - a[i];
+        r[i + i * na] = sqr(CONST_AMB);
+    }
+    filter_update(x, p, d, &b, &r, na)
+}
+
+/// fidelity: exc_sat_par — drop the lowest-elevation flagged pair (partial AR)
+fn exc_sat_par(sat1: &mut [i32], sat2: &mut [i32], el1: &[f64], ns: usize, exc_sat_flag: &[bool]) {
+    let mut minidx: i32 = -1;
+    let mut minel = 9999.9f64;
+    for i in 0..ns {
+        if sat1[i] == 0 || !exc_sat_flag[(sat1[i] - 1) as usize] {
+            continue;
+        }
+        if el1[i] < minel {
+            minidx = i as i32;
+            minel = el1[i];
+        }
+    }
+    if minidx >= 0 {
+        sat1[minidx as usize] = 0;
+        sat2[minidx as usize] = 0;
+    }
+}
+
+/// fidelity: ppp_amb_ILS — EWL/WL/NL cascade. Returns 0=float, 1=WL-fixed, 2=NL-fixed.
+/// nf=2 scope: no EWL (upstream returns na=0 there for nf<3, harmless no-op).
+#[allow(clippy::too_many_arguments)]
+pub fn ppp_amb_ils(
+    ppp: &mut Ppp,
+    obs: &[&Obs],
+    exc: &[bool],
+    azel: &[[f64; 2]],
+    x: &mut [f64],
+    p: &mut [f64],
+) -> i32 {
+    const MAXPAIR: usize = 64;
+    let mut sat1 = [0i32; MAXPAIR];
+    let mut sat2 = [0i32; MAXPAIR];
+    let mut el1 = [0.0f64; MAXPAIR];
+    let mut el2 = [0.0f64; MAXPAIR];
+    let ns = gen_sat_sd(
+        ppp, obs, exc, azel, &mut sat1, &mut sat2, &mut el1, &mut el2,
+    );
+    if std::env::var("PPP_AR_DEBUG").is_ok() {
+        eprintln!("ar: ns={} wl-next", ns);
+    }
+    if ns == 0 {
+        return 0;
+    }
+    let mut sat1s = [0i32; MAXPAIR];
+    let mut sat2s = [0i32; MAXPAIR];
+    let mut a = [0.0f64; MAXPAIR];
+    let mut nn = [0.0f64; MAXPAIR * 2];
+    let mut d = vec![0.0f64; NX * MAXPAIR];
+    let mut q = vec![0.0f64; MAXPAIR * MAXPAIR];
+
+    // wide-lane
+    let na = search_amb_wl(
+        ppp, x, p, &mut sat1, &mut sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut nn, &mut d,
+    );
+    if std::env::var("PPP_AR_DEBUG").is_ok() {
+        eprintln!("ar: wl na={}", na);
+    }
+    if na == 0 {
+        ppp.age = 0.0;
+        return 0;
+    }
+    if !update_states(x, p, &d, &nn, &a, na) {
+        return 0;
+    }
+    let xp = x.to_vec();
+    let pp = p.to_vec();
+
+    // narrow-lane gate on position std — fidelity: norm(std)<thresar[1]
+    let std3 = (p[0] + p[1 + NX] + p[2 + 2 * NX]).sqrt();
+    if std::env::var("PPP_AR_DEBUG").is_ok() {
+        eprintln!("ar: nl gate std3={:.4} thres={}", std3, ppp.opt.thresar[1]);
+    }
+    if std3 >= ppp.opt.thresar[1] {
+        return 1;
+    }
+    let mut na = 0usize;
+    let mut iter = 0;
+    let mut exc_sat_flag = vec![false; ppp.ssat.len()];
+    for it in 0..ppp.opt.armaxiter.max(1) {
+        iter = it;
+        let na1 = gen_sd_matrix_n1(
+            x, p, &sat1, &sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut q, &mut d,
+        );
+        if na1 < MIN_AMB_RES {
+            na = 0;
+            break;
+        }
+        na = search_amb_lambda(ppp, &sat1s, &sat2s, &q, &a, &mut nn, na1, &mut exc_sat_flag);
+        if na > 0 {
+            break;
+        }
+        exc_sat_par(&mut sat1, &mut sat2, &el1, ns, &exc_sat_flag);
+    }
+    ppp.age = iter as f32;
+    if na == 0 {
+        return 1;
+    }
+    if !update_states(x, p, &d, &nn, &a, na) {
+        return 1;
+    }
+    // std test post-fix — revert to pre-NL state on failure (fidelity: matcpy back)
+    let std3 = (p[0] + p[1 + NX] + p[2 + 2 * NX]).sqrt();
+    if std3 > MAX_STD_FIX {
+        for i in 0..na {
+            ppp.ssat[(sat1s[i] - 1) as usize].fix[0] = 0;
+            ppp.ssat[(sat2s[i] - 1) as usize].fix[0] = 0;
+        }
+        x.copy_from_slice(&xp);
+        p.copy_from_slice(&pp);
+        return 1;
+    }
+    2
+}
+
+/// fidelity: ppp_ar entry gate — AR off unless continuous/fix-hold mode and iono EST
+pub fn ppp_ar(
+    ppp: &mut Ppp,
+    obs: &[&Obs],
+    exc: &[bool],
+    azel: &[[f64; 2]],
+    x: &mut [f64],
+    p: &mut [f64],
+) -> i32 {
+    if obs.is_empty() || !ppp.opt.ar {
+        return 0;
+    }
+    ppp_amb_ils(ppp, obs, exc, azel, x, p)
+}
