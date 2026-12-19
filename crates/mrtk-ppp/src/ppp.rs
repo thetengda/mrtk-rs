@@ -115,6 +115,8 @@ pub struct PppSsat {
     pub ionc: f64,
     /// geometry-free phase memory for slip detection (fidelity: ssat.gf)
     pub gf: f64,
+    /// Melbourne-Wubbena combination memory (fidelity: ssat.mw)
+    pub mw: f64,
     /// epoch of the last gf value (fidelity: ssat.gft)
     pub gft: Gtime,
     /// learned gf rate m/s (fidelity: ssat.gfr)
@@ -347,6 +349,20 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 eprintln!("gfdbg sat10 ep{} g1={:.4} g0={:.4} dg={:.4}", EPOCH_NO.with(|e| e.get()), g1, ss.gf, g1 - ss.gf);
             }
             gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
+            // fidelity: detslp_mw — Melbourne-Wubbena jump, THRES_MW_JUMP=10 (m);
+            // wide-lane combination catches slips GF smoothing can hide
+            if o.p[0] != 0.0 && o.p[1] != 0.0 {
+                let w1 = (o.l[0] - o.l[1]) * CLIGHT / (f0 - f1)
+                    - (f0 * o.p[0] + f1 * o.p[1]) / (f0 + f1);
+                let w0 = ppp.ssat[(sat - 1) as usize].mw;
+                ppp.ssat[(sat - 1) as usize].mw = w1;
+                if w0 != 0.0 && (w1 - w0).abs() > 10.0 {
+                    gf_slip = true;
+                    if std::env::var("PPP_DEBUG").is_ok() {
+                        eprintln!("MW slip sat{}", sat);
+                    }
+                }
+            }
             if gf_slip || std::env::var("PPP_GFDBG").is_ok() {
                 eprintln!("GF slip sat{}", sat);
             }

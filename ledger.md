@@ -798,3 +798,20 @@ event timing/value. NEXT STEPS in order:
 files: /tmp/upstates.txt /tmp/rsstates.txt (119-epoch per-state series both sides).
 instrumentation: upstream MRTK_PDUMP patch in pppos (working tree DIRTY — restore
 before upstream test-suite runs); mine PPP_PDUMP writes /tmp/rsstates.txt.
+
+## 2026-12-19 D3 session 8: MW detector ported; ep52 event analysis deepens
+- detslp_mw ported (mwmeas formula verified against upstream). positions unchanged
+  (allmean 0.0883) — expected: bias states are free per-sat constants, positions don't
+  care about their absolute values.
+- MY GF detector DOES fire for sat10 (probe evidence gf=true) and LLI resets fire — so
+  the chain is alive, but the ep52 upstream bias jump (20.19→17.22) is NOT reproduced:
+  mine shows G10 b1 0.03 flat across ep50-55 (different reset/reinit history upstream
+  in the chain — mechanisms diverged earlier than ep52).
+- KEY UNRESOLVED PARADOX: state-dump comparison showed positions match mm through ep30,
+  yet pos-file comparison shows du -4.5cm already at t30. VERIFY FIRST next session
+  whether the harness (pppseries example) and the CLI/postpos lane produce different
+  trajectories — if so one of them is not the reference lane and conclusions drawn
+  from the harness may not transfer. the CLI lane is authoritative for benchmarks.
+- gfmeas uses RAW observations upstream (matches mine). thresslip 0.05 both.
+- remaining detector gaps: detslp_ll proper upstream semantics, detslp_dop/code/ssr,
+  outc counting for absent satellites (upstream counts ALL MAXSAT per epoch).
