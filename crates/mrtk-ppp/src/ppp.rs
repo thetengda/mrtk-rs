@@ -325,8 +325,10 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             // inputs and events are bit-exact yet the gate hurts, the steering chain must
             // differ from upstream in some subtler way; gate stays OFF (PPP_SLIPGATE=1 to
             // enable experimentally) until the mechanism is understood.
+            // fidelity: with udbias-first ordering, the slip flags visible here ARE this
+            // epoch's detection — the gate is upstream-exact now (PPP_NOSLIPGATE to disable)
             let slipf = ppp.ssat[(sat - 1) as usize].slip;
-            let slippage = (slipf[0] & 1 != 0 || slipf[1] & 1 != 0) && std::env::var("PPP_SLIPGATE").is_ok();
+            let slippage = (slipf[0] & 1 != 0 || slipf[1] & 1 != 0) && std::env::var("PPP_NOSLIPGATE").is_err();
             if o.l[0] == 0.0 || o.l[1] == 0.0 || slippage {
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
@@ -643,8 +645,12 @@ pub fn ppp_epoch(
             mrtk_core::coord::satazel(&pos0, &e).1
         })
         .collect();
-    udiono(ppp, obs, &sats, &azels);
+    // fidelity: upstream udstate order is udbias BEFORE udiono — detection sets the
+    // slip flags in udbias, and udiono's steering reads them in the SAME epoch, so a
+    // cycle-slip jump never contaminates the iono state. (ordering inversion was the
+    // root cause of the ep52+ iono divergence; ledger session 16-17)
     udbias(ppp, obs, &sats);
+    udiono(ppp, obs, &sats, &azels);
     // fidelity: upstream pppos iteration — each iteration restarts from the pre-epoch state
     // copy and applies ONE filter update; the loop only repeats when postfit residual rejection
     // excludes another satellite (worst-first, one per iteration). It is an outlier-exclusion

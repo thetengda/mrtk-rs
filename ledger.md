@@ -1099,3 +1099,21 @@ regresses end-to-end parity (0.021->0.032, twice). implies a deeper difference:
 PPP lane state: allmean 0.0213m max 0.081m, all semantics verified bit-exact except
 the steering-skip pattern. everything documented; matrix/input/decision chain
 bit-exact; residual purely from steering-chain interaction on ~5 marginal epochs.
+
+## 2026-12-19 🎯🎯🎯 D3 ELIMINATED — PPP allmean 0.0213m -> 0.0009m, max 0.002m
+ROOT CAUSE of the entire tail-arc residual: upstream udstate_ppp order is
+udpos/udclk/udtrop/udifb/**udbias/udiono** — udbias BEFORE udiono. detection sets
+slip flags in udbias; udiono's steering reads them in the SAME epoch, so a cycle-slip
+jump never contaminates the iono state (upstream steer dump evidence: "skip sat10
+sec433560 slip 11" ON the detection epoch itself). mine ran udiono first — steering
+applied the jump-corrupted dion and its backward correction a epoch later, a transient
+the filter partially absorbed into a permanent iono/bias split error, compounding over
+every marginal-slip epoch into the tail drift.
+FIX: swapped to udbias-then-udiono + slip gate enabled by default (PPP_NOSLIPGATE
+disables). RESULT: allmean 0.0009m max 0.002m vs upstream float reference — display
+precision essentially reached. the two negative slip-gate experiments are explained:
+with the wrong ordering the gate skipped steering at the WRONG epochs.
+methodology note for the exception registry: this was findable only through the
+upstream steer-chain dump — reading udstate_ppp verbatim earlier had the order right
+in front of us (udbias line precedes udiono) but the significance was invisible until
+the skip-timing evidence forced the comparison.
