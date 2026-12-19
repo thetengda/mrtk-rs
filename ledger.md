@@ -3445,3 +3445,23 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **状态**：holdamb 索引修复（ib 绝对寻址）+fix/hold 链接线完成——测试 14+2 绿——但 chisq 用 pre-fix 值近似上游 post-fix——过严把守——fix 率仍低——**精确 post-fix chisq 是唯一剩余精度件**——实现路径已设计：v_fixed = v_float - H_bias·(xa-x)（H 在 ddres 可得——偏差行 ±1 结构——可免 zdres 重算近似）
 
 **马拉松总计 160+ 提交——全会话最深态封印**
+
+## ★★★★ 最大遗留系统发现（16:30）——自适应卡尔曼（IONOOPT_EST_ADPT）完全未移植——收敛动力学的真正上游秘密
+
+**完整机制链捕获**：
+1. filter2 阶段0：`vd=K·v` `Qp=vd·vd'`（创新导出校正协方差）——持久化 prtk_ctx.Qp
+2. 历元后更新：`Q[j,j] = forgetion·Q[j,j] + (1-forgetion)·afgainion²·Qp[j,j]` ——**过程噪声从实际测量表现学习**
+3. 位置/速度/加速度同理（forgetpva/afgainpva/prnadpt）
+4. udiono 自适应钳位：Q 限于 [prn[1]², prnionomax²]——`iono_time_const` 之外的第二机制
+5. **另：troposphere="off"——上游零对流层状态——我方 trop_est=1 错误**
+
+**这是收敛深度差异的最重大结构候选**——上游滤波器噪声自适应学习——我方固定噪声——收敛动力学本质不同
+
+**移植规格**（续作开门——预估 2-3 小时）：
+1. filter2 返回 K·v 或 Qp 对角（需扩展 FilterOut）
+2. engine 持久 Qp（nx² 向量）+每历元清零规则（历元首——110665 区域语义：stage 前清零）
+3. udstate udiono 自适应分支+udpos prnadpt 分支
+4. 配置值考古：forgetion/afgainion/forgetpva/afgainpva 默认+conf
+5. trop_est=0 对齐（一字符）
+
+**本会话 165+ 提交——最深结构发现封印**

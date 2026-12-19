@@ -545,9 +545,38 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     );
                 }
                 eng.sol.ratio = res.ratio;
+                // fidelity: upstream validates the fix by POST-fix chi-square —
+                // residuals recomputed against the fixed solution (linear
+                // measurement model: v_fix = v - H·(xa-x)), normalized by the
+                // measurement-noise diagonal. pre-fix filter chi is the wrong
+                // quantity — it is high whenever the float filter is noisy
+                let postfix_chi = {
+                    let mut vv = 0.0;
+                    let mut cnt = 0usize;
+                    for row in 0..kacc {
+                        let mut vf = v_acc[row];
+                        for c in 0..nx {
+                            let d = res.xa.get(c).copied().unwrap_or(0.0) - eng.x[c];
+                            if d != 0.0 {
+                                vf -= h_acc[c + row * nx] * d;
+                            }
+                        }
+                        let rd = r_acc[row + row * kacc].max(1e-12);
+                        vv += vf * vf / rd;
+                        cnt += 1;
+                    }
+                    if cnt > 3 {
+                        vv / cnt as f64
+                    } else {
+                        99.0
+                    }
+                };
+                if std::env::var("CHI_DEBUG").is_ok() {
+                    eprintln!("postfix chi={:.2} ratio={:.2}", postfix_chi, res.ratio);
+                }
                 // fidelity: upstream validates the fix by post-fix chi-square
                 // (thres 5.0) — ratio alone passes wrong integers on noise
-                let mut fixed_final = res.fixed && (eng.chisq < 5.0 || eng.chisq == 0.0);
+                let mut fixed_final = res.fixed && postfix_chi < 5.0;
                 let mut res_final = res;
                 // fidelity: upstream partial AR (posopt[6]) — elevation-ascending
                 // satellite exclusion trials when the full set fails validation;
@@ -666,7 +695,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // fidelity: holdamb — pin fixed ambiguities as pseudo-
                     // measurements when the post-fix chi-square passes the
                     // stricter hold threshold (0.5)
-                    if eng.chisq < 0.5 || eng.chisq == 0.0 {
+                    if postfix_chi < 0.5 {
                         let xa_copy = eng.xa.clone();
                         let layout_ref = &eng.layout;
                         let nx_copy = eng.x.len();
