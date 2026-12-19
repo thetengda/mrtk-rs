@@ -107,6 +107,10 @@ impl Ppp {
 }
 
 /// fidelity: udpos_ppp kinematic-no-dynamics + first-epoch init
+thread_local! {
+    static EPOCH_NO: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn udpos(ppp: &mut Ppp, rr0: &[f64; 3]) {
     if ppp.x[0] == 0.0 || true {
         // kinematic without dynamics: reset every epoch from sol.rr
@@ -261,6 +265,7 @@ pub fn ppp_epoch(
     if n < 4 {
         return None;
     }
+    EPOCH_NO.with(|e| e.set(e.get() + 1));
     let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
     // temporal updates
     udpos(ppp, rr0);
@@ -547,7 +552,11 @@ fn ppp_res(
                 0.0
             };
             let cdtr = x[ic()];
-            if std::env::var("PPP_DEBUG_V").is_ok() && prefit {
+            if (std::env::var("PPP_DEBUG_V").is_ok()
+        || std::env::var("PPP_CMP_AT").ok().and_then(|v| v.parse::<usize>().ok())
+            == EPOCH_NO.with(|e| Some(e.get())))
+        && prefit
+    {
                 let geom = r0 + cdtr - CLIGHT * dts[i];
                 let yv0 = meas - (geom + dtrp + ccoef * dion + bias);
                 eprintln!(
