@@ -3180,3 +3180,8 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 1. fix-and-hold/holdamb 移植（上游机制已全文捕获——constraint variance 0.001）
 2. antr 默认开启+符号修正（上游语义已捕获）
 3. cpc/prc 0.1-0.2m 分量级对齐（trop/cbias 链）
+
+## antr 实验复测（02:45）——1.001 vs 0.96 仍回退——保持默认关——槽位语义未解（cm-dm 级非主差——搁置合理）
+
+## 续作最高杠杆判定（段终）
+测量分量级验证后——**主差距确证在 AR/滤波机制非测量**——续作开门即 **holdamb+restamb 全链+fracs 精查**——若 first-fix 仍需收敛深度——则 reset 循环绕开方案（上游 fix-and-hold 语义：一旦固定 watchdof 不再重置——hold 状态自维持）——**fix-and-hold 是打破鸡生蛋的结构钥匙**——这正是上游 84s 固定后永不回退的机制
