@@ -63,8 +63,12 @@ fn main() {
     // self-consistency — if residuals are small and position stable there, the
     // measurement model is self-consistent at a wrong position (model defect);
     // if it drifts away, no fixed point exists (gain/dynamics defect)
+    // SEED_REF: freeze/seed at the upstream reference convergence point — the
+    // correct benchmark target (rr0 truth is 5.7m off the reference)
     let rr0 = if std::env::var("SEED_WRONG").is_ok() {
         [-3957206.68, 3310358.06, 3737546.72]
+    } else if std::env::var("SEED_REF").is_ok() {
+        [-3957235.38, 3310368.21, 3737529.72]
     } else {
         [-3957240.1233, 3310370.8778, 3737527.7041]
     };
