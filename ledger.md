@@ -1318,3 +1318,15 @@ open decision for user: (a) document as exception class-1-adjacent with this
 recommendation: the transient affects only the first epochs of a cold start and
 is a factor ~3 above display precision there; steady state is at the edge of
 display precision already. further work has steeply diminishing returns.
+
+## 2026-12-19 seed-noise final characterization
+full-series seed comparison: differences mean ±3cm / std ~6cm, noise-like not
+systematic — BOTH seeds carry independent white noise of similar magnitude. since
+my SPP solver is already bit-exact (broadcast lane), identical inputs would give
+identical seeds; the residual is INPUT-WIRING divergence in the precise-orbit seed
+path (satellite position/clock computation inside the seed — never bit-verified
+for precise inputs) — OR upstream seed uses a different correction detail.
+exact remaining entry: upstream trace resprng gives per-satellite residuals per
+iteration at ep0 — compare satellite-clock/position values row by row (needs a
+probe in my seed printing the same); the wiring difference will show as a constant
+per-satellite offset. confined to convergence window in impact.
