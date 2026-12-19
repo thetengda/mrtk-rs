@@ -5,7 +5,7 @@ use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sp3::read_sp3;
 use mrtk_nav::peph::{pephclk, pephpos, Peph};
 use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
-use mrtk_spp::{pntpos, SppObs, SppOptions};
+use mrtk_spp::{pntpos, pntpos_ext, SatData, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -217,17 +217,26 @@ fn main() {
             continue;
         }
         // spp for initial position
-        let spobs: Vec<SppObs> = used
-            .iter()
-            .filter(|o| o.p[0] != 0.0)
-            .map(|o| SppObs {
+        let mut spobs: Vec<SppObs> = Vec::new();
+        let mut sd: Vec<SatData> = Vec::new();
+        for (i, o) in used.iter().enumerate() {
+            if o.p[0] == 0.0 {
+                continue;
+            }
+            spobs.push(SppObs {
                 time: o.time,
                 sat: o.sat,
                 sys: mrtk_nav::satpos::NavSys::Gps,
                 p: o.p[0],
                 snr: o.snr[0],
-            })
-            .collect();
+            });
+            sd.push(SatData {
+                rs: rs[i],
+                dts: dts[i],
+                var: 0.0,
+                ok: true,
+            });
+        }
         let Some(spp) = pntpos(&spobs, &nav, &opt, &nav.ion_gps) else {
             continue;
         };
@@ -237,11 +246,20 @@ fn main() {
         // giving cm-dm accurate position and drift-accurate clock — broadcast-SPP seeds are
         #[allow(unused)]
         // metres off and poison cold-start convergence
-        // position seed: previous converged PPP epoch (upstream sol.rr semantics);
-        // clock seed: per-epoch broadcast-SPP (carries the receiver clock drift)
-        let (rr0, dtr0) = match prev_sol {
-            Some((pr, _pd)) => (pr, spp.dtr[0]),
-            None => (spp.rr, spp.dtr[0]),
+        // fidelity: upstream seeds position+clock EVERY epoch from a fresh pntpos
+        // solution using PRECISE ephemeris (mrtk_rtkpos.c:2849 — pntpos overwrites
+        #[allow(unused)]
+        // rtk->sol before pppos runs), statistically independent of the filter history
+        let mut xseed = [
+            spp.rr[0], spp.rr[1], spp.rr[2], spp.dtr[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
+        let pspp = pntpos_ext(&spobs, &sd, &nav, &opt, &nav.ion_gps, &mut xseed);
+        let (rr0, dtr0) = match pspp {
+            Some(s) => (s.rr, s.dtr[0]),
+            None => match prev_sol {
+                Some((pr, _pd)) => (pr, spp.dtr[0]),
+                None => (spp.rr, spp.dtr[0]),
+            },
         };
         let time = used[0].time;
         if let Some(lt) = last_time {

@@ -68,11 +68,14 @@ fn varerr(opt: &SppOptions, el: f64, sys: NavSys) -> f64 {
     fact * fact * varr
 }
 
-struct SatData {
-    rs: [f64; 3],
-    dts: f64,
-    var: f64,
-    ok: bool,
+/// transmission-time satellite position/clock bundle. Public so precise-orbit
+/// callers (PPP seeding) can inject externally computed positions — the solver
+/// core is agnostic to the ephemeris source, mirroring upstream satposs dispatch.
+pub struct SatData {
+    pub rs: [f64; 3],
+    pub dts: f64,
+    pub var: f64,
+    pub ok: bool,
 }
 
 /// transmission-time satellite positions/clocks. fidelity: satposs chain
@@ -367,8 +370,36 @@ pub fn pntpos_with_init(
     if obs.is_empty() {
         return None;
     }
-    let time = obs[0].time;
     let sd = satposs(obs, nav);
+    pntpos_core(obs, &sd, nav, opt, ion_gps, x0)
+}
+
+/// positioning with externally supplied satellite positions/clocks (e.g. precise
+/// ephemeris). fidelity: upstream pntpos is ephemeris-source agnostic — satposs
+/// dispatches broadcast/precise/SSR before the identical LSQ core.
+pub fn pntpos_ext(
+    obs: &[SppObs],
+    sd: &[SatData],
+    nav: &Nav,
+    opt: &SppOptions,
+    ion_gps: &[f64; 8],
+    x0: &mut [f64; NX],
+) -> Option<SppSolution> {
+    if obs.is_empty() {
+        return None;
+    }
+    pntpos_core(obs, sd, nav, opt, ion_gps, x0)
+}
+
+fn pntpos_core(
+    obs: &[SppObs],
+    sd: &[SatData],
+    nav: &Nav,
+    opt: &SppOptions,
+    ion_gps: &[f64; 8],
+    x0: &mut [f64; NX],
+) -> Option<SppSolution> {
+    let time = obs[0].time;
     let mut x = *x0;
     let mut converged = false;
     let mut azels = vec![[0.0; 2]; obs.len()];
