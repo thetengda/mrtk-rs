@@ -1,11 +1,10 @@
 //! fidelity: mrtk_ppp.c core chain — udstate_ppp/ppp_res/filter iteration.
 
-use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT, OMGE};
+use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_obs::Obs;
 use mrtk_models::atmos::tropmodel;
-use mrtk_nav::Nav;
 
 pub const NFREQ: usize = 2;
 pub const MAXSAT: usize = 32; // v1 GPS-only
@@ -159,7 +158,7 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             } else {
                 // fidelity: ssat.ionc — phase-derived iono in metres, negative sign per upstream
                 ppp.ssat[(sat - 1) as usize].ionc =
-                    -1.0 * (o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
+                    -(o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
             }
         } else {
             // fidelity: GAP_RESION=120 — reset the slant iono state after a long phase outage
@@ -176,7 +175,7 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             if o.l[0] == 0.0 || o.l[1] == 0.0 {
                 continue;
             }
-            let ionc = -1.0 * (o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
+            let ionc = -(o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
             let prev = ppp.ssat[(sat - 1) as usize].ionc;
             if prev != 0.0 && std::env::var("PPP_NOSTEER").is_err() {
                 ppp.x[i] += ionc - prev;
@@ -238,6 +237,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
     }
 }
 
+#[allow(dead_code)]
 /// phase windup. fidelity: model_phw simplified (spherical geometry, no yaw)
 fn phase_windup(rs: &[f64; 3], rr: &[f64; 3], phw: &mut f64) -> f64 {
     // simplified geomagnetic-free windup: use standard RTKLIB model_phw core geometry
@@ -444,29 +444,6 @@ fn filter_update(x: &mut [f64], p: &mut [f64], h: &[f64], v: &[f64], r: &[f64], 
     true
 }
 
-fn valpos(v: &[f64], r: &[f64], nv: usize, thres: f64) -> bool {
-    if std::env::var("PPP_DEBUG").is_ok() {
-        let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
-        eprintln!("valpos: nv={} vmax={:.3}", nv, vmax);
-    }
-    if nv == 0 {
-        return false;
-    }
-    let mut rm = Mat::from_col_major(nv, nv, r.to_vec());
-    if mrtk_core::linalg::matinv(&mut rm).is_err() {
-        return false;
-    }
-    let mut chi = 0.0;
-    for i in 0..nv {
-        let mut acc = 0.0;
-        for j in 0..nv {
-            acc += rm.get(i, j) * v[j];
-        }
-        chi += v[i] * acc;
-    }
-    chi / nv as f64 <= thres * thres
-}
-
 /// iono coefficient. fidelity: C in ppp_res — phase negative, code positive, scaled by (f1/f)^2
 fn iono_coef(freq: f64, is_phase: bool) -> f64 {
     let c = (FREQ1 / freq) * (FREQ1 / freq);
@@ -640,7 +617,7 @@ fn ppp_res(
         for (mrow, (&vv, &rv)) in v.iter().zip(rvec.iter()).enumerate() {
             if vv.abs() > rv.sqrt() * THRES_REJECT {
                 let score = vv.abs() / rv.sqrt();
-                if worst.map_or(true, |(_, w)| score > w) {
+                if worst.is_none_or(|(_, w)| score > w) {
                     worst = Some((mrow, score));
                 }
             }

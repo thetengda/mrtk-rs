@@ -5,11 +5,11 @@
 //! Column-major covariance matrices matching upstream layout.
 
 use crate::lambda::lambda;
-use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT, OMGE};
+use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_core::linalg::Mat;
 use mrtk_io::rinex_obs::Obs;
-use mrtk_models::atmos::{ionmapf, tropmapf, tropmodel};
-use mrtk_nav::satpos::{satpos_eph, NavSys};
+use mrtk_models::atmos::{tropmapf, tropmodel};
+use mrtk_nav::satpos::satpos_eph;
 use mrtk_nav::Nav;
 
 pub const NFREQ: usize = 2;
@@ -20,6 +20,7 @@ pub const NX: usize = NR + MAXSAT * NFREQ;
 
 const VAR_POS: f64 = 30.0 * 30.0;
 const EFACT_GPS: f64 = 1.0;
+#[allow(dead_code)]
 const ERR_CBIAS: f64 = 0.3;
 const REL_HUMI: f64 = 0.0;
 
@@ -502,7 +503,7 @@ fn detslp_gf(rtk: &mut Rtk, obs: &Obs, sat: i32) {
 fn ddres_x(
     rtk: &mut Rtk,
     rover: &[&Obs],
-    base: &[&Obs],
+    _base: &[&Obs],
     dt: f64,
     xin: &[f64],
     y: &[f64],
@@ -607,6 +608,7 @@ fn validobs_pair(y: &[f64], i: usize, jbase: usize, nu: usize, f: usize, nf: usi
 }
 
 /// fidelity: restamb — restore fixed ambiguity values into xa
+#[allow(dead_code)]
 fn restamb(rtk: &Rtk, bias: &[f64], xa: &mut [f64]) {
     for i in 0..NX {
         xa[i] = rtk.x[i];
@@ -821,7 +823,7 @@ fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
         // xa[ref] = x[ref] (absolute ref ambiguity); others = ref - dd bias
         let r0 = index[0];
         // note: xa already copied from x for non-na states above; apply offsets
-        for i in 1..index.len() {
+        for _i in 1..index.len() {
             let _ = r0;
             if nv < bias.len() {
                 // xa[index[i]] = xa[index[0]] - bias[nv] — but xa values here are the
@@ -983,15 +985,10 @@ pub fn process_epoch(
             frac: time.frac,
         })
     };
-    // udpos: kinematic no-dynamics — reset position states from spp solution each epoch
-    if rtk.x[0] == 0.0 {
-        for k in 0..3 {
-            initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
-        }
-    } else {
-        for k in 0..3 {
-            initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
-        }
+    // fidelity: udpos RTK kinematic no-dynamics — position states reset from the
+    // per-epoch spp solution every epoch regardless of prior state
+    for k in 0..3 {
+        initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
     }
     // store rover azel in ssat and increment lock counters for tracked sats
     for i in 0..ns {
