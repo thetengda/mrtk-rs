@@ -607,7 +607,13 @@ fn ddres_x(
             DDNCALL += 1;
             if DDNCALL == 1 {
                 for i in 0..nv.min(24) {
-                    eprintln!("DD row{} v={:.3} ri={:.6} rj={:.6}", i, v[i], ri.get(i).copied().unwrap_or(0.0), rj.get(i).copied().unwrap_or(0.0));
+                    eprintln!(
+                        "DD row{} v={:.3} ri={:.6} rj={:.6}",
+                        i,
+                        v[i],
+                        ri.get(i).copied().unwrap_or(0.0),
+                        rj.get(i).copied().unwrap_or(0.0)
+                    );
                 }
             }
         }
@@ -758,18 +764,29 @@ fn resamb_lambda(rtk: &mut Rtk) -> usize {
         unsafe {
             NCALL += 1;
             if NCALL <= 2 {
-                eprintln!("RESAMB nb={} ratio={:.2} s={:.2}/{:.2}", nb, rtk.ratio, sv[0], sv[1]);
+                eprintln!(
+                    "RESAMB nb={} ratio={:.2} s={:.2}/{:.2}",
+                    nb, rtk.ratio, sv[0], sv[1]
+                );
                 eprint!("Y  =");
-                for v in y.iter().take(nb) { eprint!(" {:.3}", v); }
+                for v in y.iter().take(nb) {
+                    eprint!(" {:.3}", v);
+                }
                 eprintln!();
                 eprint!("QBd=");
-                for i in 0..nb { eprint!(" {:.6}", qb[i + i * nb]); }
+                for i in 0..nb {
+                    eprint!(" {:.6}", qb[i + i * nb]);
+                }
                 eprintln!();
                 eprint!("N1 =");
-                for i in 0..nb { eprint!(" {:.3}", bmat[i]); }
+                for i in 0..nb {
+                    eprint!(" {:.3}", bmat[i]);
+                }
                 eprintln!();
                 eprint!("N2 =");
-                for i in 0..nb { eprint!(" {:.3}", bmat[nb + i]); }
+                for i in 0..nb {
+                    eprint!(" {:.3}", bmat[nb + i]);
+                }
                 eprintln!();
             }
         }

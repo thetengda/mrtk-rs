@@ -117,9 +117,15 @@ pub fn clas_route_l6frame(
     let target = if l6mrg == 0 {
         0
     } else {
-        let mut t = ctx.l6pattern[..nch].iter().position(|&p| p == ptn).unwrap_or(usize::MAX);
+        let mut t = ctx.l6pattern[..nch]
+            .iter()
+            .position(|&p| p == ptn)
+            .unwrap_or(usize::MAX);
         if t == usize::MAX {
-            t = ctx.l6pattern[..nch].iter().position(|&p| p < 0).unwrap_or(usize::MAX);
+            t = ctx.l6pattern[..nch]
+                .iter()
+                .position(|&p| p < 0)
+                .unwrap_or(usize::MAX);
         }
         if t == usize::MAX {
             return -1; // more patterns than channels — drop
