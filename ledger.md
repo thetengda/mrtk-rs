@@ -523,3 +523,39 @@ NEXT concrete step: port manage_amb_LAMBDA faithfully incl. sol.prev_ratio track
 and the exact validation/fallback path in relpos after resamb (restamb call ordering),
 plus check whether upstream recomputes ratio after partial-AR exclusion re-runs LAMBDA.
 then D3/D4 PPP matrix-compare session (line-68 spec).
+
+## 2026-12-19 D3/D4 PPP matrix-compare session 1: per-row epoch0 data captured
+
+harness: PPP_GPSONLY=1 PPP_CMP_AT=1 cargo run -p mrtk-ppp --example pppseries (stderr cmp rows)
+upstream: /home/ubuntu/pppwork/ppp_ref.pos.trace ppp_res post=0 rows (regenerate upstream:
+  mrtk post -k ppp.conf -o ref.pos -x 4 obs nav sp3 clk bia — bia last, file order matters)
+
+EPOCH0 ROW-LEVEL FACTS (upstream G10/G27 vs mine sat10/27):
+- upstream epoch0 sats: G01/07/08/10/27/30 (SIX); mine GPS-only: 10/27/30 (THREE) —
+  G01/G07/G08 MISSING in mine. this is itself a cold-start defect (D4 core symptom).
+  upstream G01 el=57.1 high elevation — no reason to be missing; suspect precise-orbit
+  or clock evaluation failure, or obs-code rejection for those sats.
+- cdtr mine 12774566.95 vs upstream 12774562.54 — common-mode +4.4 (mostly benign but
+  seeds differently)
+- dion init MISMATCH: mine sat10 -0.785 vs upstream +1.3247; sat27 -2.034 vs +0.6353.
+  sign flip + magnitude error. bias init consequently differs: mine 16.038 vs upstream
+  17.2868 (L1). PRIME SUSPECT: code-slot selection for the p0/p1 in the iono/bias init —
+  upstream uses sigplan-selected codes (C1C/C2L per trace labels); mine may use raw slots
+  with different code types (P(Y) vs C/A) — inter-code biases ~1-2m exactly this size.
+  CHECK FIRST: which obs codes ECJ02 carries (C1C/C1W/C2W/C2L) and which ones upstream
+  sigplan picks vs mine — rinex obs type mapping per slot.
+- dtrp differs ~0.2m (7.303 vs 7.5224) — consequence of elevation/position difference
+  at cold start, or trop init state difference. secondary.
+- sig values upstream: phase 0.0139 (el-depend), code 0.9673 — mine not yet printed;
+  add sig to cmp print next round.
+- phase v residuals at prefit mine -0.3/-0.6 vs upstream ±0.01 — upstream fits nearly
+  exactly at epoch0 prefit because bias state absorbs everything by construction when
+  iono/bias init correct; mine's wrong init leaves metre-level residuals → rejection
+  cascade → the documented vicious circle. THE DION/BIAS INIT IS THE D4 ROOT-CAUSE
+  CANDIDATE #1.
+
+NEXT ACTIONS (ordered):
+1. dump ECJ02 obs code types per slot for G01/G10 + upstream sigplan slot assignment
+   vs mine (t_sigplan tests pass but wiring in PPP path may bypass)
+2. fix iono/bias init code selection → expect dion/bias match → cold-start cascade disappears
+3. investigate why G01/G07/G08 missing at epoch0 (separate defect, maybe same root)
