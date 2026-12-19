@@ -75,7 +75,7 @@ fn main() {
     let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
     let udion_params = mrtk_ppprtk::udstate::UdionParams {
         std1: 0.03,
-        prn1: 1e-4,
+        prn1: 1e-3, // fidelity: upstream prn[1] iono process noise default
         prnionomax: 1e-2,
         maxout: 5,
         adaptive: false,
