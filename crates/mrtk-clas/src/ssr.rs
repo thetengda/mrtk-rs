@@ -370,10 +370,9 @@ pub fn decode_cssr_bias(
     let netmask = if netflag {
         let nbits = sats.len();
         let v = if nbits <= 32 {
-            getbitu(&l6.buff, i, nbits) as u64
+            getbitu(&l6.buff, i, nbits)
         } else {
-            ((getbitu(&l6.buff, i, nbits - 32) as u64) << 32)
-                | getbitu(&l6.buff, i + nbits - 32, 32) as u64
+            (getbitu(&l6.buff, i, nbits - 32) << 32) | getbitu(&l6.buff, i + nbits - 32, 32)
         };
         i += nbits;
         v

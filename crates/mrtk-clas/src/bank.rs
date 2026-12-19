@@ -482,16 +482,44 @@ pub fn sub_get_close_cssr(
     network: i32,
     fastfix: bool,
 ) -> Option<CloseSet> {
-    let orbit = get_close_orbit(bank, time, network, 180.0)?;
-    let mut pbias = get_close_net_pbias(bank, bank.orbits[orbit].time_gps_s, network, 0.0)?;
-    let trop = get_close_trop(
+    let dbg = std::env::var("CHAIN_DEBUG").is_ok();
+    let orbit = match get_close_orbit(bank, time, network, 180.0) {
+        Some(o) => o,
+        None => {
+            if dbg {
+                eprintln!("chain-fail orbit t={} net={}", time, network);
+            }
+            return None;
+        }
+    };
+    let mut pbias = match get_close_net_pbias(bank, bank.orbits[orbit].time_gps_s, network, 0.0) {
+        Some(p) => p,
+        None => {
+            if dbg {
+                eprintln!("chain-fail pbias t={} net={}", time, network);
+            }
+            return None;
+        }
+    };
+    let trop = match get_close_trop(
         bank,
         time,
         bank.orbits[orbit].time_gps_s,
         network,
         30.0,
         !fastfix,
-    )?;
+    ) {
+        Some(t) => t,
+        None => {
+            if dbg {
+                eprintln!(
+                    "chain-fail trop t={} net={} orb={}",
+                    time, network, bank.orbits[orbit].time_gps_s
+                );
+            }
+            return None;
+        }
+    };
     // re-align pbias to trop if outside [0,30)
     let dt_tp = bank.trop[trop].time_gps_s - bank.bias[pbias].time_gps_s;
     if dt_tp < 0.0 || dt_tp >= 30.0 {
