@@ -2176,3 +2176,8 @@ numpy 参照 3 状态 2 测量确定性用例：xp/pp 对角/非对角全部 1e-
 ## 有效性门链定位（01:15 苏醒直接入口）
 
 上游 ddres 测量准入两道门：**validobs(j,f,nf,y)** 和 **valid_zd_sig(rtk,obs,nav,y[ch],nf,f,i,j,m,sati,...)**——这是 invalid 排除语义的精确实施点。我方 ddres 是否有等价门控待查（疑似缺失——即毒测量入滤波的结构性通道）。**苏醒第一动作**：精读这两个函数全文并核对/移植——这很可能是 25m 主病的最后结构性病根（无效/部分改正测量在我方长驱直入）
+
+## set_init_pb 语义捕获（01:25 苏醒验证点）
+
+上游 bias 初始化：`bias = cp·lami - pr`（原始相位米−原始伪距），com_bias 用**已有 bias 状态的卫星**居中（x[IB]≠0 的子集），initx((bias-com_bias)/lami)。**验证任务**：我方 ppprtk udbias 是否 (a) 用原始 cp/pr 非改正值 (b) 居中子集语义一致。M7 曾在 mrtk-ppp 修过同类（原始/改正混用）但 ppprtk crate 是独立移植未验证
+validobs/valid_zd_sig 语义已捕获：y 零值排除 + test_sys/lambda 有效性——对照我方 ddres 门控完备性
