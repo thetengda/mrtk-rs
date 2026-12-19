@@ -127,3 +127,30 @@ near-mechanically.
 
 remaining utest (5): t_rinex4 (cnav decoders), t_snrmask_post+t_postpos_status
 (postpos pipeline), t_ntrip (streams), t_clas_route (CLAS engine).
+
+## 2026-12-19 continuation spec: remaining 5 utest (28/33 done)
+
+**t_postpos_status (142 lines)** — needs postpos pipeline. spec from upstream test:
+- signature: postpos(ctx, ts, te, ti, tu, popt, sopt, fopt, infile[], n, outfile, rov, base) -> stat
+- PMODE_SINGLE + SYS_GPS on tests/data/rinex3 0759/3040-style inputs; writes sol file
+  (count_sol counts non-% non-empty lines)
+- test cases: normal run stat=0 + solutions; error cases (missing obs file etc) stat<0
+- the epoch loop machinery ALREADY EXISTS in crates/mrtk-spp/examples/sppseries.rs —
+  postpos is: read obs/nav per infile, sort+uniq, per-epoch drive pntpos/relpos/pppos
+  by popt.mode, format+write solution lines (SOLF_LLH default)
+- solution line format fidelity: mrtk_sol.c outsol — "%4d/%02d/%02d %02d:%02d:%06.3f %14.4f %15.4f %10.4f %3d ..."
+- upstream sources: src/pos/mrtk_postpos.c (~1100 lines), mrtk_sol.c
+- mrtk_ctx_t: run context struct (trace/stat handles) — can be minimal in Rust port
+
+**t_snrmask_post (182 lines)** — also postpos-driven: SNR mask behavior through the
+pipeline (pos1-snrmask_r + snrmask_L1 tables affect which obs are used). do after postpos.
+
+**t_ntrip (358 lines)** — stream layer: ntrip client/server connect, NMEA GGA upload,
+rtcm3 stream parsing. subsystem: src/stream/mrtk_stream*. big.
+
+**t_clas_route (255 lines)** — CLAS engine routing. biggest; leave for the CLAS milestone.
+
+recommended order: postpos pipeline (unlocks 2 tests AND is the CLI milestone core)
+→ then either ntrip or the benchmark-CLI work. postpos is the highest-leverage next target:
+it turns all the aligned engines (SPP mm-level, RTK 6mm, PPP 7.6cm) into an actual
+end-to-end benchmark driver comparable against upstream `mrtk post`.
