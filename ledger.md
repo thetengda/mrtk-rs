@@ -853,3 +853,15 @@ nav.ion_gps nonzero in CLI lane inputs; (b) test p2-passing + check ztd init bec
 2.4782; (c) if ztd matches but positions worsen, the residual is elsewhere — bisect.
 state: navsys fix COMMITTED (allmean 0.0564); p2 change reverted; probes in tree
 (PPP_SEEDDBG, ztd-init probe) — harmless, env-gated.
+
+## 2026-12-19 D3 session 9b: seed paradox PARTIALLY resolved — p2 is fidelity-correct
+with p2 passed: ztd-init h 64.267 ztd 2.47838 — matches upstream 2.4782 to sub-mm.
+CONCLUSION: upstream effectively seeds dual-frequency/precise quality; p2-passing is
+the faithful behavior and is now COMMITTED. the small allmean regression (0.056->0.068)
+is real but the ztd-init proof outranks it: the residual position deviation is NOT in
+the seed chain. NOTE: ztd converges measurement-driven within a few epochs anyway, so
+init differences mostly wash out — the persistent ztd offset seen in the no-p2 lane
+was not purely init-caused. REMAINING deviation concentrates in: marginal slip-event
+timing chain (ep52-class events) and possibly satellite exclusion decisions. next:
+re-run the per-epoch state comparison WITH the corrected lane and find the first
+divergence epoch fresh — the picture may have shifted after navsys+seed fixes.
