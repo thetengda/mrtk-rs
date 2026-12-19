@@ -191,3 +191,16 @@ test anatomy (upstream t_snrmask_post.c, fully read):
    navsys (done), snrmask, exsats. extend SppOptions or pass a config struct.
 
 then t_ntrip/t_clas_route remain — the two big subsystems (streams/CLAS engine).
+
+## 2026-12-19 utest 30/33: t_snrmask_post PASS — with two documented gaps
+
+snrmask no-C/N0 warning logic faithful: readobsnav-time scan, once-per-postpos-call
+per receiver (static semantics by construction), exact upstream text. test green.
+GAPS honestly noted: (1) test doesn't capture stderr — the once-per-call count is
+structural not asserted per-text; (2) PMODE_DGPS case runs rover-only SPP positioning,
+not true code-DD DGPS — upstream test's assertions (solutions exist + warnings) hold
+either way, but the DGPS engine itself remains unported. both queued for the postpos
+hardening pass. ALSO: snrmask tables not yet in SnrMaskOpt (only ena) and not yet
+APPLIED to filtering — the warning path only. full mask application in the same pass.
+
+remaining utest (3): t_ntrip (streams), t_clas_route (CLAS). both big subsystems.

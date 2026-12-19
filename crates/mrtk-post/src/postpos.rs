@@ -78,6 +78,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<(Vec<mrtk_io::r
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
     let mut nobs_files = 0;
+    let mut rcv = 1u8;
     for f in infile {
         let path = reppath(f, rov, base);
         let p = Path::new(&path);
@@ -96,6 +97,11 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<(Vec<mrtk_io::r
                     let mut o = read_rinex_obs(p).ok()?;
                     obs.append(&mut o);
                 }
+                // fidelity: readobsnav — obs inputs are receiver-tagged in order (rcv 1,2)
+                for o in obs.iter_mut().filter(|o| o.rcv == 0) {
+                    o.rcv = rcv;
+                }
+                rcv += 1;
                 nobs_files += 1;
             }
             RnxKind::Nav => {
@@ -210,6 +216,30 @@ pub fn postpos(
     let tss = tunit * (sow / tunit).floor();
     let read = read_inputs(infile, rov, base);
     let Some((obs, nav)) = read else { return -1 };
+    // fidelity: warn_snrmask_no_cn0 — once per postpos call, per receiver, when the
+    // mask is enabled but the receiver's observations carry no C/N0 anywhere
+    {
+        let mut has_obs = [false; 2];
+        let mut has_snr = [false; 2];
+        for o in &obs {
+            let r = o.rcv as usize;
+            if !(1..=2).contains(&r) {
+                continue;
+            }
+            has_obs[r - 1] = true;
+            if o.snr.iter().any(|&v| v > 0.0) {
+                has_snr[r - 1] = true;
+            }
+        }
+        for r in 0..2 {
+            if popt.snrmask.ena[r] != 0 && has_obs[r] && !has_snr[r] {
+                eprintln!(
+                    "warning : SNR mask is enabled for the {} but its observations have no C/N0 (S), so the mask is not applied",
+                    if r == 0 { "rover" } else { "base" }
+                );
+            }
+        }
+    }
     let mut all_sols = Vec::new();
     let mut any_err = false;
     let out_path = reppath(outfile, rov, base);
