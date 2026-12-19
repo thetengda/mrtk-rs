@@ -62,7 +62,8 @@ fn main() {
     let rr0 = [-3957240.1233, 3310370.8778, 3737527.7041];
     let pos0 = ecef2pos(&rr0);
 
-    let mut eng = PppRtkEngine::new(2, true, 1);
+    let iono_flag = std::env::var("NO_IONO_EST").is_err();
+    let mut eng = PppRtkEngine::new(2, iono_flag, 1);
     let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
     let udion_params = mrtk_ppprtk::udstate::UdionParams {
         std1: 0.03,
@@ -81,7 +82,7 @@ fn main() {
     };
     let ddopt = DdresOpt {
         nf: 2,
-        iono_est: true,
+        iono_est: iono_flag,
         trop_est: true,
         trop_estg: false,
         glomodear: 0,
@@ -247,7 +248,9 @@ fn main() {
                     hrclk: 0.0,
                     iod: [corr.iod[si][0] as i32, corr.iod[si][1] as i32, 0],
                 };
-                if let Some((orb_los, clk_m)) = mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr0) {
+                if let Some((orb_los, clk_m)) =
+                    mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr0)
+                {
                     // fidelity: the orbit correction applies in the RAC frame —
                     // satcorr returns the line-of-sight projection; the upstream
                     // zdres applies the full vector to rs and the scalar clk to dts
@@ -290,7 +293,11 @@ fn main() {
                     continue;
                 }
                 // obs slot mapping: slot index == frequency index in our reader
-                let l = o.l.get(f).copied().unwrap_or(0.0);
+                let l = if std::env::var("CODE_ONLY").is_ok() {
+                    0.0
+                } else {
+                    o.l.get(f).copied().unwrap_or(0.0)
+                };
                 let p = o.p.get(f).copied().unwrap_or(0.0);
                 if l == 0.0 || p == 0.0 {
                     continue;
@@ -380,7 +387,12 @@ fn main() {
                 }
                 let fi = lams[f] / lams[0];
                 if n_epochs == 0 && f == 0 {
-                    println!("sat{} probe: r={r:.1} dts={:.3e} cdts={:.2}", o.sat, sp_b.dts, CLIGHT * sp_b.dts);
+                    println!(
+                        "sat{} probe: r={r:.1} dts={:.3e} cdts={:.2}",
+                        o.sat,
+                        sp_b.dts,
+                        CLIGHT * sp_b.dts
+                    );
                 }
                 // fidelity: windupcorr — phase windup continuity per satellite
                 let rs6 = [sp.rs[0], sp.rs[1], sp.rs[2], 0.0, 0.0, 0.0];

@@ -90,7 +90,10 @@ pub fn ddres_single_channel(
     };
     // per-obs iono mapping + trop partials
     let pos_llh = crate::ddres::ecef2pos_min(x);
-    let im: Vec<f64> = obs.iter().map(|o| mrtk_models::atmos::ionmapf(&pos_llh, &o.azel)).collect();
+    let im: Vec<f64> = obs
+        .iter()
+        .map(|o| mrtk_models::atmos::ionmapf(&pos_llh, &o.azel))
+        .collect();
     let tropu: Vec<(f64, [f64; 3])> = obs
         .iter()
         .enumerate()
