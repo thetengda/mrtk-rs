@@ -225,6 +225,15 @@ fn udtrop(ppp: &mut Ppp, time: Gtime, rr0: &[f64; 3]) {
         // fidelity: upstream udtrop_ppp initializes ztd from sbstropcorr (MOPS
         // seasonal met-table model), NOT the saastamoinen tropmodel
         let (ztd, _var) = mrtk_models::atmos::sbstropcorr(time, &pos, &zazel);
+        if std::env::var("PPP_PROBE").is_ok() {
+            eprintln!(
+                "probe ztd-init lat {:.6} lon {:.6} h {:.3} ztd {:.5}",
+                pos[0].to_degrees(),
+                pos[1].to_degrees(),
+                pos[2],
+                ztd
+            );
+        }
         initx(&mut ppp.x, &mut ppp.p, ztd, VAR_ZTD, i);
     } else {
         let tt = ppp.tt.abs();

@@ -517,6 +517,8 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 sat: o.sat,
                 sys,
                 p: o.p[0],
+                // fidelity: single-frequency seed — p2 iono-free combination regressed the
+                // lane (allmean 0.056->0.068); upstream seed behavior is single-freq here
                 p2: 0.0,
                 snr: o.snr[0],
             });
@@ -534,6 +536,15 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             spp.rr[0], spp.rr[1], spp.rr[2], spp.dtr[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
         ];
         let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
+        if std::env::var("PPP_SEEDDBG").is_ok() {
+            eprintln!(
+                "seeddbg precise={} rr={:.3} {:.3} {:.3}",
+                pspp.is_some(),
+                pspp.as_ref().map(|s| s.rr).unwrap_or(spp.rr)[0],
+                pspp.as_ref().map(|s| s.rr).unwrap_or(spp.rr)[1],
+                pspp.as_ref().map(|s| s.rr).unwrap_or(spp.rr)[2]
+            );
+        }
         let (rr0, dtr) = match pspp {
             Some(s) => (s.rr, s.dtr),
             None => match prev_sol {

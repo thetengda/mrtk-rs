@@ -838,3 +838,18 @@ perturbing every epoch. fixed: allmean 0.0883->0.0564m, steady 0.0554m, t30 du
 the state-level exactness proof (mm through ep51) was measured on the harness;
 the CLI lane now inherits that correctness. next: same per-epoch state comparison
 on the CLI lane to find remaining divergences (cold start chain first).
+
+## 2026-12-19 D3 session 9: seed-chain investigation — pntpos_ext succeeds but 10m off
+facts: (1) CLI precise-SPP seed pntpos_ext SUCCEEDS every epoch but yields rr 10m off
+truth (-3961902.77 vs -3961912.62) — not precise quality; harness seed is accurate
+(h 64.3 vs truth 60.3). (2) the lanes differ ONLY in spobs p2: harness passes o.p[1]
+(iono-free combination in pntpos, no iono model needed), CLI passed 0.0 (single-freq,
+needs broadcast iono). (3) passing p2 in CLI made overall allmean WORSE (0.056->0.068)
+despite better seeds — PARADOX unresolved. hypothesis to test next: the broadcast
+ionosphere correction is broken/missing in the CLI-lane nav (ion_gps merge) — with p2
+the IF combination hides it, without p2 seeds degrade; but ztd-init improvements from
+better seeds may be offset by a DIFFERENT interaction. EXPERIMENT QUEUE: (a) verify
+nav.ion_gps nonzero in CLI lane inputs; (b) test p2-passing + check ztd init becomes
+2.4782; (c) if ztd matches but positions worsen, the residual is elsewhere — bisect.
+state: navsys fix COMMITTED (allmean 0.0564); p2 change reverted; probes in tree
+(PPP_SEEDDBG, ztd-init probe) — harmless, env-gated.
