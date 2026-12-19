@@ -1195,3 +1195,19 @@ the residual was in the x states themselves all along, driven by bad init values
 PPP LANES NOW: both at sub-mm mean, max 2.1mm concentrated in the first 1-2 epochs
 (t30 peak) — tiny residual numeric transient remains, candidates: initial variance
 magnitudes or first-update numerics.
+
+## 2026-12-19 sub-mm noise hunt: row-permutation artifact identified
+remaining PPP residual profile: NOT just cold start — persistent 0.5-1.5mm noise on
+most epochs (105/119 >0.5mm), both lanes. display precision is ~0.1mm (lat/lon 9
+dec, height 4dec) so strict compliance not yet met.
+ep60 matrix comparison attempt: v rows DO NOT correspond positionally — upstream
+groups of 4 rows per satellite show sign/magnitude patterns consistent with a
+different within-satellite row ordering (freq/phase-code permutation) OR mine.
+the residual differences within plausible permutations are small but nonzero.
+NEXT SESSION EXACT ENTRY: tag rows with satellite/freq/phase in BOTH dumps
+(upstream: write row meta into the fdump binary; mine likewise), then compare
+per-row prefit residuals aligned by identity — the remaining mm-noise source will
+be visible as systematic per-row-type offsets (model detail) or uniform noise
+(numerics). also worth checking first — CHEAP: whether upstream ppp_res iterates
+satellites in obs order vs mine sorted order, and the row layout within satellite
+(L1,P1,L2,P2 vs L1,L2,P1,P2) — read ppp_res loop structure both sides.
