@@ -170,9 +170,11 @@ fn main() {
             break;
         }
         // gps-only
+        // multi-GNSS admission: every satellite in the numbering space — fidelity:
+        // upstream navsys mask; the ECJ02 rinex carries G/R/E/C/J
         let gps: Vec<_> = ep
             .iter()
-            .filter(|o| o.sat >= 1 && o.sat <= 32)
+            .filter(|o| o.sat >= 1 && o.sat as usize <= mrtk_ppp::ppp::MAXSAT)
             .copied()
             .collect();
         if gps.len() < 4 {
@@ -191,10 +193,19 @@ fn main() {
                 continue;
             }
             let mut t_tx = o.time.timeadd(-pr / mrtk_core::coord::CLIGHT);
-            let Some(eph) = nav.eph_for(o.sat, t_tx) else {
-                continue;
-            };
-            let Some(bdt) = mrtk_nav::ephclk::ephclk_with(t_tx, eph) else {
+            let bdt = if let Some(eph) = nav.eph_for(o.sat, t_tx) {
+                let Some(b) = mrtk_nav::ephclk::ephclk_with(t_tx, eph) else {
+                    continue;
+                };
+                b
+            } else if let Some(g) = nav.geph_for(o.sat, t_tx) {
+                // fidelity: gephclk — iterative dts = -taun + gamn*(t-toc)
+                let mut t = t_tx.timediff(&g.toe);
+                for _ in 0..2 {
+                    t = t_tx.timediff(&g.toe) - (-g.taun + g.gamn * t);
+                }
+                -g.taun + g.gamn * t
+            } else {
                 continue;
             };
             t_tx = t_tx.timeadd(-bdt);
@@ -250,7 +261,7 @@ fn main() {
             spobs.push(SppObs {
                 time: o.time,
                 sat: o.sat,
-                sys: mrtk_nav::satpos::NavSys::Gps,
+                sys: mrtk_nav::satpos::satsys(o.sat).0,
                 p: o.p[0],
                 snr: o.snr[0],
                 p2: o.p[1],
@@ -300,6 +311,12 @@ fn main() {
         let time = used[0].time;
         if let Some(lt) = last_time {
             ppp.tt = (time.sec - lt.sec) as f64 + (time.frac - lt.frac);
+        }
+        // GLONASS FDMA channels per satellite — fidelity: sat2freq geph.frq lookup
+        for o in &used {
+            if let Some(g) = nav.geph_for(o.sat, o.time) {
+                ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
+            }
         }
         if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, &dtr) {
             last_time = Some(time);
