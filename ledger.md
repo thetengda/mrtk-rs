@@ -1958,3 +1958,9 @@ d = stats_errtrop（对流层改正不确定度）
 **次要验证**：harness codes[] 是否真产出 index 1（obs2code("1C")）
 
 **若修复**：码残差应降至分米级 → epoch0 位置暴力消除 → 25m 稳态误差主体瓦解
+
+## cbias 配对架构细节（续作考古完备）
+上游 add_base_value_to_cbias：30 秒整点基值库（bflag&0x01）+ 增量消息叠加，get_bias_save_point 按 smode 匹配。机制本身 utest 5/5 金标验证——真实数据 slot0 空的解释只剩两个：
+1. 真实流中 L1 cbias 的 smode 与 harness 观测信号不匹配（exact-then-same-frequency 回退链的真实数据行为未验证）
+2. 基值/增量消息的 smode 写入口径在真实流解读上错位
+**下一动作**：打印真实流中 cbias 基值消息的原始 smode 表（sat26），对照 harness obs2code 值——一次探针即分晓
