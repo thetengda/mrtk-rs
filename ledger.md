@@ -1640,3 +1640,15 @@ mrtk-ppprtk（12 测试）：
 - prectrop = m_d·tdvd·ztd_ratio + m_w·twvd·zwd_ratio（zdres.rs 已精确）
 - pbias 滑跳检测 ±100cyc 窗口 [95,105]·lam —— zdres 尾部逻辑未移植
 - iode 变化时 adjust_r_dts 重算几何距离 —— 未移植
+
+## 时间基系统修复 + 真实数据可用性画像（2026-12-19 22:45）
+
+**系统性 bug 修复**：CLAS bank 时间原为 week·604800+tow（GPS 周秒制），与全系统 gtime unix 制不一致——已修复为 315964800+week·604800+tow。golden 测试不受影响（自洽构造），真实数据验证结果不变（133/732）证明换算链正确。
+
+**真实数据可用性画像**（2019239Q.l6 + 0627239Q.obs）：
+- 大气数据（STEC/trop）在流开始 ~48 分钟后才出现——前 2800 历元无改正可用是真实数据特性
+- 改正可用段 133/732 历元（18%）——network 1 主导
+- 待核对：上游主循环检索用 obs 时间失败后回退 l6buf[ch].time（clas_osr 或 ppp_rtk_pos 内的两级检索）——我线束只试了 obs 时间，可用率可能因此低估
+- trop 60s 时效（MAXAGESSR_TROP）vs 网络轮换周期决定的固有空窗
+
+**剩余集成**（ledger 前条清单不变）+ 新增：l6buf-time 回退检索逻辑
