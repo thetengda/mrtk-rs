@@ -5,6 +5,7 @@
 //! (udpos/ddres/filter2/resamb) lands incrementally against the upstream
 //! benchmark vectors.
 
+pub mod ddres;
 pub mod detslp;
 pub mod doputil;
 pub mod state;

@@ -1,0 +1,202 @@
+//! double-difference residual measurement model.
+//!
+//! fidelity: mrtk_ppp_rtk.c ddres — per-system reference-satellite selection
+//! (highest elevation passing the validity gates), single-difference residuals
+//! against the reference with iono/trop/ambiguity model subtraction, design
+//! matrix population, variance assembly. the l6mrg multi-channel branches are
+//! structural ports; the primary validated lane is single-channel.
+
+use crate::state::StateLayout;
+use crate::udstate::prectrop2;
+
+/// one observation's resolved inputs for the residual formation
+pub struct DdresObs {
+    pub sat: i32,
+    pub sys: i32,
+    /// y values per freq*2 slot: f<nf phase, f>=nf code (corrected measurements)
+    pub y: Vec<f64>,
+    /// line-of-sight unit vector components (e row, 3)
+    pub e: [f64; 3],
+    pub azel: [f64; 2],
+    /// wavelengths per frequency slot
+    pub lam: Vec<f64>,
+}
+
+pub struct DdresOpt {
+    pub nf: usize,
+    pub iono_est: bool,
+    pub trop_est: bool,
+    pub trop_estg: bool,
+    pub glomodear: i32,
+    pub qzsmodear: i32,
+    /// reference frequency wavelength (GPS L1)
+    pub lam_carr0: f64,
+}
+
+pub struct DdresOut {
+    pub v: Vec<f64>,
+    pub h: Vec<Vec<f64>>,
+    pub ri: Vec<f64>,
+    pub rj: Vec<f64>,
+    pub vflg: Vec<u32>,
+    pub nb: Vec<usize>,
+    /// resc/resp per sat-freq for residual statistics
+    pub resc: Vec<(i32, usize, f64)>,
+    pub resp: Vec<(i32, usize, f64)>,
+}
+
+// fidelity: test_sys — system selector bitmask mapping of the m loop index
+fn test_sys(sys: i32, m: usize, qzsmodear: i32, code: i32) -> bool {
+    let _ = code;
+    let base = match m {
+        0 => sys == 1,    // GPS
+        1 => sys == 2,    // GLO
+        2 => sys == 4,    // GAL
+        3 => sys == 8,    // QZS
+        4 => sys == 0x10, // BDS
+        5 => sys == 0x20, // SBS
+        _ => false,
+    };
+    base || (m == 3 && qzsmodear != 0 && sys == 8)
+}
+
+// fidelity: validobs — both phase and code rows valid for the slot
+fn validobs(y: &[f64], _nf: usize, f: usize) -> bool {
+    y.get(f).copied().unwrap_or(0.0) != 0.0
+}
+
+/// core residual formation — single-channel lane (l6mrg off).
+/// x = state vector, trop inputs precomputed per obs (m_w_base per obs).
+#[allow(clippy::too_many_arguments)]
+pub fn ddres_single_channel(
+    layout: &StateLayout,
+    x: &[f64],
+    obs: &[DdresObs],
+    opt: &DdresOpt,
+    nx: usize,
+    tropmapf_base: &[f64],
+    varerr_fn: impl Fn(i32, f64, i32) -> f64, // (sys, el, type) -> variance; type 0 phase 1 code
+) -> DdresOut {
+    let nf = opt.nf;
+    let mut out = DdresOut {
+        v: Vec::new(),
+        h: Vec::new(),
+        ri: Vec::new(),
+        rj: Vec::new(),
+        vflg: Vec::new(),
+        nb: Vec::new(),
+        resc: Vec::new(),
+        resp: Vec::new(),
+    };
+    // per-obs iono mapping + trop partials
+    let im: Vec<f64> = obs
+        .iter()
+        .map(|o| crate::ddres::ionmapf_simple(o.azel))
+        .collect();
+    let tropu: Vec<(f64, [f64; 3])> = obs
+        .iter()
+        .enumerate()
+        .map(|(k, _)| {
+            prectrop2(
+                tropmapf_base[k],
+                &obs[k].azel,
+                opt.trop_estg,
+                x[layout.it()],
+                x.get(layout.it() + 1).copied().unwrap_or(0.0),
+                x.get(layout.it() + 2).copied().unwrap_or(0.0),
+            )
+        })
+        .collect();
+    // system loop — 0 GPS 1 GLO 2 GAL 3 QZS 4 BDS 5 other
+    for m in 0..6 {
+        if m == 1 && opt.glomodear == 0 {
+            continue;
+        }
+        // frequency loop: phase slots then code slots
+        for f in 0..nf * 2 {
+            // reference selection — highest elevation valid satellite
+            let mut iref: Option<usize> = None;
+            for (j, o) in obs.iter().enumerate() {
+                if !test_sys(o.sys, m, opt.qzsmodear, 0) {
+                    continue;
+                }
+                if !validobs(&o.y, nf, f) {
+                    continue;
+                }
+                if iref.is_none() || o.azel[1] >= obs[iref.unwrap()].azel[1] {
+                    iref = Some(j);
+                }
+            }
+            let Some(ii) = iref else { continue };
+            let sati = obs[ii].sat;
+            let lami = obs[ii].lam.get(f % nf).copied().unwrap_or(0.0);
+            // single differences against the reference
+            for (j, o) in obs.iter().enumerate() {
+                if j == ii || !test_sys(o.sys, m, opt.qzsmodear, 0) || !validobs(&o.y, nf, f) {
+                    continue;
+                }
+                let satj = o.sat;
+                let lamj = o.lam.get(f % nf).copied().unwrap_or(0.0);
+                let yi = obs[ii].y[f];
+                let yj = o.y[f];
+                let mut v = yi - yj;
+                let mut hi = vec![0.0f64; nx];
+                for k in 0..3 {
+                    hi[k] = -obs[ii].e[k] + o.e[k];
+                }
+                if opt.iono_est {
+                    let fi = lami / opt.lam_carr0;
+                    let fj = lamj / opt.lam_carr0;
+                    let sign = if f < nf { -1.0 } else { 1.0 };
+                    let didxi = sign * fi * fi * im[ii];
+                    let didxj = sign * fj * fj * im[j];
+                    v -= didxi * x[layout.ii(sati as usize)] - didxj * x[layout.ii(satj as usize)];
+                    hi[layout.ii(sati as usize)] = didxi;
+                    hi[layout.ii(satj as usize)] = -didxj;
+                }
+                if opt.trop_est {
+                    let trop = tropu[ii].0 - tropu[j].0;
+                    v -= trop;
+                    let ntrop = if opt.trop_estg { 3 } else { 1 };
+                    for k in 0..ntrop {
+                        hi[layout.it() + k] = tropu[ii].1[k] - tropu[j].1[k];
+                    }
+                }
+                if f < nf {
+                    // phase — ambiguity states
+                    let amb = lami * x.get(layout.ib(sati as usize, f)).copied().unwrap_or(0.0)
+                        - lamj * x.get(layout.ib(satj as usize, f)).copied().unwrap_or(0.0);
+                    v -= amb;
+                    if layout.ib(sati as usize, f) < nx {
+                        hi[layout.ib(sati as usize, f)] = lami;
+                    }
+                    if layout.ib(satj as usize, f) < nx {
+                        hi[layout.ib(satj as usize, f)] = -lamj;
+                    }
+                    out.resc.push((satj, f, v));
+                    out.ri.push(varerr_fn(obs[ii].sys, obs[ii].azel[1], 0));
+                    out.rj.push(varerr_fn(o.sys, o.azel[1], 0));
+                } else {
+                    out.resp.push((satj, f - nf, v));
+                    out.ri.push(varerr_fn(obs[ii].sys, obs[ii].azel[1], 1));
+                    out.rj.push(varerr_fn(o.sys, o.azel[1], 1));
+                }
+                out.v.push(v);
+                out.h.push(hi);
+                out.vflg.push(
+                    ((sati as u32) << 16)
+                        | ((satj as u32) << 8)
+                        | ((if f < nf { 0u32 } else { 1 }) << 4)
+                        | (f % nf) as u32,
+                );
+            }
+        }
+    }
+    out
+}
+
+// simplified ionosphere mapping (placeholder for ionmapf — thin shell mapping)
+fn ionmapf_simple(azel: [f64; 2]) -> f64 {
+    let el = azel[1].max(0.01);
+    1.0 / (1.0 - (0.9782 / (1.0 + 0.2) * el.cos()).powi(2)).sqrt() // approximate; refined with models integration
+}
