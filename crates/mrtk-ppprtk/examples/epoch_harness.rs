@@ -46,14 +46,32 @@ fn main() {
         }
         // bank entries are unix-scale gtime after the timebase fix — direct use
         let t = sec as f64;
-        for net in 1..=20 {
-            if let Some(_set) = mrtk_clas::corr::bank_get_close(&ch.bank, t, net, false) {
-                epochs_with_corr += 1;
-                *net_hist.entry(net).or_default() += 1;
-                let _ = epobs;
-                break;
+        // fidelity: ppp_rtk_pos two-level retrieval — obs time first, then the
+        // l6 stream time as fallback when the message flow is slightly ahead
+        let t_fallback = ch
+            .bank
+            .trop
+            .iter()
+            .filter(|e| e.in_use)
+            .map(|e| e.time_gps_s)
+            .fold(0.0f64, f64::max);
+        let mut hit = false;
+        'outer: for &tt in &[t, t_fallback] {
+            if tt <= 0.0 {
+                continue;
+            }
+            for net in 1..=20 {
+                if mrtk_clas::corr::bank_get_close(&ch.bank, tt, net, false).is_some() {
+                    hit = true;
+                    *net_hist.entry(net).or_default() += 1;
+                    break 'outer;
+                }
             }
         }
+        if hit {
+            epochs_with_corr += 1;
+        }
+        let _ = epobs;
     }
     println!("epochs with corrections: {epochs_with_corr}/{epochs_total}");
     println!("network coverage: {net_hist:?}");
