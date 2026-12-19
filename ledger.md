@@ -2899,3 +2899,14 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 **新发现关键机械**（上游 ddres 内）：`set_init_pb(rtk, nav, obs, n, f, satj)`——**从 CLAS 改正初始化相位偏置状态**——和 `x[IB]+=pbslip[ch][IB]` 滑移修正——**我方 set_init_pb 已移植（早前提交）但接线/语义未逐行核**——半周系统性偏置的头号剩余嫌疑就在此链：偏置状态初值若与 CLAS 相位偏差差半周则模糊度永不整数
 
 **续作唯一动作**：set_init_pb 上游全文（mrtk_ppp_rtk.c 搜 set_init_pb 定义）逐行对照我方 udstate.rs 同名移植——重点：初值的符号/波长换算/pbias 施加方向——这是 AR 半周签名与收敛失败的最可能共同根因
+
+## set_init_pb 平反（19:15）——移植逐行一致
+
+**核对结果**：bias=cp·λ-pr/com_bias 居中/周单位 initx/lock=-minlock/pbreset=1——全部一致——**初始化机械无罪**——剩余差异仅在调用侧输入（cp/pr 槽位选择——sigplan_resolve 层上游按配置信号解析 vs 我方原始槽——与 osr_entry 同根）
+
+**最终收敛——本战役全部取证终结后的剩余嫌疑排名**：
+1. **sigplan_resolve/osr_entry 信号选择层**——统一的根——影响偏差匹配+初始化输入+测量槽位——多层次系统差异
+2. ddmat D 矩阵 AR 变换（未核）
+3. resamb 参考星持久化细节
+
+**续作路线图**：移植 sigplan_resolve/osr_entry 层（上游 mrtk_sigplan.c + clas_osr.c osr_entry——配置信号驱动的槽位解析）——这是测量链最后一块未移植的上游语义
