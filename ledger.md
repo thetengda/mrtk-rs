@@ -2771,3 +2771,14 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 **金标对照路径**：上游固定时刻（16:01:24 后）同星模糊度——若能从 stat/trace 提取则直比——或计算上游残差反推
 
 **本段战役总收盘**（全部推送 CI 绿）：覆盖假象平反+解码链无罪+残差米级量化+AR 半周偏置实证——取证链完整——下段从 pbias 施加链审计开始
+
+## pbias 施加链审计（16:00）——公式层无罪，深入点定位
+
+**已核一致**：CPC/PRC 装配公式逐项与上游一致（trop+relatv+antr∓fi²(F2/F1)iono+bias+wup+comp——符号/缩放/单位米制全对）；corrmeas 一致性门（bias age/iono-pbias-orbit 时序/pbias-cbias 配对窗）已移植
+
+**剩余嫌疑精确化**（半周系统偏置源头，按序）：
+1. **compL/compensatedisp 缺失**——posopt[5]>0 时上游对每个频率计算信号偏差+电离层时变补偿 compL——配置 iono_compensation="meas" 意味着此项激活——**我方未移植**——这是最大的单块缺失测量改正——时变补偿缺失直接表现为模糊度系统性漂移
+2. osr_entry 信号选择层——偏差匹配的 code 来源——上游按配置信号（G1C/G2W/E1C/E5Q）非原始观测码——X 码观测的偏差匹配可能取错 smode——半个波长级系统差
+3. WL 相位偏差的 GLONASS/码偏差对齐——次要
+
+**compensatedisp 移植规范**（续作最高优先）：读 upstream clas_osr_compensatedisp（mrtk_clas_osr.c）——输入 corr+grid index+stec+pbias+pbreset——输出 compL 每频率——时变率补偿——这是配置启用的激活路径（posopt[5]）
