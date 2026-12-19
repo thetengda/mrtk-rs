@@ -30,6 +30,10 @@ pub struct Solution {
 
 /// engine persistent state — the rtk_t equivalent for the PPP-RTK lane
 pub struct PppRtkEngine {
+    /// persistent geometry-free slip-detection memory across epochs —
+    /// fidelity: upstream keeps gf in ssat; recreating it empty each epoch
+    /// flags every satellite as slipping and perpetually resets the biases
+    pub gf_mem: Vec<[f64; 2]>,
     pub layout: StateLayout,
     pub x: Vec<f64>,
     pub p: Vec<f64>,
@@ -51,6 +55,7 @@ impl PppRtkEngine {
         let layout = StateLayout::new(nf, false, iono_est, trop_est);
         let nx = layout.nx();
         Self {
+            gf_mem: vec![[0.0; 2]; 300],
             layout,
             x: vec![0.0; nx],
             p: vec![0.0; nx * nx],
@@ -167,8 +172,8 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     }
     // slip detection then bias update
     let nf = inp.ddopt.nf;
-    let prev_gf: Vec<[f64; 2]> = vec![[0.0; 2]; 300];
-    let slips = crate::detslp::detslp(&inp.slip_obs, nf, inp.thresslip, &prev_gf, 300);
+    let slips = crate::detslp::detslp(&inp.slip_obs, nf, inp.thresslip, &eng.gf_mem, 300);
+    eng.gf_mem = slips.gf.clone();
     let mut ssat_bias: Vec<SsatBias> = eng
         .ssat
         .iter()
@@ -239,6 +244,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 out.v[i]
             );
         }
+    }
+    if std::env::var("V_TREND").is_ok() {
+        let meanv: f64 = out.v.iter().map(|x| x.abs()).sum::<f64>() / out.v.len().max(1) as f64;
+        eprintln!(
+            "vtrend t={:.0} nv={} meanv={meanv:.2} x0={:.2}",
+            inp.time_gps_s,
+            out.v.len(),
+            eng.x[0]
+        );
     }
     let r = crate::ddres::ddcov(&out.nb, &out.ri, &out.rj, nv);
     // fidelity: filter2 — residual-test rejection before the update; the

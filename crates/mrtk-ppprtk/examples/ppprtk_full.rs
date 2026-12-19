@@ -452,6 +452,28 @@ fn main() {
             continue;
         }
         if n_epochs == 0 {
+            for o in epobs.iter().take(3) {
+                let codes_unpacked: Vec<String> = (0..4)
+                    .map(|sl| {
+                        let pk = o.code.get(sl).copied().unwrap_or(0);
+                        if pk == 0 {
+                            "--".to_string()
+                        } else {
+                            format!(
+                                "{}{}{}",
+                                (pk >> 8) as u8 as char,
+                                (pk & 0xFF) as u8 as char,
+                                if o.l.get(sl).copied().unwrap_or(0.0) != 0.0 {
+                                    "L"
+                                } else {
+                                    "-"
+                                }
+                            )
+                        }
+                    })
+                    .collect();
+                println!("slotprobe sat{}: {:?}", o.sat, codes_unpacked);
+            }
             for d in ddobs.iter().take(4) {
                 println!(
                     "ddobs sat={} sys={} y={:?} lam={:?}",
@@ -486,7 +508,11 @@ fn main() {
             prn2_trop: 1e-4,
             trop_estg: false,
             stats_tconstiono: 1800.0,
-            thresslip: 0.05,
+            thresslip: if std::env::var("NO_SLIP").is_ok() {
+                1e9
+            } else {
+                0.05
+            },
             elmaskar: 0.26,
             glomodear: 0,
             qzsmodear: 1,
