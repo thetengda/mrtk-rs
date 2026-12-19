@@ -2942,3 +2942,19 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 1. 上游 trace level2 重跑抓 "reset rtk position due to large variance"/"float persisted" 行——定位 900 重种子的真实触发器
 2. 若确认动力学模式语义（dynamics=on? 检查 conf pos1-dynamics）——则 PPP-RTK 车道结构与我方静态假设根本不同——udpos 全件需重核
 3. 测量一致性战役并行——发散段残差解剖
+
+## ★★★ 结构谜底闭合（20:30）——运动学车道是根本性缺失
+
+**证据链完整闭合**：
+1. upstream conf `dynamics = true`——**运动学模式**——我方引擎 udpos dynamics=false 静态运行
+2. 运动学语义：速度/加速度状态存在→位置方差经速度不确定度快速膨胀→**每历元 var>VAR_POS 触发大常数重置**→位置从 sol.rr（每历元 SPP 种子）以 VAR_POS 重锚→测量高增益精炼→自我平衡——P0pre 恒 900 正是此平衡的签名
+3. floatcnt 重置在 kinematic 下清零全部 x——依赖同一 SPP 重锚链恢复
+
+**移植规范（续作最高优先——结构性胜利在望）**：
+1. **速度状态布局**——engine nx 扩展 pos3+vel3(+acc?)——NP_RTK 按 kinematic——上游 NP 语义核对
+2. **udpos F 传播**——pos+=vel·tt 及 F 矩阵协方差传播（上游已读——joint pos/iono/bias 块传播——部分已在 udpos 移植但 dynamics=false 路径）
+3. **每历元 SPP 种子链**——sol.rr 由逐历元 SPP 解更新（pntpos 已在 mrtk-spp——postpos.rs 有转换模板）——sol.qr 喂入
+4. **大常数重置自然触发**——无需特判——dynamics 下自然发生
+5. POS_RESEED 实验门届时移除
+
+**这是本战役最接近结构性胜利的点——所有取证链在此闭合——续作从 kinematic 移植开始**
