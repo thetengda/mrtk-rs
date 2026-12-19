@@ -300,8 +300,8 @@ impl Default for TropBankEntry {
     }
 }
 
-// fidelity: get_close_orbit — latest orbit entry at-or-before `time` within `age`,
-// network-separated partition preferred with global (net=0) fallback (#218)
+// fidelity: get_close_orbit — two-sided age window, CLOSEST-to-reference entry
+// (not latest); network-separated partition preferred with global fallback (#218)
 pub fn get_close_orbit(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Option<usize> {
     let sep = if (1..CLAS_MAX_NETWORK as i32).contains(&network)
         && (bank.separation & (1u32 << (network - 1))) != 0
@@ -318,12 +318,12 @@ pub fn get_close_orbit(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Op
             if !e.in_use || e.network != search {
                 continue;
             }
-            if (time - e.time_gps_s).abs() > age {
+            if (e.time_gps_s - time).abs() > age {
                 continue;
             }
             if let Some(p) = pos {
-                // prefer the LATEST entry
-                if bank.orbits[p].time_gps_s > e.time_gps_s {
+                // prefer the CLOSEST entry to the reference time
+                if (bank.orbits[p].time_gps_s - time).abs() < (e.time_gps_s - time).abs() {
                     continue;
                 }
             }
@@ -336,8 +336,8 @@ pub fn get_close_orbit(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Op
     None
 }
 
-// fidelity: get_close_clock — same network fallback shape; entries valid when
-// within age of the orbit epoch and not after the observation time
+// fidelity: get_close_clock — one-sided window (reject entries >= age after the
+// reference), latest entry preferred, entries after the observation time rejected
 pub fn get_close_clock(
     bank: &BankCtrl,
     obstime: f64,
@@ -360,16 +360,16 @@ pub fn get_close_clock(
             if !e.in_use || e.network != search {
                 continue;
             }
-            if (time - e.time_gps_s).abs() > age {
-                continue;
-            }
-            if obstime - e.time_gps_s < 0.0 {
+            if e.time_gps_s - time >= age {
                 continue;
             }
             if let Some(p) = pos {
                 if bank.clocks[p].time_gps_s > e.time_gps_s {
                     continue;
                 }
+            }
+            if e.time_gps_s - obstime > 0.0 {
+                continue;
             }
             pos = Some(i);
         }
@@ -387,7 +387,8 @@ fn get_close_bias(entries: &[BiasBankEntry], time: f64, network: i32, age: f64) 
         if !e.in_use || e.network != network {
             continue;
         }
-        if (time - e.time_gps_s).abs() > age {
+        // fidelity: one-sided — reject entries more than age AFTER the reference
+        if e.time_gps_s - time > age {
             continue;
         }
         if let Some(p) = pos {
@@ -465,19 +466,19 @@ pub struct CloseSet {
     pub trop: usize,
 }
 
-// fidelity: sub_get_close_cssr — cross-bank temporal alignment. trop anchors the
-// set; pbias re-aligns into [0,30s) of trop; clock ties to the orbit epoch.
+// fidelity: sub_get_close_cssr — full chain with internal initialization:
+// orbit closest within 180s → pbias at-or-before orbit (age 0) → trop anchor
+// within 30s of orbit → pbias re-aligned into [0,30s) of trop → cbias preferred
+// at-or-after pbias → clock tied to orbit epoch. final consistency windows:
+// trop-orbit [-30,30), trop-pbias [0,30), pbias-cbias (-30,0].
 pub fn sub_get_close_cssr(
     bank: &BankCtrl,
     time: f64,
     network: i32,
-    orbit: Option<usize>,
-    pbias: Option<usize>,
-    cbias: Option<usize>,
     fastfix: bool,
 ) -> Option<CloseSet> {
-    let orbit = orbit?;
-    let mut pbias = pbias?;
+    let orbit = get_close_orbit(bank, time, network, 180.0)?;
+    let mut pbias = get_close_net_pbias(bank, bank.orbits[orbit].time_gps_s, network, 0.0)?;
     let trop = get_close_trop(
         bank,
         time,
@@ -486,16 +487,27 @@ pub fn sub_get_close_cssr(
         30.0,
         !fastfix,
     )?;
-    let trop_t = bank.trop[trop].time_gps_s;
-    let pb_t = bank.pbias[pbias].time_gps_s;
-    if trop_t - pb_t < 0.0 || trop_t - pb_t >= 30.0 {
-        pbias = get_close_net_pbias(bank, trop_t, network, 0.0)?;
+    // re-align pbias to trop if outside [0,30)
+    let dt_tp = bank.trop[trop].time_gps_s - bank.pbias[pbias].time_gps_s;
+    if dt_tp < 0.0 || dt_tp >= 30.0 {
+        pbias = get_close_net_pbias(bank, bank.trop[trop].time_gps_s, network, 0.0)?;
     }
-    let cbias = match cbias {
-        Some(c) if bank.pbias[pbias].time_gps_s - bank.cbias[c].time_gps_s <= 0.0 => c,
-        _ => get_close_net_cbias(bank, bank.pbias[pbias].time_gps_s, network, 30.0)?,
-    };
+    // cbias: prefer an entry at-or-after pbias but not after the observation time
+    let cbias = get_close_net_cbias(bank, bank.pbias[pbias].time_gps_s, network, 30.0)?;
     let clock = get_close_clock(bank, time, bank.orbits[orbit].time_gps_s, network, 30.0)?;
+    // final consistency windows (fidelity: upstream tail checks)
+    let dt_pc = bank.pbias[pbias].time_gps_s - bank.cbias[cbias].time_gps_s;
+    if dt_pc < -30.0 || dt_pc > 0.0 {
+        return None;
+    }
+    let dt_to = bank.trop[trop].time_gps_s - bank.orbits[orbit].time_gps_s;
+    if dt_to < -30.0 || dt_to >= 30.0 {
+        return None;
+    }
+    let dt_tp2 = bank.trop[trop].time_gps_s - bank.pbias[pbias].time_gps_s;
+    if dt_tp2 < 0.0 || dt_tp2 >= 30.0 {
+        return None;
+    }
     Some(CloseSet {
         orbit,
         clock,

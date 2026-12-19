@@ -166,6 +166,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 )
                 .is_some()
                 {
+                    crate::bank::set_bank_orbit(&mut ch.bank, &ch.dec, time_gps_s, 0);
                     ch.nmsg[2] += 1;
                     count += 1;
                 } else {
@@ -185,6 +186,13 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 )
                 .is_some()
                 {
+                    crate::bank::set_bank_clock(
+                        &mut ch.bank,
+                        &ch.dec,
+                        time_gps_s,
+                        0,
+                        ch.delivery as i32,
+                    );
                     ch.nmsg[3] += 1;
                     count += 1;
                 } else {
@@ -212,6 +220,27 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     decode_cssr_pb(&mut ch.l6, &mut ch.dec, &ctx, start)
                 };
                 if r.is_some() {
+                    if subtype == 4 {
+                        let mut nx = ch.bank.next_cbias;
+                        crate::bank::set_bank_cbias(
+                            &mut ch.bank.cbias,
+                            &mut nx,
+                            &ch.dec,
+                            time_gps_s,
+                            0,
+                        );
+                        ch.bank.next_cbias = nx;
+                    } else {
+                        let mut nx = ch.bank.next_pbias;
+                        crate::bank::set_bank_pbias(
+                            &mut ch.bank.pbias,
+                            &mut nx,
+                            &ch.dec,
+                            time_gps_s,
+                            0,
+                        );
+                        ch.bank.next_pbias = nx;
+                    }
                     ch.nmsg[subtype as usize] += 1;
                     count += 1;
                 } else {
@@ -233,7 +262,29 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     facility_match,
                     time_gps_s,
                 };
-                if decode_cssr_bias(&mut ch.l6, &mut ch.dec, &ctx, start).is_some() {
+                if let Some(out) = decode_cssr_bias(&mut ch.l6, &mut ch.dec, &ctx, start) {
+                    if out.cb_present {
+                        let mut nx = ch.bank.next_cbias;
+                        crate::bank::set_bank_cbias(
+                            &mut ch.bank.cbias,
+                            &mut nx,
+                            &ch.dec,
+                            time_gps_s,
+                            out.network,
+                        );
+                        ch.bank.next_cbias = nx;
+                    }
+                    if out.pb_present {
+                        let mut nx = ch.bank.next_pbias;
+                        crate::bank::set_bank_pbias(
+                            &mut ch.bank.pbias,
+                            &mut nx,
+                            &ch.dec,
+                            time_gps_s,
+                            out.network,
+                        );
+                        ch.bank.next_pbias = nx;
+                    }
                     ch.nmsg[6] += 1;
                     count += 1;
                 } else {
@@ -302,6 +353,15 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     &ch.grid_pos.pos,
                     start,
                 ) {
+                    let mut nx = ch.bank.next_trop;
+                    crate::bank::set_bank_trop(
+                        &mut ch.bank.trop,
+                        &mut nx,
+                        &scratch,
+                        time_gps_s,
+                        inet,
+                    );
+                    ch.bank.next_trop = nx;
                     ch.nets[inet as usize] = scratch;
                     ch.net_svmasks[inet as usize] = svmask_out;
                     ch.nmsg[9] += 1;
@@ -356,6 +416,15 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     &ch.grid_pos.pos,
                     start,
                 ) {
+                    let mut nx = ch.bank.next_trop;
+                    crate::bank::set_bank_trop(
+                        &mut ch.bank.trop,
+                        &mut nx,
+                        &scratch,
+                        time_gps_s,
+                        inet,
+                    );
+                    ch.bank.next_trop = nx;
                     ch.nets[inet as usize] = scratch;
                     ch.net_svmasks[inet as usize] = svmask_out;
                     ch.nmsg[12] += 1;

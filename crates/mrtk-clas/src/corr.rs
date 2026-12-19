@@ -121,19 +121,11 @@ const R2D: f64 = 180.0 / std::f64::consts::PI;
 /// fidelity: clas_bank_get_close — assemble the correction snapshot from the
 /// temporally-aligned bank set. bias merge uses corr_bias_slot with the sflag
 /// validity bits (&0x01 code, &0x02 phase).
-pub fn bank_get_close(
-    bank: &BankCtrl,
-    time: f64,
-    network: i32,
-    orbit: Option<usize>,
-    pbias: Option<usize>,
-    cbias: Option<usize>,
-    fastfix: bool,
-) -> Option<ClasCorr> {
+pub fn bank_get_close(bank: &BankCtrl, time: f64, network: i32, fastfix: bool) -> Option<ClasCorr> {
     if !bank.in_use {
         return None;
     }
-    let set = sub_get_close_cssr(bank, time, network, orbit, pbias, cbias, fastfix)?;
+    let set = sub_get_close_cssr(bank, time, network, fastfix)?;
     let mut corr = ClasCorr::default();
     let pb = &bank.pbias[set.pbias];
     let cb = &bank.cbias[set.cbias];
