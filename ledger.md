@@ -357,3 +357,24 @@ golden-reference epoch-by-epoch comparison, same-config binary-vs-binary CLI lan
 probe-driven bisection, FDUMP-instrumented lib avoidance. documented gaps remain in
 the ledger (ppp cold start, rtk first-epoch ratio, est-mode details) — parity is at
 test-vector level; those are benchmark-lane residuals.
+
+## 2026-12-19 ⭐ GOVERNING QUALITY STANDARD (user mandate, verbatim):
+"要求：与mrtklib基线测试和benchmark的对比应该在可显示精度内完全一致。
+1. 如果是Rust和C本身语言特性决定的，或确保一致的实现需要引入大量复杂或不可读逻辑，需要特殊说明并附加证据
+2. 如果是mrtklib基线存在问题或bug，需要特殊说明并附加证据
+3. 其他例外情况，但需要经得起推敲，需要特殊说明并附加证据
+所有例外情况必须记录在案。"
+
+INTERPRETATION: test-vector parity AND benchmark-lane outputs must match mrtklib
+bit-for-bit within display precision (the .pos file printed digits). Deviations
+are NO LONGER accepted as "small residuals" — every deviation must either be
+eliminated or documented here with evidence under one of the three exception
+classes. This supersedes all earlier tolerance language in this ledger.
+
+### EXCEPTION REGISTRY (audited 2026-12-19, entries pending resolution or documentation):
+1. RTK lane: mean 1.3cm diff vs upstream — NOT compliant; unresolved (no exception filed)
+2. RTK first-epoch ratio 2.8 vs upstream 24.85 — NOT compliant; unresolved
+3. PPP lane: steady 5.9cm mean diff — NOT compliant; unresolved
+4. PPP cold-start epoch0 tail (~3.6m) — NOT compliant; unresolved
+These four are the campaign's top targets. NO exceptions have been filed yet —
+the default assumption is implementation deviation, to be eliminated by debugging.
