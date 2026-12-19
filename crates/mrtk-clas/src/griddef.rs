@@ -23,12 +23,12 @@ impl Default for GridPos {
 }
 
 /// fidelity: clas_read_grid_def — returns Err on unrecognized file
-pub fn read_grid_def(text: &str) -> Result<GridPos, ()> {
+pub fn read_grid_def(text: &str) -> Option<GridPos> {
     let mut gp = GridPos::default();
     let isqzss = text.contains("Compact Network ID    GRID No.");
     let legacy = text.contains("<CSSR Grid Definition>") || text.contains("<Network");
     if !isqzss && !legacy {
-        return Err(());
+        return None;
     }
     let mut grid = [0usize; CLAS_MAX_NETWORK];
     if isqzss {
@@ -92,7 +92,7 @@ pub fn read_grid_def(text: &str) -> Result<GridPos, ()> {
             }
         }
     }
-    Ok(gp)
+    Some(gp)
 }
 
 #[cfg(test)]
