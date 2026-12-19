@@ -39,6 +39,7 @@ name = "mrtk-opt"
 version = "0.1.0"
 dependencies = [
  "mrtk-core",
+ "mrtk-io",
 ]
 
 [[package]]

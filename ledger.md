@@ -114,3 +114,16 @@ void*-table designs — behavior identical, structure Rust-native.
 
 next: t_obsdef_clas (needs sigplan+clas sigcfg over the same opt infra), then
 t_rinex4 / postpos pipeline / ntrip / clas_route.
+
+## 2026-12-19 utest 27/33: t_obsdef_clas PASS (first try)
+
+the sigplan infrastructure already in mrtk-io (sigcfg_from_signals/to_obsdef/
+apply_claslib_ppprtk_obsdef/parse_signal_str from earlier campaigns) only needed
+wiring: PrcOpt.sigcfg+sigplan fields, finalize signals-string parse (comma-split,
+nf=count), apply_obsdef (claslib layout by mode #606, nf from highest slot 0-2,
+auto freq-pair resolution, NF_SET keep). upstream lesson: investment in the core
+signal-plan module pays compounding returns — every obsdef-shaped test passes
+near-mechanically.
+
+remaining utest (5): t_rinex4 (cnav decoders), t_snrmask_post+t_postpos_status
+(postpos pipeline), t_ntrip (streams), t_clas_route (CLAS engine).

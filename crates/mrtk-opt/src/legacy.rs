@@ -958,6 +958,20 @@ pub fn finalize(s: &mut SysOpts) {
             }
         }
     }
+    // explicit signal configuration — fidelity: buff2sysopts signals tail: comma-split,
+    // trim, sigcfg parse; nf = max signal count when it fits NFREQ(=3)
+    if !s.aux.signals_str.is_empty() {
+        let sigs: Vec<&str> = s.aux.signals_str.split(',').map(|p| p.trim()).filter(|p| !p.is_empty()).collect();
+        if !sigs.is_empty() {
+            if let Ok((cfg, nf)) = mrtk_io::sigplan::sigcfg_from_signals(&sigs) {
+                if nf > 0 && nf <= 3 {
+                    s.prcopt.sigcfg = cfg;
+                    s.prcopt.sigcfg_set = 1;
+                    s.prcopt.nf = nf as i32;
+                }
+            }
+        }
+    }
 }
 
 /// satellite id string → number — fidelity: satid2no minimal
@@ -981,4 +995,99 @@ pub fn satid2no(id: &str) -> Option<i32> {
         return None;
     }
     Some(base + prn - minp + 1)
+}
+
+pub const MRTK_OBSDEF_PPPSIG: i32 = 0x1;
+pub const MRTK_OBSDEF_NF_SET: i32 = 0x4;
+
+/// fidelity: mrtk_apply_obsdef — builds opt.sigplan: default layout, sigcfg or pppsig
+/// applied, claslib layout for the CLAS engines (mode decides, #606), nf follows the
+/// highest slot 0-2 the listed bands occupy there, auto frequency pairs resolved
+pub fn apply_obsdef(opt: &mut crate::types::PrcOpt, flags: i32) -> Vec<String> {
+    use mrtk_io::sigplan::*;
+    let mut infos: Vec<String> = Vec::new();
+    const PMODE_PPP_RTK: i32 = 9;
+    const PMODE_VRS_RTK: i32 = 12;
+    const CORR_IGS: i32 = 1;
+    let clas = opt.mode == PMODE_PPP_RTK || opt.mode == PMODE_VRS_RTK;
+    let clas_sys = [SYS_GPS, SYS_GAL, SYS_QZS];
+    let clas_idx = [0usize, 2, 3];
+
+    opt.sigplan = SigPlan::default_layout();
+    if opt.sigcfg_set != 0 {
+        let _ = sigcfg_to_obsdef(&opt.sigcfg, &mut opt.sigplan);
+    } else if (flags & MRTK_OBSDEF_PPPSIG) != 0 && opt.correction != CORR_IGS {
+        apply_pppsig(&mut opt.sigplan, &opt.pppsig);
+    }
+    if clas {
+        apply_claslib_ppprtk_obsdef(&mut opt.sigplan);
+    }
+    if clas && opt.sigcfg_set != 0 {
+        let mut nsig = 0usize;
+        let mut nf = 0usize;
+        for c in opt.sigcfg.iter() {
+            nsig = nsig.max(c.nsig);
+        }
+        for i in 0..3 {
+            for e in opt.sigcfg[clas_idx[i]].sig.iter().take(opt.sigcfg[clas_idx[i]].nsig) {
+                let fn_ = band_to_freq_num(clas_sys[i], e.band);
+                let slot = freq_num2freq_idx(clas_sys[i], fn_, Some(&opt.sigplan));
+                if (0..=2).contains(&slot) && (slot as usize) + 1 > nf {
+                    nf = slot as usize + 1;
+                }
+            }
+        }
+        // nf given apart from the list (NF_SET flag, or one differing from the count) is kept
+        if nf > 0 && (flags & MRTK_OBSDEF_NF_SET) == 0 && opt.nf as usize == nsig {
+            opt.nf = nf.min(3) as i32;
+        }
+        clas_freq_pair(opt, 0, SYS_GPS, 10, "gps_frequency", &mut infos);
+        clas_freq_pair(opt, 3, SYS_QZS, 12, "qzs_frequency", &mut infos);
+    }
+    infos
+}
+
+/// fidelity: sigcfg_bands — bitmask of configured freq numbers
+fn sigcfg_bands(opt: &crate::types::PrcOpt, idx: usize, sys: u32) -> i32 {
+    let mut mask = 0;
+    for e in opt.sigcfg[idx].sig.iter().take(opt.sigcfg[idx].nsig) {
+        let fn_ = mrtk_io::sigplan::band_to_freq_num(sys, e.band);
+        if fn_ > 0 {
+            mask |= 1 << fn_;
+        }
+    }
+    mask
+}
+
+/// fidelity: clas_freq_pair — auto resolves from the list (l1+l5 without L2, l1 for
+/// L1 only, unchanged when L2 listed); explicit values kept, mismatch warned
+fn clas_freq_pair(opt: &mut crate::types::PrcOpt, idx: usize, sys: u32, k: usize, key: &str, infos: &mut Vec<String>) {
+    let bands = sigcfg_bands(opt, idx, sys);
+    if bands == 0 {
+        return; // constellation not in the signals list
+    }
+    const FRQ_AUTO: i32 = 0;
+    const FRQ_L1: i32 = 1;
+    const FRQ_L1L5: i32 = 3;
+    if opt.posopt[k] == FRQ_AUTO {
+        if bands & (1 << 2) != 0 {
+            return; // L2 listed: claslib default (slot 1 = L2)
+        }
+        opt.posopt[k] = if bands & (1 << 5) != 0 { FRQ_L1L5 } else { FRQ_L1 };
+        infos.push(format!(
+            "info : [positioning.corrections] {} not set, {} used for the signals list",
+            key,
+            if opt.posopt[k] == FRQ_L1L5 { "l1+l5" } else { "l1" }
+        ));
+    } else {
+        let k2 = opt.posopt[k] == 2 || opt.posopt[k] == 4;
+        let k5 = (3..=5).contains(&opt.posopt[k]);
+        if (k2 && bands & (1 << 2) == 0) || (k5 && bands & (1 << 5) == 0) {
+            infos.push(format!(
+                "warning : {} names a {} band that is not in the signals list",
+                key,
+                if sys == mrtk_io::sigplan::SYS_GPS { "GPS" } else { "QZSS" }
+            ));
+        }
+    }
 }

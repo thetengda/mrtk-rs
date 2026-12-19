@@ -130,6 +130,8 @@ pub struct PrcOpt {
     pub odisp: [[f64; 66]; 2],
     pub ru: [f64; 3],
     pub rb: [f64; 3],
+    pub sigcfg: [mrtk_io::sigplan::SigCfg; 7],
+    pub sigplan: mrtk_io::sigplan::SigPlan,
     pub snrmask: SnrMaskOpt,
 }
 
@@ -255,6 +257,8 @@ impl Default for PrcOpt {
             odisp: [[0.0; 66]; 2],
             ru: [0.0; 3],
             rb: [0.0; 3],
+            sigcfg: [mrtk_io::sigplan::SigCfg::default(); 7],
+            sigplan: mrtk_io::sigplan::SigPlan::default(),
             snrmask: SnrMaskOpt::default(),
         };
 
