@@ -403,7 +403,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             &eng.x,
             &eng.layout,
             &eng.ssat,
-            nf,
+            if std::env::var("AR_L1ONLY").is_ok() {
+                1
+            } else {
+                nf
+            },
             inp.elmaskar,
             inp.glomodear,
             inp.qzsmodear,
@@ -461,6 +465,48 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     .map(|k| format!("{:.4}", qb[k]))
                     .collect();
                 eprintln!("ar qrow0: {}", r0.join(" "));
+                // pairs composition: (sat_ref,sat_other,freq) decoded from state indexes
+                let na = eng.layout.nr();
+                let comp: Vec<String> = (0..pairs.nb.min(12))
+                    .map(|k| {
+                        let ii = pairs.ind_i[k];
+                        let jj = pairs.ind_j[k];
+                        let dec = |x: usize| {
+                            if x < na {
+                                return format!("?{}", x);
+                            }
+                            let b = x - na;
+                            let f = b / 300;
+                            let sat = b % 300 + 1;
+                            format!("{}f{}", sat, f)
+                        };
+                        format!("{}-{}", dec(jj), dec(ii))
+                    })
+                    .collect();
+                eprintln!("ar pairs: {}", comp.join(" "));
+                // frequency histogram — ind are bias-block-relative offsets
+                let mut fcnt = [0usize; 3];
+                for k in 0..pairs.nb {
+                    let f = (pairs.ind_i[k] / 300).min(2);
+                    fcnt[f] += 1;
+                }
+                let sats: Vec<String> = (0..pairs.nb)
+                    .map(|k| {
+                        format!(
+                            "{}s{}f{}",
+                            k,
+                            pairs.ind_j[k] % 300 + 1,
+                            pairs.ind_j[k] / 300
+                        )
+                    })
+                    .collect();
+                eprintln!(
+                    "ar fcnt f0={} f1={} f2={} detail: {}",
+                    fcnt[0],
+                    fcnt[1],
+                    fcnt[2],
+                    sats.join(" ")
+                );
             }
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
             if info == 0 {

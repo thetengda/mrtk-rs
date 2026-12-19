@@ -3241,3 +3241,14 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **咽喉论修正**：Galileo 并非全断——**E07/E27 在池**——则 AR 池并非纯 GPS——配对构成差异缩窄——ratio 差距根源再次开放——**剩余最锋利嫌疑：ddmat 系统分组中 Galileo 是否正确入对**（ssys_match/分组码——Galileo sys 值与 m=2 组匹配未比特验证）+ 半周污染是否集中在特定配对
 
 **续作开门**：ddmat pairs 构成打印（ind_i/ind_j 对应卫星+频率+系统）——与上游同刻对比——一探针定配对构成差异
+
+## ★★★★ AR 突破（05:50）——L1-only 70 历元 FIXED——L2W 半周堵塞实锤——FIXED 精度 0.335m
+
+**判决实验**：AR_L1ONLY 门控——70/1993 历元 FIXED——FIXED 历元 vs 上游 median 0.335m（float 0.93）——固定机制端到端验证
+
+**L2W 半周精确画像**：fracs L1 段近整（±0.15）L2 段系统偏 +0.3~0.45——**非恰 0.5 而是弥散半周**——候选：pbias 信号槽错配（L2W smode 索引）/半周波长语义/L2 测量噪声定价
+
+**续作开门**：
+1. 上游 L2W pbias 应用考古——clas_osr_corrmeas 的 smode 匹配对 L2W 信号——上游 osrlog 或插桩给 sat25/26 L2 pbias 值 vs 我方（ycomp-det 已打印——上游对照提取）
+2. 半周残差成分分析——若恰为 pbias 差则可数值对齐
+3. AR_L1ONLY 目前为实验门——固化决策待 L2 修复——或上游 qzsmodear/gps 车道配置再核
