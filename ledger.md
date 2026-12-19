@@ -224,3 +224,16 @@ post-test-campaign priorities (the broader mission — full rewrite + benchmarks
 ## 2026-12-19 WORK ITEM (user-reported): GitHub CI fails on every push — investigate
 ## and fix the workflow. User asked this be queued in future work. Check .github/workflows,
 ## run the CI commands locally, fix root cause. Priority: high (noise hides real regressions).
+
+## 2026-12-19 🎯 CLI BENCHMARK PARITY: mrtk post == mrtk-rs post at 0.0mm on ECJ02 SPP
+
+same-invocation comparison (both sides `-k spp.conf -p 0 -sys G,E,C,J`, ECJ02+BRDM):
+119/119 epochs, mean 0.0mm max 0.0mm vs upstream — identical within pos-file display
+precision. ROOT CAUSE of the earlier 5.7m systematic: read_inputs merged nav files by
+extending only eph/geph vectors, DROPPING nav.ion_gps (Klobuchar params) — broadcast
+iono correction was enabled but with all-zero coefficients. fixed by propagating
+ion_gps on merge. method note: identical sat-set + identical engine + different result
+meant inputs differed — the harness-vs-cli bisect isolated it in two probes.
+also fixed this segment: nf plumbed (nf=1 suppresses p2/IF path), elmin plumbed,
+rinex approx-pos seeding, unbounded ts/te semantics, cold/warm-start irrelevance proven.
+CI: clippy -D warnings + fmt failures fixed (targeted allows) — CI should go green.

@@ -51,6 +51,30 @@ fn rinex_version(path: &Path) -> f64 {
     0.0
 }
 
+/// scan a rinex obs file header for APPROX POSITION XYZ — fidelity: upstream seeds
+/// the first-epoch solver state from the header position
+fn read_approx_pos(path: &Path) -> Option<[f64; 3]> {
+    let text = std::fs::read_to_string(path).ok()?;
+    for line in text.lines().take(60) {
+        if line.contains("APPROX POSITION XYZ") {
+            let mut v = [0.0f64; 3];
+            for (i, item) in v.iter_mut().enumerate() {
+                let lo = i * 14;
+                if line.len() >= lo + 14 {
+                    *item = line[lo..lo + 14].trim().parse().ok()?;
+                }
+            }
+            if v[0].abs() > 1.0 {
+                return Some(v);
+            }
+        }
+        if line.contains("END OF HEADER") {
+            break;
+        }
+    }
+    None
+}
+
 /// rinex file kind detected from the header — fidelity: readrnx type dispatch
 enum RnxKind {
     Obs,
@@ -119,10 +143,16 @@ fn read_inputs(
                 if rinex_version(p) < 3.0 {
                     if let Ok(n) = mrtk_io::rinex2_nav::read_rinex2_nav(p) {
                         nav.eph.extend(n.eph);
+                        if n.ion_gps.iter().any(|&v| v != 0.0) {
+                            nav.ion_gps = n.ion_gps;
+                        }
                         nav.geph.extend(n.geph);
                     }
                 } else if let Ok(n) = read_rinex_nav(p) {
                     nav.eph.extend(n.eph);
+                    if n.ion_gps.iter().any(|&v| v != 0.0) {
+                        nav.ion_gps = n.ion_gps;
+                    }
                     nav.geph.extend(n.geph);
                 }
             }
@@ -136,12 +166,16 @@ fn read_inputs(
 }
 
 /// one processing pass over the span — fidelity: procpos for PMODE_SINGLE forward
+#[allow(clippy::too_many_arguments)]
 fn procpos_single(
     obs: &[mrtk_io::rinex_obs::Obs],
     nav: &mrtk_nav::eph::Nav,
     ts: Gtime,
     te: Gtime,
     navsys: u32,
+    seed: Option<[f64; 3]>,
+    nf: i32,
+    elmin: f64,
 ) -> Vec<Sol> {
     // group epochs in-window — fidelity: inputobs sorting + exsats/navsys filter
     let mut epochs: BTreeMap<(i64, i64), Vec<SppObs>> = BTreeMap::new();
@@ -180,13 +214,24 @@ fn procpos_single(
             sys,
             p: o.p[0],
             snr: o.snr[0],
-            p2: o.p[1],
+            // fidelity: nf=1 is single-frequency — the second frequency enters the
+            // ionosphere-free combination only when nf >= 2 (upstream prcopt.nf)
+            p2: if nf >= 2 { o.p[1] } else { 0.0 },
         });
     }
-    let opt = SppOptions::default();
+    let opt = SppOptions {
+        elmin,
+        ..SppOptions::default()
+    };
     let mut x0 = [0.0f64; 10];
+    if let Some(pos) = seed {
+        x0[0] = pos[0];
+        x0[1] = pos[1];
+        x0[2] = pos[2];
+    }
     let mut out = Vec::new();
     for epobs in epochs.values() {
+        // fidelity: upstream warm-starts the solver across epochs (postpos carries rtk state)
         if let Some(sol) = pntpos_with_init(epobs, nav, &opt, &nav.ion_gps, &mut x0) {
             out.push(Sol {
                 time: sol.time,
@@ -264,6 +309,16 @@ pub fn postpos(
             }
         }
     }
+    // fidelity: first-epoch solver seed from the rover rinex approx position
+    let mut seed = None;
+    for f in infile {
+        let p = reppath(f, rov, base);
+        let pp = Path::new(&p);
+        if pp.exists() && matches!(detect_rinex(pp), RnxKind::Obs) {
+            seed = read_approx_pos(pp);
+            break;
+        }
+    }
     let mut all_sols = Vec::new();
     let mut any_err = false;
     let out_path = reppath(outfile, rov, base);
@@ -292,7 +347,16 @@ pub fn postpos(
         if ue.timediff(&us) < 0.0 {
             continue;
         }
-        let sols = procpos_single(&obs, &nav, us, ue, popt.navsys as u32);
+        let sols = procpos_single(
+            &obs,
+            &nav,
+            us,
+            ue,
+            popt.navsys as u32,
+            seed,
+            popt.nf,
+            popt.elmin,
+        );
         if tu > 0.0 && sols.is_empty() {
             any_err = true; // a unit without data — upstream reports failure
         }
