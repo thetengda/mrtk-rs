@@ -237,3 +237,27 @@ meant inputs differed — the harness-vs-cli bisect isolated it in two probes.
 also fixed this segment: nf plumbed (nf=1 suppresses p2/IF path), elmin plumbed,
 rinex approx-pos seeding, unbounded ts/te semantics, cold/warm-start irrelevance proven.
 CI: clippy -D warnings + fmt failures fixed (targeted allows) — CI should go green.
+
+## 2026-12-19 postpos RTK/PPP dispatch wiring spec (next concrete step)
+
+rtk engine api (crates/mrtk-rtk/src/rtk.rs):
+- Rtk::new(rb: [f64;3], opt: RtkOptions) — rb = BASE ecef position
+- process_epoch(rtk, time, rover: &[&Obs], base: &[&Obs], nav, spp_rr: &[f64;3])
+  -> Option<([f64;3], bool fixed)> — spp_rr is the per-epoch rover SPP seed
+- driver pattern reference: crates/mrtk-rtk/examples/rtkseries.rs (epoch pairing
+  rover+base with maxtdiff tolerance, per-epoch spp seed, continuous filter)
+
+postpos wiring TODO:
+1. procpos currently rover-only; for PMODE_DGPS(1)/KINEMA(3)/STATIC(2)-family:
+   split obs by rcv (1=rover, 2=base — already tagged), pair epochs within DTTOL
+2. base position: rinex approx pos of base file (read_approx_pos exists) or
+   popt.rb when refpos mode says so — fidelity: upstream ant2-postype/posfile lane
+3. per epoch: spp seed (pntpos on rover epoch) then process_epoch; stat=1 fixed/2 float
+4. soltype backward/combined remain unported (documented)
+5. PPP modes (5+): pppos engine — crates/mrtk-ppp pppos api in ppp.rs; needs peph
+   sp3/clk products — read_inputs must accept SP3/CLK files too (detect by extension)
+6. validation benchmark: rtkseries dataset 0759/3040 already has upstream reference
+   at tests/reference/rtk_reference_c.pos — wire, run both clis, compare same as spp
+
+cli gaps for full fidelity: -r/-l base position flags, -ti resampling, soltype -b/-c,
+nmea/xyz/enu output formats, time format (timef/timeu) in sol writer
