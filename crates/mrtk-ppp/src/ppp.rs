@@ -172,7 +172,7 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             }
             let ionc = -1.0 * (o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
             let prev = ppp.ssat[(sat - 1) as usize].ionc;
-            if prev != 0.0 {
+            if prev != 0.0 && std::env::var("PPP_NOSTEER").is_err() {
                 ppp.x[i] += ionc - prev;
             }
             ppp.ssat[(sat - 1) as usize].ionc = ionc;
@@ -281,6 +281,15 @@ pub fn ppp_epoch(
         }
         if !filter_update(&mut xp, &mut pp, &h, &v, &r, nv) {
             return None;
+        }
+        // diagnostic: extra re-linearized updates within the epoch (PPP_MULTI=count)
+        if let Ok(mc) = std::env::var("PPP_MULTI") {
+            for _ in 0..mc.parse::<usize>().unwrap_or(0) {
+                let (nvx, vx, hx, rx, _) = ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc);
+                if nvx == 0 || !filter_update(&mut xp, &mut pp, &hx, &vx, &rx, nvx) {
+                    break;
+                }
+            }
         }
         // postfit residuals — ppp_res excludes the worst outlier satellite and reports failure
         let (nv2, _v2, _h2, _r2, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc);
@@ -610,7 +619,7 @@ fn ppp_res(
     }
     // fidelity: upstream postfit rejection — measurements beyond 4sigma are collected; the
     // single worst satellite is excluded and the caller redoes the epoch update from scratch
-    if !prefit {
+    if !prefit && std::env::var("PPP_NOREJ").is_err() {
         let mut worst: Option<(usize, f64)> = None; // (measurement row, normalized abs)
         for (mrow, (&vv, &rv)) in v.iter().zip(rvec.iter()).enumerate() {
             if vv.abs() > rv.sqrt() * THRES_REJECT {
