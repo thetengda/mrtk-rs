@@ -467,7 +467,12 @@ pub fn set_init_pb(
             continue;
         }
         if std::env::var("BIASRESET_DEBUG").is_ok() {
-            eprintln!("biasreset sat{} f{} val={:.2}", sat, f, (bias[k] - com_bias) / lami);
+            eprintln!(
+                "biasreset sat{} f{} val={:.2}",
+                sat,
+                f,
+                (bias[k] - com_bias) / lami
+            );
         }
         initx(x, p, nx, (bias[k] - com_bias) / lami, std0 * std0, ib);
         let si = (sat - 1) as usize;
