@@ -32,15 +32,15 @@ pub fn ic() -> usize {
     NP
 }
 #[inline]
-fn it() -> usize {
+pub fn it() -> usize {
     NP + NC
 }
 #[inline]
-fn ii(sat: i32) -> usize {
+pub fn ii(sat: i32) -> usize {
     NP + NC + NT + (sat as usize) - 1
 }
 #[inline]
-fn ib(sat: i32, f: usize) -> usize {
+pub fn ib(sat: i32, f: usize) -> usize {
     NR + MAXSAT * f + (sat as usize) - 1
 }
 

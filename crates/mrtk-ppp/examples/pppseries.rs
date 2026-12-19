@@ -161,6 +161,29 @@ fn main() {
         if let Some(rr) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, dtr0) {
             last_time = Some(time);
             prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic()]));
+            if let Ok(target) = std::env::var("PPP_DUMP_AT") {
+                if _n == target.parse::<usize>().unwrap_or(0) {
+                    for o in &used {
+                        let s = o.sat as usize;
+                        eprintln!(
+                            "st sat{:2} ztd={:.4} ion={:+.4} b1={:+.4} b2={:+.4}",
+                            o.sat,
+                            ppp.x[mrtk_ppp::ppp::it()],
+                            ppp.x[mrtk_ppp::ppp::ii(o.sat)],
+                            ppp.x[mrtk_ppp::ppp::ib(o.sat, 0)],
+                            ppp.x[mrtk_ppp::ppp::ib(o.sat, 1)]
+                        );
+                        let _ = s;
+                    }
+                    eprintln!(
+                        "st pos={:.4} {:.4} {:.4} clk={:.3}",
+                        ppp.x[0],
+                        ppp.x[1],
+                        ppp.x[2],
+                        ppp.x[mrtk_ppp::ppp::ic()]
+                    );
+                }
+            }
             let pos = ecef2pos(&rr);
             let (_w, tow) = time.time2gpst();
             println!(
