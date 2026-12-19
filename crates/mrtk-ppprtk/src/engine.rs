@@ -419,6 +419,25 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     .map(|v| format!("{:.3}", v - v.round()))
                     .collect();
                 eprintln!("ar y-fracs: [{}]", fracs.join(","));
+                // per-frequency fractional means — the half-cycle split test
+                let na = eng.layout.nr();
+                let mut sums = [0.0f64; 2];
+                let mut cnts = [0usize; 2];
+                for (k, v) in y.iter().enumerate() {
+                    let ii = pairs.ind_i.get(k).copied().unwrap_or(0);
+                    let fq = if ii >= na { (ii - na) / 300 } else { 9 };
+                    if fq < 2 {
+                        sums[fq] += (v - v.round()).abs();
+                        cnts[fq] += 1;
+                    }
+                }
+                eprintln!(
+                    "ar fracmeans f0={:.3}(n{}) f1={:.3}(n{})",
+                    sums[0] / cnts[0].max(1) as f64,
+                    cnts[0],
+                    sums[1] / cnts[1].max(1) as f64,
+                    cnts[1]
+                );
             }
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
             if info == 0 {

@@ -964,6 +964,13 @@ fn main() {
             mrtk_spp::pntpos(&spobs, &nav, &mrtk_spp::SppOptions::default(), &nav.ion_gps)
                 .map(|s| s.rr)
         };
+        if std::env::var("BISOBS_DEBUG").is_ok() && (1566921639.0 - t).abs() < 0.5 {
+            eprintln!(
+                "bisobs f0={} f1={}",
+                bias_obs[0].len(),
+                bias_obs.get(1).map(|v| v.len()).unwrap_or(0)
+            );
+        }
         let inp = EpochInput {
             dynamics: true,
             time_gps_s: t,
