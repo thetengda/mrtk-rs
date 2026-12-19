@@ -3327,3 +3327,11 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **实证**：sat89 双频相位+伪距完备——波长正确（E1 0.19/E5a 0.25）——corrmeas 83% 成功——**测量链全通**——ibx t1639 未入池系早期时序（改正未成熟/升起晚）非结构缺陷——**真问题转移：晚窗 pairs 构成**——探针窗口至今都在早期——Galileo 分组匹配（ssys_match Galileo sys 值 vs m=2）是晚窗唯一未验证件
 
 **续作开门一探针**：AR_DEBUG 窗口改晚（t1566923600+）——若 pairs 仍无 sat89/80 则系统分组病——若有则 Galileo 早已工作——结论直接分流最后战役方向
+
+## 晚窗 pairs 终审（10:40）——sat89 入队——Galileo 车道晚期工作——ratio 1.03 反而更差
+
+**结论**：Galileo 结构完整——晚期 pairs 含 sat89 双频——系统分组无罪——**全部结构件平反完毕**——ratio 1.03 晚期不升反降——浮点解质量是唯一瓶颈——收敛深度问题纯粹化
+
+**最终未移植件（收敛深度直接相关）**：varerr 的 c²/d² 项——上游测量方差含 STEC/对流层改正不确定度（stats_erriono/errtrop——stec interp 的 var/rms 输出已在手未接线）——滤波权重失真→收敛深度不足→fracs 散——**这是测量侧最后一个结构性差异**
+
+**续作开门**：varerr 完全版移植（c²=stec_var 投影+d²=trop 不确定度——上游 mrtk_ppp_rtk.c 76642 区域已读）——stec.var 接线 corrmeas→harness→varerr 闭包——然后重测收敛深度与 ratio
