@@ -1117,3 +1117,10 @@ methodology note for the exception registry: this was findable only through the
 upstream steer-chain dump — reading udstate_ppp verbatim earlier had the order right
 in front of us (udbias line precedes udiono) but the significance was invisible until
 the skip-timing evidence forced the comparison.
+
+## 2026-12-19 M7 PPP lane: residual profile after D3 elimination
+per-epoch breakdown: worst epoch is epoch0 cold start du +2.1mm; ALL other epochs
+sub-mm (mean3d 0.9mm overall is dominated by ep0-2 transient). strict display
+compliance (0.1mm at pos-file precision) not yet claimed for ep0 only.
+remaining M7 items: (1) ep0 2mm cold-start residue, (2) D2r RTK ratio column
+(manage_amb wrapper port), (3) PPP-AR lane alignment (OSB reference).

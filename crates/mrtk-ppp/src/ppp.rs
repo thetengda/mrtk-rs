@@ -328,7 +328,8 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             // fidelity: with udbias-first ordering, the slip flags visible here ARE this
             // epoch's detection — the gate is upstream-exact now (PPP_NOSLIPGATE to disable)
             let slipf = ppp.ssat[(sat - 1) as usize].slip;
-            let slippage = (slipf[0] & 1 != 0 || slipf[1] & 1 != 0) && std::env::var("PPP_NOSLIPGATE").is_err();
+            let slippage = (slipf[0] & 1 != 0 || slipf[1] & 1 != 0)
+                && std::env::var("PPP_NOSLIPGATE").is_err();
             if o.l[0] == 0.0 || o.l[1] == 0.0 || slippage {
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
@@ -405,7 +406,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                     g1,
                     ss.gf,
                 );
-            }            gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
+            }
+            gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
             if gf_slip {
                 ppp.ssat[(sat - 1) as usize].slip[0] |= 1;
                 ppp.ssat[(sat - 1) as usize].slip[1] |= 1;
@@ -610,7 +612,7 @@ pub fn ppp_epoch(
         return None;
     }
     EPOCH_NO.with(|e| e.set(e.get() + 1));
-    let rows_probe = std::env::var("PPP_ROWS").is_ok();
+    let _rows_probe = std::env::var("PPP_ROWS").is_ok();
     let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
     // fidelity: model_phw is gated by opt.posopt[2] upstream — DEFAULT OFF. applying it
     // unconditionally was a fidelity bug (broke the init/residual identity upstream keeps).
