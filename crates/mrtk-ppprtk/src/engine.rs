@@ -230,8 +230,8 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         }
     }
     if std::env::var("SD_DEBUG").is_ok()
-        && inp.time_gps_s > 1566923811.0
-        && inp.time_gps_s < 1566923812.5
+        && inp.time_gps_s > 1566923791.0
+        && inp.time_gps_s < 1566923792.5
     {
         for i in 0..nv.min(12) {
             let fl = out.vflg[i];

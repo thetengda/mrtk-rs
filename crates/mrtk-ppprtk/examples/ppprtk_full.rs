@@ -350,9 +350,13 @@ fn main() {
                 let l = if std::env::var("CODE_ONLY").is_ok() {
                     0.0
                 } else {
-                    o.l.get(f).copied().unwrap_or(0.0)
+                    o.l.get(slot).copied().unwrap_or(0.0)
                 };
-                let p = o.p.get(slot).copied().unwrap_or(0.0);
+                let p = if std::env::var("NO_CODE").is_ok() {
+                    0.0
+                } else {
+                    o.p.get(slot).copied().unwrap_or(0.0)
+                };
                 if l == 0.0 || p == 0.0 {
                     continue;
                 }
