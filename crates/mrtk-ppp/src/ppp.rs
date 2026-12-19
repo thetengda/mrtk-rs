@@ -558,7 +558,7 @@ fn sat_yaw(time: Gtime, rs6: &[f64; 6]) -> Option<([f64; 3], [f64; 3])> {
 
 /// phase windup in cycles. fidelity: model_phw mrtk_ppp.c — full geometry with
 /// satellite yaw attitude and receiver antenna enu frame; phw continuity in cycles
-fn phase_windup(time: Gtime, rs6: &[f64; 6], rr: &[f64; 3], phw: &mut f64) -> f64 {
+pub fn phase_windup(time: Gtime, rs6: &[f64; 6], rr: &[f64; 3], phw: &mut f64) -> f64 {
     let Some((exs, eys)) = sat_yaw(time, rs6) else {
         return *phw;
     };

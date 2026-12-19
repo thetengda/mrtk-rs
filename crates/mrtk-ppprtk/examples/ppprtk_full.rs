@@ -63,6 +63,7 @@ fn main() {
     let pos0 = ecef2pos(&rr0);
 
     let mut eng = PppRtkEngine::new(2, true, 1);
+    let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
     let udion_params = mrtk_ppprtk::udstate::UdionParams {
         std1: 0.03,
         prn1: 1e-4,
@@ -335,15 +336,20 @@ fn main() {
                     continue;
                 }
                 let fi = lams[f] / lams[0];
+                // fidelity: windupcorr — phase windup continuity per satellite
+                let rs6 = [sp.rs[0], sp.rs[1], sp.rs[2], 0.0, 0.0, 0.0];
+                let phw = phw_map.entry(o.sat).or_insert(0.0);
+                let wup_cyc = mrtk_ppp::ppp::phase_windup(time, &rs6, &rr0, phw);
+                let wup_l = wup_cyc * lams[f];
                 let cm = assemble_corrections(
-                    0.0,
+                    trop_corr,
                     0.0,
                     0.0,
                     osr.iono,
                     fi,
                     osr.cbias[f],
                     osr.pbias[f],
-                    0.0,
+                    wup_l,
                     osr.comp_l[f],
                 );
                 let (modl_ph, modl_pr) = model_rows(r, sp.dts, &cm);
