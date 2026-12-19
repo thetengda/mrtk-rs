@@ -1152,3 +1152,11 @@ epochs (AR-constrained write when validation passes), (b) the seed position used
 before the first update, or (c) update_stat's stat logic at cold start.
 next session: compare the WRITTEN solution chain — what upstream update_stat
 outputs at ep0-5 (x vs xa, which stat) vs mine. the filter is exonerated.
+
+## 2026-12-19 session end state — handoff notes
+cold-start write-path probe inconclusive: float-vs-AR lane comparison is contaminated
+by the OSB impact itself (positions legitimately differ between lanes). the correct
+next experiment: instrument upstream update_stat/ppp_ar to log per-epoch whether xa
+or x is written (and WL/NL validation results) at ep0-10, compare against mine.
+one-liner of context budget advice: the state dumps, matrix dumps, steer/slip/gf
+dumps are ALL in place both sides and documented in sessions 14-17 — reuse them.
