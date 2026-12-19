@@ -333,6 +333,14 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         |_sat, _freq| true,
     );
     eng.chisq = rt.chisq;
+    if std::env::var("REJ_DEBUG").is_ok() && (inp.time_gps_s - 1566921620.0) as i64 % 200 == 100 {
+        eprintln!(
+            "rej ep t={:.0} rejected={} accepted={}",
+            inp.time_gps_s,
+            rt.rejected_phase.len(),
+            rt.iv.len()
+        );
+    }
     for &(si, fr) in &rt.rejected_phase {
         if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
             eng.ssat[si].vsat[fr] = false;
