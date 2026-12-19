@@ -453,6 +453,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     sums[1] / cnts[1].max(1) as f64,
                     cnts[1]
                 );
+                let qd: Vec<String> = (0..pairs.nb.min(6))
+                    .map(|k| format!("{:.4}", qb[k + k * pairs.nb]))
+                    .collect();
+                eprintln!("ar qdiag: {}", qd.join(" "));
             }
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
             if info == 0 {
