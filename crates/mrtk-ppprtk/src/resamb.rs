@@ -143,8 +143,6 @@ pub fn resamb_assemble(
     (y, qb, qab)
 }
 
-
-
 // ---------------------------------------------------------------------------
 // fidelity: resamb_LAMBDA validation + fixed-solution transform:
 // ratio test against the alpha-dependent qf threshold, then

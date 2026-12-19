@@ -82,8 +82,6 @@ pub fn sddop(
     (inv[0][0] + inv[1][1] + inv[2][2]).sqrt()
 }
 
-
-
 // ---------------------------------------------------------------------------
 // measurement noise variance
 // fidelity: mrtk_ppp_rtk.c varerr — elevation-dependent a+b/sin²(el) form with
