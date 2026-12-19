@@ -389,14 +389,13 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             if std::env::var("PPP_GFDBG").is_ok() && (sat == 10 || sat == 27) {
                 let ss = &ppp.ssat[(sat - 1) as usize];
                 eprintln!(
-                    "gfdbg sat10 ep{} g1={:.4} g0={:.4} dg={:.4}",
-                    EPOCH_NO.with(|e| e.get()),
+                    "eval sat{} sec {:.0} g1 {:.5} g0 {:.5}",
+                    sat,
+                    432000.0 + (EPOCH_NO.with(|e| e.get()) as f64 - 1.0) * 30.0,
                     g1,
                     ss.gf,
-                    g1 - ss.gf
                 );
-            }
-            gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
+            }            gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
             if gf_slip {
                 ppp.ssat[(sat - 1) as usize].slip[0] |= 1;
                 ppp.ssat[(sat - 1) as usize].slip[1] |= 1;

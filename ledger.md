@@ -1029,3 +1029,25 @@ implementation extrapolates differently when dt pattern varies. NEXT: dump mine'
 sat27 gf inputs (dg/dt/rate per epoch, PPP_GFDBG-style) and upstream's equivalents,
 compare the decision chain epoch by epoch — this isolates exactly which input or
 rule diverges. sessions assets all in place.
+
+## 2026-12-19 D3 session 15: DETECTION CHAIN BIT-EXACT — the count gap was an artifact
+BREAKTHROUGH correction of session-14's wrong conclusion:
+- the "sat27 19-vs-6 detection gap" was BOGUS: /tmp/rsslip.txt had been truncated by
+  `head -30`. full comparison: mine sat3=21/sat10=6/sat27=19 events; upstream (after
+  dedup — its dump file was double-appended across two runs) IDENTICAL 21/6/19.
+- epoch numbers differ by one uniformly (mine ep52 = upstream ep53...) but POSITIONAL
+  sequence analysis of per-epoch g1 inputs is BIT-EXACT both sats all epochs, and a
+  python re-simulation of ppp_gfslip over upstream's own sequence reproduces upstream's
+  exact event count — detection timing is sequence-position-identical. the epoch-number
+  shift is a grouping/indexing artifact, not a processing difference.
+- also observed: upstream evaluates sat27 at sec435570 which mine lacks, mine at 433530
+  which upstream lacks — one epoch of observation-availability difference at arc edges
+  (possibly epoch-bin grouping on frac seconds). minor, worth one look later.
+- CONCLUSION: inputs bit-exact, detection bit-exact, rows bit-exact, reinit values
+  bit-exact, zero rejections both sides — yet tail positions still diverge ~2cm.
+  remaining suspect class: FILTER UPDATE NUMERICS (matrix inversion/solve in the
+  Joseph-form update) or a state-update detail invisible at input level.
+  NEXT DECISIVE EXPERIMENT: bit-compare filter input matrices (v,H,R,xp,Pp) upstream
+  vs mine over tail epochs (dumps exist): if inputs bit-match but xa diverges, the
+  residual is pure numerics — a candidate class-1 exception (Rust/C library numerics)
+  requiring evidence-grade documentation; if inputs differ, keep digging.
