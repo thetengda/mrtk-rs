@@ -217,6 +217,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         &inp.tropmapf_base,
         inp.varerr,
     );
+    if std::env::var("RESID_DEBUG").is_ok() && (inp.time_gps_s - 1566922200.0).abs() < 1.5 {
+        for &(sat, f, r) in out.resp.iter().chain(out.resc.iter()) {
+            eprintln!("resid231000 sat{} f{} r={:.4}", sat, f, r);
+        }
+    }
     if out.v.is_empty() {
         eng.sol.stat = SOLQ_NONE;
         return;
