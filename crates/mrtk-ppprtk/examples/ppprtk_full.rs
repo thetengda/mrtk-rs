@@ -982,8 +982,9 @@ fn main() {
                         o.sat, f, cm.cpc, cm.prc, iono_c
                     );
                     eprintln!(
-                        "ycomp-det t{:.0} sat{} f{} trop={:.3} antr={:.4} cbias={:.3} pbias={:.3} wup={:.4} comp={:.4}",
-                        t, o.sat, f, trop_corr, antr_f, osr.cbias[f], osr.pbias[f], wup_l, osr.comp_l[f]
+                        "ycomp-det t{:.0} sat{} f{} trop={:.3} antr={:.4} cbias={:.3} pbias={:.3} wup={:.4} comp={:.4} pbt={:.0}",
+                        t, o.sat, f, trop_corr, antr_f, osr.cbias[f], osr.pbias[f], wup_l, osr.comp_l[f],
+                        corr.time[(o.sat - 1) as usize][5]
                     );
                     eprintln!(
                         "ycomp-code sat{} f{} code={} smode0={} smode1={}",
