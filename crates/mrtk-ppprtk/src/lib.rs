@@ -9,6 +9,7 @@ pub mod ddres;
 pub mod detslp;
 pub mod doputil;
 pub mod filter;
+pub mod resamb;
 pub mod state;
 pub mod udstate;
 
