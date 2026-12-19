@@ -254,3 +254,92 @@ mod tests {
         assert!((0.0..=0.4).contains(&twv), "twv {twv}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// troposphere grid interpolation
+// fidelity: mrtklib src/clas/mrtk_clas_grid.c clas_trop_grid_data — same
+// Gram/weighted dual-path shape as the STEC interpolation; valid-count
+// propagates to the tbrk break flag
+
+/// per-grid-point trop series (normalized ratios per trop_data)
+#[derive(Clone, Default)]
+pub struct TropSeries {
+    /// (time_gps_s, ztd_ratio, zwd_ratio, quality, valid)
+    pub data: Vec<(f64, f64, f64, f64, bool)>,
+}
+
+pub struct TropInterp {
+    pub ztd: f64,
+    pub zwd: f64,
+    /// true when fewer than all grid points had valid data (upstream tbrk)
+    pub brk: bool,
+}
+
+// fidelity: clas_trop_grid_data
+pub fn trop_grid_data(
+    series: &[TropSeries],
+    index: &[usize],
+    time: f64,
+    weight: &[f64],
+    gmat: Option<&Vec<Vec<f64>>>,
+    emat: Option<&[f64]>,
+) -> Option<TropInterp> {
+    let n = index.len();
+    if n == 0 {
+        return None;
+    }
+    let mut zwds = vec![0.0; n];
+    let mut ztds = vec![0.0; n];
+    let mut valid_count = 0usize;
+    for (i, &idx) in index.iter().enumerate() {
+        let s = series.get(idx)?;
+        let e = s.data.first()?;
+        let tt = time - e.0;
+        if tt.abs() > MAXAGESSR_TROP {
+            return None;
+        }
+        ztds[i] = e.1;
+        zwds[i] = e.2;
+        if e.4 {
+            valid_count += 1;
+        }
+    }
+    let (mut ztd, mut zwd) = (0.0, 0.0);
+    if n == 1 {
+        return Some(TropInterp {
+            ztd: ztds[0],
+            zwd: zwds[0],
+            brk: valid_count < n,
+        });
+    }
+    if n == 4 {
+        if let (Some(g), Some(e)) = (gmat, emat) {
+            let mut ztds_ = vec![0.0; n];
+            let mut zwds_ = vec![0.0; n];
+            for i in 0..n {
+                for j in 0..n {
+                    ztds_[i] += g[i][j] * ztds[j];
+                    zwds_[i] += g[i][j] * zwds[j];
+                }
+            }
+            for i in 0..4 {
+                ztd += e[i] * ztds_[i];
+                zwd += e[i] * zwds_[i];
+            }
+            return Some(TropInterp {
+                ztd,
+                zwd,
+                brk: valid_count < n,
+            });
+        }
+    }
+    for i in 0..n {
+        zwd += zwds[i] * weight[i];
+        ztd += ztds[i] * weight[i];
+    }
+    Some(TropInterp {
+        ztd,
+        zwd,
+        brk: valid_count < n,
+    })
+}
