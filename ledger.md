@@ -2563,3 +2563,12 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 2. sigplan default_layout 已含 GAL 行——频率链预期直通
 3. 上游注释警示 Galileo 波长/频改的 special handling 段落（clas_osr.c "This handles Galileo E5a" 上下文）——移植时逐行读
 4. X 合成码映射——obs2code 表有 1X/5X——CSSR smode 匹配层 bias_smode 的 X 处理待对照
+
+## Galileo 入池首步实证（11:15 断点解剖）
+
+**已落地**：sys 过滤解除+系统分派 SLOT_MAP——Galileo 卫星到达测量链（sat66/86/89 实证）
+**断点解剖（续作精确规范）**：
+1. **双槽空间混淆**——CSSR/改正槽 E1/-/E5a=[0,2] vs obs 文件槽连续=[0,1]——E5X 在 RINEX 布局的 slot1——SLOT_MAP 语义需拆分 obs 读取与改正索引两套
+2. **sat_lambda 频率错误**——返回 0.187136（=GLONASS G1 1602MHz）非 E1 0.19029——navsys_code Gal=>4 与 sat_lambda 的 sys 索引体系错位——对照上游 sat lambda 表
+3. codes[1]=0——E5X 码未译——obs slot 错位下游症状
+**实证备注**：epoch 计数/轨迹与无 Galileo 完全等同——Galileo 全链静默 drop——上述三点修复前无测量贡献

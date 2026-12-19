@@ -394,7 +394,9 @@ fn main() {
             let Some((sys, _)) = mrtk_io::sig::satno2sysprn(o.sat) else {
                 continue;
             };
-            if sys != NavSys::Gps && sys != NavSys::Qzs {
+            // fidelity: upstream navsys for the clas lane is GPS+Galileo+QZSS
+            // (conf systems) — Galileo uses the E1/-/E5a slot layout
+            if sys != NavSys::Gps && sys != NavSys::Qzs && sys != NavSys::Gal {
                 continue;
             }
             // fidelity: satpos_ssr — when SSR corrections are in use, the
@@ -563,7 +565,12 @@ fn main() {
             // signals G1C+G2W) — frequency index 1 maps to the L2 slot. the L5
             // lane stays behind L5_LANE for experiment; its bias resolution
             // proved inconsistent on this dataset
-            let SLOT_MAP: [usize; 2] = if std::env::var("L5_LANE").is_ok() {
+            // fidelity: claslib slot layout — GPS/QZS L1/L2(/L5), Galileo
+            // E1(slot0)/unused(slot1)/E5a(slot2); upstream explicitly skips
+            // the Galileo slot 1 (clas_osr.c)
+            let SLOT_MAP: [usize; 2] = if sys == NavSys::Gal {
+                [0, 2]
+            } else if std::env::var("L5_LANE").is_ok() {
                 [0, 2]
             } else {
                 [0, 1]
@@ -604,7 +611,16 @@ fn main() {
                 let label: String = two.iter().collect();
                 codes[f] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
             }
+            if std::env::var("GAL_DEBUG").is_ok() && n_epochs == 100 && sys == NavSys::Gal {
+                eprintln!(
+                    "galprobe sat{} lam0={} cp0={:?} codes={:?}",
+                    o.sat, lams[0], cp_pr[0], codes
+                );
+            }
             if lams[0] == 0.0 {
+                if std::env::var("GAL_DEBUG").is_ok() && n_epochs == 100 && sys == NavSys::Gal {
+                    eprintln!("galprobe sat{} dropped lam0", o.sat);
+                }
                 continue;
             }
             // fidelity: clas_osr trop correction — zwd/ztd vertical-delay
