@@ -141,6 +141,7 @@ fn main() {
     let mut n_epochs = 0usize;
     let mut float_count = 0usize;
     let mut n_resets = 0usize;
+    let mut succ_map: std::collections::BTreeMap<i32, usize> = std::collections::BTreeMap::new();
     let mut drop_corr = 0usize;
     let mut drop_grid = 0usize;
     let mut drop_series = 0usize;
@@ -690,7 +691,10 @@ fn main() {
                 emat: None,
             };
             let mut osr = match corrmeas_assemble(&corr, &g2, &ssr, o.sat, t, sysc, &codes) {
-                Ok(v) => v,
+                Ok(v) => {
+                    *succ_map.entry(o.sat).or_insert(0) += 1;
+                    v
+                }
                 Err(e) => {
                     if std::env::var("GAL_DEBUG").is_ok()
                         && sys == NavSys::Gal
@@ -1143,6 +1147,7 @@ fn main() {
         }
     }
     println!("epochs run: {n_epochs} fixed: {n_fixed} float: {n_float} resets: {n_resets}");
+    println!("corrmeas success per sat: {:?}", succ_map);
     println!("drops: corr={drop_corr} grid={drop_grid} series={drop_series} biasage={drop_biasage} iono={drop_iono} consistent={drop_consistent} nsat={drop_nsat}");
     println!("--- positions (first 10):");
     for line in out.lines().take(10) {
