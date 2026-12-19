@@ -278,3 +278,110 @@ pub fn udion(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: udbias_ppp (ppp-rtk variant) — per-frequency carrier bias states.
+// common-bias centering: new states initialize from the phase-minus-code
+// difference minus the mean offset of already-tracking satellites, so the
+// bias zero-mean datum is preserved across satellite additions.
+
+pub struct UdbiasParams {
+    pub maxout: u32,
+    pub minlock: i32,
+    pub prn0: f64,
+    pub std0: f64,
+    pub modear_inst: bool,
+    pub ionoopt_iflc: bool,
+}
+
+/// per-satellite tracking state needed by udbias
+pub struct SsatBias {
+    pub outc: Vec<u32>,
+    pub lock: Vec<i32>,
+    pub slip: Vec<u32>,
+    pub pbreset: Vec<bool>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn udbias(
+    x: &mut [f64],
+    p: &mut [f64],
+    layout: &StateLayout,
+    nx: usize,
+    tt: f64,
+    nf: usize,
+    // (sat, cp_cycles, pr_m, lambda_m) per observation per freq slot — caller resolves
+    obs: &[Vec<(i32, f64, f64, f64)>],
+    ssat: &mut [SsatBias],
+    params: &UdbiasParams,
+) {
+    // outage/reset pass over all satellites
+    for f in 0..nf {
+        for (i, ss) in ssat.iter_mut().enumerate() {
+            ss.outc[f] += 1;
+            let reset = ss.outc[f] > params.maxout;
+            let ib = layout.ib(i + 1, f);
+            if ib < nx && x[ib] != 0.0 && (params.modear_inst || reset) {
+                initx(x, p, nx, 0.0, 0.0, ib);
+            }
+            if !params.modear_inst && reset {
+                ss.lock[f] = -params.minlock;
+            }
+        }
+        // slip-driven reset for currently observed satellites
+        for obsf in obs.iter() {
+            for &(sat, _, _, _) in obsf.iter() {
+                let j = layout.ib(sat as usize, f);
+                if j >= nx {
+                    continue;
+                }
+                p[j + j * nx] += params.prn0 * params.prn0 * tt;
+                let mut slip = ssat[(sat - 1) as usize].slip[f];
+                if params.ionoopt_iflc && ssat[(sat - 1) as usize].slip.len() > 1 {
+                    slip |= ssat[(sat - 1) as usize].slip[1];
+                }
+                if params.modear_inst || slip & 1 == 0 {
+                    continue;
+                }
+                x[j] = 0.0;
+                ssat[(sat - 1) as usize].lock[f] = -params.minlock;
+            }
+        }
+        // initialization pass — common-bias centering
+        let obsf = &obs[f.min(obs.len() - 1)];
+        let mut bias = vec![0.0f64; obsf.len()];
+        let mut offset = 0.0;
+        let mut cnt = 0usize;
+        for (k, &(sat, cp, pr, lami)) in obsf.iter().enumerate() {
+            if cp == 0.0 || pr == 0.0 || lami == 0.0 {
+                continue;
+            }
+            bias[k] = cp * lami - pr;
+            let ib = layout.ib(sat as usize, f);
+            if ib < nx && x[ib] != 0.0 {
+                offset += bias[k] - x[ib] * lami;
+                cnt += 1;
+            }
+        }
+        let com_bias = if cnt > 0 { offset / cnt as f64 } else { 0.0 };
+        for (k, &(sat, _, _, lami)) in obsf.iter().enumerate() {
+            if bias[k] == 0.0 {
+                continue;
+            }
+            let ib = layout.ib(sat as usize, f);
+            if ib >= nx || x[ib] != 0.0 || lami == 0.0 {
+                continue;
+            }
+            initx(
+                x,
+                p,
+                nx,
+                (bias[k] - com_bias) / lami,
+                params.std0 * params.std0,
+                ib,
+            );
+            ssat[(sat - 1) as usize].lock[f] = -params.minlock;
+            ssat[(sat - 1) as usize].pbreset[f] = true;
+        }
+    }
+}
