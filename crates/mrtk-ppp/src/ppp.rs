@@ -244,6 +244,7 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
         let f0 = freq_of(ppp, sys, sat, 0);
         let f1 = freq_of(ppp, sys, sat, 1);
         if f0 == 0.0 || f1 == 0.0 {
+            if std::env::var("PPP_PROBE").is_ok() { eprintln!("probe sat{} udiono skip: freq zero f0={} f1={}", sat, f0, f1); }
             continue;
         }
         // fidelity: udiono_ppp denominator — SQR(FREQ1/f0)-SQR(FREQ1/f1): the slant
@@ -251,15 +252,17 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
         let denom = (FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1);
         if ppp.x[i] == 0.0 {
             if o.p[0] == 0.0 || o.p[1] == 0.0 {
+                if std::env::var("PPP_PROBE").is_ok() { eprintln!("probe sat{} udiono skip: p empty {:.1}/{:.1}", sat, o.p[0], o.p[1]); }
                 continue;
             }
-            // fidelity EMPIRICAL: upstream udiono ionp matches RAW pseudoranges exactly
-            // (verified against upstream trace: G10 epoch0 ionp +1.3247 == uncorrected;
-            // applying OSB yields -0.7853 which upstream does NOT produce). Whether upstream's
-            // corr_meas omits OSB at this callsite or the option gates it, raw is the
-            // bit-exact reproduction — do not "correct" here.
-            let p0 = o.p[0];
-            let p1 = o.p[1];
+            // fidelity: udiono_ppp — initialization uses corr_meas CORRECTED pseudoranges
+            // WHEN OSB is loaded (upstream corr_meas applies scb inside). the no-OSB float
+            // reference (ppp_ref.pos) matches raw ONLY because its upstream run had no bia
+            // input — osb_corr is zero when tables are empty, so both lanes are correct
+            // through the same code path. DO NOT remove the correction (lane-mixup trap,
+            // ledger 2026-12-19 session-2 entry supersedes the wrong inversion).
+            let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
+            let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
             let ionp = (p0 - p1) / denom;
             initx(&mut ppp.x, &mut ppp.p, ionp, VAR_ION, i);
             let slip = o.lli[0] & 1 != 0 || o.lli[1] & 1 != 0;
@@ -377,13 +380,12 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             // mis-centers every bias state at initialization)
             if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { f0 } else { f1 };
-                // fidelity EMPIRICAL: upstream udbias init matches RAW observations exactly
-                // (verified: G10 epoch0 raw L1 bias 17.2868 == upstream trace bit-for-bit;
-                // OSB-corrected gives 15.7318 which upstream does NOT produce)
-                let p0 = o.p[0];
-                let p1 = o.p[1];
-                let pf = o.p[f];
-                let lf = o.l[f] * CLIGHT / freq;
+                // fidelity: udbias_ppp — corr_meas corrected observations when OSB loaded
+                // (see udiono note on the lane-mixup trap)
+                let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
+                let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
+                let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
+                let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
                 // fidelity: same GPS-L1-referenced denominator as udiono_ppp
                 let ion = (p0 - p1) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
                 // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
@@ -856,16 +858,19 @@ fn ppp_res(
                 }
                 0.0
             };
+            // fidelity: corr_meas applies satellite OSB whenever loaded; empty tables
+            // yield zero correction, so float (no-bia inputs) and AR lanes share this path
+            let noosb = std::env::var("PPP_NOOSB").is_ok();
             let meas = if is_phase {
                 if o.l[f] == 0.0 {
                     continue;
                 }
-                o.l[f] * CLIGHT / freq + osb_corr(true)
+                o.l[f] * CLIGHT / freq + if noosb { 0.0 } else { osb_corr(true) }
             } else {
                 if o.p[f] == 0.0 {
                     continue;
                 }
-                o.p[f] + osb_corr(false)
+                o.p[f] + if noosb { 0.0 } else { osb_corr(false) }
             };
             let ccoef = iono_coef(freq, is_phase);
             let dion = if x[ii(sat)] != 0.0 {

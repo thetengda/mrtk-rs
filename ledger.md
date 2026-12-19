@@ -600,3 +600,29 @@ in measurement formation (meas = raw + osb_corr) — upstream empirically does N
 VERIFY whether removing it changes steady state — quickest experiment next session.
 IMPORTANT HARNESS NOTE: pppseries is a DEBUG harness — its epochs keys start 432000,
 sat sets differ from the golden/postpos lanes. validate final numbers on the CLI lane.
+
+## 2026-12-19 D3/D4 session 3: LANE MIXUP RESOLVED — engine restored correct, trop fix kept
+
+CRITICAL REDISCOVERY (was in ledger line 65 but lost to compaction): ppp_ref.pos is the
+NO-OSB float reference — its upstream generation had NO bia input file (verified in the
+% inp header). upstream DOES apply OSB when bia is loaded (corr_meas CORR_IGS+IONOOPT_EST
+gate). this session's "init must be raw" fix was a lane-mixup artifact and has been
+REVERTED; the correct architecture: osb_corr returns zero when tables empty, so both
+lanes flow through one path. the sbstropcorr udtrop fix is genuinely correct and KEPT.
+
+HONEST CURRENT STATE (CLI lane, no-bia inputs both sides = true float-vs-float):
+allmean 0.183m steady(600+) 0.0593m max 7.15m; epoch0 7.15m t30 2.06m t300 0.26m.
+the documented pre-session 5.9cm steady is CONFIRMED but cold-start unchanged — the
+init/trop fixes did not move the CLI-lane needle because the lane was already noosb-
+effective there (postpos inputs load bia only when file present — verified: cli lane
+runs WITHOUT bia file now, before it ran with). IMPORTANT BENCHMARK PROTOCOL CHANGE:
+the cli comparison command must EXCLUDE the bia file for the float lane (earlier
+comparisons included it — all pre-session PPP numbers were OSB-contaminated lanes).
+
+REMAINING D4 (cold start) chain: epoch0 7.15m vs upstream ~2.5m. epoch0 satellite
+count upstream 6 (G01/07/08/10/27/30); probes show my dropout mechanism: sats with
+p[1]==0 (C2L genuinely blank in data e.g. G16) never init iono — correct behavior —
+but sats 1/7 reach the engine with full data yet don't produce rows. UNRESOLVED.
+next: probe udiono admission for sat1/7 at epoch0 in the CLI/postpos lane (not the
+example harness — lanes differ). also 8 rows in cmp with empty sat field were a
+FORMAT artifact ({:2} pads single-digit sats with a space — awk parsing misses).

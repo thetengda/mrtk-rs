@@ -254,6 +254,9 @@ fn main() {
             dts.push(dclk - relcorr);
             used.push(*o);
         }
+        if std::env::var("PPP_PROBE").is_ok() && _n == 1 {
+            eprintln!("probe epoch1 used sats: {:?}", used.iter().map(|o| o.sat).collect::<Vec<_>>());
+        }
         if used.len() < 4 {
             continue;
         }
