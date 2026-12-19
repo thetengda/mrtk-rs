@@ -324,9 +324,9 @@ pub fn sigmask2sig(mask: &CssrMask, sats_sys: &[(i32, usize)]) -> (Vec<usize>, V
         sys_p = sys_id;
         let mut n = 0usize;
         let mut sigs = Vec::new();
-        for k in 0..nsig_s {
+        for (k, &ck) in code.iter().enumerate().take(nsig_s) {
             if (mask.cellmask[j] >> (nsig_s - 1 - k)) & 1 != 0 {
-                sigs.push(code[k]);
+                sigs.push(ck);
                 n += 1;
             }
         }
