@@ -353,6 +353,14 @@ pub fn ppp_gfslip(ssat: &mut PppSsat, time: Gtime, g1: f64, thres: f64) -> bool 
 /// fidelity: udbias_ppp core — process noise + init bias as L-P difference (IFLC v1: per freq non-iflc)
 fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
     let tt = ppp.tt.abs();
+    // fidelity: udbias_ppp — the outage counter increments for EVERY satellite each epoch
+    // (not just observed ones); it resets only when the satellite was actually used in the
+    // filter (vsat). a dropped/unused satellite's bias expires after maxout epochs.
+    for ssi in ppp.ssat.iter_mut() {
+        for f in 0..NFREQ {
+            ssi.outc[f] = ssi.outc[f].saturating_add(1);
+        }
+    }
     for (k, &sat) in sats.iter().enumerate() {
         let o = obs[k];
         let sys = mrtk_nav::satpos::satsys(sat).0;
@@ -394,13 +402,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
         }
         for f in 0..NFREQ {
             let j = ib(sat, f);
-            // fidelity: ssat.outc — phase outage counter; reset bias when it exceeds maxout=5
-            // (a bias held across a long gap is meaningless: the ambiguity is effectively new)
-            if o.l[f] == 0.0 {
-                ppp.ssat[(sat - 1) as usize].outc[f] += 1;
-            } else {
-                ppp.ssat[(sat - 1) as usize].outc[f] = 0;
-            }
+            // outc increment handled epoch-wide above; reset happens in the vsat loop
             if ppp.x[j] != 0.0 {
                 ppp.p[j + j * NX] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
             }
@@ -1162,6 +1164,9 @@ fn ppp_res(
             // satellite/frequency valid for AR (vsat), gate of gen_sat_sd
             if is_phase {
                 ppp.ssat[(sat - 1) as usize].vsat[f] = 1;
+                // fidelity: upstream resets the outage counter only for satellites actually
+                // used in the filter — pairs with the epoch-wide increment in udbias
+                ppp.ssat[(sat - 1) as usize].outc[f] = 0;
             }
             v.push(yv);
             msat.push(i);
