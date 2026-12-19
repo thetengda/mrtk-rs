@@ -1,4 +1,5 @@
 //! mrtk-clas: CLAS (centimeter-level augmentation service) subsystem — v1 scope:
 //! the L6 frame routing/demux state machine.
+pub mod bytestream;
 pub mod l6;
 pub mod route;

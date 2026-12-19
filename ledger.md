@@ -1455,3 +1455,15 @@ PORT ORDER (planned):
 5. OSR correction application into the PPP lane (clas_osr.c — the payoff)
 6. utest-driven verification piece by piece (proven methodology)
 first slice next session: l6 frame layer + byte-stream state machine with utest vectors.
+
+## 2026-12-19 M8 progress: L6 frame layer ported (mrtk-clas/src/l6.rs, 10/10 tests)
+done: header parse/null detect/prn table/service classification, fidelity-complete.
+NEXT SLICE (exact): clas_input_cssr byte-stream state machine — requires clas ctx
+struct skeleton. the ctx fields needed by the byte machine itself (upstream
+clas_l6buf_t per channel): preamble/fbuff[218+]/nbyte/len/nbit/havebit/buff[1695*5
+bits]/frame/nframe/decode_start/ftag/ftag_last/week_ref[CSSR_REF_MAX]/tow_ref — plus
+ctx arrays l6delivery/l6facility[CLAS_CH_NUM]. decode semantics: frames assemble into
+1695-bit subframe segments (7 bits from byte6 + 211 bytes), frame-gap rule (dt<=0 or
+>1.5s discards when sf_ind=0 and nframe<5), 5 frames = 1 subframe. decode_qzs_msg can
+stub initially — utest continuity vectors then drive the subtype decoders.
+constants: L6FRMPREAMB=0x1ACFFC1D BLEN_MSG=218 CLAS_CH_NUM/CSSR_REF_MAX from mrtk_clas.h.
