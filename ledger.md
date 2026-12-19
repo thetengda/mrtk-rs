@@ -1269,3 +1269,19 @@ exact entry: dump upstream seed-path details — sat count used, corrections app
 for ep0 (trace level 3 has pntpos internals: rerun upstream with trace and compare
 against my seed probe ep0). target: seeds match cm-level => noise floor should collapse.
 also pending user decision on exception-class for the residual (asked, unanswered).
+
+## 2026-12-19 seed satellite-set divergence caught: sat2/sat16 inclusion
+decisive trace analysis (upstream ppp_ref.pos.trace exists with full internals):
+- upstream seed at ep0: pntpos n=9 but res lines only for 7 sats (1,7,8,10,14,27,30)
+  — sat2/sat16 evaluated but EXCLUDED (no res line => no valid IFLC pair or rejected)
+- upstream seed applies: brdc iono (ionocorr opt=3) + saastamoinen trop + iono-free LC
+  (sig values ~3x the base — IFLC amplification visible)
+- MY seed includes sat2+sat16 in the 9-sat set — same count different COMPOSITION.
+  inclusion of two satellites upstream rejects => systematic seed offset ~0.3m.
+- mechanism hypothesis: sat2/16 second frequency lives in a different sigplan slot
+  (the known slot-2 fallback issue); upstream's iflc_freq2_idx fails to resolve a
+  valid pair while mine resolves differently or falls back.
+NEXT exact entry: trace WHY upstream drops sat2 (read the upstream resprng/validation
+path — likely obsL/obsP at the resolved slot is zero), compare mine's resolution for
+the same satellite, align the exclusion. seed sat-set parity => seed parity => noise
+floor test. this is a bounded concrete fix, not open-ended forensic.

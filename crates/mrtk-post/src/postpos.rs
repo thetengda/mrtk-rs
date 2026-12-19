@@ -539,6 +539,10 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
         if std::env::var("PPP_SEEDDBG").is_ok() {
             eprintln!(
+                "seeddbg sats={:?}",
+                spobs.iter().map(|o| o.sat).collect::<Vec<_>>()
+            );
+            eprintln!(
                 "seeddbg precise={} rr={:.3} {:.3} {:.3}",
                 pspp.is_some(),
                 pspp.as_ref().map(|s| s.rr).unwrap_or(spp.rr)[0],
