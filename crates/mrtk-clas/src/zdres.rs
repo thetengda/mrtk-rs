@@ -1,0 +1,103 @@
+//! corrected-measurement formation (zenith-delay residual lane).
+//!
+//! fidelity: mrtklib src/clas/mrtk_clas_osr.c clas_osr_zdres core formulas —
+//! per-frequency correction assembly:
+//!   PRC = trop + relatv + antr + fi²·(F2/F1)·iono + cbias        (code)
+//!   CPC = trop + relatv + antr − fi²·(F2/F1)·iono + pbias + wup + comp  (phase)
+//! with the ionosphere sign flip between code and phase and the F2/F1
+//! frequency scaling. model = geometric range − c·dts + correction.
+
+pub const CLIGHT: f64 = 299_792_458.0;
+pub const FREQ1: f64 = 1.57542e9;
+pub const FREQ2: f64 = 1.22760e9;
+
+/// per-frequency corrected measurement pair
+#[derive(Clone, Copy, Default)]
+pub struct CorrMeas {
+    /// code correction (m) — additive into the geometric model
+    pub prc: f64,
+    /// phase correction (m)
+    pub cpc: f64,
+}
+
+// fidelity: the core PRC/CPC assembly. inputs are the per-epoch correction
+// terms from corrmeas + windup + antenna + displacement compensation.
+#[allow(clippy::too_many_arguments)]
+pub fn assemble_corrections(
+    trop: f64,
+    relatv: f64,
+    antr: f64,
+    iono_l1_m: f64,
+    fi: f64,
+    cbias: f64,
+    pbias: f64,
+    wup_l: f64,
+    comp_l: f64,
+) -> CorrMeas {
+    let iono_term = fi * fi * FREQ2 / FREQ1 * iono_l1_m;
+    CorrMeas {
+        prc: trop + relatv + antr + iono_term + cbias,
+        cpc: trop + relatv + antr - iono_term + pbias + wup_l + comp_l,
+    }
+}
+
+// fidelity: model formation — geometric range minus satellite clock plus the
+// correction; phase and code rows. r = geodist, dts = satellite clock (s)
+pub fn model_rows(r: f64, dts: f64, corr: &CorrMeas) -> (f64, f64) {
+    let base = r - CLIGHT * dts;
+    (base + corr.cpc, base + corr.prc)
+}
+
+// fidelity: shapiro relativistic correction — posopt[7] gated upstream
+pub fn shapiro(rs: &[f64; 6], rr: &[f64; 3]) -> f64 {
+    let r1 = (rs[0] * rs[0] + rs[1] * rs[1] + rs[2] * rs[2]).sqrt();
+    let r2 = (rr[0] * rr[0] + rr[1] * rr[1] + rr[2] * rr[2]).sqrt();
+    let d = ((rs[0] - rr[0]).powi(2) + (rs[1] - rr[1]).powi(2) + (rs[2] - rr[2]).powi(2)).sqrt();
+    const MU: f64 = 3.986005e14;
+    2.0 * MU / CLIGHT / CLIGHT * ((r1 + r2 + d) / (r1 + r2 - d)).ln()
+}
+
+// fidelity: clas_osr_prectrop — EXACT upstream: dry and wet parts scaled by
+// the user-location vertical delays and summed through their own mappings:
+//   trop = m_d·tdvd·ztd_ratio + m_w·twvd·zwd_ratio
+pub fn prectrop_apply(
+    ztd_ratio: f64,
+    zwd_ratio: f64,
+    tdv_user: f64,
+    twv_user: f64,
+    m_d: f64,
+    m_w: f64,
+) -> f64 {
+    m_d * tdv_user * ztd_ratio + m_w * twv_user * zwd_ratio
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iono_sign_flip() {
+        let c = assemble_corrections(0.1, 0.0, 0.0, 1.0, 1.0, 0.5, 0.2, 0.0, 0.0);
+        let iono = FREQ2 / FREQ1;
+        assert!((c.prc - (0.1 + iono + 0.5)).abs() < 1e-12, "code +iono");
+        assert!((c.cpc - (0.1 - iono + 0.2)).abs() < 1e-12, "phase -iono");
+    }
+
+    #[test]
+    fn model_formation() {
+        let corr = CorrMeas { prc: 1.0, cpc: 2.0 };
+        let (phase, code) = model_rows(2.0e7, 1e-5, &corr);
+        let base = 2.0e7 - CLIGHT * 1e-5;
+        assert!((phase - (base + 2.0)).abs() < 1e-6);
+        assert!((code - (base + 1.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shapiro_magnitude() {
+        // gps satellite at 20200km, receiver at surface — expect ~1-2cm
+        let rs = [2.0e7, 1.0e7, 1.5e7, 0.0, 3000.0, 0.0];
+        let rr = [3.5e6, 3.5e6, 3.5e6];
+        let s = shapiro(&rs, &rr);
+        assert!(s.abs() < 0.05 && s.abs() > 0.001, "shapiro {s}");
+    }
+}

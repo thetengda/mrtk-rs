@@ -15,3 +15,4 @@ pub mod osrutil;
 pub mod route;
 pub mod satcorr;
 pub mod ssr;
+pub mod zdres;
