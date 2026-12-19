@@ -338,6 +338,10 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
             "rinex nav ver {ver} unsupported (v1 scope: 3.x)"
         )));
     }
+    if ver >= 4.0 {
+        read_rnx4_body(&mut lines, &mut nav);
+        return Ok(nav);
+    }
     while let Some(line) = lines.next() {
         if line.len() < 4 {
             continue;
@@ -496,3 +500,356 @@ mod geph_tests {
         assert!(v > 2500.0 && v < 4500.0, "orbital speed {v}");
     }
 }
+
+
+// BDT conversion helpers — fidelity: mrtk_time.c bdt0 = 2006-01-01 epoch with its
+// own week numbering; the time SCALE is GPST-14s but week counts from bdt0
+fn bdt0_time() -> Gtime {
+    epoch2time(&[2006.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+}
+fn bdt2time(week: i32, tow: f64) -> Gtime {
+    let t0 = bdt0_time();
+    let tow = if !(-1e9..=1e9).contains(&tow) { 0.0 } else { tow };
+    let isec = tow as i64;
+    Gtime {
+        sec: t0.sec + 86400 * 7 * week as i64 + isec,
+        frac: tow - isec as f64,
+    }
+}
+fn bdt2gpst(t: Gtime) -> Gtime {
+    t.timeadd(14.0)
+}
+/// returns (tow_in_bdt_week, bdt_week) — fidelity: time2bdt
+fn time2bdt(t: Gtime) -> (f64, i32) {
+    let t0 = bdt0_time();
+    let sec = t.sec - t0.sec;
+    let w = (sec / (86400 * 7)) as i32;
+    ((sec - w as i64 * 86400 * 7) as f64 + t.frac, w)
+}
+fn gpst2time(week: i32, tow: f64) -> Gtime {
+    Gtime::gpst(week, tow)
+}
+
+// ─── RINEX 4 navigation ─────────────────────────────────────────────────────
+// fidelity: readrnxnavb v4 path — `>` marker lines select the record type
+// (v4type), orbit counts follow the type, CNAV-family decoders below.
+
+/// v4type of a marker line — fidelity: the strncmp chain in readrnxnavb
+fn v4_marker_type(line: &str) -> i32 {
+    if !line.starts_with('>') {
+        return -1;
+    }
+    // normalize the system columns to xx as upstream does (buff[7]=buff[8]='x')
+    let mut b: Vec<u8> = line.as_bytes().to_vec();
+    if b.len() > 8 {
+        b[7] = b'x';
+        b[8] = b'x';
+    }
+    let s = String::from_utf8_lossy(&b);
+    let body = if s.len() >= 14 { &s[2..14] } else { return 0 };
+    match body {
+        "EPH Gxx LNAV" => 1,
+        "EPH Sxx SBAS" => 11,
+        "EPH Rxx FDMA" => 21,
+        "EPH Exx INAV" => 31,
+        "EPH Exx FNAV" => 32,
+        "EPH Jxx LNAV" => 41,
+        "EPH Gxx CNAV" => 2,
+        "EPH Gxx CNV2" => 3,
+        "EPH Jxx CNAV" => 42,
+        "EPH Jxx CNV2" => 43,
+        "EPH Cxx D1  " => 51,
+        "EPH Cxx D2  " => 52,
+        "EPH Cxx CNV1" => 53,
+        "EPH Cxx CNV2" => 54,
+        "EPH Cxx CNV3" => 55,
+        "EPH Ixx LNAV" => 61,
+        "STO Gxx LNAV" => 101,
+        "STO Rxx FDMA" => 121,
+        "STO Exx IFNV" => 131,
+        "STO Jxx LNAV" => 141,
+        "STO Cxx D1D2" => 151,
+        "STO Ixx LNAV" => 161,
+        "STO Gxx CNVX" => 102,
+        "STO Jxx CNVX" => 142,
+        "STO Cxx CNVX" => 152,
+        "ION Gxx LNAV" => 301,
+        "ION Exx IFNV" => 331,
+        "ION Jxx LNAV" => 341,
+        "ION Cxx D1D2" => 351,
+        "ION Ixx LNAV" => 361,
+        "ION Gxx CNVX" => 302,
+        "ION Jxx CNVX" => 342,
+        "ION Cxx CNVX" => 352,
+        _ => 0,
+    }
+}
+
+/// system of a v4type EPH marker — fidelity: the v4type/sys correspondence table
+fn v4_sys(v4type: i32) -> Option<NavSys> {
+    match v4type {
+        1 | 2 | 3 => Some(NavSys::Gps),
+        11 => Some(NavSys::Sbs),
+        21 => Some(NavSys::Glo),
+        31 | 32 => Some(NavSys::Gal),
+        41 | 42 | 43 => Some(NavSys::Qzs),
+        51..=55 => Some(NavSys::Cmp),
+        61 => Some(NavSys::Irn),
+        _ => None,
+    }
+}
+
+/// data-field count of an EPH record by v4type — fidelity: ndata_eph selection
+fn v4_eph_ndata(v4type: i32) -> usize {
+    if v4type == 2 || v4type == 42 || v4type == 55 {
+        35 // 8 orbits (GPS/QZSS CNAV, BDS CNV3)
+    } else if v4type == 3 || v4type == 43 || v4type == 53 || v4type == 54 {
+        39 // 9 orbits (GPS/QZSS CNV2, BDS CNV1/2)
+    } else {
+        31 // 7 orbits (LNAV/INAV/FNAV/D1/D2)
+    }
+}
+
+/// fidelity: decode_eph_cnav — GPS/QZSS CNAV(type1)/CNV2(type2) record layout
+fn decode_eph_cnav(sat: i32, toc: Gtime, data: &[f64], v4type: i32) -> Eph {
+    let mut eph = Eph::default();
+    eph.sat = sat;
+    eph.toc = toc;
+    eph.f0 = data[0];
+    eph.f1 = data[1];
+    eph.f2 = data[2];
+    eph.adot = data[3]; // A_DOT (CNAV-specific)
+    eph.crs = data[4];
+    eph.deln = data[5];
+    eph.m0 = data[6];
+    eph.cuc = data[7];
+    eph.e = data[8];
+    eph.cus = data[9];
+    eph.a = data[10] * data[10];
+    eph.toes = data[11]; // t_op
+    eph.cic = data[12];
+    eph.omg0 = data[13];
+    eph.cis = data[14];
+    eph.i0 = data[15];
+    eph.crc = data[16];
+    eph.omg = data[17];
+    eph.omgd = data[18];
+    eph.idot = data[19];
+    eph.ndot = data[20]; // Delta_n0_dot
+    eph.sva = data[23] as i32; // URAI_ED
+    eph.svh = data[24] as i32;
+    eph.tgd[0] = data[25]; // TGD
+    eph.tgd[1] = data[27]; // ISC_L1CA
+    eph.tgd[2] = data[28]; // ISC_L2C
+    eph.tgd[3] = data[29]; // ISC_L5I5
+    eph.tgd[4] = data[30]; // ISC_L5Q5
+    if v4type == 2 || v4type == 42 {
+        // CNAV: 8 orbits
+        eph.ttr = adjweek(gpst2time(data[32] as i32, data[31]), toc);
+        eph.week = data[32] as i32; // wn_op
+        eph.type_ = 1; // CNAV
+    } else {
+        // CNV2: 9 orbits
+        eph.tgd[5] = data[31]; // ISC_L1Cd
+        eph.ttr = adjweek(gpst2time(data[36] as i32, data[35]), toc);
+        eph.week = data[36] as i32;
+        eph.type_ = 2; // CNV2
+    }
+    eph.toe = adjweek(gpst2time(eph.week, eph.toes), toc);
+    // no traditional IODE: pseudo-IODE from toes for dedup (sat+iode+type unique)
+    eph.iode = (eph.toes as i32 / 300) % 256;
+    eph.iodc = eph.iode;
+    eph.fit = 0.0;
+    eph
+}
+
+/// fidelity: decode_eph_bds_cnav — BDS CNV1(type2)/CNV2(type3)/CNV3(type4);
+/// no week field: derived from Toc, times converted BDT→GPST
+fn decode_eph_bds_cnav(sat: i32, toc: Gtime, data: &[f64], v4type: i32) -> Eph {
+    let mut eph = Eph::default();
+    eph.sat = sat;
+    eph.toc = bdt2gpst(toc);
+    eph.f0 = data[0];
+    eph.f1 = data[1];
+    eph.f2 = data[2];
+    eph.adot = data[3];
+    eph.crs = data[4];
+    eph.deln = data[5];
+    eph.m0 = data[6];
+    eph.cuc = data[7];
+    eph.e = data[8];
+    eph.cus = data[9];
+    eph.a = data[10] * data[10];
+    eph.toes = data[11]; // ToE in BDT
+    eph.cic = data[12];
+    eph.omg0 = data[13];
+    eph.cis = data[14];
+    eph.i0 = data[15];
+    eph.crc = data[16];
+    eph.omg = data[17];
+    eph.omgd = data[18];
+    eph.idot = data[19];
+    eph.ndot = data[20];
+    let (_, bdt_week) = time2bdt(toc);
+    if v4type == 55 {
+        // CNV3 (Table A24): 8 orbits
+        eph.sva = data[27] as i32; // SISMAI
+        eph.svh = data[28] as i32; // Health
+        eph.tgd[1] = data[30]; // TGD_B2bI
+        eph.week = bdt_week;
+        eph.ttr = bdt2gpst(bdt2time(bdt_week, data[31])); // t_tm
+        eph.iode = (eph.toes as i32 / 300) % 256;
+        eph.iodc = eph.iode;
+        eph.type_ = 4; // CNAV-3
+    } else {
+        // CNV1 (A22)/CNV2 (A23): 9 orbits
+        eph.sva = data[31] as i32; // SISMAI
+        eph.svh = data[32] as i32;
+        eph.tgd[2] = data[29]; // TGD_B1Cp
+        eph.tgd[3] = data[30]; // TGD_B2ap
+        if v4type == 53 {
+            eph.tgd[4] = data[27]; // ISC_B1Cd (CNV1)
+        } else {
+            eph.tgd[5] = data[28]; // ISC_B2ad (CNV2)
+        }
+        eph.iodc = data[34] as i32;
+        eph.week = bdt_week;
+        eph.ttr = bdt2gpst(bdt2time(bdt_week, data[35]));
+        eph.iode = data[38] as i32; // explicit IODE
+        eph.type_ = if v4type == 53 { 2 } else { 3 }; // CNAV-1 or CNAV-2
+    }
+    eph.toe = adjweek(bdt2gpst(bdt2time(eph.week, eph.toes)), eph.toc);
+    eph.ttr = adjweek(eph.ttr, eph.toc);
+    eph
+}
+
+/// fidelity: readrnxnavb v4 state machine — marker lines select v4type; EPH
+/// records accumulate orbit fields until the type's count, then decode.
+/// STO/ION records are consumed for state-machine correctness (typed data is
+/// skipped — upstream stores UTC/iono parameters into nav but no consumer of
+/// this crate reads them yet).
+fn read_rnx4_body<'a, I: Iterator<Item = &'a str>>(lines: &mut std::iter::Peekable<I>, nav: &mut Nav) {
+    let mut v4type = 0i32;
+    // EPH accumulation state
+    let mut i = 0usize;
+    let mut data = [0.0f64; 64];
+    let mut sat = 0i32;
+    let mut sys_opt: Option<NavSys> = None;
+    let mut toc = Gtime::default();
+    let mut eph_v4type = 0i32;
+    let mut rec_text = String::new();
+    // STO consumption state: first line carries the type id, second the data
+    let mut sto_first = true;
+    while let Some(line) = lines.next() {
+        if line.starts_with('>') {
+            v4type = v4_marker_type(line);
+            sto_first = true;
+            continue;
+        }
+        if v4type == 0 {
+            continue;
+        }
+        if (100..200).contains(&v4type) {
+            // STO: two lines per record — fidelity: first carries the type, second data
+            if sto_first {
+                sto_first = false;
+            } else {
+                sto_first = true;
+            }
+            continue;
+        }
+        if (300..400).contains(&v4type) {
+            // ION records: consumed without storing (see note above)
+            continue;
+        }
+        if v4type >= 100 {
+            continue;
+        }
+        // EPH record — accumulate flat fields AND the raw text: the CNAV-family
+        // decoders read the flat array, LNAV/INAV/FNAV/D1 records reuse the verified
+        // v3 text parser (identical body layout, fidelity: readrnxnavb)
+        if i == 0 {
+            eph_v4type = v4type;
+            sys_opt = v4_sys(v4type);
+            let padded = format!("{:<80}", line);
+            let id = &padded[0..3];
+            let Some(sys) = sys_opt else {
+                v4type = 0;
+                continue;
+            };
+            sat = sat_from_id(id, sys);
+            if sat == 0 {
+                continue;
+            }
+            rec_text = format!("{}
+", line);
+            let ep = parse_epoch19(&padded[4..23]);
+            toc = epoch2time(&ep);
+            let mut k = 0;
+            for fld in fields19(&padded[23..]).iter() {
+                if k >= 3 {
+                    break;
+                }
+                data[i] = str2num(fld);
+                i += 1;
+                k += 1;
+            }
+        } else {
+            rec_text.push_str(line);
+            rec_text.push('\n');
+            let padded = format!("{:<80}", line);
+            for fld in fields19(&padded[4.min(padded.len())..]).iter() {
+                if i >= 64 {
+                    break;
+                }
+                data[i] = str2num(fld);
+                i += 1;
+            }
+        }
+        let ndata = v4_eph_ndata(eph_v4type);
+        if i >= ndata {
+            let sys = sys_opt.unwrap();
+            match eph_v4type {
+                2 | 42 | 3 | 43 => {
+                    let eph = decode_eph_cnav(sat, toc, &data, eph_v4type);
+                    nav.eph.push(eph);
+                }
+                53 | 54 | 55 => {
+                    let eph = decode_eph_bds_cnav(sat, toc, &data, eph_v4type);
+                    nav.eph.push(eph);
+                }
+                21 | 11 => {}
+                _ => {
+                    if let Ok(eph) = parse_nav_record(sys, &rec_text) {
+                        nav.eph.push(eph);
+                    }
+                }
+            }
+            i = 0;
+            data = [0.0; 64];
+            rec_text.clear();
+        }
+    }
+}
+
+/// sat number from a v4 sat id (e.g. "G05") — fidelity: satid2no path for v4 records
+fn sat_from_id(id: &str, sys: NavSys) -> i32 {
+    let prn: i32 = id[1..3].trim().parse().unwrap_or(0);
+    if prn <= 0 {
+        return 0;
+    }
+    let prn = if sys == NavSys::Qzs { prn + 192 } else { prn };
+    crate::sig::satno(sys, prn)
+}
+
+fn parse_epoch19(s: &str) -> [f64; 6] {
+    // whitespace-separated y/m/d/h/m/s — the rinex epoch columns
+    let v: Vec<f64> = s.split_whitespace().map(|x| x.parse().unwrap_or(0.0)).collect();
+    let mut ep = [0.0; 6];
+    for (i, x) in v.iter().take(6).enumerate() {
+        ep[i] = *x;
+    }
+    ep
+}
+
+
