@@ -2931,3 +2931,14 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 **续作精确路径**：同窗口对比双方 K 矩阵位置行——或直接对比 P 位置块演化——上游 Pp 可在同一插桩点输出——我方 eng.p 对应——**P 衰减剖面差异即增益差根源**——嫌疑：过程噪声注入差异（静态位置 prn 应零——若我方注入非零则 P 膨胀错误；若上游注入大则反之）或 udpos 时间更新缺失环节
 
 **上游插桩运行方法**：cd /tmp/upstream_run/work/rundir && GAINPROBE=1 mrtk run -s -p PORT -o ../conf.toml -r 2——60s 窗口足够覆盖首历元
+
+## ★★ 战役转折实证（20:20）——位置方差每历元重置是真实机制，收敛行为初现
+
+**上游铁证**：P0/P1/P2 pre-update 恒精确 900（VAR_POS）——20/20 历元——**位置方差每历元重种子**——触发机制未明（非过程噪声 config position_h/v=0——非 udpos 逻辑——watchdog 频率不符——续作用上游 trace level2+重跑定位——浮点重置/filreset/backup 恢复链候选）
+
+**复刻实验 POS_RESEED 已落地 engine.rs**：首历元组首次出现收敛剖面 6.7→7.1→5.3→4.0→**3.2m** 阶梯下降（原平坦卡死 6.x）——方向验证——但 median 未变（10.5）——watchdog 15历元重置周期性毁灭收敛——**reset 与 reseed 的相互作用是下一关键**——上游重置后能快速重锚正是因为 reseed 机制而存在
+
+**续作精确序列**：
+1. 上游 trace level2 重跑抓 "reset rtk position due to large variance"/"float persisted" 行——定位 900 重种子的真实触发器
+2. 若确认动力学模式语义（dynamics=on? 检查 conf pos1-dynamics）——则 PPP-RTK 车道结构与我方静态假设根本不同——udpos 全件需重核
+3. 测量一致性战役并行——发散段残差解剖

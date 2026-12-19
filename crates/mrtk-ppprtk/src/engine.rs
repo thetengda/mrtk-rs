@@ -141,6 +141,17 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         false,
         inp.stats_tconstiono,
     );
+    // experiment: upstream probe shows P0/P1/P2 pre-update exactly VAR_POS
+    // every epoch — positions re-seed variance-wise per epoch in the upstream
+    // kinematic lane (mechanism under forensic review — ledger). replicate the
+    // effect to test whether convergence behavior transforms
+    if std::env::var("POS_RESEED").is_ok() && !fresh {
+        for i in 0..3usize {
+            if i < nx {
+                eng.p[i + i * nx] = crate::udstate::VAR_POS;
+            }
+        }
+    }
     if eng.layout.nt > 0 {
         udtrop(
             &mut eng.x,
