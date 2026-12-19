@@ -132,7 +132,9 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
             break;
         }
         let start = i0 + 16;
-        let time_gps_s = (week as f64) * 604800.0 + ch.l6.tow_last as f64;
+        // fidelity: gtime-scale consistency — unix-scale seconds (315964800 = unix time
+        // of the gps epoch) so bank entries align with observation times directly
+        let time_gps_s = 315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
         let facility_match =
             ch.mask.l6facility == ch.facility || ch.mask.l6facility == 0 || ch.facility == 0;
         let before = ch.l6.nbit;

@@ -44,9 +44,8 @@ fn main() {
             }
             frame_idx += 1;
         }
-        // obs time is unix-scale; bank entries are week*604800+tow (GPS scale)
-        // convert: gps_sec = unix - 315964800 + 18 (leap seconds 2019)
-        let t = sec as f64 - 315964800.0 + 18.0;
+        // bank entries are unix-scale gtime after the timebase fix — direct use
+        let t = sec as f64;
         for net in 1..=20 {
             if let Some(_set) = mrtk_clas::corr::bank_get_close(&ch.bank, t, net, false) {
                 epochs_with_corr += 1;
