@@ -284,7 +284,13 @@ fn main() {
                 if let Some(zg) = corr.zwd.get(g.index) {
                     if let Some(zd) = zg.data {
                         let age = t - zd.time_gps_s;
-                        if let Some((zr, wr)) = mrtk_clas::interp::trop_data_ratio(zd.ztd as f64, zd.zwd as f64, age, 2.3, 0.15) {
+                        if let Some((zr, wr)) = mrtk_clas::interp::trop_data_ratio(
+                            zd.ztd as f64,
+                            zd.zwd as f64,
+                            age,
+                            2.3,
+                            0.15,
+                        ) {
                             let w = weights[k] as f64;
                             ztd_r_acc += zr * w;
                             zwd_r_acc += wr * w;
@@ -293,10 +299,15 @@ fn main() {
                     }
                 }
             }
-            let (ztd_ratio, zwd_ratio) = if wsum > 0.0 { (ztd_r_acc / wsum, zwd_r_acc / wsum) } else { (0.0, 0.0) };
+            let (ztd_ratio, zwd_ratio) = if wsum > 0.0 {
+                (ztd_r_acc / wsum, zwd_r_acc / wsum)
+            } else {
+                (0.0, 0.0)
+            };
             let azel_pair = [azel[0], el];
             let mw_full = mrtk_models::atmos::tropmapf(time, &pos0, &azel_pair);
-            let trop_corr = mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, 2.3, 0.15, mw_full, mw_full);
+            let trop_corr =
+                mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, 2.3, 0.15, mw_full, mw_full);
             let g2 = GridCtx {
                 stec_series: gridctx.stec_series,
                 index: gridctx.index,
