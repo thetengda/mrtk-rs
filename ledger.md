@@ -1124,3 +1124,4 @@ sub-mm (mean3d 0.9mm overall is dominated by ep0-2 transient). strict display
 compliance (0.1mm at pos-file precision) not yet claimed for ep0 only.
 remaining M7 items: (1) ep0 2mm cold-start residue, (2) D2r RTK ratio column
 (manage_amb wrapper port), (3) PPP-AR lane alignment (OSB reference).
+workspace state at D3 close: 119/119 tests green, clippy clean, fmt clean, pushed.
