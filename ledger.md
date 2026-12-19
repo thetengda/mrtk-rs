@@ -1015,3 +1015,17 @@ never sees (the remaining detection asymmetry), plus detslp_ll edge semantics.
 NEXT session entry: compare the full event lists (/tmp/upslip.txt vs PPP_DEBUG output)
 sat by sat, find which sats mine misses, port per-frequency gf memory + remaining
 detectors. this is the final mile for M7 PPP compliance.
+
+## 2026-12-19 D3 session 14b: per-sat detection breakdown — sat27 is the gap
+sat3: 21 vs 21 EXACT MATCH. sat10: 6 vs 3. sat27: **19 vs 6** — the biggest gap, and
+sat27 is precisely the satellite whose iono state diverges most in the tail (-1.88).
+missing sat27 detections => mine never resets those states => wrong values propagate
+through random-walk => tail position drift. root cause candidates for missing
+detections on low-el marginal satellites: (1) upstream gfmeas uses sigplan-resolved
+slots/frequencies — mine uses fixed l[0]/l[1]; for marginal tracking the second slot
+may carry different observables; (2) upstream per-frequency gf memory gf[f]; (3) the
+rate-learning behavior across the many short outages of a setting satellite — my
+implementation extrapolates differently when dt pattern varies. NEXT: dump mine's
+sat27 gf inputs (dg/dt/rate per epoch, PPP_GFDBG-style) and upstream's equivalents,
+compare the decision chain epoch by epoch — this isolates exactly which input or
+rule diverges. sessions assets all in place.
