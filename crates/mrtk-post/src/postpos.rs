@@ -102,13 +102,23 @@ fn detect_rinex(path: &Path) -> RnxKind {
 }
 
 /// read all input files, splitting obs/nav — fidelity: readobsnav input dispatch
+/// input bundle — fidelity: readobsnav outputs (obs+nav) plus precise products
+pub struct Inputs {
+    pub obs: Vec<mrtk_io::rinex_obs::Obs>,
+    pub nav: mrtk_nav::eph::Nav,
+    pub sp3: Vec<mrtk_nav::peph::Peph>,
+    pub clk: Vec<mrtk_io::clk::Pclk>,
+}
+
 fn read_inputs(
     infile: &[&str],
     rov: &str,
     base: &str,
-) -> Option<(Vec<mrtk_io::rinex_obs::Obs>, mrtk_nav::eph::Nav)> {
+) -> Option<Inputs> {
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
+    let mut sp3: Vec<mrtk_nav::peph::Peph> = Vec::new();
+    let mut clk: Vec<mrtk_io::clk::Pclk> = Vec::new();
     let mut nobs_files = 0;
     let mut rcv = 1u8;
     for f in infile {
@@ -116,6 +126,20 @@ fn read_inputs(
         let p = Path::new(&path);
         if !p.exists() {
             return None; // missing input — upstream stat<0
+        }
+        // extension-detected precise products — fidelity: upstream file-type dispatch
+        let lower = path.to_lowercase();
+        if lower.ends_with(".sp3") {
+            if let Ok(mut v) = mrtk_io::sp3::read_sp3(p) {
+                sp3.append(&mut v);
+            }
+            continue;
+        }
+        if lower.ends_with(".clk") {
+            if let Ok(mut v) = mrtk_io::clk::read_clk(p) {
+                clk.append(&mut v);
+            }
+            continue;
         }
         match detect_rinex(p) {
             RnxKind::Obs => {
@@ -162,7 +186,7 @@ fn read_inputs(
     if nobs_files == 0 {
         return None;
     }
-    Some((obs, nav))
+    Some(Inputs { obs, nav, sp3, clk })
 }
 
 /// one processing pass over the span — fidelity: procpos for PMODE_SINGLE forward
@@ -353,7 +377,7 @@ pub fn postpos(
     };
     let tss = tunit * (sow / tunit).floor();
     let read = read_inputs(infile, rov, base);
-    let Some((obs, nav)) = read else { return -1 };
+    let Some(Inputs { obs, nav, sp3, clk }) = read else { return -1 };
     // fidelity: warn_snrmask_no_cn0 — once per postpos call, per receiver, when the
     // mask is enabled but the receiver's observations carry no C/N0 anywhere
     {
