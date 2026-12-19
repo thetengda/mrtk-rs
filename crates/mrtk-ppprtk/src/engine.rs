@@ -457,6 +457,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     .map(|k| format!("{:.4}", qb[k + k * pairs.nb]))
                     .collect();
                 eprintln!("ar qdiag: {}", qd.join(" "));
+                let r0: Vec<String> = (0..pairs.nb.min(6))
+                    .map(|k| format!("{:.4}", qb[k]))
+                    .collect();
+                eprintln!("ar qrow0: {}", r0.join(" "));
             }
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
             if info == 0 {
