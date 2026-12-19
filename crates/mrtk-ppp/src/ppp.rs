@@ -150,6 +150,7 @@ impl Ppp {
 /// fidelity: udpos_ppp kinematic-no-dynamics + first-epoch init
 thread_local! {
     static EPOCH_NO: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static DUMP_DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn udpos(ppp: &mut Ppp, rr0: &[f64; 3]) {
@@ -370,7 +371,7 @@ pub fn ppp_epoch(
             }
             return None;
         }
-        if std::env::var("PPP_DUMP_FILTER").is_ok() && EPOCH_NO.with(|e| e.get()) == 1 {
+        if std::env::var("PPP_DUMP_FILTER").is_ok() && EPOCH_NO.with(|e| e.get()) == 1 && _iter == 0 && !DUMP_DONE.with(|d| d.replace(true)) {
             use std::io::Write;
             let mut f = std::fs::File::create("/tmp/fdump.txt").unwrap();
             writeln!(f, "nx {} nv {}", NX, nv).unwrap();
@@ -756,7 +757,7 @@ fn ppp_res(
             v.push(yv);
             msat.push(i);
             // variance
-            let mut var = ppp_varerr(el, f, !is_phase, &ppp.opt);
+            let mut var = ppp_varerr(el, f, is_phase, &ppp.opt);
             // fidelity: mrtk_ppp.c:1783 — variance adds trop model error SQR(0.01) (vart) plus
             // uraratio*var_rs (ephemeris) and SQR(C)*vari (zero for IONOOPT_EST). vart dominates:
             // it inflates phase sigma from ~5mm to ~11mm, preventing the phase over-constraint
