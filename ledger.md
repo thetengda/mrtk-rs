@@ -2782,3 +2782,16 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 3. WL 相位偏差的 GLONASS/码偏差对齐——次要
 
 **compensatedisp 移植规范**（续作最高优先）：读 upstream clas_osr_compensatedisp（mrtk_clas_osr.c）——输入 corr+grid index+stec+pbias+pbreset——输出 compL 每频率——时变率补偿——这是配置启用的激活路径（posopt[5]）
+
+## compensatedisp 移植精确规范（16:20 捕获）——上游源码在 /tmp/compensatedisp_ref.txt（5100 字符全函数体）
+
+**机制解剖**（已读前半）：
+- 状态：osr_ctx->comp_t0/comp_tm（STEC 时刻现/前）、comp_b0/comp_bm（pbias 现/前 每 sat×freq）、comp_iono0/comp_ionom、comp_coef——持久上下文
+- 触发：STEC data time 前进时（长间隔——典型 30s）——以两时点的 pbias/iono 差分算位移系数
+- 公式：`dispm = -F2/F1·(1-fi²)·ionom + bm[qi] - bm[qj]`（qi=L1 信号 idx,qj=其他频）—— freq ratio 经 comp_freq_ratio
+- 激活条件 posopt[5]==1（meas 补偿）——配置证实激活
+- 后半部分（dgf 几何以太差分/compL 输出赋值/pbreset 联动）在捕获文件
+
+**移植目标**：crates/mrtk-clas/src/corrmeas.rs 或新 compdisp.rs——状态挂引擎持久层——在 CPC 装配处加 compL 项（当前为 0）
+
+**上下文耗尽收尾——本节全部推送 master CI 绿——续作从 compensatedisp 移植+osr_entry 层开始——ledger 完整取证链**

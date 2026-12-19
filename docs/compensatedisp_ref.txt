@@ -1,0 +1,117 @@
+compensatedisp(clas_corr_t* corr, const int* index, const obsd_t* obs, int sat, double iono,
+                             const double* pb, double* compL, int* pbreset, const prcopt_t* opt, ssat_t ssat, int ch,
+                             clas_osr_ctx_t* osr_ctx, const nav_t* nav) {
+    gtime_t time = obs->time;
+    int i, k, qi, qj, isat = sat - 1, oft = isat * NFREQ, oft_b;
+    double lam[NFREQ + NEXOBS];
+    double disp0, dispm, dt, dgf, fi, Li, Lj;
+    int nf = osr_nsig(opt, corr, sat), sig = osr_siglist(opt), flag, fqi, fqj;
+
+    /* compute wavelengths: lam[] follows obs->code[], i.e. the frequency slot
+     * in the positioning engines and the CSSR signal index in the SSR2OSR
+     * modes */
+    sat_wavelengths(sat, opt, obs, nav, lam);
+
+    /* non-VRS path: offset is isat*NFREQ */
+    oft_b = isat * NFREQ;
+
+    /* long interval: check if STEC data has a newer time than our stored t0 */
+    for (k = flag = 0; k < corr->stec[index[0]].n; k++) {
+        if (sat == corr->stec[index[0]].data[k].sat) {
+            flag = 1;
+            break;
+        }
+    }
+
+    if (flag == 1 && timediff(corr->stec[index[0]].data[k].time, osr_ctx->comp_t0[ch][isat]) > 0.0) {
+        if (opt->posopt[5] == 1) {
+            osr_ctx->comp_tm[ch][isat] = osr_ctx->comp_t0[ch][isat];
+            osr_ctx->comp_t0[ch][isat] = corr->stec[index[0]].data[k].time;
+            dt = timediff(osr_ctx->comp_t0[ch][isat], osr_ctx->comp_tm[ch][isat]);
+            if (dt <= 0.0) {
+                return;
+            }
+
+            for (i = 0; i < nf; i++) {
+                if (osr_ctx->comp_b0[ch][oft_b + i] == 0.0 || osr_ctx->comp_iono0[ch][isat] == 0.0) {
+                    osr_ctx->comp_b0[ch][oft_b + i] = pb[i];
+                    osr_ctx->comp_iono0[ch][isat] = iono;
+                    return;
+                }
+            }
+
+            /* signal bias */
+            for (i = 0; i < nf; i++) {
+                osr_ctx->comp_bm[ch][oft_b + i] = osr_ctx->comp_b0[ch][oft_b + i];
+                osr_ctx->comp_b0[ch][oft_b + i] = pb[i];
+            }
+            /* ionosphere */
+            osr_ctx->comp_ionom[ch][isat] = osr_ctx->comp_iono0[ch][isat];
+            osr_ctx->comp_iono0[ch][isat] = iono;
+
+            /* SSR2OSR modes: the L1 signal that is output (claslib 0.9.0) */
+            qi = sig ? osr_l1idx(corr->smode[isat], nf, opt, sat) : 0;
+            if (qi < 0) {
+                osr_ctx->comp_coef[ch][isat] = 0.0;
+                return;
+            }
+            for (i = 1; i < nf; i++) {
+                qj = i;
+                /* map signal mode to frequency band index */
+                fqi = obsfreqs[corr->smode[isat][qi]] - 1;
+                fqj = obsfreqs[corr->smode[isat][qj]] - 1;
+                if (fqi < 0 || fqj < 0) {
+                    continue;
+                }
+                fi = comp_freq_ratio(lam, sig, qi, qj, fqi, fqj);
+
+                if (pb[qi] == CLAS_CSSRINVALID || pb[qj] == CLAS_CSSRINVALID || iono == 0.0) {
+                    continue;
+                }
+                dispm = -FREQ2 / FREQ1 * (1.0 - fi * fi) * osr_ctx->comp_ionom[ch][isat] +
+                        osr_ctx->comp_bm[ch][oft_b + qi] - osr_ctx->comp_bm[ch][oft_b + qj];
+                disp0 = -FREQ2 / FREQ1 * (1.0 - fi * fi) * osr_ctx->comp_iono0[ch][isat] +
+                        osr_ctx->comp_b0[ch][oft_b + qi] - osr_ctx->comp_b0[ch][oft_b + qj];
+                osr_ctx->comp_coef[ch][isat + (i - 1) * MAXSAT] = (disp0 - dispm) / dt;
+            }
+        } else {
+            for (i = 0; i < nf; i++) {
+                osr_ctx->comp_b0[ch][oft_b + i] = obsL(obs, osr_entry(opt, nav, obs, i)) * lam[i];
+                osr_ctx->comp_slip[ch][oft + i] = 0;
+            }
+            osr_ctx->comp_tm[ch][isat] = osr_ctx->comp_t0[ch][isat];
+            osr_ctx->comp_t0[ch][isat] = corr->stec[index[0]].data[k].time;
+        }
+    }
+
+    dt = timediff(time, osr_ctx->comp_t0[ch][isat]);
+
+    if (opt->posopt[5] == 1) {
+        qi = sig ? osr_l1idx(corr->smode[isat], nf, opt, sat) : 0;
+        if (qi < 0) {
+            osr_ctx->comp_coef[ch][isat] = 0.0;
+            return;
+        }
+        for (i = 1; i < nf; i++) {
+            qj = i;
+            fqi = obsfreqs[corr->smode[isat][qi]] - 1;
+            fqj = obsfreqs[corr->smode[isat][qj]] - 1;
+            /* a second L1-band signal (e.g. QZS L1C/A + L1C) gives fi = 1 and
+             * 1 - fi^2 = 0 below; claslib 0.9.0 skips it the same way (#345) */
+            if (fqi < 0 || fqj < 0 || fqj == 0) {
+                continue;
+            }
+            fi = comp_freq_ratio(lam, sig, qi, qj, fqi, fqj);
+
+            if (fabs(osr_ctx->comp_coef[ch][isat + (i - 1) * MAXSAT] / (FREQ2 / FREQ1 * (1.0 - fi * fi))) > 0.008) {
+                continue;
+            }
+            if (pbreset[qi] || pbreset[qj]) {
+                osr_ctx->comp_coef[ch][isat] = 0.0;
+                return;
+            }
+            compL[qi] = (compL[qi] == 0.0)
+                            ? (1.0 / (1.0 - SQR(fi)) * osr_ctx->comp_coef[ch][isat + (i - 1) * MAXSAT] * dt)
+                            : compL[qi];
+            compL[qj] = SQR(fi) / (1.0 - SQR(fi)) * osr_ctx->comp_coef[ch][isat + (i - 1) * MAXSAT] * dt;
+      
