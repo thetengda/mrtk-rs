@@ -3399,3 +3399,16 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **诚实评估**：PAR  fixes 质量参差（0.745m——错固定风险）——上游 chi-square 验证链（fix_chi_square=5.0）未移植——错固定防护缺失——**下一移植件明确：fix/hold chi-square validation**
 
 **性能注意**：对称化 O(nx²)=900²/历元——运行时长增加——如 CI 超时需优化（uplo 技巧）
+
+## fix-and-hold 验证链完整捕获（14:00）——下一移植单元规格
+
+**上游链**（逐环节）：
+1. resamb 成功(nb>1) → **zdres 用 xa 重算**改正测量（cpc 上下文保存/恢复——load/save_ppp_osr_cpc）
+2. ddres TRD 阶段产出固定解残差 → filter2 验证 pass
+3. **chisq = vv/chisqr[dof]**（dof=cnt-NP-1）——`chisq < 5.0` 才 stat=SOLQ_FIX——**ratio 不是充分条件——错固定被拒**
+4. `chisq < 0.5` 且 minfix 累计且 FIXHOLD 且 pdop 达标 → **holdamb**——模糊度以 0.001 方差钉住——固定态自维持
+5. arfilter 机制：AR 持续失败时新锁定星延迟入队重试
+
+**移植规格**（续作开门）：chisq 计算（filter2 已有创新向量——vv=v'Q⁻¹v 需扩展输出）→ 验证分支 → holdamb（resamb.rs 新函数——机制文本在 ledger 早段）——**这是错固定防护+固定自维持的双机制——上游 84s 固定后永不回退的全部秘密**
+
+**本段 145+ 提交——PAR 落地 10 FIXED——验证链是最后结构件**
