@@ -1926,3 +1926,22 @@ bank 内 cbias 存在但 L1 槽缺失（slot1-3 有值 0.66/1.04/-0.18）——L
 5. 以上清零后：对照上游金标 ref_L6.nmea/960627.pos 做显示精度战役（终点线）
 
 **探针资产**：ZERO_BASELINE/FREEZE_POS/V_TREND/NO_SLIP/CODE_ONLY/NO_IONO_EST/SD_DEBUG/ST8_DEBUG 全部 env 门控在位
+
+## 配置对齐战役——新主线（20:20 转折性发现）
+
+**重大发现**：金标 benchmark 配置是 **L1+L5（无 L5 的星 L1-only）**——harness 原 L1+L2 错误，已修槽位映射。且发现权重链关键缺项：
+
+**varerr 完整公式**（上游）：
+```
+var = a² + b²/sin²el + c² + d²
+a = fact·err[1], b = fact·err[2], fact = eratio[0]·sysfactor (code时)
+c = stats_erriono（电离层改正不确定度）
+d = stats_errtrop（对流层改正不确定度）
+```
+**c²/d² 缺失意味滤波过度信任改正后测量**——残余噪声被迫进入位置——与"残差缓升+位置稳定偏移"症状精确吻合。这是当前头号嫌疑，超过 matmul 语义（已结构验证清白）。
+
+**下段开工精确顺序**：
+1. 查 upstream 默认 stats_erriono/errtrop 值（prcopt 默认初始化或 kinematic.conf——上游 claslib 未克隆需先克隆或从测试配置反推）
+2. harness varerr 闭包补全四项完整公式 + sys 因子
+3. process noise prn[0-4] 精确值对照（上游槽位语义已捕获：prn[3] iono/prn[4] trop/prn[2] bias/prn[0]？）
+4. 重跑 → 残差若稳定化即破案
