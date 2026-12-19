@@ -2172,3 +2172,7 @@ numpy 参照 3 状态 2 测量确定性用例：xp/pp 对角/非对角全部 1e-
 ## use 语义考古半成品（01:10 苏醒续读）
 
 关键捕获：上游 osr[] 跨历元复用 partial-clear——跳过装配的频率 PRC/CPC 残留陈旧/零值——下游 zdres 必然有对应的有效性判断（否则陈旧改正污染）。**下一动作**：读上游 zdres(y 装配)如何检查 PRC/CPC 有效性——是否存在 CPC/PRC==0 跳过或 nf 缩减逻辑。这是 invalid 排除语义的最后一块。已捕获事实：shapiro 由 posopt[7] 门控、elevation mask 在 osr 装配即剔除、health exclude 同处
+
+## 有效性门链定位（01:15 苏醒直接入口）
+
+上游 ddres 测量准入两道门：**validobs(j,f,nf,y)** 和 **valid_zd_sig(rtk,obs,nav,y[ch],nf,f,i,j,m,sati,...)**——这是 invalid 排除语义的精确实施点。我方 ddres 是否有等价门控待查（疑似缺失——即毒测量入滤波的结构性通道）。**苏醒第一动作**：精读这两个函数全文并核对/移植——这很可能是 25m 主病的最后结构性病根（无效/部分改正测量在我方长驱直入）
