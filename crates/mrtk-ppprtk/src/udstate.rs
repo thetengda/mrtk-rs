@@ -7,9 +7,9 @@
 
 use crate::state::{initx, StateLayout};
 
-pub const VAR_POS: f64 = 60.0 * 60.0;
-pub const VAR_VEL: f64 = 10.0 * 10.0;
-pub const VAR_ACC: f64 = 10.0 * 10.0;
+pub const VAR_POS: f64 = 30.0 * 30.0;
+pub const VAR_VEL: f64 = 1.0;
+pub const VAR_ACC: f64 = 1.0;
 
 fn matmul_nn(a: &[f64], b: &[f64], n: usize, m: usize, k: usize, alpha: f64) -> Vec<f64> {
     // C(n,m) = alpha * A(n,k) * B(k,m), row-major
@@ -191,8 +191,8 @@ pub fn udpos(
 // ---------------------------------------------------------------------------
 // fidelity: udtrop — zwd init at INIT_ZWD with std[2]² variance, random-walk
 // process noise; gradient states when tropopt>=ESTG
-pub const INIT_ZWD: f64 = 0.15;
-pub const VAR_GRA: f64 = 0.01 * 0.01;
+pub const INIT_ZWD: f64 = 0.001;
+pub const VAR_GRA: f64 = 1e-6;
 
 #[allow(clippy::too_many_arguments)]
 pub fn udtrop(
