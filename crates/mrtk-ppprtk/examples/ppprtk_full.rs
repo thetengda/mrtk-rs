@@ -430,6 +430,13 @@ fn main() {
                 eng.sol.stat, eng.sol.ns
             );
         }
+        if n_epochs == 5 {
+            let layout = &eng.layout;
+            let nr = layout.nr();
+            let nb_nonzero = (nr..eng.layout.nx()).filter(|&i| eng.x[i] != 0.0).count();
+            let ni_nonzero = (layout.np..layout.np + layout.ni).filter(|&i| eng.x[i] != 0.0).count();
+            println!("probe ep5: bias states nonzero {nb_nonzero} iono nonzero {ni_nonzero} trop zwd {:.4}", eng.x[layout.it()]);
+        }
         n_epochs += 1;
         match eng.sol.stat {
             SOLQ_FIX => n_fixed += 1,

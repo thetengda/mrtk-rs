@@ -1725,3 +1725,10 @@ net7 改正在线束时刻检索正常：zwd 22/80 网格有数据、smode 活�
 1. **udbias 双重索引结构混乱**——外层 per-freq 循环与内层 obs[f.min] 交互可能错误（保真审查必要）
 2. **模糊度状态是否真初始化**——下一探针：x[ib] 非零计数（若全零则相位测量从未正确约束，正是垂直大偏差+不收敛的表现）
 3. QZS 系统 sys=8 在 ddres test_sys m=3 匹配但 m 循环依赖 qzsmodear——路径已通但权重未知
+
+## udbias 探针结果（16:10 决定性）
+ep5: bias 非零 16（8 星×2 频精确正确）、iono 非零 8——**模糊度/电离层状态初始化正常排除嫌疑**。trop zwd=0.1500 恰为 INIT_ZWD——可疑：5 历元后纹丝不动，trop 状态可能从未被测量更新触及（H 矩阵 trop 列或 prectrop2 状态读取断链）。
+
+**新头号嫌疑**：trop 状态更新断链——症状吻合：垂直方向 263m 不收敛（trop-垂直耦合）、水平相对收敛。次嫌疑：H'PH 计算性能妥协版与我后来修正的相互作用。探针路径：检查 prectrop2 的 x_it 读取 index 与 ddres 的 tropu 使用——layout.it() 是否指向正确 zwd 状态。
+
+**当前完整资产**：端到端 release 6.5s 全程、324/356 历元 FLOAT、收敛轨迹在 /tmp/ppprtk_full.pos
