@@ -2416,3 +2416,13 @@ osr->antr[i] = dant[ant_idx]
 **资产**：antmodel 已在 mrtk-models::antenna 就绪（ppp 车道验证过）；atx 文件 /tmp/upstream_run/igs14_L5copy.atx（含 TRM115000/TRM55971/TRM29659 等）；obs 头天线字段空——配置 receiver_type="Trimble NetR9"——atx 中对应型号需查（TRM55971.00 是 NetR9 常见天线）
 **注意**：osr[i].antr[1]=0.0 行存疑——可能 L2 槽特清零——移植时精读上下文
 **附加**：compensatedisp（posopt[5]，iono meas 时间补偿）同区域未移植——`compL[qi] = 1/(1-fi²)·dgf` 公式已捕获——与 iono_compensation="meas" 配置对应
+
+## 天线改正接线与存疑（07:40 实证矩阵）
+
+**实施完成**：atx 加载（TRM55971）+ antmodel + freq 槽位接线——antr 值 3-6.5cm 仰角依赖合理量级
+**实证矩阵**（修正参考点 [-3957235.466,3310368.278,3737529.78] 基准 last50）：
+```
+antr 原样: 0.413   翻转: 0.280   关闭: 0.340
+```
+**翻转最优但边际存疑**——符号或槽位映射细节有误——claslib_pcv_slot 的 f==1→slot4 特例未复刻（我方索引体系不同——L2 正确槽位需核对 atx G02 数据落在哪个 NFREQPCV 槽）——**keep gated 默认关**，NO_ANT/FLIP_ANT 实验门在案
+**苏醒核对**：read_antex 的槽位填充逻辑 vs antx 文件 G01/G02 实际内容——L1 用 slot0 的数据是否真是 G01 的 pcv

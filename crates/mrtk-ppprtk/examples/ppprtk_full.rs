@@ -42,6 +42,20 @@ fn main() {
     let l6 = std::fs::read(format!("{dir}/2019239Q.l6")).unwrap();
     let grid_text = std::fs::read_to_string(format!("{dir}/clas_grid.def")).unwrap();
     let grid_def = mrtk_clas::griddef::read_grid_def(&grid_text).unwrap();
+    // receiver antenna pcv — upstream conf receiver_type="Trimble NetR9" whose
+    // antenna is the TRM55971 family; antr corrects the elevation-dependent
+    // phase center variation that otherwise maps into the vertical position
+    let antx_path = std::env::var("ATX_PATH")
+        .unwrap_or_else(|_| "/tmp/upstream_run/igs14_L5copy.atx".to_string());
+    let pcvs =
+        mrtk_models::antenna::read_antex(std::path::Path::new(&antx_path)).unwrap_or_default();
+    let rcv_pcv = pcvs
+        .iter()
+        .find(|p| p.atype.starts_with("TRM55971"))
+        .or_else(|| pcvs.iter().find(|p| p.atype.starts_with("TRM")));
+    if rcv_pcv.is_none() {
+        eprintln!("warn: no receiver pcv found — antr correction disabled");
+    }
     let plan = SigPlan::default_layout();
 
     let mut epochs: BTreeMap<i64, Vec<_>> = BTreeMap::new();
@@ -553,6 +567,47 @@ fn main() {
                     continue;
                 }
                 let fi = lams[f] / lams[0];
+                // fidelity: clas_osr receiver antenna correction — antmodel
+                // offset+pcv at the satellite azel, slot = frequency-compacted
+                // index (L1/L2/L5 -> 0/1/2 matching the claslib compact layout)
+                let antr_f = if std::env::var("NO_ANT").is_ok() {
+                    0.0
+                } else {
+                    match rcv_pcv {
+                        Some(pcv) => {
+                            let azel_pair = [azel[0], el];
+                            let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
+                            let sys_enum = match sysc {
+                                1 => mrtk_nav::satpos::NavSys::Gps,
+                                5 => mrtk_nav::satpos::NavSys::Qzs,
+                                _ => mrtk_nav::satpos::NavSys::Gps,
+                            };
+                            let ai = mrtk_models::antenna::freq_num2ant_idx(sys_enum, fnum);
+                            if std::env::var("ANT_DEBUG").is_ok() && n_epochs == 30 && f == 0 {
+                                eprintln!(
+                                    "antdbg sat{} ai={} off={:?}",
+                                    o.sat,
+                                    ai,
+                                    pcv.off[ai.max(0) as usize % 5]
+                                );
+                            }
+                            if ai >= 0 {
+                                let del = [0.0f64; 3];
+                                let dant =
+                                    mrtk_models::antenna::antmodel(pcv, &del, &azel_pair, true);
+                                dant.get(ai as usize).copied().unwrap_or(0.0)
+                                    * if std::env::var("FLIP_ANT").is_ok() {
+                                        -1.0
+                                    } else {
+                                        1.0
+                                    }
+                            } else {
+                                0.0
+                            }
+                        }
+                        None => 0.0,
+                    }
+                };
                 if n_epochs == 0 && f == 0 {
                     println!("corrprobe sat{}: iono={:.2} trop={:.2} cbias={:.2} pbias={:.2} comp={:.2} wup={:.2}", o.sat, osr.iono, trop_corr, osr.cbias[f], osr.pbias[f], osr.comp_l[f], 0.0);
                 }
@@ -584,13 +639,21 @@ fn main() {
                 } else {
                     osr.iono
                 };
+                if std::env::var("ANT_DEBUG").is_ok() && n_epochs == 30 && f == 0 {
+                    eprintln!(
+                        "antr sat{} el={:.1} v={:.4}",
+                        o.sat,
+                        el.to_degrees(),
+                        antr_f
+                    );
+                }
                 let cm = if zero_mode {
                     assemble_corrections(0.0, 0.0, 0.0, 0.0, fi, 0.0, 0.0, 0.0, 0.0)
                 } else {
                     assemble_corrections(
                         trop_corr,
                         0.0,
-                        0.0,
+                        antr_f,
                         iono_c,
                         fi,
                         osr.cbias[f],
