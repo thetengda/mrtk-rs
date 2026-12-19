@@ -332,10 +332,25 @@ pub fn udbias(
     ssat: &mut [SsatBias],
     params: &UdbiasParams,
 ) {
-    // outage/reset pass over all satellites
+    // outage/reset pass over all satellites — fidelity: upstream increments
+    // the outage counter only for satellites NOT observed this epoch and
+    // clears it for observed ones; unconditional increment resets everything
+    // within maxout epochs
+    let mut observed = [false; 300];
+    for obsf in obs.iter() {
+        for &(sat, _, _, _) in obsf.iter() {
+            if (1..=300).contains(&sat) {
+                observed[(sat - 1) as usize] = true;
+            }
+        }
+    }
     for f in 0..nf {
         for (i, ss) in ssat.iter_mut().enumerate() {
-            ss.outc[f] += 1;
+            if observed.get(i).copied().unwrap_or(false) {
+                ss.outc[f] = 0;
+            } else {
+                ss.outc[f] += 1;
+            }
             let reset = ss.outc[f] > params.maxout;
             let ib = layout.ib(i + 1, f);
             if ib < nx && x[ib] != 0.0 && (params.modear_inst || reset) {

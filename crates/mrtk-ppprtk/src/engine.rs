@@ -81,6 +81,7 @@ impl PppRtkEngine {
                     vsat: vec![false; nf.max(2)],
                     el: 0.0,
                     fix: vec![0; nf.max(2)],
+                    outc: vec![0u32; nf.max(2)],
                 })
                 .collect(),
             sol: Solution {
@@ -207,7 +208,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         .iter()
         .enumerate()
         .map(|(i, s)| SsatBias {
-            outc: vec![0u32; nf],
+            outc: s.outc.clone(),
             lock: s.lock.clone(),
             slip: if slips.slip.len() > i {
                 slips.slip[i].clone()
@@ -230,6 +231,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     );
     for (i, sb) in ssat_bias.iter().enumerate() {
         eng.ssat[i].lock = sb.lock.clone();
+        eng.ssat[i].outc = sb.outc.clone();
     }
     if fresh && inp.obs.is_empty() {
         eng.sol.stat = SOLQ_NONE;
