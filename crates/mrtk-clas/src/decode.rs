@@ -58,7 +58,34 @@ pub fn svmask2nsat(svmask: u64) -> usize {
         .count()
 }
 
-pub fn sigmask2nsig(sigmask: u16) -> usize {
+pub fn cssr_prn_base(id: usize) -> i32 {
+    match id {
+        0 => 1,   // GPS
+        1 => 1,   // GLO
+        2 => 1,   // GAL
+        3 => 1,   // BDS
+        4 => 193, // QZS
+        _ => 0,
+    }
+}
+
+// fidelity: satno resolution — positive only for valid system+prn combos.
+// GPS 1-32, GLO 1-24, GAL 1-36, BDS 1-63, QZS 193-202 ranges enforced.
+fn cssr_satno(id: usize, prn: i32) -> i32 {
+    if prn <= 0 {
+        return 0;
+    }
+    match id {
+        0 if (1..=32).contains(&prn) => prn,
+        1 if (1..=24).contains(&prn) => 40 + prn,
+        2 if (1..=36).contains(&prn) => 100 + prn,
+        3 if (1..=63).contains(&prn) => 160 + prn,
+        4 if (193..=202).contains(&prn) => 240 + prn - 193 + 1,
+        _ => 0,
+    }
+}
+
+fn sigmask2nsig(sigmask: u16) -> usize {
     (0..CSSR_MAX_SIG)
         .filter(|&j| (sigmask >> j) & 1 != 0)
         .count()
@@ -174,7 +201,22 @@ pub fn decode_cssr_mask(
         i += 1;
         let nsig = sigmask2nsig(cssr.sigmask[id]);
         let nsat_g = svmask2nsat(cssr.svmask[id]);
-        if (seen >> id) & 1 != 0 || ncell + nsat_g > CSSR_MAX_SV {
+        // fidelity: has_unknown_sat — masks carrying satellites that do not
+        // resolve to a valid satno (unknown gnss id, out-of-range prn) drop
+        let unknown = {
+            let mut bad = false;
+            for j in 0..40usize {
+                if (cssr.svmask[id] >> (39 - j)) & 1 != 0 {
+                    let prn = cssr_prn_base(id) + j as i32;
+                    if cssr_satno(id, prn) <= 0 {
+                        bad = true;
+                        break;
+                    }
+                }
+            }
+            bad
+        };
+        if (seen >> id) & 1 != 0 || ncell + nsat_g > CSSR_MAX_SV || unknown {
             clear_cssr_mask(cssr);
             return None;
         }
@@ -228,9 +270,9 @@ mod tests {
         // GPS block: id 0, svmask with sats 1+2 set (bits 39/38), sigmask bit0+1, cmi 1
         setbitu(&mut l6.buff, pos, 4, 0);
         pos += 4;
-        setbitu(&mut l6.buff, pos, 8, 0xFF); // svmask high bits
+        setbitu(&mut l6.buff, pos, 8, 0xC0); // svmask high bits — sats 1+2 only
         pos += 8;
-        setbitu(&mut l6.buff, pos, 32, 0xFFFFFFFF);
+        setbitu(&mut l6.buff, pos, 32, 0);
         pos += 32;
         setbitu(&mut l6.buff, pos, 16, 0b11); // sigmask: two signals
         pos += 16;
@@ -252,8 +294,8 @@ mod tests {
         assert!(sync);
         assert_eq!(cssr.iod, 3);
         assert_eq!(l6.tow0, 432000 / 3600 * 3600);
-        // GPS svmask: all 40 bits set (0xFF+0xFFFFFFFF) => 40 sats, 2 sigs each
-        assert_eq!(svmask2nsat(cssr.svmask[0]), 40);
+        // GPS svmask: sats 1+2 => 2 sats, 2 sigs each
+        assert_eq!(svmask2nsat(cssr.svmask[0]), 2);
         assert_eq!(sigmask2nsig(cssr.sigmask[0]), 2);
         // cmi=0 => implicit full cellmask: two bits per sat
         assert_eq!(cssr.cellmask[0], 0b11);
