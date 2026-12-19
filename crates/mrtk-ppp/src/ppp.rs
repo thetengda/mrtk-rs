@@ -462,8 +462,6 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 let freq = if f == 0 { f0 } else { f1 };
                 // fidelity: udbias_ppp — corr_meas corrected observations when OSB loaded
                 // (see udiono note on the lane-mixup trap)
-                let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
-                let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
                 let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
                 let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
                 // fidelity: same GPS-L1-referenced denominator as udiono_ppp
