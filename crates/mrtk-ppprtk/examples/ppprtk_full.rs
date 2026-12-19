@@ -870,7 +870,11 @@ fn main() {
                     );
                     eprintln!(
                         "ycomp-code sat{} f{} code={} smode0={} smode1={}",
-                        o.sat, f, codes[f], corr.smode[(o.sat - 1) as usize][0], corr.smode[(o.sat - 1) as usize][1]
+                        o.sat,
+                        f,
+                        codes[f],
+                        corr.smode[(o.sat - 1) as usize][0],
+                        corr.smode[(o.sat - 1) as usize][1]
                     );
                     if f == 0 {
                         for (k, se) in series.iter().enumerate().take(2) {
@@ -988,7 +992,10 @@ fn main() {
                     .filter_map(|se| se.data.iter().find(|d| d.sat == probe_sat))
                     .map(|d| (t - d.time_gps_s) as i64)
                     .min();
-                eprintln!("series ep{} sat{} member_of={} freshest_age={:?}", n_epochs, probe_sat, n_member, fresh);
+                eprintln!(
+                    "series ep{} sat{} member_of={} freshest_age={:?}",
+                    n_epochs, probe_sat, n_member, fresh
+                );
             }
         }
         if std::env::var("BISOBS_DEBUG").is_ok() && (1566921639.0 - t).abs() < 0.5 {
