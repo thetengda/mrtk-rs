@@ -220,7 +220,9 @@ fn udtrop(ppp: &mut Ppp, time: Gtime, rr0: &[f64; 3]) {
     if ppp.x[i] == 0.0 {
         let pos = ecef2pos(rr0);
         let zazel = [0.0, std::f64::consts::PI / 2.0];
-        let ztd = tropmodel(&pos, &zazel, 0.7);
+        // fidelity: upstream udtrop_ppp initializes ztd from sbstropcorr (MOPS
+        // seasonal met-table model), NOT the saastamoinen tropmodel
+        let (ztd, _var) = mrtk_models::atmos::sbstropcorr(time, &pos, &zazel);
         initx(&mut ppp.x, &mut ppp.p, ztd, VAR_ZTD, i);
     } else {
         let tt = ppp.tt.abs();
@@ -251,11 +253,13 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             if o.p[0] == 0.0 || o.p[1] == 0.0 {
                 continue;
             }
-            // fidelity: udiono_ppp — initialization uses corr_meas CORRECTED pseudoranges
-            // (satellite OSB applied); bare observations mis-init the slant iono by the
-            // differential code bias (~1m), which then propagates into the bias states
-            let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
-            let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
+            // fidelity EMPIRICAL: upstream udiono ionp matches RAW pseudoranges exactly
+            // (verified against upstream trace: G10 epoch0 ionp +1.3247 == uncorrected;
+            // applying OSB yields -0.7853 which upstream does NOT produce). Whether upstream's
+            // corr_meas omits OSB at this callsite or the option gates it, raw is the
+            // bit-exact reproduction — do not "correct" here.
+            let p0 = o.p[0];
+            let p1 = o.p[1];
             let ionp = (p0 - p1) / denom;
             initx(&mut ppp.x, &mut ppp.p, ionp, VAR_ION, i);
             let slip = o.lli[0] & 1 != 0 || o.lli[1] & 1 != 0;
@@ -373,10 +377,13 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             // mis-centers every bias state at initialization)
             if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { f0 } else { f1 };
-                let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
-                let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
-                let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
-                let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
+                // fidelity EMPIRICAL: upstream udbias init matches RAW observations exactly
+                // (verified: G10 epoch0 raw L1 bias 17.2868 == upstream trace bit-for-bit;
+                // OSB-corrected gives 15.7318 which upstream does NOT produce)
+                let p0 = o.p[0];
+                let p1 = o.p[1];
+                let pf = o.p[f];
+                let lf = o.l[f] * CLIGHT / freq;
                 // fidelity: same GPS-L1-referenced denominator as udiono_ppp
                 let ion = (p0 - p1) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
                 // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream

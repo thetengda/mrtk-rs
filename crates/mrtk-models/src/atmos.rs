@@ -207,3 +207,58 @@ mod tests {
         assert_eq!(interpvar(95.0, &var), 1.0);
     }
 }
+
+/// MOPS met parameter table interpolation. fidelity: getmet mrtk_sbas.c
+fn getmet(lat_deg: f64) -> [f64; 10] {
+    const METPRM: [[f64; 10]; 5] = [
+        [1013.25, 299.65, 26.31, 6.30e-3, 2.77, 0.00, 0.00, 0.00, 0.00e-3, 0.00],
+        [1017.25, 294.15, 21.79, 6.05e-3, 3.15, -3.75, 7.00, 8.85, 0.25e-3, 0.33],
+        [1015.75, 283.15, 11.66, 5.58e-3, 2.57, -2.25, 11.00, 7.24, 0.32e-3, 0.46],
+        [1011.75, 272.15, 6.78, 5.39e-3, 1.81, -1.75, 15.00, 5.36, 0.81e-3, 0.74],
+        [1013.00, 263.65, 4.11, 4.53e-3, 1.55, -0.50, 14.50, 3.39, 0.62e-3, 0.30],
+    ];
+    let lat = lat_deg.abs();
+    if lat <= 15.0 {
+        METPRM[0]
+    } else if lat >= 75.0 {
+        METPRM[4]
+    } else {
+        let j = (lat / 15.0) as usize;
+        let a = (lat - j as f64 * 15.0) / 15.0;
+        let mut m = [0.0; 10];
+        for i in 0..10 {
+            m[i] = (1.0 - a) * METPRM[j - 1][i] + a * METPRM[j][i];
+        }
+        m
+    }
+}
+
+/// SBAS tropospheric delay correction (MOPS model). fidelity: sbstropcorr
+/// mrtk_sbas.c — seasonal met-table hydrostatic+wet zenith delay scaled by the
+/// MOPS mapping function. returns (slant delay m, variance m²)
+pub fn sbstropcorr(time: Gtime, pos: &[f64; 3], azel: &[f64; 2]) -> (f64, f64) {
+    const K1: f64 = 77.604;
+    const K2: f64 = 382000.0;
+    const RD: f64 = 287.054;
+    const GM: f64 = 9.784;
+    const G: f64 = 9.80665;
+    let sinel = azel[1].sin();
+    let h = pos[2];
+    if !(-100.0..=10000.0).contains(&h) || azel[1] <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let mut met = getmet(pos[0].to_degrees());
+    let c = (2.0 * std::f64::consts::PI
+        * (time2doy(time) - if pos[0] >= 0.0 { 28.0 } else { 211.0 })
+        / 365.25)
+        .cos();
+    for i in 0..5 {
+        met[i] -= met[i + 5] * c;
+    }
+    let mut zh = 1e-6 * K1 * RD * met[0] / GM;
+    let mut zw = 1e-6 * K2 * RD / (GM * (met[4] + 1.0) - met[3] * RD) * met[2] / met[1];
+    zh *= (1.0 - met[3] * h / met[1]).powf(G / (RD * met[3]));
+    zw *= (1.0 - met[3] * h / met[1]).powf((met[4] + 1.0) * G / (RD * met[3]) - 1.0);
+    let m = 1.001 / (0.002001 + sinel * sinel).sqrt();
+    ((zh + zw) * m, 0.12 * 0.12 * m * m)
+}

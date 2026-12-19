@@ -559,3 +559,28 @@ NEXT ACTIONS (ordered):
    vs mine (t_sigplan tests pass but wiring in PPP path may bypass)
 2. fix iono/bias init code selection → expect dion/bias match → cold-start cascade disappears
 3. investigate why G01/G07/G08 missing at epoch0 (separate defect, maybe same root)
+
+## 2026-12-19 D3/D4 session 2: TWO fidelity fixes verified bit-exact at epoch0, trop chain aligned
+
+1. **iono/bias init must use RAW observations, NOT OSB-corrected** — inverted the earlier
+   wrong "fidelity" comment. PROOF: upstream G10 epoch0 ionp +1.3247 == raw-uncorrected
+   computation bit-exact (OSB-corrected yields -0.7853); L1 bias 17.2868 == raw exactly.
+   Mechanism unexplained (upstream corr_meas is called in udiono yet result matches raw —
+   possibly OSB not applied for these codes upstream or option-gated) — CLASS-3 EXCEPTION
+   CANDIDATE: replicate-empirically documented. After fix: mine sat10 dion +1.325 (upstream
+   +1.3247), sat27 +0.635 (+0.6353), bias 17.287 (17.2868) — all bit-exact.
+2. **udtrop init uses sbstropcorr (MOPS seasonal met-table), not saastamoinen** —
+   sbstropcorr+getmet ported to mrtk-models/atmos.rs. after fix dtrp mine 7.514 vs
+   upstream 7.5224 (was 7.303) sat27 5.090 vs 5.0952 — cm-level match.
+   prefit v halved: sat10 0.544→0.333 (upstream 0.0118), sat27 0.218→0.075 (upstream -0.2376).
+
+REMAINING D4 chain: epoch0 prefit residuals still 0.1-0.3m vs upstream ±0.01-0.2.
+cross-sat spread mine 0.26m — cdtr common-mode can't explain. NOTE suspicious: dtsm
+sat10 -176116m (-0.587ms) — verify against upstream broadcast clock evaluation for
+G10 at epoch0 (satclock corrections are normally meters-level; if upstream's differs,
+transmission-time chain bug). ALSO epoch0 position divergence still 8.3m and steady
+mean 0.49m in the example lane — the steady regression vs the documented 5.9cm CLI
+lane needs harness untangling (golden test tolerances still pass; mean3d 0.221 noise
+0.115 in golden lane measurement). NEXT: (a) verify epoch0 G10 broadcast clock vs
+upstream trace (satpos lines), (b) why G01/G07/G08 missing from my epoch0 satellite
+set — prime suspect for remaining position divergence since upstream converges with 6.
