@@ -52,6 +52,10 @@ pub struct SppObs {
     pub sys: NavSys,
     pub p: f64,   // pseudorange on the primary frequency slot (m)
     pub snr: f64, // C/N0 dB-Hz (0 if unknown)
+    /// pseudorange on the secondary frequency slot (m); 0 = absent.
+    /// fidelity: upstream pntpos uses nf=2 — the ionosphere-free combination of both
+    /// frequencies is what makes precise-orbit SPP seeds sub-metre accurate
+    pub p2: f64,
 }
 
 const ERR_CBIAS: f64 = 0.3; // fidelity: prange single-freq measurement error std (m)
@@ -227,7 +231,23 @@ fn rescode(
         if sd[i].var > 300.0 * 300.0 {
             continue;
         }
-        let p = p_raw - tgd_corr(obs[i].sys, eph);
+        // fidelity: dual-frequency ionosphere-free combination when both frequencies
+        // are present (upstream nf=2 default); the IF combination eliminates the
+        // first-order ionosphere so the broadcast-iono correction is skipped and
+        // the per-frequency TGD cancels against the IF-referenced precise clock
+        let f1s = freq1_of(obs[i].sys);
+        let f2s = freq2_of(obs[i].sys);
+        let (p, iono_free) = if obs[i].p2 != 0.0 && f2s > 0.0 {
+            let g1 = f1s * f1s;
+            let g2 = f2s * f2s;
+            ((g1 * p_raw - g2 * obs[i].p2) / (g1 - g2), true)
+        } else {
+            (p_raw - tgd_corr(obs[i].sys, eph), false)
+        };
+        if iono_free {
+            dion = 0.0;
+            vion = 0.0;
+        }
         let mut vi = p - (r + dtr - CLIGHT * sd[i].dts + dion + dtrp);
         let mut row = [0.0f64; NX];
         row[0] = -e[0];
@@ -266,6 +286,16 @@ fn rescode(
 
 /// primary-frequency (slot-0) carrier per system. fidelity: code2freq for the
 /// v1 signal plan (L1 C/A-family and B1I)
+fn freq2_of(sys: NavSys) -> f64 {
+    match sys {
+        NavSys::Gps | NavSys::Qzs => 1.22760e9, // L2
+        NavSys::Glo => 1.24600e9,               // G2 (base, channel-dependent in reality)
+        NavSys::Gal => 1.17645e9,               // E5a
+        NavSys::Cmp => 1.17645e9,               // B2a-ish (approx for seed quality)
+        _ => 0.0,
+    }
+}
+
 fn freq1_of(sys: NavSys) -> f64 {
     const FREQ1: f64 = 1.57542e9;
     const FREQ1_CMP: f64 = 1.561098e9;

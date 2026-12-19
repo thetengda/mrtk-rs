@@ -553,10 +553,12 @@ fn ppp_res(
             };
             let cdtr = x[ic()];
             if (std::env::var("PPP_DEBUG_V").is_ok()
-        || std::env::var("PPP_CMP_AT").ok().and_then(|v| v.parse::<usize>().ok())
-            == EPOCH_NO.with(|e| Some(e.get())))
-        && prefit
-    {
+                || std::env::var("PPP_CMP_AT")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    == EPOCH_NO.with(|e| Some(e.get())))
+                && prefit
+            {
                 let geom = r0 + cdtr - CLIGHT * dts[i];
                 let yv0 = meas - (geom + dtrp + ccoef * dion + bias);
                 eprintln!(

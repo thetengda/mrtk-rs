@@ -229,6 +229,7 @@ fn main() {
                 sys: mrtk_nav::satpos::NavSys::Gps,
                 p: o.p[0],
                 snr: o.snr[0],
+                p2: o.p[1],
             });
             sd.push(SatData {
                 rs: rs[i],
@@ -254,9 +255,12 @@ fn main() {
             spp.rr[0], spp.rr[1], spp.rr[2], spp.dtr[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
         ];
         let pspp = pntpos_ext(&spobs, &sd, &nav, &opt, &nav.ion_gps, &mut xseed);
-        if _n < 4 {
+        if _n < 3 {
             if let Some(s) = &pspp {
-                eprintln!("SEED n={} rr={:.3} {:.3} {:.3} dtr={:.2}", _n, s.rr[0], s.rr[1], s.rr[2], s.dtr[0]);
+                eprintln!(
+                    "SEED n={} rr={:.3} {:.3} {:.3} dtr={:.2}",
+                    _n, s.rr[0], s.rr[1], s.rr[2], s.dtr[0]
+                );
             }
         }
         let (rr0, dtr0) = match pspp {
