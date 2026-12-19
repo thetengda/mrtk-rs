@@ -378,6 +378,14 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             // vector and covariance; the port lives in mrtk-rtk::lambda
             let mut f_out = vec![0.0f64; pairs.nb * 2];
             let mut s_out = vec![0.0f64; 2];
+            if std::env::var("AR_DEBUG").is_ok() && inp.time_gps_s % 60.0 < 1.0 {
+                let fracs: Vec<String> = y
+                    .iter()
+                    .take(10)
+                    .map(|v| format!("{:.3}", v - v.round()))
+                    .collect();
+                eprintln!("ar y-fracs: [{}]", fracs.join(","));
+            }
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
             if info == 0 {
                 let b: Vec<f64> = f_out[..pairs.nb].to_vec();
