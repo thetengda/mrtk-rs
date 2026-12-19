@@ -265,7 +265,7 @@ fn main() {
                     // negative sign applied to the position, clock ADDED in
                     // seconds (dclk metres / CLIGHT)
                     let vn = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
-                    if vn > 0.0 {
+                    if vn > 0.0 && std::env::var("NO_ORB").is_err() {
                         let ea = [vel[0] / vn, vel[1] / vn, vel[2] / vn];
                         let rc = [
                             sp_b.rs[1] * vel[2] - sp_b.rs[2] * vel[1],
