@@ -7,6 +7,7 @@
 pub mod coord;
 pub mod error;
 pub mod linalg;
+pub mod misc;
 pub mod time;
 pub use error::MrtkError;
 
