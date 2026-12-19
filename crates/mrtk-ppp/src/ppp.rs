@@ -369,7 +369,11 @@ pub fn ppp_epoch(
     // fidelity: mrtk_ppp.c pppos tail — ambiguity resolution on xp/Pp, validated by a
     // postfit ppp_res pass (iter=9); fixed states land in xa/Pa, quality 6 when NL-fixed
     let mut quality = 5u8;
-    let ret = crate::ar::ppp_ar(ppp, obs, &exc, &azels, &mut xp, &mut pp);
+    let ret = if std::env::var("PPP_NOAR").is_ok() {
+        0
+    } else {
+        crate::ar::ppp_ar(ppp, obs, &exc, &azels, &mut xp, &mut pp)
+    };
     if ret > 0 {
         let (nv9, _v9, _h9, _r9, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc.clone());
         if nv9 > 0 {
