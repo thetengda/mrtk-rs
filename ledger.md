@@ -1373,3 +1373,20 @@ NOT against upstream's actual LAPACK. next exact entry: ep0 v/H row comparison W
 seeds injected — if v matches bit-exact, the divergence is inside the filter update
 proper (the compressed-x indexing order, the xp/xp-copy semantics, or LAPACK-vs-nalgebra
 at upstream's exact operation level); if v differs, residual-generation arithmetic order.
+
+## 2026-12-19 🎯 measurement-model gap proven: v diverges 0.17m/sat with IDENTICAL inputs
+final decisive chain (all with seed injection active):
+1. input states at ep0 now match to file precision (positions 3e-5m, clock 7e-5m,
+   iono/bias/ztd all in the matching set)
+2. YET prefit v rows still diverge ~0.17m uniformly across each satellite's 4 rows
+3. uniform-per-satellite + common-mode-in-range => the difference is in the
+   SATELLITE/ATMOSPHERE model terms, not states, not measurements, not seeds:
+   candidates ranked: (a) trop correction chain (ztd mapping/hydrostatic split in
+   the residual — satellite-dependent, uniform across rows), (b) satellite clock
+   evaluation timebase in the PPP residual path, (c) relativistic/earth-rotation
+   correction application detail in geodist for the PPP lane.
+4. H first elements match bit-exact (geometry direction cosines consistent) —
+   so the difference is in RANGE-like terms, not geometry.
+next exact entry: dump upstream per-satellite correction terms at ep0 (the model
+chain in ppp_res prints nothing by default — instrument upstream corr_meas/model
+to output per-satellite trop/clock/range components) and compare against mine.
