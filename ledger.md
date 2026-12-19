@@ -314,3 +314,19 @@ remaining documented gaps: cold-start epoch0 tail (~3.6m first epochs), first-ep
 rtk ratio, rtk/ppp engine options not yet plumbed from popt (defaults match the
 reference confs), soltype backward/combined, solopt time formats, -r/-l base pos,
 snrmask tables application, true DGPS code-DD. utest residuals: t_ntrip, t_clas_route.
+
+## 2026-12-19 t_ntrip spec extracted — SMALLER than feared: mostly chunk codec
+
+t_ntrip.c (358 lines) test inventory: the bulk is HTTP chunked-transfer codec —
+NOT live network streaming:
+- chunk_decode: single/multi/partial-input/zero-chunk-terminator/uppercase-hex/
+  extension-skipping/output-limited — state machine chunk_dec_t with states
+  (state==3 means trailer-done); decoders consume (pin,nin) incrementally
+- chunk_encode: basic "5\r\nHello\r\n"=10 bytes / empty "0\r\n\r\n"=5 / buf-too-small=-1
+remaining tests beyond chunk codec: read the rest of t_ntrip.c lines 200-358 next
+segment (likely ntrip request/response header parsing). upstream impl: grep
+chunk_decode in mrtklib/src/stream/ — port the codec exactly, exact byte vectors
+already captured above. this is now a SMALL port — do it before t_clas_route.
+
+t_clas_route.c (255 lines): main-only structure — read spec next segment.
+CLAS engine remains the largest subsystem port in the project.
