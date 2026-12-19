@@ -626,3 +626,23 @@ but sats 1/7 reach the engine with full data yet don't produce rows. UNRESOLVED.
 next: probe udiono admission for sat1/7 at epoch0 in the CLI/postpos lane (not the
 example harness — lanes differ). also 8 rows in cmp with empty sat field were a
 FORMAT artifact ({:2} pads single-digit sats with a space — awk parsing misses).
+
+## 2026-12-19 D4 session 4: upstream epoch0 trace facts captured
+
+1. upstream pntpos seed uses n=9 satellites; engine admits n=9 (udbias n=9) but only 6
+   survive to residual rows (G01/07/08/10/27/30; G02/G14/G16 excluded downstream).
+2. upstream detslp_ll fires slips at epoch0 for G01(f1,f2)/G02(f1)/G07(f1,f2)/G08(f1,f2)/G10(f1)
+   — cold-start LLI behavior; irrelevant to fresh-init states but MUST match at later epochs.
+3. upstream res rows all-equal per satellite is NOT a valid comparison target for my
+   prefit rows: algebraic analysis shows upstream bias=5.1185 with equal rows is
+   INCONSISTENT with the meas-minus-model identity (required bias would be ±3.499) —
+   the printed res is post-update or relinearized, NOT raw prefit. row-level res
+   comparison across the print-semantics gap is a dead end; compare STATES/POSITIONS.
+4. positions: receiver ~36N 139.7E (Japan) — comparison scripts should use cos(36°).
+5. sbstropcorr at udtrop uses pos=35.666/139.792 while ionocorr uses 36.024/139.703
+   — two different positions in play at epoch0 (seed vs spp-solution ordering?).
+   upstream PPP position state seed comes from pntpos-with-precise (n=9).
+NEXT CONCRETE STEP: compare epoch0 POST-update state vector (x position/clk/ztd) —
+upstream trace has x= dumps; print mine at epoch0 post-update and diff. the 7.15m
+epoch0 divergence lives in the first update's numerics (gain/scheduling), since
+inputs (meas/geom/dion/dtrp/bias-init) are now verified matching.
