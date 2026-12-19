@@ -570,6 +570,21 @@ fn main() {
                 eng.sol.stat, eng.sol.ns
             );
         }
+        if std::env::var("COV_DEBUG").is_ok() && n_epochs % 20 == 0 {
+            let layout = &eng.layout;
+            let ib = layout.ib(25, 0); // sat26 f0
+            let ii = layout.ii(25); // sat26 iono slot
+            let nx = layout.nx();
+            println!(
+                "cov ep{} x0={:.2} p00={:.3e} p_bias26={:.3e} p_iono0={:.3e} x_bias26={:.2}",
+                n_epochs,
+                eng.x[0],
+                eng.p[0],
+                eng.p[ib + ib * nx],
+                eng.p[ii + ii * nx],
+                eng.x[ib]
+            );
+        }
         if n_epochs == 5 {
             let layout = &eng.layout;
             let nr = layout.nr();
