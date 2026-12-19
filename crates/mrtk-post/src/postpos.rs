@@ -449,7 +449,11 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                             f[2].parse().ok()?,
                             f[3].parse().ok()?,
                             f[4].parse().ok()?,
-                            if f.len() >= 6 { f[5].parse().unwrap_or(0.0) } else { 0.0 },
+                            if f.len() >= 6 {
+                                f[5].parse().unwrap_or(0.0)
+                            } else {
+                                0.0
+                            },
                         ])
                     } else {
                         None
