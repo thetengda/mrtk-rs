@@ -121,7 +121,11 @@ fn main() {
         trop_est: true,
         trop_estg: false,
         glomodear: 0,
-        qzsmodear: 1,
+        qzsmodear: if std::env::var("NO_QZSAR").is_ok() {
+            0
+        } else {
+            1
+        },
         lam_carr0: CLIGHT / 1.57542e9,
     };
     // fidelity: upstream varerr — a=fact*err[1] b=fact*err[2] with err phase
@@ -1070,7 +1074,11 @@ fn main() {
             },
             elmaskar: 0.26,
             glomodear: 0,
-            qzsmodear: 1,
+            qzsmodear: if std::env::var("NO_QZSAR").is_ok() {
+                0
+            } else {
+                1
+            },
             thresar: 3.0,
             posvar_ar_gate: 0.0,
             maxinno: 30.0,

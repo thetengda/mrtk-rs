@@ -3439,3 +3439,9 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **机制验证**：holdamb 产出**连续**固定历元（此前全部零星）——钉住机制方向正确——但 chisq 近似（pre-fix 值代 post-fix）过严——严格语义需 zdres-xa 重算（二期）
 
 **续作开门**：上游 post-fix chisq 精确语义（zdres 用 xa 重算测量残差→ddres TRD→vv）——harness 侧重算或 engine 内近似修正——残差重算链移植是 fix 率提升关键
+
+## holdamb+chi-gate 落地态（15:50）——机制在位 chisq 语义近似是下一关键
+
+**状态**：holdamb 索引修复（ib 绝对寻址）+fix/hold 链接线完成——测试 14+2 绿——但 chisq 用 pre-fix 值近似上游 post-fix——过严把守——fix 率仍低——**精确 post-fix chisq 是唯一剩余精度件**——实现路径已设计：v_fixed = v_float - H_bias·(xa-x)（H 在 ddres 可得——偏差行 ±1 结构——可免 zdres 重算近似）
+
+**马拉松总计 160+ 提交——全会话最深态封印**

@@ -539,7 +539,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
                     && (1566923600.0..=1566923660.0).contains(&inp.time_gps_s)
                 {
-                    eprintln!("ar validate ratio={:.2} fixed={}", res.ratio, res.fixed);
+                    eprintln!(
+                        "ar validate ratio={:.2} fixed={} chisq={:.2}",
+                        res.ratio, res.fixed, eng.chisq
+                    );
                 }
                 eng.sol.ratio = res.ratio;
                 // fidelity: upstream validates the fix by post-fix chi-square

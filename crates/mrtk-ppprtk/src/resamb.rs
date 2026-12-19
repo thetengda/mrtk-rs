@@ -398,7 +398,7 @@ pub fn holdamb(
     varholdamb: f64,
 ) -> usize {
     let nx = x.len();
-    let na = layout.nr();
+    let _na = layout.nr();
     let maxsat = ssat.len();
     let mut index: Vec<usize> = Vec::new();
     let mut v: Vec<f64> = Vec::new();
@@ -411,7 +411,7 @@ pub fn holdamb(
         for i in 0..maxsat {
             let s = &ssat[i];
             if s.fix[f] == 2 && s.vsat[f] && s.el >= elmaskhold {
-                group.push((i, na + layout.ib(i + 1, f)));
+                group.push((i, layout.ib(i + 1, f))); // ib is absolute (nr+MAXSAT*f+s-1)
             }
         }
         if group.len() >= 2 {
