@@ -1179,3 +1179,19 @@ WL-fixed in the first epochs and the exact constraint values — upstream vs min
 entry point next session: dump upstream ppp_ar per-epoch fixed-satellite set +
 ratios (instrument ppparvec/rescue), compare mine ep0-10. note the float lane at
 ep0 is only 2.1mm off — that part may be plain init-variance numerics.
+
+## 2026-12-19 🎯 AR-lane cold start ELIMINATED — raw-vs-corrected mixing fidelity
+root cause: upstream udbias init formula deliberately MIXES raw and corrected
+observations — L[f]/P[f] are corr_meas-corrected (OSB applied) but the iono term
+uses RAW pseudoranges: ion = (obsP(e0)-obsP(e1))/(1-(freq1/freq2)^2) with obsP
+UNCORRECTED. mine corrected both — the differential code-OSB between frequencies
+amplified ~1.5x into every bias init in the OSB lane (sat27 upstream 15.30 vs mine
+9.96 pre-fix). fix: ion from raw o.p[0]/o.p[1].
+RESULT: AR lane allmean 0.0026m -> 0.0009m, max 0.052m -> 0.0021m. float lane
+unaffected (raw==corrected without OSB) — 0.9mm/2.1mm BOTH LANES.
+the earlier "solution write path" theory was wrong — the xa-write comparison
+(xa-x pulls matching nearly exactly) already hinted the write path was fine;
+the residual was in the x states themselves all along, driven by bad init values.
+PPP LANES NOW: both at sub-mm mean, max 2.1mm concentrated in the first 1-2 epochs
+(t30 peak) — tiny residual numeric transient remains, candidates: initial variance
+magnitudes or first-update numerics.

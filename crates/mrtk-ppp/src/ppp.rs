@@ -453,9 +453,11 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             // init new bias — fidelity: udbias_ppp — bias = L - P + 2*ion*(freq1/freq3)^2
             // where ion is the GF code iono estimate: the correction removes the ionospheric
             // difference between phase (-) and code (+) at this frequency
-            // fidelity: udbias_ppp — corr_meas corrected observations throughout;
-            // the iono term uses corrected pseudoranges (differential OSB otherwise
-            // mis-centers every bias state at initialization)
+            // fidelity: udbias_ppp — L/P use corr_meas CORRECTED observations, but the
+            // iono term deliberately uses RAW pseudoranges upstream
+            // (ion = (obsP(e0)-obsP(e1))/(1-(freq1/freq2)^2), obsP uncorrected).
+            // mixing in the corrections here mis-centers every bias init in the OSB lane
+            // (verified against upstream biasinit dump: sat27 15.30 vs 9.96 before fix)
             if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { f0 } else { f1 };
                 // fidelity: udbias_ppp — corr_meas corrected observations when OSB loaded
@@ -465,7 +467,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
                 let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
                 // fidelity: same GPS-L1-referenced denominator as udiono_ppp
-                let ion = (p0 - p1) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
+                let ion = (o.p[0] - o.p[1]) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
                 // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
                 let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
                 if std::env::var("PPP_PROBE").is_ok() {
