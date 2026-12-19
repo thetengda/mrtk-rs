@@ -2135,3 +2135,6 @@ bank 写入侧验证**清白**——钟差条目持续新鲜写入（最新条�
 
 **全部探针门控**（勿重建）：ZERO_BASELINE/FREEZE_POS/V_TREND/NO_SLIP/CODE_ONLY/NO_IONO_EST/SD_DEBUG/ST8_DEBUG/BIASRESET_DEBUG/COV_DEBUG/SEED_WRONG/NO_ORB/NO_CLK/NO_WUP/AGE_DEBUG/NO_CODE
 SD_DEBUG 时间窗已改 1566923791-1566923792.5（epoch0 对齐）
+
+## 考古补充：use_ch 机制（续作线索）
+上游 ddres 维护 use_ch[f][i] 逐星逐频使用信道选择——pre_use_ch 对比检测变化——这控制每颗卫星实际用哪个频率组合的测量。我方缺失此机制的等价物——可能是码测量处理差异的考古钥匙。prectrop2 也是对流层函数变体。
