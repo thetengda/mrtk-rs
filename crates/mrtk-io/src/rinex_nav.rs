@@ -4,7 +4,7 @@
 use mrtk_core::time::{epoch2time, Gtime};
 use mrtk_core::MrtkError;
 use mrtk_nav::satpos::NavSys;
-use mrtk_nav::{Eph, Nav};
+use mrtk_nav::{Eph, Geph, Nav};
 use std::path::Path;
 use thiserror::Error;
 
@@ -105,6 +105,83 @@ fn adjweek(t: Gtime, t0: Gtime) -> Gtime {
 /// Parse a complete LNAV nav record: 8 lines of 4x19-char fields each.
 /// `lines` is the full record text starting at the epoch line.
 /// fidelity: decode_eph GPS/QZS/GAL/CMP shared layout (Galileo/BDS branches follow upstream)
+
+/// parse a GLONASS 4-line nav record. fidelity: decode_geph — Toc rounded to 15min in UTC,
+/// Tof adjusted to the same day, km→m conversion, negative freq channel unwrap
+pub fn parse_geph_record(lines: &str) -> Result<Geph, NavParseError> {
+    let mut rows = lines.lines();
+    let head = rows
+        .next()
+        .ok_or_else(|| NavParseError::BadRecord("empty".into()))?;
+    if head.len() < 23 {
+        return Err(NavParseError::BadRecord("short header".into()));
+    }
+    let prn: i32 = head[1..3]
+        .trim()
+        .parse()
+        .map_err(|_| NavParseError::BadRecord("prn".into()))?;
+    let y: f64 = head[4..8].trim().parse().unwrap_or(0.0);
+    let (mo, d, h, mi, sec) = (
+        head[9..11].trim().parse().unwrap_or(0.0),
+        head[12..14].trim().parse().unwrap_or(0.0),
+        head[15..17].trim().parse().unwrap_or(0.0),
+        head[18..20].trim().parse().unwrap_or(0.0),
+        str2num(&head[20..23]),
+    );
+    // RINEX GLO epochs are UTC — convert to GPST for storage (fidelity: utc2gpst(toc))
+    let toc_utc = epoch2time(&[y, mo, d, h, mi, sec]);
+    let mut data = [0.0f64; 15];
+    let f0line = format!("{:<80}", head);
+    for (k, fld) in fields19(&f0line[23..]).iter().enumerate().take(3) {
+        data[k] = str2num(fld);
+    }
+    for (ri, row) in rows.take(3).enumerate() {
+        let rl = format!("{:<80}", row);
+        // continuation lines indent 4 spaces before the 19-char fields
+        for (k, fld) in fields19(&rl[4..]).iter().enumerate().take(4) {
+            data[3 + ri * 4 + k] = str2num(fld);
+        }
+    }
+    // fidelity: decode_geph time handling — round toc to 15 min in UTC frame,
+    // time-of-frame from data[2] in UTC, adjusted onto the toc day
+    let (week, tow) = {
+        let g = toc_utc.utc2gpst();
+        g.time2gpst()
+    };
+    let toc15 = Gtime::gpst(week, ((tow + 450.0) / 900.0).floor() * 900.0);
+    let dow = (tow / 86400.0).floor();
+    let tod = data[2] % 86400.0;
+    let mut tof = Gtime::gpst(week, tod + dow * 86400.0);
+    // adjday: shift by whole days until within half a day of toc15
+    while tof.timediff(&toc15) > 43200.0 {
+        tof = tof.timeadd(-86400.0);
+    }
+    while tof.timediff(&toc15) < -43200.0 {
+        tof = tof.timeadd(86400.0);
+    }
+    let sat = crate::sig::satno(NavSys::Glo, prn);
+    let mut frq = data[10] as i32;
+    if frq > 128 {
+        frq -= 256;
+    }
+    Ok(Geph {
+        sat,
+        iode: ((tow + 10800.0) % 86400.0 / 900.0 + 0.5) as i32,
+        frq,
+        svh: data[6] as i32,
+        sva: 0,
+        age: data[14] as i32,
+        toe: toc15.utc2gpst(),
+        tof: tof.utc2gpst(),
+        pos: [data[3] * 1e3, data[7] * 1e3, data[11] * 1e3],
+        vel: [data[4] * 1e3, data[8] * 1e3, data[12] * 1e3],
+        acc: [data[5] * 1e3, data[9] * 1e3, data[13] * 1e3],
+        taun: -data[0],
+        gamn: data[1],
+        dtaun: 0.0,
+    })
+}
+
 pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError> {
     let mut rows = lines.lines();
     let head = rows
@@ -286,8 +363,14 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
         if got < nlines {
             break;
         }
-        // GLO/SBAS records have a different layout — v1 scope: skip them (LNAV systems only)
-        if matches!(sys, NavSys::Glo | NavSys::Sbs) {
+        // SBAS records have a different layout — v1 scope: skip them
+        if matches!(sys, NavSys::Sbs) {
+            continue;
+        }
+        if matches!(sys, NavSys::Glo) {
+            if let Ok(geph) = parse_geph_record(&rec) {
+                nav.geph.push(geph);
+            }
             continue;
         }
         if let Ok(eph) = parse_nav_record(sys, &rec) {
@@ -367,5 +450,31 @@ mod tests {
         let eph = parse_nav_record(NavSys::Gps, &rec).unwrap();
         assert_eq!(eph.f0, 0.0); // blank becomes 0.0 exactly
         assert_eq!(eph.sat, 1);
+    }
+}
+
+#[cfg(test)]
+mod geph_tests {
+    use super::*;
+
+    #[test]
+    fn real_brdm_geph_parse() {
+        let path = std::path::Path::new("/home/ubuntu/pppwork/BRDM00DLR_S_20261210000_01D_MN.rnx");
+        if !path.exists() {
+            return;
+        }
+        let nav = read_rinex_nav(path).unwrap();
+        assert!(!nav.geph.is_empty(), "no GLONASS ephemeris parsed");
+        let g = &nav.geph[0];
+        eprintln!(
+            "geph sat{} frq={} pos={:.1} {:.1} {:.1} svh={}",
+            g.sat, g.frq, g.pos[0], g.pos[1], g.pos[2], g.svh
+        );
+        // position magnitude should be orbital radius ~25.5e6 m
+        let r = (g.pos[0].powi(2) + g.pos[1].powi(2) + g.pos[2].powi(2)).sqrt();
+        assert!(r > 2.4e7 && r < 2.7e7, "orbit radius {r}");
+        // velocity magnitude ~3-4 km/s
+        let v = (g.vel[0].powi(2) + g.vel[1].powi(2) + g.vel[2].powi(2)).sqrt();
+        assert!(v > 2500.0 && v < 4500.0, "orbital speed {v}");
     }
 }

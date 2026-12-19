@@ -152,6 +152,87 @@ pub fn satpos_eph(time: Gtime, eph: &Eph) -> SatPos {
     out
 }
 
+// fidelity: mrtk_eph.c GLONASS constants (ref [2] GLONASS ICD)
+const RE_GLO: f64 = 6378136.0;
+const MU_GLO: f64 = 3.9860044e14;
+const J2_GLO: f64 = 1.0826257e-3;
+const OMGE_GLO: f64 = 7.292115e-5;
+const TSTEP: f64 = 60.0;
+const ERREPH_GLO: f64 = 5.0;
+
+/// equations of motion for GLONASS numerical integration. fidelity: deq —
+/// ref [2] A.3.1.2 with the upstream bug fix for xdot[4], xdot[5]
+fn deq(x: &[f64; 6], xdot: &mut [f64; 6], acc: &[f64; 3]) {
+    let r2 = x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
+    if r2 <= 0.0 {
+        for v in xdot.iter_mut() {
+            *v = 0.0;
+        }
+        return;
+    }
+    let r3 = r2 * r2.sqrt();
+    let omg2 = OMGE_GLO * OMGE_GLO;
+    let a = 1.5 * J2_GLO * MU_GLO * sqr(RE_GLO) / r2 / r3;
+    let b = 5.0 * x[2] * x[2] / r2;
+    let c = -MU_GLO / r3 - a * (1.0 - b);
+    xdot[0] = x[3];
+    xdot[1] = x[4];
+    xdot[2] = x[5];
+    xdot[3] = (c + omg2) * x[0] + 2.0 * OMGE_GLO * x[4] + acc[0];
+    xdot[4] = (c + omg2) * x[1] - 2.0 * OMGE_GLO * x[3] + acc[1];
+    xdot[5] = (c - 2.0 * a) * x[2] + acc[2];
+}
+
+/// fourth-order Runge-Kutta step. fidelity: glorbit
+fn glorbit(t: f64, x: &mut [f64; 6], acc: &[f64; 3]) {
+    let mut k1 = [0.0; 6];
+    let mut k2 = [0.0; 6];
+    let mut k3 = [0.0; 6];
+    let mut k4 = [0.0; 6];
+    let mut w = [0.0; 6];
+    deq(x, &mut k1, acc);
+    for i in 0..6 {
+        w[i] = x[i] + k1[i] * t / 2.0;
+    }
+    deq(&w, &mut k2, acc);
+    for i in 0..6 {
+        w[i] = x[i] + k2[i] * t / 2.0;
+    }
+    deq(&w, &mut k3, acc);
+    for i in 0..6 {
+        w[i] = x[i] + k3[i] * t;
+    }
+    deq(&w, &mut k4, acc);
+    for i in 0..6 {
+        x[i] += (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) * t / 6.0;
+    }
+}
+
+/// GLONASS broadcast ephemeris position/clock by numerical integration.
+/// fidelity: geph2pos — fixed-step RK4 in TSTEP=60s steps toward the target time
+pub fn geph2pos(time: Gtime, geph: &Geph) -> SatPos {
+    let mut t = time.timediff(&geph.toe);
+    let dts = -geph.taun + geph.gamn * t;
+    let mut x = [0.0; 6];
+    for i in 0..3 {
+        x[i] = geph.pos[i];
+        x[i + 3] = geph.vel[i];
+    }
+    let mut tt = if t < 0.0 { -TSTEP } else { TSTEP };
+    while t.abs() > 1e-9 {
+        if t.abs() < TSTEP {
+            tt = t;
+        }
+        glorbit(tt, &mut x, &geph.acc);
+        t -= tt;
+    }
+    SatPos {
+        rs: [x[0], x[1], x[2]],
+        dts,
+        var: sqr(ERREPH_GLO),
+    }
+}
+
 /// GLONASS satellite clock bias. fidelity: geph2clk
 pub fn geph2clk(time: Gtime, geph: &Geph) -> f64 {
     let ts = time.timediff(&geph.toe);
