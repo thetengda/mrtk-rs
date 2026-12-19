@@ -3391,3 +3391,11 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 ## minlock/maxout 对齐（13:00）——5/1 保真移植——非约束实证——ratio 堵塞在收敛质量终证
 
 **实验**：minlock=5/maxout=1 后仍零 fixed——lock 时序非瓶颈——ratio=收敛质量函数——唯一战场再确认
+
+## 战役进展（13:30）——partial AR 移植落地（10 FIXED 无门控）+ 协方差对称化 + 机制全捕获
+
+**新增移植**：partial AR 仰角升序排除重试（armaxdelsat=4 封顶）/协方差逐历元对称化/B2 posvar 门（thresar[1]=0.9999）/pdop 门机制识别
+
+**诚实评估**：PAR  fixes 质量参差（0.745m——错固定风险）——上游 chi-square 验证链（fix_chi_square=5.0）未移植——错固定防护缺失——**下一移植件明确：fix/hold chi-square validation**
+
+**性能注意**：对称化 O(nx²)=900²/历元——运行时长增加——如 CI 超时需优化（uplo 技巧）

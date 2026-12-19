@@ -346,6 +346,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     };
     eng.x = upd.xp;
     eng.p = upd.pp;
+    // fidelity: upstream symmetrizes the covariance after every update —
+    // roundoff asymmetry otherwise accumulates into the AR covariance chain
+    for i in 0..nx {
+        for j in 0..i {
+            let v = (eng.p[i + j * nx] + eng.p[j + i * nx]) * 0.5;
+            eng.p[i + j * nx] = v;
+            eng.p[j + i * nx] = v;
+        }
+    }
     // satellite bookkeeping — fidelity: upstream ddres sets vsat per satellite
     // with formed residuals; the port counts distinct measurement satellites
     // directly and mirrors lock/outc into ssat for the AR gates
