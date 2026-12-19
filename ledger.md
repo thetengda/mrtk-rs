@@ -1133,3 +1133,12 @@ LANE STATUS SUMMARY at this point: SPP 0.0mm exact | RTK 0.00mm exact positions 
 PPP float 0.9mm mean (ep0-only 2mm residual) | PPP-AR 2.6mm mean 5.2cm max.
 remaining M7: ep0 cold-start residue (float lane), AR-lane max-epoch profiling,
 D2r RTK ratio column. then M7 complete -> M8.
+
+## 2026-12-19 M7 converging: cold-start transient is the ONLY remaining PPP residual
+PPP-AR lane profile: worst epochs are ep0-4 decaying transient (52/26/17/13/11mm),
+both sides Q6-float all 119 epochs (no NL fixes in this dataset either side —
+consistent behavior). after ~ep10 both lanes mm-level. THEREFORE: the entire
+remaining PPP gap in both lanes reduces to the first-epochs convergence transient.
+next-session target: bit-compare ep0-5 filter inputs/outputs (dumps in place) —
+upstream converges faster; candidates: initial variance magnitudes, seed position
+quality path, iteration count in the first epochs, ztd/bias init variance constants.
