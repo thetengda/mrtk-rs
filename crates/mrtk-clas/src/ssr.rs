@@ -322,3 +322,140 @@ pub fn decode_cssr_pb(l6: &mut L6Buf, dec: &mut [DecSsr], c: &BiasCtx, i0: usize
     l6.nbit = i as i32;
     Some(i)
 }
+
+// fidelity: decode_cssr_bias — ST6 combined code+phase bias with optional network
+// window. cbflag/pbflag gate which bias families are present; netflag gates the
+// 5-bit network id and per-satellite network membership mask.
+pub struct BiasOut {
+    pub end: usize,
+    pub cb_present: bool,
+    pub pb_present: bool,
+    pub network: i32,
+}
+
+pub fn decode_cssr_bias(
+    l6: &mut L6Buf,
+    dec: &mut [DecSsr],
+    c: &BiasCtx,
+    i0: usize,
+) -> Option<BiasOut> {
+    let (sats, nsig, sig, iod_mask, facility_match, time_gps_s) = (
+        c.sats,
+        c.nsig,
+        c.sig,
+        c.iod_mask,
+        c.facility_match,
+        c.time_gps_s,
+    );
+    let h = decode_cssr_head(l6, 6, i0);
+    let mut i = h.next;
+    check_week_ref(l6, h.tow, 5); // CSSR_REF_BIAS
+    let cbflag = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let pbflag = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let netflag = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let network = if netflag {
+        let v = getbitu(&l6.buff, i, 5) as i32;
+        i += 5;
+        v
+    } else {
+        0
+    };
+    if netflag {
+        // network membership mask present but consumed without use at decode level
+        let nbits = sats.len();
+        let _netmask = getbitu(&l6.buff, i, nbits);
+        i += nbits;
+    }
+    if !facility_match || iod_mask != h.iod {
+        return None;
+    }
+    for ssr in dec.iter_mut() {
+        if cbflag {
+            ssr.t0[4] = [0; 2];
+            ssr.udi[4] = 0.0;
+            ssr.iod[4] = 0;
+            ssr.update_cb = false;
+            ssr.update = false;
+            ssr.nsig = 0;
+        }
+        if pbflag {
+            ssr.t0[5] = [0; 2];
+            ssr.udi[5] = 0.0;
+            ssr.iod[5] = 0;
+            ssr.update_pb = false;
+            ssr.update = false;
+        }
+    }
+    for (k, &sat) in sats.iter().enumerate() {
+        let ssr = &mut dec[(sat - 1) as usize];
+        if cbflag {
+            ssr.t0[4][0] = time_gps_s as i64;
+            ssr.udi[4] = h.udint;
+            ssr.iod[4] = iod_mask;
+            ssr.update_cb = true;
+            ssr.update = true;
+        }
+        if pbflag {
+            ssr.t0[5][0] = time_gps_s as i64;
+            ssr.udi[5] = h.udint;
+            ssr.iod[5] = iod_mask;
+            ssr.update_pb = true;
+            ssr.update = true;
+        }
+        for j in 0..nsig[k] {
+            let s = sig[k][j] as usize;
+            if cbflag {
+                ssr.cbias[s - 1] = decode_sval(&l6.buff, i, 11, 0.02);
+                i += 11;
+            }
+            if pbflag {
+                ssr.pbias[s - 1] = decode_sval(&l6.buff, i, 15, 0.001);
+                i += 15;
+                ssr.discnt[s - 1] = getbitu(&l6.buff, i, 2) as i32;
+                i += 2;
+            }
+            ssr.smode[j] = s as i32;
+        }
+        ssr.nsig = nsig[k] as i32;
+    }
+    l6.nbit = i as i32;
+    Some(BiasOut {
+        end: i,
+        cb_present: cbflag,
+        pb_present: pbflag,
+        network,
+    })
+}
+
+// fidelity: decode_cssr_ura — ST7, 6-bit URA per satellite, no full-sweep reset
+pub fn decode_cssr_ura(
+    l6: &mut L6Buf,
+    dec: &mut [DecSsr],
+    sats: &[i32],
+    iod_mask: i32,
+    facility_match: bool,
+    time_gps_s: f64,
+    i0: usize,
+) -> Option<usize> {
+    let h = decode_cssr_head(l6, 7, i0);
+    let mut i = h.next;
+    check_week_ref(l6, h.tow, 6); // CSSR_REF_URA
+    if !facility_match || iod_mask != h.iod {
+        return None;
+    }
+    for &sat in sats.iter() {
+        let ssr = &mut dec[(sat - 1) as usize];
+        ssr.t0[3][0] = time_gps_s as i64;
+        ssr.udi[3] = h.udint;
+        ssr.iod[3] = h.iod;
+        ssr.ura = getbitu(&l6.buff, i, 6) as i32;
+        i += 6;
+        ssr.update_ura = true;
+        ssr.update = true;
+    }
+    l6.nbit = i as i32;
+    Some(i)
+}
