@@ -5,4 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+mrtk-io = { path = "../mrtk-io" }
 mrtk-core = { path = "../mrtk-core" }

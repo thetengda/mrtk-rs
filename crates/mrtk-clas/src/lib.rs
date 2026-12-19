@@ -4,6 +4,7 @@ pub mod atmos;
 pub mod bank;
 pub mod bytestream;
 pub mod decode;
+pub mod dispatch;
 pub mod griddef;
 pub mod l6;
 pub mod route;
