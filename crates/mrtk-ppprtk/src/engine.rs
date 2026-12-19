@@ -547,6 +547,18 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     sats.join(" ")
                 );
             }
+            if std::env::var("QBDUMP").is_ok() && pairs.nb >= 10 {
+                eprint!("qbdump nb={} y:", pairs.nb);
+                for v in y.iter().take(pairs.nb) {
+                    eprint!(" {:.6}", v);
+                }
+                eprintln!();
+                eprint!("qbmat:");
+                for v in qb.iter().take(pairs.nb * pairs.nb) {
+                    eprint!(" {:.6}", v);
+                }
+                eprintln!();
+            }
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
             if info == 0 {
                 let b: Vec<f64> = f_out[..pairs.nb].to_vec();
