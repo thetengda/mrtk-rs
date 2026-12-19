@@ -836,6 +836,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             }
         }
     }
+    if std::env::var("IONDUMP").is_ok() && (inp.time_gps_s - 1566922200.0).abs() < 0.5 {
+        for psat in [14usize, 25, 26, 29, 31, 32] {
+            let ii = eng.layout.ii(psat);
+            eprintln!(
+                "iondump sat{} iono={:.4}",
+                psat,
+                eng.x.get(ii).copied().unwrap_or(0.0)
+            );
+        }
+    }
     eng.prev_time = inp.time_gps_s;
 }
 
