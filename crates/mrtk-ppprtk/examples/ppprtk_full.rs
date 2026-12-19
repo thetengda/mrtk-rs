@@ -633,6 +633,13 @@ fn main() {
                     o.sat, lams[0], cp_pr[0], codes, o.l, o.code
                 );
             }
+            if std::env::var("GALOBS_DEBUG").is_ok() && sys == NavSys::Gal && n_epochs % 200 == 100
+            {
+                eprintln!(
+                    "galobs sat{} ep{} lams={:?} cp0=({:.2},{:.1}) cp1=({:.2},{:.1})",
+                    o.sat, n_epochs, lams, cp_pr[0].0, cp_pr[0].1, cp_pr[1].0, cp_pr[1].1
+                );
+            }
             if lams[0] == 0.0 {
                 if std::env::var("GAL_DEBUG").is_ok() && n_epochs == 100 && sys == NavSys::Gal {
                     eprintln!("galprobe sat{} dropped lam0", o.sat);
