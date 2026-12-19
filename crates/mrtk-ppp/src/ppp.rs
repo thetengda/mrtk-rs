@@ -386,7 +386,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
         let mut gf_slip = false;
         if o.l[0] != 0.0 && o.l[1] != 0.0 && f0 != 0.0 && f1 != 0.0 {
             let g1 = o.l[0] * CLIGHT / f0 - o.l[1] * CLIGHT / f1;
-            if std::env::var("PPP_GFDBG").is_ok() && sat == 10 {
+            if std::env::var("PPP_GFDBG").is_ok() && (sat == 10 || sat == 27) {
                 let ss = &ppp.ssat[(sat - 1) as usize];
                 eprintln!(
                     "gfdbg sat10 ep{} g1={:.4} g0={:.4} dg={:.4}",
