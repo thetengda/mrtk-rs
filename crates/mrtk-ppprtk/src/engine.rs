@@ -102,6 +102,7 @@ use crate::udstate::{udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, Udion
 
 /// per-epoch inputs the caller (integration layer) must resolve
 pub struct EpochInput<'a> {
+    pub partial_ar: bool,
     pub dynamics: bool,
     pub time_gps_s: f64,
     /// single-solution position seed (SPP) for initialization
@@ -527,8 +528,108 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     eprintln!("ar validate ratio={:.2} fixed={}", res.ratio, res.fixed);
                 }
                 eng.sol.ratio = res.ratio;
-                if res.fixed {
-                    for (i, &v) in res.xa.iter().enumerate() {
+                let mut fixed_final = res.fixed;
+                let mut res_final = res;
+                // fidelity: upstream partial AR (posopt[6]) — elevation-ascending
+                // satellite exclusion trials when the full set fails validation;
+                // each trial temporarily drops the satellite from AR pairing
+                if !fixed_final && inp.partial_ar {
+                    let mut order: Vec<usize> = (0..eng.ssat.len())
+                        .filter(|&si| eng.ssat[si].vsat.iter().any(|&v| v))
+                        .collect();
+                    order.sort_by(|&a, &b| {
+                        eng.ssat[a]
+                            .el
+                            .partial_cmp(&eng.ssat[b].el)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    // fidelity: upstream caps the permanent-exclusion rounds at
+                    // armaxdelsat (4 in the claslib config) — unlimited trials
+                    // over-fix on noise
+                    let mut rounds = 0usize;
+                    'trials: for si in order {
+                        if rounds >= 4 {
+                            break;
+                        }
+                        if eng.ssat[si].el <= inp.elmaskar {
+                            continue;
+                        }
+                        // skip satellites with >1 frequency missing lock
+                        let mut missing = 0;
+                        for f in 0..nf {
+                            if !eng.ssat[si].vsat[f] || eng.ssat[si].lock[f] <= 0 {
+                                missing += 1;
+                            }
+                        }
+                        if missing > 1 {
+                            continue;
+                        }
+                        rounds += 1;
+                        let saved: Vec<bool> = eng.ssat[si].vsat.clone();
+                        for f in 0..eng.ssat[si].vsat.len() {
+                            eng.ssat[si].vsat[f] = false;
+                        }
+                        let pairs2 = ddmat(
+                            &eng.x,
+                            &eng.layout,
+                            &eng.ssat,
+                            nf,
+                            inp.elmaskar,
+                            inp.glomodear,
+                            inp.qzsmodear,
+                        );
+                        if pairs2.nb >= inp.minamb.max(2) {
+                            let (y2, mut qb2, _qab2) =
+                                resamb_assemble(&eng.x, &eng.p, &eng.layout, &pairs2, nx);
+                            let mut f2 = vec![0.0f64; pairs2.nb * 2];
+                            let mut s2 = vec![0.0f64; 2];
+                            if lambda_search(pairs2.nb, &y2, &mut qb2, &mut f2, &mut s2) == 0 {
+                                let b2: Vec<f64> = f2[..pairs2.nb].to_vec();
+                                let thres2 = if pairs2.nb >= 2 && pairs2.nb - 1 < 60 {
+                                    crate::resamb::QF[4][pairs2.nb - 1]
+                                } else {
+                                    inp.thresar
+                                };
+                                let res2 = resamb_validate(
+                                    &eng.x,
+                                    &eng.p,
+                                    &eng.layout,
+                                    &pairs2,
+                                    nx,
+                                    &b2,
+                                    &s2,
+                                    thres2,
+                                );
+                                if res2.fixed {
+                                    if std::env::var("AR_DEBUG").is_ok() {
+                                        eprintln!(
+                                            "par ok: excluded sat{} ratio={:.2}",
+                                            si + 1,
+                                            res2.ratio
+                                        );
+                                    }
+                                    eng.sol.ratio = res2.ratio;
+                                    res_final = res2;
+                                    fixed_final = true;
+                                    break 'trials;
+                                }
+                            }
+                        }
+                        for (f, &v) in saved.iter().enumerate() {
+                            eng.ssat[si].vsat[f] = v;
+                        }
+                    }
+                    if !fixed_final {
+                        // restore all (the loop restores per-trial on failure;
+                        // successful exclusion intentionally keeps vsat off)
+                        for si2 in 0..eng.ssat.len() {
+                            // no-op — restorations already handled per trial
+                            let _ = si2;
+                        }
+                    }
+                }
+                if fixed_final {
+                    for (i, &v) in res_final.xa.iter().enumerate() {
                         eng.xa[i] = v;
                     }
                     eng.sol.stat = SOLQ_FIX;

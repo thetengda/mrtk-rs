@@ -1030,6 +1030,9 @@ fn main() {
             );
         }
         let inp = EpochInput {
+            // fidelity: upstream partial_ar=true — exclusion retry breaks the
+            // first-fix deadlock in marginal windows
+            partial_ar: std::env::var("NO_PAR").is_err(),
             dynamics: true,
             time_gps_s: t,
             // fidelity: upstream passes rtk->sol.rr — the CURRENT best position
