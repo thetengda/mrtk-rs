@@ -929,3 +929,26 @@ evidence the chains are aligned overall.
 instrumentation inventory: upstream MRTK_FDUMP/MRTK_PDUMP/MRTK_REJDUMP/MRTK_ROWDUMP/
 MRTK_BIASDUMP (tree dirty); mine PPP_DUMP_FILTER/PPP_PDUMP/PPP_ROWSAT/PPP_PROBE/
 PPP_SEEDDBG/PPP_ELMINDBG/PPP_ELV/PPP_ROWS/PPP_GFDBG/PPP_LLIDBG/PPP_DEBUG.
+
+## 2026-12-19 D3 session 12: ep100 tail matrix comparison — state-level divergence map
+- maxout fidelity fix: hardcoded 5 -> upstream default 10 (no numeric change, correct anyway)
+- ep100 full matrix comparison (both sides nx674 nv28):
+  * x[3..9] clock states uniform +0.074 offset (common-mode receiver clock — position-inert)
+  * x[13]=II(G03) +0.28, x[20]=II(G10) -0.21, x[37]=II(G27) -0.46 — iono states diverge
+    (consistent with the tail-arc finding; these feed positions through the update)
+  * x[0..2] prefit positions -6/+9/-16cm — the accumulated divergence itself
+  * P diag: upstream keeps 3e-7 variance at IB states of setting sats (G02/G10/G22 f0/f1)
+    where mine is exactly ZERO — mine expires/freezes them, upstream keeps them marginally
+    alive via repeated slip-reinits in the tail (G10 reinit sequence 26.30/23.69 upstream
+    also present in mine — chains verified matching in values)
+- STATE LAYOUT DECODED upstream: II(sat)=11+(sat-1); IB(s,f)=232+221*f+(s-1); NR=232.
+- INTERPRETATION: the tail divergence is a slow accumulation in iono-state evolution for
+  mid-arc satellites; root numeric driver still unfound but now isolated to: identical
+  rows+identical reinit events -> the per-epoch filter update numerics for the iono states.
+  Remaining candidates in order: (1) process noise scheduling on iono — upstream applies
+  prn[1]/sin(el)*tt vs mine (verify exact form — elevation-at-which-epoch subtlety);
+  (2) the H-iono coefficient sign/scaling in tail geometry; (3) filter compression
+  edge cases when P hits exactly 0 vs tiny-positive.
+- NEXT SESSION FIRST MOVE: dump upstream udiono process-noise application verbatim and
+  compare against mine line by line — the iono random-walk rate determines how fast
+  these states can drift apart when unmeasured.

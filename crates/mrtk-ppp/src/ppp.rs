@@ -406,7 +406,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             if ppp.x[j] != 0.0 {
                 ppp.p[j + j * NX] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
             }
-            if ppp.ssat[(sat - 1) as usize].outc[f] > 5 {
+            // fidelity: upstream expires when outc exceeds opt.maxout (default 10, not 5)
+            if ppp.ssat[(sat - 1) as usize].outc[f] > 10 {
                 initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
             }
             // slip reset — LLI flag or GF jump
@@ -641,7 +642,7 @@ pub fn ppp_epoch(
             return None;
         }
         if std::env::var("PPP_DUMP_FILTER").is_ok()
-            && EPOCH_NO.with(|e| e.get()) == 1
+            && EPOCH_NO.with(|e| e.get()) == std::env::var("PPP_DUMP_AT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1)
             && _iter == 0
             && !DUMP_DONE.with(|d| d.replace(true))
         {
