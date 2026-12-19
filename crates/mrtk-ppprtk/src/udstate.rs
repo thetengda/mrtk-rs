@@ -410,3 +410,54 @@ pub fn prectrop2(
     dtdx[0] = m_w;
     (m_w * x_it, dtdx)
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: set_init_pb — single-satellite phase-bias re-initialization with
+// the same common-bias centering as udbias, used on channel switches and
+// reference-satellite changes mid-epoch
+#[allow(clippy::too_many_arguments)]
+pub fn set_init_pb(
+    x: &mut [f64],
+    p: &mut [f64],
+    layout: &StateLayout,
+    nx: usize,
+    // (sat, cp, pr, lam) per observation at this frequency
+    obsf: &[(i32, f64, f64, f64)],
+    target_sat: i32,
+    f: usize,
+    std0: f64,
+    minlock: i32,
+    ssat_lock: &mut [i32],
+    ssat_pbreset: &mut [bool],
+) {
+    let mut offset = 0.0;
+    let mut cnt = 0usize;
+    let mut bias = vec![0.0f64; obsf.len()];
+    for (k, &(sat, cp, pr, lami)) in obsf.iter().enumerate() {
+        if cp == 0.0 || pr == 0.0 || lami == 0.0 {
+            continue;
+        }
+        bias[k] = cp * lami - pr;
+        let ib = layout.ib(sat as usize, f);
+        if ib < nx && x[ib] != 0.0 {
+            offset += bias[k] - x[ib] * lami;
+            cnt += 1;
+        }
+    }
+    let com_bias = if cnt > 0 { offset / cnt as f64 } else { 0.0 };
+    for (k, &(sat, _, _, lami)) in obsf.iter().enumerate() {
+        if sat != target_sat || bias[k] == 0.0 || lami == 0.0 {
+            continue;
+        }
+        let ib = layout.ib(sat as usize, f);
+        if ib >= nx {
+            continue;
+        }
+        initx(x, p, nx, (bias[k] - com_bias) / lami, std0 * std0, ib);
+        let si = (sat - 1) as usize;
+        if si < ssat_lock.len() {
+            ssat_lock[si] = -minlock;
+            ssat_pbreset[si] = true;
+        }
+    }
+}
