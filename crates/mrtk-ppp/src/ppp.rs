@@ -117,6 +117,19 @@ fn initx(x: &mut [f64], p: &mut [f64], xi: f64, var: f64, i: usize) {
 }
 
 impl Ppp {
+    /// satellite OSB correction lookup in metres (already negated at load — a plain add).
+    /// fidelity: corr_meas osb_sel_code/osb_sel_phase application
+    pub fn osb_corr(&self, sat: i32, code16: u16, phase: bool) -> f64 {
+        let tbl = if phase { &self.osb_phase } else { &self.osb_code };
+        for &(s2, c2, b) in tbl.iter() {
+            // osb code is 3 bytes (e.g. C1C); obs packs the two suffix chars (1C)
+            if s2 == sat && c2[1] as u16 == (code16 >> 8) && c2[2] as u16 == (code16 & 0xff) {
+                return b;
+            }
+        }
+        0.0
+    }
+
     pub fn new(opt: PppOptions) -> Self {
         Ppp {
             opt,
@@ -182,15 +195,22 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             if o.p[0] == 0.0 || o.p[1] == 0.0 {
                 continue;
             }
-            let ionp = (o.p[0] - o.p[1]) / denom;
+            // fidelity: udiono_ppp — initialization uses corr_meas CORRECTED pseudoranges
+            // (satellite OSB applied); bare observations mis-init the slant iono by the
+            // differential code bias (~1m), which then propagates into the bias states
+            let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
+            let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
+            let ionp = (p0 - p1) / denom;
             initx(&mut ppp.x, &mut ppp.p, ionp, VAR_ION, i);
             let slip = o.lli[0] & 1 != 0 || o.lli[1] & 1 != 0;
             if o.l[0] == 0.0 || o.l[1] == 0.0 || slip {
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
             } else {
-                // fidelity: ssat.ionc — phase-derived iono in metres, negative sign per upstream
-                ppp.ssat[(sat - 1) as usize].ionc =
-                    -(o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
+                // fidelity: ssat.ionc — phase-derived iono in metres, negative sign per
+                // upstream; corrected phases per corr_meas
+                let l0 = o.l[0] * CLIGHT / FREQ1 + ppp.osb_corr(sat, o.code[0], true);
+                let l1 = o.l[1] * CLIGHT / FREQ2 + ppp.osb_corr(sat, o.code[1], true);
+                ppp.ssat[(sat - 1) as usize].ionc = -(l0 - l1) / denom;
             }
         } else {
             // fidelity: GAP_RESION=120 — reset the slant iono state after a long phase outage
@@ -207,7 +227,9 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             if o.l[0] == 0.0 || o.l[1] == 0.0 {
                 continue;
             }
-            let ionc = -(o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2) / denom;
+            let l0c = o.l[0] * CLIGHT / FREQ1 + ppp.osb_corr(sat, o.code[0], true);
+            let l1c = o.l[1] * CLIGHT / FREQ2 + ppp.osb_corr(sat, o.code[1], true);
+            let ionc = -(l0c - l1c) / denom;
             let prev = ppp.ssat[(sat - 1) as usize].ionc;
             if prev != 0.0 && std::env::var("PPP_NOSTEER").is_err() {
                 ppp.x[i] += ionc - prev;
@@ -261,11 +283,17 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             // init new bias — fidelity: udbias_ppp — bias = L - P + 2*ion*(freq1/freq3)^2
             // where ion is the GF code iono estimate: the correction removes the ionospheric
             // difference between phase (-) and code (+) at this frequency
+            // fidelity: udbias_ppp — corr_meas corrected observations throughout;
+            // the iono term uses corrected pseudoranges (differential OSB otherwise
+            // mis-centers every bias state at initialization)
             if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { FREQ1 } else { FREQ2 };
-                let ion = (o.p[0] - o.p[1]) / (1.0 - (FREQ1 / FREQ2) * (FREQ1 / FREQ2));
-                let bias =
-                    o.l[f] * CLIGHT / freq - o.p[f] + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
+                let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
+                let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
+                let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
+                let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
+                let ion = (p0 - p1) / (1.0 - (FREQ1 / FREQ2) * (FREQ1 / FREQ2));
+                let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
                 initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
             }
         }
@@ -373,6 +401,18 @@ pub fn ppp_epoch(
     // fidelity: upstream commits immediately on first rejection-free pass — no chi-square gate
     ppp.x.copy_from_slice(&xp);
     ppp.p.copy_from_slice(&pp);
+    if std::env::var("PPP_STD").is_ok() {
+        let std3 = (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]).sqrt();
+        eprintln!("pppstd pos={:.3}", std3);
+    }
+    if std::env::var("PPP_STATE").is_ok() {
+        let sd = |i: usize| pp[i + i * NX].sqrt();
+        eprintln!(
+            "state ztd={:.4}({:.2}) ion1={:.4}({:.2}) b1={:.4}({:.2}) posstd={:.2}",
+            xp[it()], sd(it()), xp[ii(1)], sd(ii(1)), xp[ib(1, 0)], sd(ib(1, 0)),
+            (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]).sqrt()
+        );
+    }
     ppp.tt = 30.0; // nominal epoch interval; refined by caller
 
     // fidelity: mrtk_ppp.c pppos tail — ambiguity resolution on xp/Pp, validated by a
