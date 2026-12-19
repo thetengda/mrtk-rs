@@ -234,3 +234,46 @@ pub fn bank_get_close(bank: &BankCtrl, time: f64, network: i32, fastfix: bool) -
     corr.in_use = true;
     Some(corr)
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: clas backup mechanism — snapshot the assembled correction so
+// stream gaps up to 180s stay covered. backup_usable requires matching
+// facility and freshness; restore re-anchors the snapshot into the bank view
+
+#[derive(Clone, Default)]
+pub struct BackupSlot {
+    pub corr: ClasCorr,
+    pub in_use: bool,
+    pub facility: i32,
+    pub time_gps_s: f64,
+}
+
+pub fn backup_current(slot: &mut BackupSlot, corr: &ClasCorr, facility: i32, time: f64) {
+    slot.corr = corr.clone();
+    slot.facility = facility;
+    slot.time_gps_s = time;
+    slot.in_use = true;
+}
+
+// fidelity: backup_usable — 180s freshness, matching facility, both live
+pub fn backup_usable(slot: &BackupSlot, bank_in_use: bool, bank_facility: i32, time: f64) -> bool {
+    bank_in_use
+        && slot.in_use
+        && slot.facility == bank_facility
+        && (time - slot.time_gps_s) <= 180.0
+}
+
+#[cfg(test)]
+mod backup_tests {
+    use super::*;
+
+    #[test]
+    fn freshness_window() {
+        let mut slot = BackupSlot::default();
+        backup_current(&mut slot, &ClasCorr::default(), 5, 1000.0);
+        assert!(backup_usable(&slot, true, 5, 1100.0), "within 180s");
+        assert!(!backup_usable(&slot, true, 5, 1200.0), "beyond 180s");
+        assert!(!backup_usable(&slot, true, 6, 1100.0), "facility mismatch");
+        assert!(!backup_usable(&slot, false, 5, 1100.0), "bank dead");
+    }
+}
