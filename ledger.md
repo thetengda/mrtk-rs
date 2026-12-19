@@ -2985,3 +2985,19 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 **唯一 productive 路径**（续作）：收敛窗逐星残差直比——上游插桩版可任意加探针——比对上游同历元 ddres 输入 y 向量（改正后测量）与我方 y——**测量生成链的数值级对比**——这是绕过全部结构猜测的终极实验——上游 zdres 内 y[] 数组插桩即得
 
 **上游插桩现状**：mrtklib build 含 GAINPROBE 补丁（可叠加）——30s 增量编译——回放 60s 出数
+
+## 上游 y 向量参考值捕获（21:50）——终局对比实验就绪
+
+**YPROBE 上游插桩产出**（/tmp/yprobe.log 88行——mrtklib build 含 yprobe 补丁——clas_osr_zdres return 前）：
+```
+tow=230445 sat=66 f=0 yL=7.772 yP=2.379 cpc=4.376 prc=5.054 iono=2.242
+tow=230445 sat=66 f=2 yL=16.399 yP=4.738 cpc=4.297 prc=7.312 iono=2.242
+tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
+```
+**观察**：Galileo f 槽位 0/2（E1/E5a freq-index 布局实证）；改正量级 cpc 2-5m/iono 1.4-2.2m；GPS 卫星未现于 yprobe——疑似 ch 通道分组或 bias-age 门——续作需解
+
+**终局实验规范**（续作即做）：我方 harness 在 ddobs 装配点打印同 format 改正测量（cp_pr/osr 合成）——与上行逐值对比——**cpc/prc/iono 三分量偏差即刻定位测量生成链的数值级病灶**——这是结构猜测全部穷尽后的决定性数值实验
+
+**Galileo 重大附带发现**：上游 yprobe 中 Galileo 66/86 有完整双频改正测量——**上游 Galileo 车道全程工作**——我方 IonoMissing 掉落需重审（时序覆盖）
+
+**上游插桩补丁清单**（mrtklib 工作树未提交）：GAINPROBE（ppp_rtk.c 状态提交点）+YPROBE（clas_osr.c zdres 尾部）——重编译 30s——回放命令 `cd /tmp/upstream_run/work/rundir && YPROBE=1 mrtk run -s -p PORT -o ../conf.toml`
