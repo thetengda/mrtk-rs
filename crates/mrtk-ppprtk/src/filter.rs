@@ -5,15 +5,18 @@
 //! plus the K·R·K' measurement-noise restoration term.
 
 /// column-major matrix multiply c = a·b, a:(n,k) b:(k,m) → c:(n,m)
+/// cache-friendly ordering: inner loop over i (contiguous in column-major)
 fn matmul(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
     let mut c = vec![0.0; n * m];
-    for i in 0..n {
-        for j in 0..m {
-            let mut s = 0.0;
-            for l in 0..k {
-                s += a[i + l * n] * b[l + j * k];
+    for j in 0..m {
+        for l in 0..k {
+            let blj = b[l + j * k];
+            if blj == 0.0 {
+                continue;
             }
-            c[i + j * n] = s;
+            for i in 0..n {
+                c[i + j * n] += a[i + l * n] * blj;
+            }
         }
     }
     c
@@ -120,40 +123,48 @@ pub fn filter2_update(
     // xp = x + K·v
     let kv = matmul(&k_gain, v, n, m, 1);
     let xp: Vec<f64> = x.iter().zip(kv.iter()).map(|(a, b)| a + b).collect();
-    // A = I - K·H' — H' is m×n so K·H' is n×n: compute directly
+    // A = I - K·H' — cache-friendly: amat columns accumulated per outer product
     let mut amat = vec![0.0f64; n * n];
     for i in 0..n {
+        amat[i + i * n] = 1.0;
+    }
+    for l in 0..m {
         for j in 0..n {
-            let mut s = if i == j { 1.0 } else { 0.0 };
-            for l in 0..m {
-                // H'[l,j] = H[j,l] column-major → h[j + l*n]
-                s -= k_gain[i + l * n] * h[j + l * n];
+            let hj = h[j + l * n];
+            if hj == 0.0 {
+                continue;
             }
-            amat[i + j * n] = s;
+            for i in 0..n {
+                amat[i + j * n] -= k_gain[i + l * n] * hj;
+            }
         }
     }
     // Pp = A·P·A' + K·R·K'
     let ap = matmul(&amat, p, n, n, n);
-    // (A·P)·A' — transpose multiply: c[i,j] = sum_l ap[i,l]*amat[j,l]
+    // (A·P)·A' — c[:,j] = sum_l ap[:,l]·amat[j,l]
     let mut pp = vec![0.0f64; n * n];
-    for i in 0..n {
-        for j in 0..n {
-            let mut s = 0.0;
-            for l in 0..n {
-                s += ap[i + l * n] * amat[j + l * n];
+    for j in 0..n {
+        for l in 0..n {
+            let a2 = amat[j + l * n];
+            if a2 == 0.0 {
+                continue;
             }
-            pp[i + j * n] = s;
+            for i in 0..n {
+                pp[i + j * n] += ap[i + l * n] * a2;
+            }
         }
     }
-    // K·R·K'
+    // K·R·K' — same outer-product form
     let kr = matmul(&k_gain, r, n, m, m);
-    for i in 0..n {
-        for j in 0..n {
-            let mut s = 0.0;
-            for l in 0..m {
-                s += kr[i + l * n] * k_gain[j + l * n];
+    for j in 0..n {
+        for l in 0..m {
+            let kg = k_gain[j + l * n];
+            if kg == 0.0 {
+                continue;
             }
-            pp[i + j * n] += s;
+            for i in 0..n {
+                pp[i + j * n] += kr[i + l * n] * kg;
+            }
         }
     }
     Some(FilterOut {
