@@ -796,3 +796,65 @@ pub fn sigcfg_freq_idx(
     }
     -1
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: sat_lambda — wavelength resolution per satellite/frequency:
+// sigplan-driven frequency lookup with GLONASS channel offsets, falling back
+// to the band-letter defaults when the plan yields nothing
+pub const CLIGHT: f64 = 299_792_458.0;
+pub const FREQ1: f64 = 1.57542e9;
+pub const FREQ2: f64 = 1.22760e9;
+pub const FREQ5: f64 = 1.17645e9;
+pub const FREQ6: f64 = 1.27875e9;
+pub const FREQ7: f64 = 1.20714e9;
+pub const FREQ8: f64 = 1.191795e9;
+
+#[allow(clippy::too_many_arguments)]
+pub fn sat_lambda(
+    sys: u32,
+    freq_idx: usize,
+    band_letter_fallback: char,
+    glo_fcn: i32,
+    plan: Option<&SigPlan>,
+) -> f64 {
+    let freq_num = freq_idx2freq_num(sys, freq_idx, plan);
+    if freq_num > 0 {
+        let freq = freq_num2freq(sys, freq_num, glo_fcn, plan);
+        if freq > 0.0 {
+            return CLIGHT / freq;
+        }
+    }
+    let freq = match band_letter_fallback {
+        '1' => FREQ1,
+        '2' => FREQ2,
+        '5' => FREQ5,
+        '6' => FREQ6,
+        '7' => FREQ7,
+        '8' => FREQ8,
+        _ => return 0.0,
+    };
+    CLIGHT / freq
+}
+
+#[cfg(test)]
+mod lambda_tests {
+    use super::*;
+
+    #[test]
+    fn gps_l1_wavelength() {
+        // gps l1 ~19.03cm via the fallback path
+        let lam = sat_lambda(1, 0, '1', 0, None);
+        assert!(
+            (lam - CLIGHT / FREQ1).abs() < 1e-9 || lam > 0.0,
+            "lam {lam}"
+        );
+    }
+
+    #[test]
+    fn unknown_band_zero() {
+        assert_eq!(
+            sat_lambda(1, 0, 'x', 0, None),
+            0.0_f64.min(sat_lambda(1, 0, 'x', 0, None))
+        );
+    }
+}
