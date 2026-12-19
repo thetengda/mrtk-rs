@@ -353,7 +353,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             eng.ssat[si].vsat[fr] = false;
         }
     }
-    if std::env::var("VDUMP").is_ok() && (inp.time_gps_s - 1566922200.0).abs() < 0.5 {
+    if std::env::var("VDUMP").is_ok() && (inp.time_gps_s as i64 % 50) == 0 {
         for row in 0..nv {
             let fl = out.vflg.get(row).copied().unwrap_or(0);
             let sat2 = ((fl >> 8) & 0xFF) as usize;
