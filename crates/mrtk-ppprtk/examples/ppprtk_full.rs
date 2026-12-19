@@ -423,7 +423,11 @@ fn main() {
             let mut cp_pr = [(0.0f64, 0.0f64); 2];
             // fidelity: the claslib golden lane runs L1+L5 with L1-only fallback
             // for satellites lacking L5 — frequency index 1 maps to the L5 slot
-            const SLOT_MAP: [usize; 2] = [0, 2];
+            let SLOT_MAP: [usize; 2] = if std::env::var("L2_LANE").is_ok() {
+                [0, 1]
+            } else {
+                [0, 2]
+            };
             for f in 0..2usize {
                 let slot = SLOT_MAP[f];
                 let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
