@@ -682,6 +682,12 @@ fn main() {
             let osr = match corrmeas_assemble(&corr, &g2, &ssr, o.sat, t, sysc, &codes) {
                 Ok(v) => v,
                 Err(e) => {
+                    if std::env::var("GAL_DEBUG").is_ok()
+                        && sys == NavSys::Gal
+                        && n_epochs % 100 == 50
+                    {
+                        eprintln!("gal-drop sat{} ep{} err={:?}", o.sat, n_epochs, e);
+                    }
                     match e {
                         mrtk_clas::corrmeas::CorrmeasErr::BiasAge => drop_biasage += 1,
                         mrtk_clas::corrmeas::CorrmeasErr::IonoMissing => {

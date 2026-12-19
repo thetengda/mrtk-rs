@@ -2583,3 +2583,15 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 **剩余断点（续作首动作）**：双频码齐了但轨迹零变化——Galileo 下游仍静默 drop——下一门在 corrmeas/bias_smode 的 X 码匹配（CSSR smode 表 E1C/E5Q vs obs 1X/5X——上游注释明示 X 合成码处理专逻辑）或 corr.smode 对 Galileo 的填充——探测时需用独立计数器非 match 臂插桩（一次错误尝试已 revert 在案）
 
 **全部测试保持绿/CI 绿——工作树已提交**
+
+## Galileo 断点定位（12:00 续）——IonoMissing + STEC 成员缺失
+
+**判决性数据**：Galileo 卫星全部在 corrmeas 的 IonoMissing 门掉落。我方 STEC series 成员={14,25,26,29,31,32(GPS),86=E27,89=E30(GAL),96,97,98(QZS)} 仅 11 星——上游同数据车道用 E07/E15/E19/E21/E27/E30 六颗 Galileo（$SAT 金标实证）。上游 corrmeas 对 STEC 缺失同样硬跳过（`return 0` 已核对）——故上游 STEC 必含全部六颗——**我方 ST8/ST9 解码丢失部分卫星成员**，与 cssr_bias 网络掩码同型缺陷高度嫌疑。
+
+**Galileo satno 映射**：satno = prn+59（E07=66, E15=74, E21=80, E27=86, E30=89）
+
+**并行发现——osr_entry 信号选择层未移植**：上游 bias 匹配的 code 不是原始观测码而是 `obscode(obs, osr_entry(opt, nav, obs, i))`——按 opt->signals 配置（E1C/E5Q/J1C/J5Q/G1C/G2W...）的信号选择层。影响全系统偏差匹配精度（X 码观测 vs C/Q 播发）
+
+**续作顺序**：
+1. ST8/ST9 成员列表解码审计——逐位对照上游 decode_cssr_stec，查网络成员掩码/卫星遍历是否丢星（重点：多网络 entry 合并/覆盖语义——series[0]/[1] 内容完全相同可疑）
+2. osr_entry 信号选择层移植
