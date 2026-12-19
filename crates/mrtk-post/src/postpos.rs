@@ -397,6 +397,21 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         if bounded && (o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005) {
             continue;
         }
+        // fidelity: navsys mask — upstream procpos excludes systems outside the mask;
+        // omitting this admitted the full multi-GNSS set into a GPS-only reference lane
+        if let Some((sys, _)) = satno2sysprn(o.sat) {
+            let bit = match sys {
+                NavSys::Gps => 0x01,
+                NavSys::Glo => 0x04,
+                NavSys::Gal => 0x08,
+                NavSys::Qzs => 0x10,
+                NavSys::Cmp => 0x20,
+                _ => 0,
+            };
+            if bit & pop.navsys == 0 {
+                continue;
+            }
+        }
         epochs
             .entry((o.time.sec, (o.time.frac * 1e6) as i64))
             .or_default()
