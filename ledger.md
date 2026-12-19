@@ -1532,3 +1532,20 @@ NEXT EXACT — the correction retrieval chain (fully surveyed, semantics noted):
   clas_osr_corrmeas application + selfreqpair/bias_smode signal matching
 - then PPP-RTK engine本体 (mrtk_ppp_rtk.c ~2900 lines) — the largest single block
 utest vectors to wire later: utest_clas_l6 continuity/week-ref/discnt state machines.
+
+## M8 CLAS 进度锚点（2026-12-19 21:50 更新）
+
+**已完成并验证**：
+- 解码链全环：字节流→子类型 1-12 解码→bank 持久化→跨 bank 时序对齐检索→快照装配。真实 L6 连续检索 749/3456 网络历元成功
+- **utest_clas_bank 金标 5/5**（golden_bank_utest.rs）+ **utest_clas_mask 金标 5/5**（golden_mask_utest.rs，含合成帧线束可复用）
+- 关键架构修正：bias 单环（cbias/pbias 同条目按 bflag 位合并）；时效窗单侧/最近邻语义；cbias 两步配对（#406/#242）；mask 未知卫星丢弃（#276）
+- STEC/对流层空间内插（interp.rs：Gram 矩阵+加权平均）+ 网格选择（gridsel.rs：候选拾取+矩形三角/四角+重心权重）
+
+**下一精确任务**（按优先级）：
+1. OSR 应用层工具：sat_wavelengths/osr_siglist/osr_nsig/selfreqpair/bias_smode（mrtk_clas_osr.c 行 263-740）——自包含可测
+2. corrmeas 核心（行 742-880）+ satcorr_update（937+）——依赖 obsd/ssat 引擎类型，需定义 Rust 侧集成接口
+3. PPP-RTK 引擎本体（mrtk_ppp_rtk.c ~2900 行）——CLAS 价值产出通路
+4. mask 场景 7-10 宽网络掩码金标（线束已就绪，put_netmask 待移植）
+5. utest_clas_l6/l6seq/trop_list/refid/si/health/net14 逐个金标化
+
+**注意**：cssr_satno 的 Rust 范围映射（GPS1-32/GLO1-24+40/GAL1-36+100/BDS1-63+160/QZS193-202+240）是 mask 校验用近似，与 mrtk-io sig::satno 真值表在集成时需对齐复核。
