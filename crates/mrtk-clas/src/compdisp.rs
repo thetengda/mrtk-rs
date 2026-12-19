@@ -102,9 +102,7 @@ pub fn compensatedisp(
                 }
             }
             if init_needed {
-                for i in 0..nf {
-                    st.comp_b0[oft_b + i] = pb[i];
-                }
+                st.comp_b0[oft_b..(nf + oft_b)].copy_from_slice(&pb[..nf]);
                 st.comp_iono0[isat] = iono;
                 st.comp_tm[isat] = st.comp_t0[isat];
                 st.comp_t0[isat] = stec_time;
