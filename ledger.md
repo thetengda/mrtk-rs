@@ -732,3 +732,28 @@ ALSO committed: probes in harness, teph-selection fix verified end-to-end.
 - meanwhile cheap scan available: compare exclusion decisions per epoch — count rows
   per epoch mine vs upstream (nv upstream printed per res block). if any epoch differs
   in satellite set, the divergence source is found without matrix A/B. DO THIS FIRST.
+
+## 2026-12-19 D3 session 7: MATRIX A/B INFRA WORKING — first structural findings
+instrumentation: upstream mrtk_mat.c filter() FDUMP patch (binary per-filter dumps) +
+pppos /tmp/upfdump.txt text dump at i==0 (from previous session, still in tree — NOTE:
+upstream working tree is dirty with instrumentation; restore before upstream test runs).
+mine: PPP_DUMP_FILTER=1 writes /tmp/fdump.txt epoch1 iter0. BOTH nx=674 nv=24 confirmed.
+
+FINDINGS at epoch0:
+1. **windup was a fidelity bug** — upstream gates model_phw on posopt[2] (DEFAULT OFF);
+   mine applied unconditionally. now gated off (PPP_PHW=1 re-enables). explains why
+   upstream prefit rows are exactly equal per satellite (identity) — no windup in lane.
+2. **R diagonal mismatch**: upstream row0 phase 1.218e-4 code 0.2178; mine phase
+   1.499e-4 code 0.4988 — code variance 2.3× off, phase 23% off. the code/phase ratio
+   differs (up 1789 vs mine 3330) — eratio semantics or el-dependence discrepancy.
+   NOTE t_ppp_varerr passes vector-exact — but that's a FIXED synthetic input; the
+   epoch0 values here are el/position dependent — ROW MATCHING UNVERIFIED: mine rows
+   ordered by used-vector (sat30 first) vs upstream obs order (G01 first) — the R
+   comparison must first match rows by satellite. DO THIS FIRST next session.
+3. H row layout: state indices differ upstream vs mine (col 11 vs col 40 for iono?) —
+   need state-layout mapping table decode before H comparison. nx same 674 but
+   internal IB/II/IT/IC assignment order may differ — check IB/II macros both sides.
+4. x seed positions differ ~0.35m at epoch0 (precise-SPP implementations) — mostly
+   irrelevant since position is white-noise free-fit each epoch, but investigate later.
+5. upstream runs exactly 2 filter() calls per epoch (238/119): one in pppos + one in
+   ppp_ar (AR search runs even in float lane without fixing). structure matches mine.

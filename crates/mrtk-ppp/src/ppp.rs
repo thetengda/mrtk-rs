@@ -390,6 +390,9 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 let ion = (p0 - p1) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
                 // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
                 let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
+                if std::env::var("PPP_PROBE").is_ok() {
+                    eprintln!("probe bias-init sat{} f{} lf={:.3} pf={:.3} ion={:.4} k={:.4} bias={:.4}", sat, f, lf, pf, ion, (FREQ1 / freq) * (FREQ1 / freq), bias);
+                }
                 initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
             }
         }
@@ -514,14 +517,18 @@ pub fn ppp_epoch(
         return None;
     }
     EPOCH_NO.with(|e| e.set(e.get() + 1));
+    let rows_probe = std::env::var("PPP_ROWS").is_ok();
     let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
-    // fidelity: model_phw — per-satellite phase windup tracked in ssat (cycles);
-    // upstream applies it inside corr_meas to every phase measurement
-    for (i, &sat) in sats.iter().enumerate() {
-        let rs6 = [rs[i][0], rs[i][1], rs[i][2], vel[i][0], vel[i][1], vel[i][2]];
-        let mut phw = ppp.ssat[(sat - 1) as usize].phw;
-        phase_windup(time, &rs6, rr0, &mut phw);
-        ppp.ssat[(sat - 1) as usize].phw = phw;
+    // fidelity: model_phw is gated by opt.posopt[2] upstream — DEFAULT OFF. applying it
+    // unconditionally was a fidelity bug (broke the init/residual identity upstream keeps).
+    // enable with PPP_PHW=1 for experiments only.
+    if std::env::var("PPP_PHW").is_ok() {
+        for (i, &sat) in sats.iter().enumerate() {
+            let rs6 = [rs[i][0], rs[i][1], rs[i][2], vel[i][0], vel[i][1], vel[i][2]];
+            let mut phw = ppp.ssat[(sat - 1) as usize].phw;
+            phase_windup(time, &rs6, rr0, &mut phw);
+            ppp.ssat[(sat - 1) as usize].phw = phw;
+        }
     }
     // temporal updates
     udpos(ppp, rr0);
