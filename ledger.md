@@ -2404,3 +2404,15 @@ iono 原值:  v=-5.13   归零: v=-1.37   翻转: v=+2.39   → 完美线性 v(k
 **误差结构**：last60 ENU = e+0.03/n-0.04/**u-0.21**——**垂直主导**——仰角依赖系统误差经典签名。嫌疑：comp_l/antr 天线改正全缺（配置 receiver_antenna=true——igs14_L5copy.atx 在测试数据）、trop 垂直延迟残差、iono 残余
 **AR 状态**：L2 车道后 nb 12-16 健康（原 2-3）但 ratio=1.02 远不达 3.0——浮点模糊度精度不足——与 0.2m 位置残差互为因果——天线/大气改正补齐后应联动解锁
 **苏醒顺序**：1) comp_l/antr 移植（igs14 atx 解析+PCV 应用——mrtk ant 模块可能已有 PPP 车道实现可复用）2) 垂直残差再归因 3) ratio 复测 4) golden pos 对比战役
+
+## 天线改正移植规范（07:15 苏醒第一任务备齐）
+
+**上游语义**（clas_osr.c corrmeas 尾部）：
+```
+antmodel(&opt->pcvr[0], opt->antdel[0], azel, posopt[1], dant)
+ant_idx = claslib_pcv_slot(&opt->pcvr[0], i)  // CLAS 专用槽位映射（非 freq_num2ant_idx——需移植核对）
+osr->antr[i] = dant[ant_idx]
+```
+**资产**：antmodel 已在 mrtk-models::antenna 就绪（ppp 车道验证过）；atx 文件 /tmp/upstream_run/igs14_L5copy.atx（含 TRM115000/TRM55971/TRM29659 等）；obs 头天线字段空——配置 receiver_type="Trimble NetR9"——atx 中对应型号需查（TRM55971.00 是 NetR9 常见天线）
+**注意**：osr[i].antr[1]=0.0 行存疑——可能 L2 槽特清零——移植时精读上下文
+**附加**：compensatedisp（posopt[5]，iono meas 时间补偿）同区域未移植——`compL[qi] = 1/(1-fi²)·dgf` 公式已捕获——与 iono_compensation="meas" 配置对应
