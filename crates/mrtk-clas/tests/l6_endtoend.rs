@@ -14,6 +14,13 @@ fn real_l6_decodes_messages() {
         }
     };
     let mut ch = ChannelState::default();
+    // load the real grid definition for trop/stec network decodes
+    let gdef_path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/clas_grid.def");
+    if let Ok(text) = std::fs::read_to_string(gdef_path) {
+        if let Some(gp) = mrtk_clas::griddef::read_grid_def(&text) {
+            ch.grid_pos = gp;
+        }
+    }
     let week = 2068i32;
     for &b in data.iter().take(250 * 200) {
         // first 200 frames — enough for several message sets

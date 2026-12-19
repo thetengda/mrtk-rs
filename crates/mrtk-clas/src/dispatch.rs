@@ -23,6 +23,9 @@ pub struct ChannelState {
     pub iod: i32,
     /// decoded message counters per subtype (diagnostics)
     pub nmsg: [usize; 13],
+    /// grid positions per network (from grid definition file)
+    pub grid_pos: crate::griddef::GridPos,
+    pub si_data: [u64; 4],
 }
 
 impl Default for ChannelState {
@@ -38,6 +41,8 @@ impl Default for ChannelState {
             facility: 0,
             iod: -1,
             nmsg: [0; 13],
+            grid_pos: crate::griddef::GridPos::default(),
+            si_data: [0; 4],
         }
     }
 }
@@ -67,6 +72,36 @@ pub fn mask_satlist(mask: &CssrMask) -> Vec<(i32, bool)> {
                 let sn = satno(sys, prn0 + j);
                 if sn > 0 {
                     out.push((sn, is_gal));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// mask satellites with their cssr system ids — for sigmask2sig expansion
+pub fn mask_satlist_sys(mask: &CssrMask) -> Vec<(i32, usize, bool)> {
+    use mrtk_io::sig::satno;
+    use mrtk_io::NavSys;
+    let mut out = Vec::new();
+    for (id, &svm) in mask.svmask.iter().enumerate() {
+        if svm == 0 || id >= 16 {
+            continue;
+        }
+        let (sys, prn0) = match id {
+            0 => (NavSys::Gps, 1),
+            1 => (NavSys::Glo, 1),
+            2 => (NavSys::Gal, 1),
+            3 => (NavSys::Cmp, 1),
+            4 => (NavSys::Qzs, 193),
+            _ => continue,
+        };
+        let is_gal = sys == NavSys::Gal;
+        for j in 0..40 {
+            if (svm >> (39 - j)) & 1 != 0 {
+                let sn = satno(sys, prn0 + j);
+                if sn > 0 {
+                    out.push((sn, id, is_gal));
                 }
             }
         }
@@ -156,7 +191,180 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     break;
                 }
             }
-            _ => break, // remaining subtypes wired as the retrieval layer lands
+            4 | 5 => {
+                use crate::decode::sigmask2sig;
+                use crate::ssr::{decode_cssr_cb, decode_cssr_pb, BiasCtx};
+                let sats_sys = mask_satlist_sys(&ch.mask);
+                let sats: Vec<i32> = sats_sys.iter().map(|s| s.0).collect();
+                let sys_pairs: Vec<(i32, usize)> = sats_sys.iter().map(|s| (s.0, s.1)).collect();
+                let (nsig, sig) = sigmask2sig(&ch.mask, &sys_pairs);
+                let ctx = BiasCtx {
+                    sats: &sats,
+                    nsig: &nsig,
+                    sig: &sig,
+                    iod_mask: ch.iod,
+                    facility_match,
+                    time_gps_s,
+                };
+                let r = if subtype == 4 {
+                    decode_cssr_cb(&mut ch.l6, &mut ch.dec, &ctx, start)
+                } else {
+                    decode_cssr_pb(&mut ch.l6, &mut ch.dec, &ctx, start)
+                };
+                if r.is_some() {
+                    ch.nmsg[subtype as usize] += 1;
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            6 => {
+                use crate::decode::sigmask2sig;
+                use crate::ssr::{decode_cssr_bias, BiasCtx};
+                let sats_sys = mask_satlist_sys(&ch.mask);
+                let sats: Vec<i32> = sats_sys.iter().map(|s| s.0).collect();
+                let sys_pairs: Vec<(i32, usize)> = sats_sys.iter().map(|s| (s.0, s.1)).collect();
+                let (nsig, sig) = sigmask2sig(&ch.mask, &sys_pairs);
+                let ctx = BiasCtx {
+                    sats: &sats,
+                    nsig: &nsig,
+                    sig: &sig,
+                    iod_mask: ch.iod,
+                    facility_match,
+                    time_gps_s,
+                };
+                if decode_cssr_bias(&mut ch.l6, &mut ch.dec, &ctx, start).is_some() {
+                    ch.nmsg[6] += 1;
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            7 => {
+                use crate::ssr::decode_cssr_ura;
+                let sats: Vec<i32> = mask_satlist(&ch.mask).iter().map(|s| s.0).collect();
+                if decode_cssr_ura(
+                    &mut ch.l6,
+                    &mut ch.dec,
+                    &sats,
+                    ch.iod,
+                    facility_match,
+                    time_gps_s,
+                    start,
+                )
+                .is_some()
+                {
+                    ch.nmsg[7] += 1;
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            8 => {
+                use crate::atmos::{decode_cssr_stec, NetCtx};
+                let sats: Vec<i32> = mask_satlist(&ch.mask).iter().map(|s| s.0).collect();
+                let ctx = NetCtx {
+                    sats: &sats,
+                    iod_mask: ch.iod,
+                    facility_match,
+                    time_gps_s,
+                };
+                let mut svmask_out = 0u64;
+                // decode into a scratch net first — network id only known inside
+                let mut scratch = crate::atmos::SsrNet::default();
+                if let Some((_end, inet)) =
+                    decode_cssr_stec(&mut ch.l6, &mut scratch, &mut svmask_out, &ctx, start)
+                {
+                    ch.nets[inet as usize] = scratch;
+                    ch.net_svmasks[inet as usize] = svmask_out;
+                    ch.nmsg[8] += 1;
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            9 => {
+                use crate::atmos::{decode_cssr_grid, NetCtx};
+                let sats: Vec<i32> = mask_satlist(&ch.mask).iter().map(|s| s.0).collect();
+                let ctx = NetCtx {
+                    sats: &sats,
+                    iod_mask: ch.iod,
+                    facility_match,
+                    time_gps_s,
+                };
+                let mut svmask_out = 0u64;
+                let mut scratch = crate::atmos::SsrNet::default();
+                if let Some((_end, inet)) = decode_cssr_grid(
+                    &mut ch.l6,
+                    &mut scratch,
+                    &mut svmask_out,
+                    &ctx,
+                    &ch.grid_pos.pos,
+                    start,
+                ) {
+                    ch.nets[inet as usize] = scratch;
+                    ch.net_svmasks[inet as usize] = svmask_out;
+                    ch.nmsg[9] += 1;
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            10 => {
+                use crate::atmos::decode_cssr_si;
+                let (_end, _sync, _cnt, _sz, data) = decode_cssr_si(&mut ch.l6, start);
+                ch.si_data = data;
+                ch.nmsg[10] += 1;
+                count += 1;
+            }
+            11 => {
+                use crate::ssr::decode_cssr_combo;
+                let sats = mask_satlist(&ch.mask);
+                if decode_cssr_combo(
+                    &mut ch.l6,
+                    &mut ch.dec,
+                    &sats,
+                    ch.iod,
+                    facility_match,
+                    time_gps_s,
+                    start,
+                )
+                .is_some()
+                {
+                    ch.nmsg[11] += 1;
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            12 => {
+                use crate::atmos::{decode_cssr_atmos, NetCtx};
+                let sats: Vec<i32> = mask_satlist(&ch.mask).iter().map(|s| s.0).collect();
+                let ctx = NetCtx {
+                    sats: &sats,
+                    iod_mask: ch.iod,
+                    facility_match,
+                    time_gps_s,
+                };
+                let mut svmask_out = 0u64;
+                let mut scratch = ch.nets[0].clone();
+                if let Some((_end, inet)) = decode_cssr_atmos(
+                    &mut ch.l6,
+                    &mut scratch,
+                    &mut svmask_out,
+                    &ctx,
+                    &ch.grid_pos.pos,
+                    start,
+                ) {
+                    ch.nets[inet as usize] = scratch;
+                    ch.net_svmasks[inet as usize] = svmask_out;
+                    ch.nmsg[12] += 1;
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            _ => break,
         }
         if ch.l6.nbit == before {
             break; // no progress — avoid spinning

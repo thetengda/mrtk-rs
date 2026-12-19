@@ -282,3 +282,56 @@ mod tests {
         assert_eq!(l6.tow0, 7200);
     }
 }
+
+/// fidelity: sigmask2sig — expand per-satellite cellmasks into signal-code lists.
+/// code values are the OBSCODES table indices (fidelity: upstream CODE_* constants
+/// share the same numbering). signal tables per system follow upstream exactly.
+pub fn sigmask2sig(mask: &CssrMask, sats_sys: &[(i32, usize)]) -> (Vec<usize>, Vec<Vec<i32>>) {
+    use mrtk_io::sigplan::obs2code;
+    // upstream tables as obs strings — index into OBSCODES via obs2code
+    const GPS: [&str; 14] = [
+        "1C", "1P", "1W", "1S", "1L", "1X", "2S", "2L", "2X", "2P", "2W", "5I", "5Q", "5X",
+    ];
+    const GLO: [&str; 7] = ["1C", "1P", "2C", "2P", "3I", "3Q", "3X"];
+    const GAL: [&str; 12] = [
+        "1B", "1C", "1X", "5I", "5Q", "5X", "7I", "7Q", "7X", "8I", "8Q", "8X",
+    ];
+    const QZS: [&str; 10] = ["1C", "1S", "1L", "1X", "2S", "2L", "2X", "5I", "5Q", "5X"];
+    const BDS: [&str; 9] = ["2I", "2Q", "2X", "6I", "6Q", "6X", "7I", "7Q", "7X"];
+    let mut nsig = Vec::new();
+    let mut sig = Vec::new();
+    let mut sys_p = usize::MAX;
+    let mut code: Vec<i32> = Vec::new();
+    let mut nsig_s = 0usize;
+    for (j, &(_sat, sys_id)) in sats_sys.iter().enumerate() {
+        if sys_id != sys_p {
+            let table: &[&str] = match sys_id {
+                0 => &GPS,
+                1 => &GLO,
+                2 => &GAL,
+                4 => &QZS,
+                3 => &BDS,
+                _ => &[],
+            };
+            code.clear();
+            for (k, c) in table.iter().enumerate().take(CSSR_MAX_SIG) {
+                if (mask.sigmask[sys_id] >> (CSSR_MAX_SIG - 1 - k)) & 1 != 0 {
+                    code.push(obs2code(c) as i32);
+                }
+            }
+            nsig_s = code.len();
+        }
+        sys_p = sys_id;
+        let mut n = 0usize;
+        let mut sigs = Vec::new();
+        for k in 0..nsig_s {
+            if (mask.cellmask[j] >> (nsig_s - 1 - k)) & 1 != 0 {
+                sigs.push(code[k]);
+                n += 1;
+            }
+        }
+        nsig.push(n);
+        sig.push(sigs);
+    }
+    (nsig, sig)
+}

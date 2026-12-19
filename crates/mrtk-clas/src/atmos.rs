@@ -163,7 +163,7 @@ pub fn decode_cssr_grid(
     net: &mut SsrNet,
     net_svmask_out: &mut u64,
     c: &NetCtx,
-    grid_pos: &[[f64; 3]], // network grid positions {lat,lon,hgt} deg/deg/m from ctx tables
+    grid_pos_all: &[Vec<[f64; 3]>], // per-network grid positions {lat,lon,hgt} deg/deg/m
     i0: usize,
 ) -> Option<(usize, i32)> {
     let (sats, iod_mask, facility_match, time_gps_s) =
@@ -202,6 +202,7 @@ pub fn decode_cssr_grid(
         net.grid[j] = [0.0; 3];
         net.nsat[j] = 0;
     }
+    let grid_pos: &[[f64; 3]] = grid_pos_all.get(inet).map(|v| v.as_slice()).unwrap_or(&[]);
     for j in 0..net.ngp.min(CLAS_MAX_GP).min(grid_pos.len()) {
         net.grid[j][0] = grid_pos[j][0] * D2R;
         net.grid[j][1] = grid_pos[j][1] * D2R;
@@ -288,7 +289,7 @@ pub fn decode_cssr_atmos(
     net: &mut SsrNet,
     net_svmask_out: &mut u64,
     c: &crate::atmos::NetCtx,
-    grid_pos: &[[f64; 3]],
+    grid_pos_all: &[Vec<[f64; 3]>],
     i0: usize,
 ) -> Option<(usize, i32)> {
     let (sats, iod_mask, facility_match, time_gps_s) =
@@ -329,6 +330,7 @@ pub fn decode_cssr_atmos(
             i += 7;
         }
     }
+    let grid_pos: &[[f64; 3]] = grid_pos_all.get(inet).map(|v| v.as_slice()).unwrap_or(&[]);
     let ngp = net.ngp.min(CLAS_MAX_GP).min(grid_pos.len());
     for j in 0..ngp {
         net.grid[j][0] = grid_pos[j][0] * D2R;
