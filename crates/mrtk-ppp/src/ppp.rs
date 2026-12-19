@@ -729,6 +729,13 @@ pub fn ppp_epoch(
         }
         return None;
     }
+    if std::env::var("PPP_ELV").is_ok() {
+        for (i, o) in obs.iter().enumerate() {
+            if i < exc.len() && !exc[i] {
+                eprintln!("elv ep{} sat{} el {:.1} ex{}", EPOCH_NO.with(|e| e.get()), o.sat, azels[i][1].to_degrees(), exc[i] as u8);
+            }
+        }
+    }
     if std::env::var("PPP_ROWS").is_ok() {
         let (_nv, _v, _h, _r, _) = (0,0,0,0,0);
         let mut used_sats: Vec<i32> = obs
@@ -1059,6 +1066,9 @@ fn ppp_res(
             continue;
         }
         let (el, _az) = satazel(&pos, &e);
+        if std::env::var("PPP_ELMINDBG").is_ok() && EPOCH_NO.with(|e| e.get()) == 1 {
+            eprintln!("elmin value {:.4} rad ({:.1} deg)", ppp.opt.elmin, ppp.opt.elmin.to_degrees());
+        }
         if el < ppp.opt.elmin {
             if std::env::var("PPP_PROBE").is_ok() {
                 eprintln!("probe sat{} drop: el {:.1} < mask", sat, el.to_degrees());
@@ -1238,6 +1248,12 @@ fn ppp_res(
         for row in 0..NX {
             hfinal[row + col * NX] = h[row + col * NX];
         }
+    }
+    if std::env::var("PPP_ROWSAT").is_ok() && prefit {
+        let mut us: Vec<i32> = msat.iter().map(|&mi| obs[mi].sat).collect();
+        us.sort();
+        us.dedup();
+        eprintln!("rowsat ep{} {:?}", EPOCH_NO.with(|e| e.get()), us);
     }
     (nv, v, hfinal, rmat, rr)
 }

@@ -910,3 +910,22 @@ ledger's earlier entries; comparison script pattern repeated throughout.
   (elmin edge cases), the iono state init for late-rising satellites, or the satellite
   dropout path (initx zeroing cascades). next: compare per-epoch admitted-row satellite
   lists upstream vs mine in the tail epochs (instrument row-admission both sides).
+
+## 2026-12-19 D3 session 11: exclusion chain FULLY exonerated — bias reinit chains match
+DECISIVE comparisons (instrumentation both sides now comprehensive):
+1. row-satellite sets match EXACTLY all 119 epochs (MRTK_ROWDUMP upstream vs PPP_ROWSAT mine)
+2. upstream NEVER rejects satellites in this lane (zero postfit rejections)
+3. bias reinit chain for G10 matches in VALUES: 17.2868/20.1926/17.2177/18.7222 both sides
+   (mine ep52->up ep52 same; subsequent reinits possibly one-epoch offset in timing)
+CONCLUSION: admission/rejection/reinitialization are aligned. the residual tail drift
+(t3360+ dn+6cm) must live in the SMOOTH propagation numerics for the exact same row
+sets — i.e. per-epoch filter update differences too small to see epoch-to-epoch but
+accumulating over 100+ epochs, OR in the post-ep52 timing transient propagating
+forward through the random-walk states. next-decisive-experiment: with row sets known
+identical, do a FULL matrix comparison at a TAIL epoch (ep100+) — extend both dump
+facilities to a late epoch and compare H/v/R/x/P row by row. the answer is in there.
+also unexplained: mine has 335 total bias-init events, same count as upstream — strong
+evidence the chains are aligned overall.
+instrumentation inventory: upstream MRTK_FDUMP/MRTK_PDUMP/MRTK_REJDUMP/MRTK_ROWDUMP/
+MRTK_BIASDUMP (tree dirty); mine PPP_DUMP_FILTER/PPP_PDUMP/PPP_ROWSAT/PPP_PROBE/
+PPP_SEEDDBG/PPP_ELMINDBG/PPP_ELV/PPP_ROWS/PPP_GFDBG/PPP_LLIDBG/PPP_DEBUG.
