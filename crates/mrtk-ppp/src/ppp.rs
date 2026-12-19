@@ -729,6 +729,20 @@ pub fn ppp_epoch(
         }
         return None;
     }
+    if std::env::var("PPP_ROWS").is_ok() {
+        let (_nv, _v, _h, _r, _) = (0,0,0,0,0);
+        let mut used_sats: Vec<i32> = obs
+            .iter()
+            .filter(|o| {
+                let idx = obs.iter().position(|x| x.sat == o.sat).unwrap_or(usize::MAX);
+                idx < exc.len() && !exc[idx]
+            })
+            .map(|o| o.sat)
+            .collect();
+        used_sats.sort();
+        used_sats.dedup();
+        eprintln!("rows ep{} {:?}", EPOCH_NO.with(|e| e.get()), used_sats);
+    }
     // fidelity: upstream commits immediately on first rejection-free pass — no chi-square gate
     ppp.x.copy_from_slice(&xp);
     ppp.p.copy_from_slice(&pp);
