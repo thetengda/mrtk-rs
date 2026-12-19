@@ -1,7 +1,7 @@
 //! CSSR subtype decode layer — fidelity port of decode_cssr_* (mrtk_clas.c).
 //! bit-exact integer work: MSB-first bitfield extraction per IS-QZSS-L6.
 
-use crate::bytestream::{getbitu, L6Buf, CSSR_REF_MAX};
+use crate::bytestream::{getbitu, L6Buf};
 
 pub const CSSR_MAX_GNSS: usize = 16;
 pub const CSSR_MAX_SV_GNSS: usize = 40;
@@ -164,7 +164,7 @@ pub fn decode_cssr_mask(
     for _k in 0..h.ngnss {
         let id = getbitu(&l6.buff, i, 4) as usize;
         i += 4;
-        cssr.svmask[id] = (getbitu(&l6.buff, i, 8) << 32) as u64;
+        cssr.svmask[id] = getbitu(&l6.buff, i, 8) << 32;
         i += 8;
         cssr.svmask[id] |= getbitu(&l6.buff, i, 32);
         i += 32;
