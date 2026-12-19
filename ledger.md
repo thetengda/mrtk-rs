@@ -3001,3 +3001,19 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **Galileo 重大附带发现**：上游 yprobe 中 Galileo 66/86 有完整双频改正测量——**上游 Galileo 车道全程工作**——我方 IonoMissing 掉落需重审（时序覆盖）
 
 **上游插桩补丁清单**（mrtklib 工作树未提交）：GAINPROBE（ppp_rtk.c 状态提交点）+YPROBE（clas_osr.c zdres 尾部）——重编译 30s——回放命令 `cd /tmp/upstream_run/work/rundir && YPROBE=1 mrtk run -s -p PORT -o ../conf.toml`
+
+## ★★★★★ 核心病灶实锤（22:10）——电离层改正近零 vs 上游米级
+
+**YCOMP 对比铁证**（tow230445 同历元）：
+- 我方 iono 改正 -0.003~-0.017m——**实质为零**——中纬度午后 STEC 典型值 1-5m
+- 上游同刻 iono 2.242/1.436m（sat66/86）——**100× 量级缺陷**
+- cpc/prc 双方同量级（2-10m）——**唯一崩坏分量是电离层**
+
+**病理推演**：电离层改正缺失⇒相位/伪距带米级电离层误差⇒滤波吸收不了⇒发散+模糊度半周偏置+永不固定——**全部末端症状的統一根源候选**
+
+**嫌疑链（续作按序，全部基础设施在位）**：
+1. osr.iono 填充链——corrmeas_assemble 的 STEC 检索输出——网格插值结果——s stec_data 返回的 iono 值量级审查（STEC 单位——上游 stec 米制 vs TECU 混淆？——decode_sval 0.05 缩放系数）
+2. 早前 ST8 修复时 iono 曾"6.5m 量级正常"——检索/时序退化可能
+3. 上游同刻 Galileo 有改正但我方 gal-drop IonoMissing——链条同根
+
+**快速判别**：IONO_DEBUG+STEC 探针直打 stec_data 返回值——若检索值即 cm 级则解码/插值病；若检索值米级而 osr.iono 零则装配病

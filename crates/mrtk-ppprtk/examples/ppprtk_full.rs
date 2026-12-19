@@ -854,6 +854,12 @@ fn main() {
                         osr.comp_l[f],
                     )
                 };
+                if std::env::var("YCOMP_DEBUG").is_ok() && (1566921645.0 - t).abs() < 1.5 {
+                    eprintln!(
+                        "ycomp sat{} f{} cpc={:.3} prc={:.3} iono={:.3}",
+                        o.sat, f, cm.cpc, cm.prc, iono_c
+                    );
+                }
                 let (modl_ph, modl_pr) = model_rows(r, dts_c, &cm);
                 // fidelity: clas_osr_zdres — y = meas − modl RESIDUALS (not
                 // corrected measurements); ddres differences them and the
