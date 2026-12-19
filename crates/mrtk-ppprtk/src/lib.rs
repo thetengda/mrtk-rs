@@ -1,0 +1,10 @@
+//! PPP-RTK engine (VRS/double-difference) — fidelity port of
+//! mrtklib src/pos/mrtk_ppp_rtk.c.
+//!
+//! status: skeleton + verified utility layer. the filter chain
+//! (udpos/ddres/filter2/resamb) lands incrementally against the upstream
+//! benchmark vectors.
+
+pub mod doputil;
+
+pub use doputil::*;

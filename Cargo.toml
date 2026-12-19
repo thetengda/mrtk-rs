@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/mrtk-ppp",
+    "crates/mrtk-ppprtk",
     "crates/*"]
 
 [workspace.package]

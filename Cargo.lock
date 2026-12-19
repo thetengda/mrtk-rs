@@ -85,6 +85,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mrtk-ppprtk"
+version = "0.1.0"
+dependencies = [
+ "mrtk-clas",
+ "mrtk-core",
+ "mrtk-io",
+ "mrtk-models",
+ "mrtk-nav",
+]
+
+[[package]]
 name = "mrtk-rtk"
 version = "0.1.0"
 dependencies = [

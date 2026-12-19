@@ -1,0 +1,11 @@
+[package]
+name = "mrtk-ppprtk"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mrtk-core = { path = "../mrtk-core" }
+mrtk-io = { path = "../mrtk-io" }
+mrtk-models = { path = "../mrtk-models" }
+mrtk-nav = { path = "../mrtk-nav" }
+mrtk-clas = { path = "../mrtk-clas" }
