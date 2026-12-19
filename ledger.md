@@ -1549,3 +1549,19 @@ utest vectors to wire later: utest_clas_l6 continuity/week-ref/discnt state mach
 5. utest_clas_l6/l6seq/trop_list/refid/si/health/net14 逐个金标化
 
 **注意**：cssr_satno 的 Rust 范围映射（GPS1-32/GLO1-24+40/GAL1-36+100/BDS1-63+160/QZS193-202+240）是 mask 校验用近似，与 mrtk-io sig::satno 真值表在集成时需对齐复核。
+
+## M8 CLAS 应用层进度（2026-12-19 22:00 更新）
+
+**本段落地**（全部 master，CI 绿，40/40 测试）：
+- osrutil.rs — bias_smode 精确/同频解析 + count_nsig（3 单测）
+- satcorr.rs — SSR 轨道/钟差改正：udi 半区间居中+rac 坐标系+视线投影+hrclk 条件折叠（3 单测）
+- corrmeas.rs — 历元改正装配：偏差时效门+电离层-pbias-轨道时序对齐+pbias-cbias 配对窗（2 单测）
+- interp.rs 扩展 — MOPS 季节气象表+Tdv/Twv 垂直延迟尺度+对流层网格内插（Gram/加权+有效性传播）
+
+**下一精确任务**：
+1. zdres 测量模型核心（mrtk_clas_osr.c:1273，430 行）——需要引擎观测管线集成类型，实质上跨入 PPP-RTK 引擎边界
+2. PPP-RTK 引擎本体（mrtk_ppp_rtk.c 3420 行/45 函数）——ddres/ddmat/filter2/resamb_LAMBDA/ppp_rtk_pos 主链
+3. mask 场景 7-10 宽网络掩码金标（线束就绪）
+4. ocean_tide_clasgrid 海洋负荷内插（依赖 tidedisp，量小）
+
+**架构判断**：CLAS 剩余工作已越过纯解码/内插边界，进入引擎集成区——zdres/corrmeas 的应用需要 PPP-RTK 滤波器骨架先立起来才有验证通路。下一步应从 ppp_rtk_pos 主循环骨架开始，自顶向下搭框架再填肉。
