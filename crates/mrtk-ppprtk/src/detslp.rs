@@ -4,6 +4,7 @@
 //! LLI-flag driven slips plus geometry-free jump detection on L1-L2 and L1-L5
 
 /// per-observation inputs resolved by the caller
+#[derive(Clone)]
 pub struct SlipObs {
     pub sat: i32,
     /// phase in cycles per frequency slot (caller-resolved signal plan)

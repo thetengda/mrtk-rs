@@ -10,6 +10,7 @@ use crate::state::StateLayout;
 use crate::udstate::prectrop2;
 
 /// one observation's resolved inputs for the residual formation
+#[derive(Clone)]
 pub struct DdresObs {
     pub sat: i32,
     pub sys: i32,

@@ -1152,7 +1152,70 @@ fn main() {
         let pre_x0 = eng.x.first().copied().unwrap_or(0.0);
         let pre_p0 = eng.p.first().copied().unwrap_or(0.0);
         let nobs = inp.obs.len();
-        ppp_rtk_epoch(&mut eng, &inp);
+        // fidelity: upstream iterative rejection ring — when the residual test
+        // rejects rows AND chi-square is poor, restore the pre-epoch snapshot
+        // and retry without the worst offender (one net update per epoch)
+        if std::env::var("RETRY_RING").is_ok() {
+            let snapshot = eng.clone();
+            ppp_rtk_epoch(&mut eng, &inp);
+            let rej = eng.last_rejected.clone();
+            if !rej.is_empty() && eng.chisq > 1.0 {
+                let mut counts: std::collections::HashMap<usize, usize> =
+                    std::collections::HashMap::new();
+                for (si, _fr) in &rej {
+                    *counts.entry(*si).or_insert(0) += 1;
+                }
+                if let Some((&worst, _)) = counts.iter().max_by_key(|(_, c)| *c) {
+                    let worst_sat = worst + 1;
+                    let saved_vsat: Vec<[bool; 2]> =
+                        eng.ssat.iter().map(|ss| [ss.vsat[0], ss.vsat[1]]).collect();
+                    eng = snapshot;
+                    for (k, ss) in eng.ssat.iter_mut().enumerate() {
+                        ss.vsat[0] = saved_vsat[k][0];
+                        ss.vsat[1] = saved_vsat[k][1];
+                    }
+                    let inp2 = mrtk_ppprtk::engine::EpochInput {
+                        adaptive_iono: inp.adaptive_iono,
+                        forgetion: inp.forgetion,
+                        afgainion: inp.afgainion,
+                        elmaskhold: inp.elmaskhold,
+                        varholdamb: inp.varholdamb,
+                        partial_ar: inp.partial_ar,
+                        dynamics: inp.dynamics,
+                        time_gps_s: inp.time_gps_s,
+                        sol_rr: inp.sol_rr,
+                        obs: inp
+                            .obs
+                            .iter()
+                            .filter(|o| o.sat as usize != worst_sat)
+                            .cloned()
+                            .collect(),
+                        bias_obs: inp.bias_obs.clone(),
+                        slip_obs: inp.slip_obs.clone(),
+                        tropmapf_base: inp.tropmapf_base.clone(),
+                        ddopt: inp.ddopt,
+                        varerr: inp.varerr,
+                        udion_params: inp.udion_params,
+                        udbias_params: inp.udbias_params,
+                        std2_trop: inp.std2_trop,
+                        prn2_trop: inp.prn2_trop,
+                        trop_estg: inp.trop_estg,
+                        stats_tconstiono: inp.stats_tconstiono,
+                        thresslip: inp.thresslip,
+                        elmaskar: inp.elmaskar,
+                        glomodear: inp.glomodear,
+                        qzsmodear: inp.qzsmodear,
+                        thresar: inp.thresar,
+                        posvar_ar_gate: inp.posvar_ar_gate,
+                        maxinno: inp.maxinno,
+                        minamb: inp.minamb,
+                    };
+                    ppp_rtk_epoch(&mut eng, &inp2);
+                }
+            }
+        } else {
+            ppp_rtk_epoch(&mut eng, &inp);
+        }
         if n_epochs < 3 {
             println!(
                 "epoch dbg t={sec} nobs={nobs} pre_x0={pre_x0:.2} pre_p0={pre_p0:.3e} stat={} ns={} nx={nx_dbg}",

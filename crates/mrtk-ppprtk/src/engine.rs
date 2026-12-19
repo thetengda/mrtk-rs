@@ -33,6 +33,9 @@ pub struct Solution {
 #[derive(Clone)]
 pub struct PppRtkEngine {
     pub chisq: f64,
+    /// satellites rejected in the last epoch residual test (sat-1, freq) —
+    /// harness iterative-rejection-ring input
+    pub last_rejected: Vec<(usize, usize)>,
     /// persistent geometry-free slip-detection memory across epochs —
     /// fidelity: upstream keeps gf in ssat; recreating it empty each epoch
     /// flags every satellite as slipping and perpetually resets the biases
@@ -67,6 +70,7 @@ impl PppRtkEngine {
         let nx = layout.nx();
         Self {
             chisq: 0.0,
+            last_rejected: Vec::new(),
             gf_mem: vec![[0.0; 2]; 300],
             layout,
             x: vec![0.0; nx],
@@ -343,6 +347,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             rt.iv.len()
         );
     }
+    eng.last_rejected = rt.rejected_phase.clone();
     for &(si, fr) in &rt.rejected_phase {
         if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
             eng.ssat[si].vsat[fr] = false;
