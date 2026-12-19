@@ -433,6 +433,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             continue;
         }
         let mut rs = Vec::new();
+        let mut vels: Vec<[f64; 3]> = Vec::new();
         let mut dts = Vec::new();
         let mut used: Vec<&mrtk_io::rinex_obs::Obs> = Vec::new();
         for o in &cands {
@@ -481,6 +482,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             ];
             let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
             dts.push(dclk - relcorr);
+            vels.push(vel);
             used.push(*o);
         }
         if used.len() < 4 {
@@ -533,7 +535,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
             }
         }
-        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, &dtr) {
+        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr) {
             prev_sol = Some(rr);
             last_time = Some(time);
             out.push(Sol {

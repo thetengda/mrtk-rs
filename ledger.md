@@ -692,3 +692,22 @@ the allmean halving dominates. NOTE: this bug also affected EVERY engine using t
 transmission-time chain (RTK/SPP lanes unaffected — they don't use broadcast selection
 at margins the same way; verify). exception registry D4: effectively resolved pending
 final sub-30cm polish. D3 steady residual 9.1cm — now the primary open deviation.
+
+## 2026-12-19 D3 session 5: windup ported (minor effect), row-level state match confirmed
+1. model_phw FULLY ported (yaw_nominal/sat_yaw/sun-geometry, velocity-wired through
+   ppp_epoch signature — both callers updated). positions essentially unchanged
+   (0.088→0.093m — windup is slow-varying, absorbed by bias states as expected).
+2. ROW-LEVEL COMPARISON at t=300 (valid at steady state — upstream rows genuinely
+   differ per row type): ALL STATES MATCH — dion/dtrp/bias identical at print precision
+   for all 7 satellites (G01/07/08/10/14/27/30). cdtr differs 0.09m common-mode only.
+   yet prefit residuals differ ±0.04-0.22 per satellite — since states match, the
+   residual diff is in meas/geom chain OR sub-print-precision state evolution noise.
+3. DEAD ENDS VERIFIED: tidecorr default OFF upstream (dr zero both sides — not it);
+   posopt[0] default OFF (satellite PCO/PCV not applied either side — not it);
+   epoch alignment confirmed via cdtr series match (cmp11 IS t=300).
+4. FACT: PPP first-update algebra — the residual differences may be the natural
+   consequence of filter-history divergence below print precision. POSITION-level
+   truth: steady 9.6cm mean vs upstream — the real target. next decisive step is
+   matrix-level A/B (H/R/K) against instrumented upstream — infra exists in
+   /tmp or needs rebuild; that method broke the boolean-inversion case before.
+ALSO committed: probes in harness, teph-selection fix verified end-to-end.

@@ -188,6 +188,7 @@ fn main() {
         }
         // precise positions/clocks per satellite
         let mut rs = Vec::new();
+        let mut vels: Vec<[f64; 3]> = Vec::new();
         let mut dts = Vec::new();
         let mut used: Vec<_> = Vec::new();
         for o in &gps {
@@ -264,6 +265,7 @@ fn main() {
             ];
             let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
             dts.push(dclk - relcorr);
+            vels.push(vel);
             used.push(*o);
         }
         if std::env::var("PPP_PROBE").is_ok() && (_n == 1 || _n == 5 || _n == 20) {
@@ -343,7 +345,7 @@ fn main() {
                 ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
             }
         }
-        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, &dtr) {
+        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr) {
             last_time = Some(time);
             prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic(0)]));
             if let Ok(target) = std::env::var("PPP_DUMP_AT") {

@@ -396,13 +396,105 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
     }
 }
 
-#[allow(dead_code)]
-/// phase windup. fidelity: model_phw simplified (spherical geometry, no yaw)
-fn phase_windup(rs: &[f64; 3], rr: &[f64; 3], phw: &mut f64) -> f64 {
-    // simplified geomagnetic-free windup: use standard RTKLIB model_phw core geometry
-    // v1: return stored+incremental — simplified static approximation (windup is slow-varying)
-    let _ = (rs, rr);
+/// yaw_nominal/yaw_angle. fidelity: mrtk_ppp.c — nominal yaw model
+fn yaw_nominal(beta: f64, mu: f64) -> f64 {
+    if beta.abs() < 1e-12 && mu.abs() < 1e-12 {
+        return std::f64::consts::PI;
+    }
+    (-beta.tan()).atan2(mu.sin()) + std::f64::consts::PI
+}
+
+fn normv3(v: [f64; 3]) -> Option<[f64; 3]> {
+    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if n < 1e-12 { None } else { Some([v[0] / n, v[1] / n, v[2] / n]) }
+}
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn norm3(a: [f64; 3]) -> f64 {
+    dot3(a, a).sqrt()
+}
+
+/// satellite yaw attitude. fidelity: sat_yaw mrtk_ppp.c — sun-position based
+/// nominal yaw steering; rs6 is satellite position+velocity (ECEF)
+fn sat_yaw(time: Gtime, rs6: &[f64; 6]) -> Option<([f64; 3], [f64; 3])> {
+    use mrtk_core::coord::OMGE;
+    let (rsun, _rmoon) = mrtk_models::astro::sunmoonpos_eci(time_gpst2utc(time));
+    let rs = [rs6[0], rs6[1], rs6[2]];
+    let mut ri = *rs6;
+    ri[3] -= OMGE * ri[1];
+    ri[4] += OMGE * ri[0];
+    let n = cross3([ri[0], ri[1], ri[2]], [ri[3], ri[4], ri[5]]);
+    let p = cross3(rsun, n);
+    let es = normv3(rs)?;
+    let esun = normv3(rsun)?;
+    let en = normv3(n)?;
+    let ep = normv3(p)?;
+    let beta = std::f64::consts::PI / 2.0 - dot3(esun, en).acos();
+    let e = dot3(es, ep).acos();
+    let mut mu = std::f64::consts::PI / 2.0 + if dot3(es, esun) <= 0.0 { -e } else { e };
+    if mu < -std::f64::consts::PI / 2.0 {
+        mu += 2.0 * std::f64::consts::PI;
+    } else if mu >= std::f64::consts::PI / 2.0 {
+        mu -= 2.0 * std::f64::consts::PI;
+    }
+    let yaw = yaw_nominal(beta, mu);
+    let ex = cross3(en, es);
+    let (cosy, siny) = (yaw.cos(), yaw.sin());
+    let mut exs = [0.0; 3];
+    let mut eys = [0.0; 3];
+    for i in 0..3 {
+        exs[i] = -siny * en[i] + cosy * ex[i];
+        eys[i] = -cosy * en[i] - siny * ex[i];
+    }
+    Some((exs, eys))
+}
+
+/// phase windup in cycles. fidelity: model_phw mrtk_ppp.c — full geometry with
+/// satellite yaw attitude and receiver antenna enu frame; phw continuity in cycles
+fn phase_windup(time: Gtime, rs6: &[f64; 6], rr: &[f64; 3], phw: &mut f64) -> f64 {
+    let Some((exs, eys)) = sat_yaw(time, rs6) else {
+        return *phw;
+    };
+    let r = [rr[0] - rs6[0], rr[1] - rs6[1], rr[2] - rs6[2]];
+    let Some(ek) = normv3(r) else {
+        return *phw;
+    };
+    // receiver antenna unit vectors: x = north, y = west — fidelity: xyz2enu row order
+    let pos = ecef2pos(rr);
+    let (sinlat, coslat) = (pos[0].sin(), pos[0].cos());
+    let (sinlon, coslon) = (pos[1].sin(), pos[1].cos());
+    // enu matrix rows: E[0..2]=east, E[3..5]=north, E[6..8]=up in upstream layout;
+    // upstream x=north = row1, y=west = -row0
+    let north = [-sinlat * coslon, -sinlat * sinlon, coslat];
+    let east = [-sinlon, coslon, 0.0];
+    let exr = north;
+    let eyr = [-east[0], -east[1], -east[2]];
+    let eks = cross3(ek, eys);
+    let ekr = cross3(ek, eyr);
+    let mut ds = [0.0; 3];
+    let mut dr = [0.0; 3];
+    for i in 0..3 {
+        ds[i] = exs[i] - ek[i] * dot3(ek, exs) - eks[i];
+        dr[i] = exr[i] - ek[i] * dot3(ek, exr) + ekr[i];
+    }
+    let mut cosp = dot3(ds, dr) / norm3(ds) / norm3(dr);
+    cosp = cosp.clamp(-1.0, 1.0);
+    let mut ph = cosp.acos() / (2.0 * std::f64::consts::PI);
+    let drs = cross3(ds, dr);
+    if dot3(ek, drs) < 0.0 {
+        ph = -ph;
+    }
+    *phw = ph + (*phw - ph + 0.5).floor();
     *phw
+}
+
+/// gpst→utc for sunmoonpos. fidelity: gpst2utc
+pub fn time_gpst2utc(t: Gtime) -> Gtime {
+    t.gpst2utc()
 }
 
 /// per-epoch PPP processing. fidelity: pppos chain (MAX_ITER iterations, prefit/postfit)
@@ -412,6 +504,7 @@ pub fn ppp_epoch(
     time: Gtime,
     obs: &[&Obs],
     rs: &[[f64; 3]],
+    vel: &[[f64; 3]],
     dts: &[f64],
     rr0: &[f64; 3],
     dtr: &[f64; NC],
@@ -422,6 +515,14 @@ pub fn ppp_epoch(
     }
     EPOCH_NO.with(|e| e.set(e.get() + 1));
     let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
+    // fidelity: model_phw — per-satellite phase windup tracked in ssat (cycles);
+    // upstream applies it inside corr_meas to every phase measurement
+    for (i, &sat) in sats.iter().enumerate() {
+        let rs6 = [rs[i][0], rs[i][1], rs[i][2], vel[i][0], vel[i][1], vel[i][2]];
+        let mut phw = ppp.ssat[(sat - 1) as usize].phw;
+        phase_windup(time, &rs6, rr0, &mut phw);
+        ppp.ssat[(sat - 1) as usize].phw = phw;
+    }
     // temporal updates
     udpos(ppp, rr0);
     udclk(ppp, dtr);
@@ -865,7 +966,9 @@ fn ppp_res(
                 if o.l[f] == 0.0 {
                     continue;
                 }
-                o.l[f] * CLIGHT / freq + if noosb { 0.0 } else { osb_corr(true) }
+                // fidelity: corr_meas — windup correction phw*CLIGHT/freq subtracted
+                o.l[f] * CLIGHT / freq - ppp.ssat[(sat - 1) as usize].phw * CLIGHT / freq
+                    + if noosb { 0.0 } else { osb_corr(true) }
             } else {
                 if o.p[f] == 0.0 {
                     continue;
