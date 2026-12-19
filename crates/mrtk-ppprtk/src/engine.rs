@@ -392,13 +392,31 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             }
         }
     }
+    let pre_x = eng.x.clone();
     eng.x = upd.xp;
     eng.p = upd.pp;
     // experiment: upstream runs a second filter pass per epoch (SND stage) —
     // cheap approximation without zdres recompute: reapply the same
     // measurement set once more. convergence weight doubles
     if std::env::var("TWO_PASS").is_ok() {
-        if let Some(upd2) = filter2_update(&eng.x, &eng.p, &h_acc, &v_acc, &r_acc, nx, kacc) {
+        // fidelity approximation: upstream SND recomputes zdres residuals at
+        // the updated state — the linear-model equivalent is v2 = v - H·dx
+        // with dx the first-pass correction. validated residuals then refine
+        let dx: Vec<f64> = (0..nx)
+            .map(|i| eng.x.get(i).copied().unwrap_or(0.0) - pre_x.get(i).copied().unwrap_or(0.0))
+            .collect();
+        let mut v2 = v_acc.clone();
+        for row in 0..kacc {
+            let mut corr = 0.0;
+            for c in 0..nx {
+                let hv = h_acc.get(c + row * nx).copied().unwrap_or(0.0);
+                if hv != 0.0 {
+                    corr += hv * dx[c];
+                }
+            }
+            v2[row] -= corr;
+        }
+        if let Some(upd2) = filter2_update(&eng.x, &eng.p, &h_acc, &v2, &r_acc, nx, kacc) {
             eng.x = upd2.xp;
             eng.p = upd2.pp;
         }
