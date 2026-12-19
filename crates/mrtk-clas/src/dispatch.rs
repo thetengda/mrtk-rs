@@ -354,6 +354,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     &ctx,
                     &ch.grid_pos.pos,
                     start,
+                    Some(&ch.nets),
                 ) {
                     let mut nx = ch.bank.next_trop;
                     crate::bank::set_bank_trop(

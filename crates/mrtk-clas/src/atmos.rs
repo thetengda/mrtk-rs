@@ -153,6 +153,13 @@ pub fn decode_cssr_stec(
     }
     net.nsat_f = s;
     net.update[1] = true;
+    if std::env::var("ST8_DEBUG").is_ok() {
+        let nonzero = net.a.iter().filter(|a| a[0] != 0.0).count();
+        eprintln!(
+            "st8 decode: inet={inet} nsat_f={s} nonzero_a0={nonzero} first={:.3}",
+            net.a.first().map(|a| a[0]).unwrap_or(0.0)
+        );
+    }
     l6.nbit = i as i32;
     Some((i, inet as i32))
 }
@@ -166,6 +173,7 @@ pub fn decode_cssr_grid(
     c: &NetCtx,
     grid_pos_all: &[Vec<[f64; 3]>], // per-network grid positions {lat,lon,hgt} deg/deg/m
     i0: usize,
+    coeff_src: Option<&[SsrNet]>,
 ) -> Option<(usize, i32)> {
     let (sats, iod_mask, facility_match, time_gps_s) =
         (c.sats, c.iod_mask, c.facility_match, c.time_gps_s);
@@ -237,10 +245,19 @@ pub fn decode_cssr_grid(
             if (net_svmask >> (nsat - 1 - k)) & 1 != 0 {
                 let dstec = decode_sval(&l6.buff, i, sz, 0.04);
                 i += sz;
-                let stec0 = net.a[ii][0]
-                    + net.a[ii][1] * dlat
-                    + net.a[ii][2] * dlon
-                    + net.a[ii][3] * dlat * dlon;
+                // fidelity: coefficients live in the persistent network state
+                // written by ST8 — a scratch decode slot is empty otherwise
+                let acoef = coeff_src
+                    .and_then(|src| src.get(inet))
+                    .and_then(|pn| pn.a.get(ii).copied())
+                    .unwrap_or(net.a[ii]);
+                let stec0 = acoef[0] + acoef[1] * dlat + acoef[2] * dlon + acoef[3] * dlat * dlon;
+                if std::env::var("ST8_DEBUG").is_ok() && s == 0 && j == 0 {
+                    eprintln!(
+                        "st9 inet={inet} ii=0 a0={:.3} stec0={:.3}",
+                        net.a[ii][0], stec0
+                    );
+                }
                 if dstec == CSSR_INVALID_VALUE {
                     net.stec[j][s] = CSSR_INVALID_VALUE as f32;
                 } else {
