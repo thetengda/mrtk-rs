@@ -485,3 +485,21 @@ first RTK skeleton — the golden 6mm tolerance had masked it).
   since R now bit-matches and ratios match, this implies uniform Qb factor 1/2;
   candidate: upstream posvar gate manage_amb or initial position variance 60²? vs
   mine — check what variance position states init with in rtk initx path.
+
+## 2026-12-19 🎯🎯🎯 D1+D2 RESOLVED — RTK positions BIT-EXACT at display precision: mean 0.00mm max 0.00mm over 119/119 epochs
+
+root cause of the residual covariance divergence: my relpos iteration ran 2 iterations
+and NEVER RESET pp between them — covariance accumulated two measurement updates per
+epoch (Qb half of upstream, s quadratic forms exactly 2x). upstream relpos: niter=1 for
+kinematic RTK AND matcpy(Pp,rtk->P) before EVERY filter() call — iterations relinearize
+xp only, never compound covariance. fixed both. positions now identical at every printed
+digit of the .pos file on ALL 119 epochs; fixed count identical; ratios match within 0.05
+on 100/119 epochs. bonus discovery: upstream selsat really does use base elevation only
+(mine was correct); the earlier ns=5-vs-9 gap was a cosmetic ns-reporting difference.
+
+REMAINING sub-item (documented, positions unaffected): ratio column differs >1.0 on
+19/119 epochs (e.g. 142 vs 78 mid-series, 247 vs 346 tail) — covariance-structure nuance
+in re-fix transients; s scaling now consistent. quality-standard impact: ratio IS a
+displayed column, so strictly this is residual non-compliance — kept open as D2r.
+suspects: initial position variance VAR_POS vs upstream relpos init, ssat azel update
+timing, or the posvar manage gate upstream runs before ar (posvar=0.77 line in trace).

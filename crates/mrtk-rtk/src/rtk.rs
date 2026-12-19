@@ -1022,6 +1022,18 @@ pub fn process_epoch(
             j += 1;
         }
     }
+    if std::env::var("RTK_DEBUG_SELSAT").is_ok() {
+        eprintln!("SELSAT epoch: kept={:?}", sat);
+        for k in 0..sat.len() {
+            eprintln!("  sat{} elu={:.1} elr={:.1}", sat[k], azel[1 + iu[k] * 2].to_degrees(), azel[1 + (nu + ir[k]) * 2].to_degrees());
+        }
+        // also print excluded low-elevation candidates seen in rover
+        for ii in 0..nu {
+            if !sat.contains(&rover[ii].sat) {
+                eprintln!("  EXCL sat{} elu={:.1}", rover[ii].sat, azel[1 + ii * 2].to_degrees());
+            }
+        }
+    }
     let ns = sat.len();
     if std::env::var("RTK_DEBUG").is_ok() {
         eprintln!("epoch dbg: nu={} nr={} ns={}", nu, nr, ns);
@@ -1059,7 +1071,10 @@ pub fn process_epoch(
     let mut xp = rtk.x.clone();
     let mut pp = rtk.p.clone();
     let mut ok = false;
-    for _iter in 0..2 {
+    for _iter in 0..1 {
+        // fidelity: upstream matcpy(Pp, rtk->P) before each filter() — covariance
+        // relinearizes but never accumulates multiple measurement updates per epoch
+        pp.copy_from_slice(&rtk.p);
         let ru2 = [xp[0], xp[1], xp[2]];
         let mut yr = vec![0.0; nu * NFREQ * 2];
         let mut er = vec![0.0; nu * 3];

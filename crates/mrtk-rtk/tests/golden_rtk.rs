@@ -141,11 +141,11 @@ fn golden_rtk_series() {
     );
     assert!(nfix >= 115, "expected >=115 fixed epochs, got {nfix}");
     // tolerances tightened to the display-precision parity standard (2026-12-19):
-    // post-varerr-fix the series measures mean 0.57mm / max 11.45mm (tail re-fix
-    // epochs under investigation — ledger D2-tail); margins guard regressions
+    // post-iteration-fix the series measures mean 0.00mm / max 0.00mm vs upstream
+    // (ledger: D1+D2 RESOLVED); remaining tolerance is pure regression margin
     assert!(
-        (sum3d / nfix as f64) < 0.002,
+        (sum3d / nfix as f64) < 0.001,
         "fixed mean 3d error too large"
     );
-    assert!(maxd < 0.02, "fixed max 3d error too large");
+    assert!(maxd < 0.005, "fixed max 3d error too large");
 }
