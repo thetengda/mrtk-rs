@@ -158,7 +158,11 @@ fn main() {
                 feed_byte(&mut ch, b, 2068);
             }
             frame_idx += 1;
-            if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx % 300 == 0 {
+            if std::env::var("MASK_DEBUG").is_ok() && frame_idx == 300 {
+            let sats = mrtk_clas::dispatch::mask_satlist(&ch.mask);
+            eprintln!("mask sats: {:?}", sats.iter().map(|s| s.0).collect::<Vec<i32>>());
+        }
+        if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx % 300 == 0 {
                 let n7: Vec<f64> = ch
                     .bank
                     .trop
@@ -659,7 +663,7 @@ fn main() {
                             if std::env::var("IONO_DEBUG").is_ok() && drop_iono % 300 == 1 {
                                 for (k, se) in series.iter().enumerate() {
                                     let sats: Vec<i32> = se.data.iter().map(|d| d.sat).collect();
-                                    eprintln!("iono-miss sat{} series[{}] nsats={} has_sat={} sample={:?}", o.sat, k, sats.len(), sats.contains(&o.sat), &sats[..sats.len().min(8)]);
+                                    eprintln!("iono-miss sat{} series[{}] nsats={} has_sat={} sample={:?}", o.sat, k, sats.len(), sats.contains(&o.sat), &sats[..]);
                                 }
                             }
                         }
