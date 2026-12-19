@@ -274,8 +274,29 @@ fn main() {
         } else {
             rr0
         };
+        // fidelity: mrtk_clas_osr.c zdres — earth tides correction: the
+        // receiver position used for the geometric model is displaced by the
+        // solid earth tide (+pole tide upstream bitmask 5; pole term pending)
+        // before any elevation/range computation — missing this leaves cm-level
+        // per-satellite line-of-sight errors in every residual
+        let rr_geo: [f64; 3] = if std::env::var("NO_TIDE").is_ok() {
+            rr_cur
+        } else {
+            let gt = mrtk_core::time::Gtime {
+                sec: t.floor() as i64,
+                frac: t.fract(),
+            };
+            let tutc = gt.gpst2utc();
+            let erpv = [0.0f64; 3];
+            let disp = mrtk_models::tides::tidedisp_solid(tutc, &rr_cur, 1, &erpv);
+            [
+                rr_cur[0] + disp[0],
+                rr_cur[1] + disp[1],
+                rr_cur[2] + disp[2],
+            ]
+        };
         let pos_llh = {
-            let p = ecef2pos(&rr_cur);
+            let p = ecef2pos(&rr_geo);
             [p[0], p[1]]
         };
         let empty_stat: Vec<Vec<i32>> = Vec::new();
@@ -511,7 +532,7 @@ fn main() {
                     );
                 }
                 if let Some((_orb_los, clk_m)) =
-                    mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_cur)
+                    mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_geo)
                 {
                     // fidelity: satpos_ssr application — RAC-frame orbit with
                     // negative sign applied to the position, clock ADDED in
@@ -543,7 +564,7 @@ fn main() {
                     }
                 }
             }
-            let (r, e) = geodist(&rs_c, &rr_cur);
+            let (r, e) = geodist(&rs_c, &rr_geo);
             if r <= 0.0 {
                 continue;
             }
@@ -905,7 +926,7 @@ fn main() {
                 // fidelity: windupcorr — phase windup continuity per satellite
                 let rs6 = [sp.rs[0], sp.rs[1], sp.rs[2], 0.0, 0.0, 0.0];
                 let phw = phw_map.entry(o.sat).or_insert(0.0);
-                let wup_cyc = mrtk_ppp::ppp::phase_windup(time, &rs6, &rr_cur, phw);
+                let wup_cyc = mrtk_ppp::ppp::phase_windup(time, &rs6, &rr_geo, phw);
                 let wup_l = if std::env::var("NO_WUP").is_ok() {
                     0.0
                 } else {
