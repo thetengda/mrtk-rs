@@ -159,7 +159,9 @@ fn main() {
             continue;
         }
         let sel: Vec<GridInfo> = sel_idx.iter().take(3).map(|&i| cands[i].clone()).collect();
-        let weights = calc_3points_weight(pos_llh, &sel);
+        // fidelity: calc_3points_weight works in degrees — grid positions are
+        // degree-valued; pos_llh from ecef2pos is radians
+        let weights = calc_3points_weight([pos_llh[0].to_degrees(), pos_llh[1].to_degrees()], &sel);
         // convert corr.stec grid series into StecSeries vector aligned to sel
         let mut series: Vec<StecSeries> = Vec::new();
         let mut index: Vec<usize> = Vec::new();
@@ -339,6 +341,9 @@ fn main() {
                             2.3,
                             0.15,
                         ) {
+                            if n_epochs == 0 && o.sat == 26 {
+                                println!("interp g{}: ztd={:.3} zwd={:.3} age={age:.0} zr={zr:.2} wr={wr:.2}", g.index, zd.ztd, zd.zwd);
+                            }
                             let w = weights[k] as f64;
                             ztd_r_acc += zr * w;
                             zwd_r_acc += wr * w;
@@ -359,6 +364,9 @@ fn main() {
             let _ = mrtk_models::atmos::tropmapf(time, &pos0, &azel_pair);
             let trop_corr =
                 mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, 2.3, 0.15, m_d, m_w);
+            if n_epochs == 0 && o.sat == 26 {
+                println!("tropprobe: ztdr={ztd_ratio:.3} zwdr={zwd_ratio:.3} md={m_d:.2} mw={m_w:.2} wsum={wsum:.2}");
+            }
             let g2 = GridCtx {
                 stec_series: gridctx.stec_series,
                 index: gridctx.index,
@@ -386,6 +394,9 @@ fn main() {
                     continue;
                 }
                 let fi = lams[f] / lams[0];
+                if n_epochs == 0 && f == 0 {
+                    println!("corrprobe sat{}: iono={:.2} trop={:.2} cbias={:.2} pbias={:.2} comp={:.2} wup={:.2}", o.sat, osr.iono, trop_corr, osr.cbias[f], osr.pbias[f], osr.comp_l[f], 0.0);
+                }
                 if n_epochs == 0 && f == 0 {
                     println!(
                         "sat{} probe: r={r:.1} dts={:.3e} cdts={:.2}",
