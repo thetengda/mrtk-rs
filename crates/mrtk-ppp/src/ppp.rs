@@ -255,7 +255,12 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
         let f0 = freq_of(ppp, sys, sat, 0);
         let f1 = freq_of(ppp, sys, sat, 1);
         if f0 == 0.0 || f1 == 0.0 {
-            if std::env::var("PPP_PROBE").is_ok() { eprintln!("probe sat{} udiono skip: freq zero f0={} f1={}", sat, f0, f1); }
+            if std::env::var("PPP_PROBE").is_ok() {
+                eprintln!(
+                    "probe sat{} udiono skip: freq zero f0={} f1={}",
+                    sat, f0, f1
+                );
+            }
             continue;
         }
         // fidelity: udiono_ppp denominator — SQR(FREQ1/f0)-SQR(FREQ1/f1): the slant
@@ -263,7 +268,12 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
         let denom = (FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1);
         if ppp.x[i] == 0.0 {
             if o.p[0] == 0.0 || o.p[1] == 0.0 {
-                if std::env::var("PPP_PROBE").is_ok() { eprintln!("probe sat{} udiono skip: p empty {:.1}/{:.1}", sat, o.p[0], o.p[1]); }
+                if std::env::var("PPP_PROBE").is_ok() {
+                    eprintln!(
+                        "probe sat{} udiono skip: p empty {:.1}/{:.1}",
+                        sat, o.p[0], o.p[1]
+                    );
+                }
                 continue;
             }
             // fidelity: udiono_ppp — initialization uses corr_meas CORRECTED pseudoranges
@@ -355,7 +365,13 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             let g1 = o.l[0] * CLIGHT / f0 - o.l[1] * CLIGHT / f1;
             if std::env::var("PPP_GFDBG").is_ok() && sat == 10 {
                 let ss = &ppp.ssat[(sat - 1) as usize];
-                eprintln!("gfdbg sat10 ep{} g1={:.4} g0={:.4} dg={:.4}", EPOCH_NO.with(|e| e.get()), g1, ss.gf, g1 - ss.gf);
+                eprintln!(
+                    "gfdbg sat10 ep{} g1={:.4} g0={:.4} dg={:.4}",
+                    EPOCH_NO.with(|e| e.get()),
+                    g1,
+                    ss.gf,
+                    g1 - ss.gf
+                );
             }
             gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
             // fidelity: detslp_mw — Melbourne-Wubbena jump, THRES_MW_JUMP=10 (m);
@@ -420,7 +436,16 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
                 let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
                 if std::env::var("PPP_PROBE").is_ok() {
-                    eprintln!("probe bias-init ep{} sat{} f{} lf={:.3} pf={:.3} ion={:.4} bias={:.4}", EPOCH_NO.with(|e| e.get()), sat, f, lf, pf, ion, bias);
+                    eprintln!(
+                        "probe bias-init ep{} sat{} f{} lf={:.3} pf={:.3} ion={:.4} bias={:.4}",
+                        EPOCH_NO.with(|e| e.get()),
+                        sat,
+                        f,
+                        lf,
+                        pf,
+                        ion,
+                        bias
+                    );
                 }
                 initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
             }
@@ -438,10 +463,18 @@ fn yaw_nominal(beta: f64, mu: f64) -> f64 {
 
 fn normv3(v: [f64; 3]) -> Option<[f64; 3]> {
     let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if n < 1e-12 { None } else { Some([v[0] / n, v[1] / n, v[2] / n]) }
+    if n < 1e-12 {
+        None
+    } else {
+        Some([v[0] / n, v[1] / n, v[2] / n])
+    }
 }
 fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -553,7 +586,9 @@ pub fn ppp_epoch(
     // enable with PPP_PHW=1 for experiments only.
     if std::env::var("PPP_PHW").is_ok() {
         for (i, &sat) in sats.iter().enumerate() {
-            let rs6 = [rs[i][0], rs[i][1], rs[i][2], vel[i][0], vel[i][1], vel[i][2]];
+            let rs6 = [
+                rs[i][0], rs[i][1], rs[i][2], vel[i][0], vel[i][1], vel[i][2],
+            ];
             let mut phw = ppp.ssat[(sat - 1) as usize].phw;
             phase_windup(time, &rs6, rr0, &mut phw);
             ppp.ssat[(sat - 1) as usize].phw = phw;
@@ -706,7 +741,13 @@ pub fn ppp_epoch(
         write!(
             fp,
             "ep{} x0 {:.6} x1 {:.6} x2 {:.6} clk {:.4} ztd {:.5} zp {:.6e}",
-            ep, xp[0], xp[1], xp[2], xp[ic(0)], xp[it()], pp[it() + it() * NX]
+            ep,
+            xp[0],
+            xp[1],
+            xp[2],
+            xp[ic(0)],
+            xp[it()],
+            pp[it() + it() * NX]
         )
         .unwrap();
         for (k, &sat) in sats.iter().take(12).enumerate() {
@@ -751,17 +792,22 @@ pub fn ppp_epoch(
     } else {
         crate::ar::ppp_ar(ppp, obs, &exc, &azels, &mut xp, &mut pp)
     };
+    let mut ar_valid = false;
     if ret > 0 {
         let (nv9, _v9, _h9, _r9, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc.clone());
         if nv9 > 0 {
             ppp.xa.copy_from_slice(&xp);
             ppp.pa.copy_from_slice(&pp);
+            ar_valid = true;
             if ret > 1 {
                 quality = 6;
             }
         }
     }
-    let out = if quality == 6 {
+    // fidelity: upstream update_stat writes the solution from xp/Pp whenever the AR
+    // validation passes — including WL-only fixes (SOLQ_FIX_WL) — not just NL-fixed.
+    // restricting xa to NL-fixed here dropped the WL constraint from the output positions.
+    let out = if ar_valid {
         ppp.xa.clone()
     } else {
         ppp.x.clone()
@@ -991,12 +1037,16 @@ fn ppp_res(
         let sat = o.sat;
         let (r0, e) = geodist(&rs[i], &rr);
         if r0 <= 0.0 {
-            if std::env::var("PPP_PROBE").is_ok() { eprintln!("probe sat{} drop: r0<=0", sat); }
+            if std::env::var("PPP_PROBE").is_ok() {
+                eprintln!("probe sat{} drop: r0<=0", sat);
+            }
             continue;
         }
         let (el, _az) = satazel(&pos, &e);
         if el < ppp.opt.elmin {
-            if std::env::var("PPP_PROBE").is_ok() { eprintln!("probe sat{} drop: el {:.1} < mask", sat, el.to_degrees()); }
+            if std::env::var("PPP_PROBE").is_ok() {
+                eprintln!("probe sat{} drop: el {:.1} < mask", sat, el.to_degrees());
+            }
             continue;
         }
         // fidelity: trop_model_prec — hydrostatic zenith from model, wet residual from state:

@@ -227,10 +227,17 @@ fn main() {
             t_tx = t_tx.timeadd(-bdt);
             let probe8 = std::env::var("PPP_PROBE").is_ok() && o.sat == 8 && _n == 1;
             let Some((r, d, _vare, _varc)) = pephpos(t_tx, pe) else {
-                if probe8 { eprintln!("probe sat8 drop at pephpos t_tx={:.3}", t_tx.timediff(&o.time)); }
+                if probe8 {
+                    eprintln!(
+                        "probe sat8 drop at pephpos t_tx={:.3}",
+                        t_tx.timediff(&o.time)
+                    );
+                }
                 continue;
             };
-            if probe8 { eprintln!("probe sat8 OK rs0={:.1}", r[0]); }
+            if probe8 {
+                eprintln!("probe sat8 OK rs0={:.1}", r[0]);
+            }
             // clock: prefer CLK file, fallback embedded
             let dclk = if let Some(pc) = pclks.get(&o.sat) {
                 pephclk(t_tx, pc, 0.0).map(|(d2, _v)| d2).unwrap_or(d)
@@ -269,7 +276,10 @@ fn main() {
             used.push(*o);
         }
         if std::env::var("PPP_PROBE").is_ok() && (_n == 1 || _n == 5 || _n == 20) {
-            eprintln!("probe epoch1 used sats: {:?}", used.iter().map(|o| o.sat).collect::<Vec<_>>());
+            eprintln!(
+                "probe epoch1 used sats: {:?}",
+                used.iter().map(|o| o.sat).collect::<Vec<_>>()
+            );
         }
         if used.len() < 4 {
             continue;
@@ -301,7 +311,12 @@ fn main() {
         };
         if std::env::var("PPP_PROBE").is_ok() && _n == 1 {
             let spos = mrtk_core::coord::ecef2pos(&spp.rr);
-            eprintln!("probe seed spp latlonh {:.6} {:.6} {:.3}", spos[0].to_degrees(), spos[1].to_degrees(), spos[2]);
+            eprintln!(
+                "probe seed spp latlonh {:.6} {:.6} {:.3}",
+                spos[0].to_degrees(),
+                spos[1].to_degrees(),
+                spos[2]
+            );
         }
         // fidelity: upstream udpos_ppp reads rtk->sol.rr — the previous epoch's converged PPP
         // solution once available, not a fresh noisy broadcast-SPP each epoch
