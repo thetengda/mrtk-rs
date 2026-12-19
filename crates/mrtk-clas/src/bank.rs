@@ -88,9 +88,15 @@ impl Default for BankCtrl {
         BankCtrl {
             orbits: vec![OrbitBankEntry::default(); CLAS_BANK_NUM],
             clocks: vec![ClockBankEntry::default(); CLAS_BANK_NUM],
-            cbias: vec![BiasBankEntry::default(); CLAS_BANK_NUM],
-            pbias: vec![BiasBankEntry::default(); CLAS_BANK_NUM],
-            trop: vec![TropBankEntry::default(); CLAS_BANK_NUM],
+            cbias: (0..CLAS_BANK_NUM)
+                .map(|_| BiasBankEntry::default())
+                .collect(),
+            pbias: (0..CLAS_BANK_NUM)
+                .map(|_| BiasBankEntry::default())
+                .collect(),
+            trop: (0..CLAS_BANK_NUM)
+                .map(|_| TropBankEntry::default())
+                .collect(),
             next_orbit: 0,
             next_clock: 0,
             next_cbias: 0,
@@ -230,11 +236,11 @@ pub struct BiasBankEntry {
     pub prn: [i32; MAXSAT],
     pub udi: [f64; MAXSAT],
     pub iod: [i32; MAXSAT],
-    pub smode: [[i32; MAXCODE]; MAXSAT],
-    pub sflag: [[i32; MAXCODE]; MAXSAT],
-    pub cbias: [[f64; MAXCODE]; MAXSAT],
-    pub pbias: [[f64; MAXCODE]; MAXSAT],
-    pub discnt: [[u8; MAXCODE]; MAXSAT],
+    pub smode: Box<[[i32; MAXCODE]; MAXSAT]>,
+    pub sflag: Box<[[i32; MAXCODE]; MAXSAT]>,
+    pub cbias: Box<[[f64; MAXCODE]; MAXSAT]>,
+    pub pbias: Box<[[f64; MAXCODE]; MAXSAT]>,
+    pub discnt: Box<[[u8; MAXCODE]; MAXSAT]>,
 }
 
 impl Default for BiasBankEntry {
@@ -247,28 +253,30 @@ impl Default for BiasBankEntry {
             prn: [0; MAXSAT],
             udi: [0.0; MAXSAT],
             iod: [0; MAXSAT],
-            smode: [[0; MAXCODE]; MAXSAT],
-            sflag: [[0; MAXCODE]; MAXSAT],
-            cbias: [[0.0; MAXCODE]; MAXSAT],
-            pbias: [[0.0; MAXCODE]; MAXSAT],
-            discnt: [[0; MAXCODE]; MAXSAT],
+            smode: Box::new([[0; MAXCODE]; MAXSAT]),
+            sflag: Box::new([[0; MAXCODE]; MAXSAT]),
+            cbias: Box::new([[0.0; MAXCODE]; MAXSAT]),
+            pbias: Box::new([[0.0; MAXCODE]; MAXSAT]),
+            discnt: Box::new([[0; MAXCODE]; MAXSAT]),
         }
     }
 }
 
 /// fidelity: clas_trop_bank_t — trop+stec grid snapshot ring entry
+// fidelity note: upstream heap-allocates these banks (CLAUDE.md 7.1) — the trop
+// entry alone is ~50MB; Box the big arrays so ring construction never touches the stack.
 #[derive(Clone)]
 pub struct TropBankEntry {
     pub in_use: bool,
     pub time_gps_s: f64,
     pub gridnum: [i32; CLAS_MAX_NETWORK],
-    pub gridpos: [[[f64; 3]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-    pub total: [[f64; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-    pub wet: [[f64; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-    pub satnum: [[i32; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-    pub prn: [[[i32; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-    pub iono: [[[f64; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-    pub iono0: [[[f64; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+    pub gridpos: Box<[[[f64; 3]; CLAS_MAX_GP]; CLAS_MAX_NETWORK]>,
+    pub total: Box<[[f64; CLAS_MAX_GP]; CLAS_MAX_NETWORK]>,
+    pub wet: Box<[[f64; CLAS_MAX_GP]; CLAS_MAX_NETWORK]>,
+    pub satnum: Box<[[i32; CLAS_MAX_GP]; CLAS_MAX_NETWORK]>,
+    pub prn: Box<[[[i32; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK]>,
+    pub iono: Box<[[[f64; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK]>,
+    pub iono0: Box<[[[f64; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK]>,
     pub quality: [f32; CLAS_MAX_NETWORK],
     pub quality_f: [[f32; CSSR_MAX_LOCAL_SV]; CLAS_MAX_NETWORK],
 }
@@ -279,13 +287,13 @@ impl Default for TropBankEntry {
             in_use: false,
             time_gps_s: 0.0,
             gridnum: [0; CLAS_MAX_NETWORK],
-            gridpos: [[[0.0; 3]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-            total: [[0.0; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-            wet: [[0.0; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-            satnum: [[0; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-            prn: [[[0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-            iono: [[[0.0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
-            iono0: [[[0.0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK],
+            gridpos: Box::new([[[0.0; 3]; CLAS_MAX_GP]; CLAS_MAX_NETWORK]),
+            total: Box::new([[0.0; CLAS_MAX_GP]; CLAS_MAX_NETWORK]),
+            wet: Box::new([[0.0; CLAS_MAX_GP]; CLAS_MAX_NETWORK]),
+            satnum: Box::new([[0; CLAS_MAX_GP]; CLAS_MAX_NETWORK]),
+            prn: Box::new([[[0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK]),
+            iono: Box::new([[[0.0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK]),
+            iono0: Box::new([[[0.0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_GP]; CLAS_MAX_NETWORK]),
             quality: [0.0; CLAS_MAX_NETWORK],
             quality_f: [[0.0; CSSR_MAX_LOCAL_SV]; CLAS_MAX_NETWORK],
         }
