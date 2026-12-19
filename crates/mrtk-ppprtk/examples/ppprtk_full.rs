@@ -97,10 +97,13 @@ fn main() {
     let iono_flag = std::env::var("NO_IONO_EST").is_err();
     let mut eng = PppRtkEngine::new(2, iono_flag, 1);
     let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
+    // fidelity: upstream claslib rtkrcv.toml [kalman_filter] — iono init std
+    // 0.01m (STEC-pinned), process noise 0.001 with max 0.05, iono_time_const
+    // in udpos coupling; trop init 0.005; measurement phase 0.01+0.005/sin-el
     let udion_params = mrtk_ppprtk::udstate::UdionParams {
-        std1: 0.03,
-        prn1: 1e-3, // fidelity: upstream prn[1] iono process noise default
-        prnionomax: 1e-2,
+        std1: 0.01,
+        prn1: 1e-3,
+        prnionomax: 0.05,
         maxout: 5,
         adaptive: false,
     };
@@ -121,11 +124,16 @@ fn main() {
         qzsmodear: 1,
         lam_carr0: CLIGHT / 1.57542e9,
     };
+    // fidelity: upstream varerr — a=fact*err[1] b=fact*err[2] with err phase
+    // 0.01/0.005 elev-dependent, code/phase ratio 50 (eratio L1), plus the
+    // iono/trop state-error terms c²/d² when estimating (stats_erriono/errtrop)
     let varerr = |sys: i32, el: f64, ty: i32| -> f64 {
         let _ = sys;
-        let base = if ty == 0 { 0.003 } else { 0.3 };
         let sinel = el.sin().max(0.1);
-        (base / sinel).powi(2)
+        let fact = if ty == 1 { 50.0 } else { 1.0 };
+        let a = fact * 0.01;
+        let b = fact * 0.005;
+        a * a + b * b / (sinel * sinel)
     };
 
     let mut out = String::new();
