@@ -291,6 +291,11 @@ fn main() {
             if o.p[0] == 0.0 {
                 continue;
             }
+            // fidelity: dual-frequency gate — iono-free seed requires both frequencies
+            // (upstream excludes L2-less satellites; ledger 2026-12-19)
+            if o.p[1] == 0.0 {
+                continue;
+            }
             spobs.push(SppObs {
                 time: o.time,
                 sat: o.sat,
