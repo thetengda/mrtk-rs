@@ -12,8 +12,9 @@ pub const L6_VID_MADOCA: u8 = 2;
 pub const L6_VID_QZNMA: u8 = 3;
 pub const L6_VID_CLAS: u8 = 5;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum L6Service {
+    #[default]
     Unknown,
     Null,
     Clas,
@@ -35,12 +36,6 @@ pub struct L6Header {
     pub sf_ind: u8,
     pub alert: u8,
     pub svc: L6Service,
-}
-
-impl Default for L6Service {
-    fn default() -> Self {
-        L6Service::Unknown
-    }
 }
 
 /// fidelity: l6_is_null — byte 6 = alert bit + first 7 data bits "0101010"b = 0xAA
