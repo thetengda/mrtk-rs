@@ -368,6 +368,7 @@ mod tests {
                 vsat: vec![false, false],
                 el: 0.0,
                 fix: vec![0, 0],
+                outc: vec![0, 0],
             });
         }
         for s in 1..=3usize {
