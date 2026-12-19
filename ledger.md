@@ -1477,3 +1477,17 @@ st4(cb)/st5(pb)/st6(bias)/st7(ura)/st8(stec)/st9(grid)/st10-12 service info.
 each has check_bit_width_* pre-check then extraction into cssr_t per-channel struct.
 the cssr_t/dec state structs are the next skeleton needed — read mrtk_clas.h
 clas_dec_ssr_t family. utest_clas_l6 vectors drive exact parity.
+
+## 2026-12-19 M8 progress 3: decode core ported (15/15 clas tests green, CI green)
+done: decode_cssr_head (incl #392 hourly wrap-forward), decode_cssr_mask ST1 (incl
+invalid-mask drop, cmi implicit/explicit cellmask), week-ref helpers, svmask/sigmask
+helpers, ssrudint table. all in mrtk-clas/src/decode.rs with synthetic-bitstream tests.
+NEXT EXACT: ST2/3/4/5/6 decoders (oc/cc/cb/pb/bias) — all share the same pattern
+(head → week-ref → per-sat extraction into ctx->dec_ssr[satno-1]) but REQUIRE the
+clas_dec_ssr_t state array + decode_sval(nbit,scale) + bank persistence layer
+(set_cssr_bank_orbit/clock/cbias/pbias — mrtk_clas.c:450-700) + gpst2time hookup.
+decode_sval: signed bitfield scaled — read exact semantics before porting.
+struct clas_dec_ssr_t in mrtk_clas.h:544-560 — t0[7] gtime/udi[7]/iod[7]/deph[3]
+ddeph[3]/dclk[3]/cbias[MAXCODE]/pbias[NFREQ+1]/update flags. CSSR_INVALID_VALUE check.
+after st2-6: stec/grid (st8/9) then si (st10-12), then the correction-retrieval +
+application into PPP lane (the actual payoff — clas_osr.c 1984 lines).
