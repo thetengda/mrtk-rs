@@ -102,7 +102,11 @@ fn main() {
     // in udpos coupling; trop init 0.005; measurement phase 0.01+0.005/sin-el
     let udion_params = mrtk_ppprtk::udstate::UdionParams {
         std1: 0.01,
-        prn1: 1e-3,
+        prn1: if std::env::var("IONO_FREEZE").is_ok() {
+            1e-6
+        } else {
+            1e-3
+        },
         prnionomax: 0.05,
         maxout: 1, // fidelity: upstream out_count=1
         adaptive: true,
@@ -909,12 +913,12 @@ fn main() {
                     )
                 };
                 if std::env::var("CPCSERIES_DEBUG").is_ok() && o.sat == 29 {
-                eprintln!(
-                    "cpcseries t={:.0} pb0={:.3} pb1={:.3} cb0={:.3} iono={:.3}",
-                    t, osr.pbias[0], osr.pbias[1], osr.cbias[0], osr.iono
-                );
-            }
-            if std::env::var("YCOMP_DEBUG").is_ok()
+                    eprintln!(
+                        "cpcseries t={:.0} pb0={:.3} pb1={:.3} cb0={:.3} iono={:.3}",
+                        t, osr.pbias[0], osr.pbias[1], osr.cbias[0], osr.iono
+                    );
+                }
+                if std::env::var("YCOMP_DEBUG").is_ok()
                     && (((1566921645.0 - t).abs() < 1.5)
                         || ((1566922200.0 - t).abs() < 1.5)
                         || ((1566922800.0 - t).abs() < 1.5))
