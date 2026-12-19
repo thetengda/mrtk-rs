@@ -3104,3 +3104,14 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **结论修正**：AR 输入侧健康——剩余问题收敛于 fracs 本身——位置误差投影+残余系统偏差——**收敛深度仍是主战场**——fracs 在 ~1m 位置误差下的散布是物理必然——破局需要窗内更快收敛（测量偏差残余清零）或绕开 reset 循环
 
 **战略评估**（续作决策点）：median 1.24m 已达成——剩余 AR 攻坚是深壕战——M8 广度项（实时流/VRS/GLONASS）与 CLAS benchmark 对齐战役的权衡——**建议：先立 CLAS 端到端 benchmark 对比基础设施（上游 golden pos vs 我方逐历元比对——M7 方法论复用）——以对齐指标驱动后续攻坚**——比盲挖 fracs 杠杆率更高
+
+## 段终封存（00:45）——benchmark 对齐基础设施为下一战役开门项
+
+**已探明资产**：上游 golden 960627.19.pos 在 mrtklib/tests/data/claslib（不同数据集）——2019239Q 数据集无现成 golden——**需自产**：用插桩上游 replay 输出 solution 流（conf 需配 solution 输出路径——rtkrcv .stat 机制已在——pos 输出配置待解）——或对比 q4 参考剖面（早前实证 97% 复现）
+
+**下一战役开门三件事**：
+1. 上游 replay pos 输出链打通（conf solution 节）
+2. 逐历元 pos 对比工具（M7 compare_ppp.py 模式复用）
+3. 以对比指标驱动 AR/reset/fracs 攻坚——每个修复用显示精度差异量化
+
+**本段战役终态**：median 13.4→1.24m——单调收敛实证——watchdog/AR/fracs 三件套在案——全部探针/插桩/回放基础设施完备
