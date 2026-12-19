@@ -1507,3 +1507,28 @@ the correction retrieval chain (get_cssr_trop/iono/orbit/clock at positioning ti
 and clas_osr.c application into the PPP lane — THE payoff. the utest vectors
 (utest_clas_l6 continuity/week-ref/discnt) should be wired as golden tests once the
 decode chain is complete enough to run them.
+
+## 2026-12-19 M8 progress 5: full decode chain verified end-to-end — CI green
+DONE (mrtk-clas 20/20 tests, real-L6 verified): all 10 subtype decoders wired into
+dispatch layer (ST1-9, 11, 12) + sigmask2sig expansion (obscodes-indexed code
+values) + grid definition file reader (QZSS compact format) + end-to-end test
+against real 2019239Q.l6: 3600 frames decode mask 120 / oc 120 / cc 720 / cb 120 /
+pb 120 / bias 766 / ura 120 / STEC 136 / GRID 160 messages. per-network grid_pos
+indexing restructured (inet known only inside decode). satno via mrtk-io shared
+scheme (QZS base 193) — placeholder numbering bug fixed.
+KEY ARCHITECTURE FINDING: CLAS corrections apply through mrtk_ppp_rtk.c (PPP-RTK/
+VRS engine) NOT plain ppp — full payoff requires the PPP-RTK engine port.
+NEXT EXACT — the correction retrieval chain (fully surveyed, semantics noted):
+- bias/trop bank structs (clas_bias_bank_t/clas_trop_bank_t) + set_cssr_bank_cbias/
+  pbias/trop persistence (smode/sflag semantics: sflag&0x01 code,&0x02 phase)
+- get_close_* family: network-separation fallback (sep bit → net partition, fall
+  back to net=0 global if empty — #218 handover fix), 30s age windows, latest-
+  before-or-at semantics, tropless mode for fastfix
+- sub_get_close_cssr: cross-bank temporal alignment — trop anchor then pbias
+  re-align within [0,30s), cbias forward-preferring, clock tied to orbit epoch
+- clas_bank_get_close: corr assembly via corr_bias_slot (exact-mode or first-empty)
+  + metadata slots 4/5 for cbias/pbias timing
+- then clas_osr.c (1984 lines): clas_ssr2osr VRS observation synthesis +
+  clas_osr_corrmeas application + selfreqpair/bias_smode signal matching
+- then PPP-RTK engine本体 (mrtk_ppp_rtk.c ~2900 lines) — the largest single block
+utest vectors to wire later: utest_clas_l6 continuity/week-ref/discnt state machines.
