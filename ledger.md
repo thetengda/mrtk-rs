@@ -503,3 +503,11 @@ in re-fix transients; s scaling now consistent. quality-standard impact: ratio I
 displayed column, so strictly this is residual non-compliance — kept open as D2r.
 suspects: initial position variance VAR_POS vs upstream relpos init, ssat azel update
 timing, or the posvar manage gate upstream runs before ar (posvar=0.77 line in trace).
+
+## 2026-12-19 PPP iteration structure VERIFIED correct (no shared bug with RTK):
+crates/mrtk-ppp/src/ppp.rs:446-448 already resets xp/pp from pre-epoch state every
+iteration — the RTK double-update bug does NOT exist in PPP. D3/D4 therefore need
+the matrix-level row comparison (ledger line-68 spec: first-iteration capture,
+per-row v/H/R decomposition vs upstream trace). PPP varerr already vector-exact
+(t_ppp_varerr). PRIORITY QUEUE: 1. D2r ratio residual (19/119) — VAR_POS init /
+posvar manage gate / ssat azel timing; 2. D3/D4 PPP matrix compare; 3. M8 breadth.
