@@ -306,9 +306,12 @@ fn main() {
                 (0.0, 0.0)
             };
             let azel_pair = [azel[0], el];
-            let mw_full = mrtk_models::atmos::tropmapf(time, &pos0, &azel_pair);
+            // fidelity: separate dry/wet mappings — tropmapf returns the dry
+            // component; nmf gives the pair directly
+            let (m_d, m_w) = mrtk_models::atmos::nmf(time, &pos0, &azel_pair);
+            let _ = mrtk_models::atmos::tropmapf(time, &pos0, &azel_pair);
             let trop_corr =
-                mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, 2.3, 0.15, mw_full, mw_full);
+                mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, 2.3, 0.15, m_d, m_w);
             let g2 = GridCtx {
                 stec_series: gridctx.stec_series,
                 index: gridctx.index,
