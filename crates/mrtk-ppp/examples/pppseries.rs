@@ -287,11 +287,11 @@ fn main() {
         }
         // diagnostic: PPP_TRUTHSEED pins the position seed at the truth coordinate every
         // epoch — if output noise vanishes the noise enters via seeds, else filter-internal
-        let (mut rr0, dtr0) = match pspp {
-            Some(s) => (s.rr, s.dtr[0]),
+        let (mut rr0, dtr) = match pspp {
+            Some(s) => (s.rr, s.dtr),
             None => match prev_sol {
-                Some((pr, _pd)) => (pr, spp.dtr[0]),
-                None => (spp.rr, spp.dtr[0]),
+                Some((pr, _pd)) => (pr, spp.dtr),
+                None => (spp.rr, spp.dtr),
             },
         };
         if std::env::var("PPP_TRUTHSEED").is_ok() {
@@ -301,9 +301,9 @@ fn main() {
         if let Some(lt) = last_time {
             ppp.tt = (time.sec - lt.sec) as f64 + (time.frac - lt.frac);
         }
-        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, dtr0) {
+        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, &dtr) {
             last_time = Some(time);
-            prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic()]));
+            prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic(0)]));
             if let Ok(target) = std::env::var("PPP_DUMP_AT") {
                 if _n == target.parse::<usize>().unwrap_or(0) {
                     for o in &used {
@@ -323,7 +323,7 @@ fn main() {
                         ppp.x[0],
                         ppp.x[1],
                         ppp.x[2],
-                        ppp.x[mrtk_ppp::ppp::ic()]
+                        ppp.x[mrtk_ppp::ppp::ic(0)]
                     );
                 }
             }

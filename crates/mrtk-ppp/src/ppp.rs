@@ -8,9 +8,13 @@ use mrtk_nav::satpos::NavSys;
 use mrtk_models::atmos::tropmodel;
 
 pub const NFREQ: usize = 2;
-pub const MAXSAT: usize = 32; // v1 GPS-only
+/// full constellation numbering space — fidelity: upstream nx=674 confirms
+/// NC=7 NR=232 NB=2*221 at nf=2 est-ztd
+pub const MAXSAT: usize = 221;
 pub const NP: usize = 3;
-pub const NC: usize = 1; // GPS clock only
+/// per-system clock states — fidelity: NC(opt)=NSYS+1 layout order
+/// gps,glo,gal,bds3,irn,qzs,bds2 matching upstream clk_index()
+pub const NC: usize = 7;
 pub const NT: usize = 1; // ztd only, no gradients
 pub const NI: usize = MAXSAT;
 pub const NR: usize = NP + NC + NT + NI;
@@ -27,9 +31,30 @@ const MAX_ITER: usize = 8;
 const MAXINNO: f64 = 30.0;
 const THRES_REJECT: f64 = 4.0;
 
+/// system clock-state index of a satellite — fidelity: clk_index() ordering
+/// (GPS=0 GLO=1 GAL=2 BDS3=3 IRN=4 QZS=5 BDS2=6). the BDS2/BDS3 split follows
+/// upstream satsys_bd2: BDS prn<=18 is generation 2 (fidelity: bds_gen)
+pub fn clk_index(sat: i32) -> usize {
+    match mrtk_nav::satpos::satsys(sat).0 {
+        NavSys::Glo => 1,
+        NavSys::Gal => 2,
+        NavSys::Cmp => {
+            let (_, prn) = mrtk_nav::satpos::satsys(sat);
+            if (1..=18).contains(&prn) {
+                6 // BDS-2
+            } else {
+                3 // BDS-3
+            }
+        }
+        NavSys::Irn => 4,
+        NavSys::Qzs => 5,
+        _ => 0,
+    }
+}
+
 #[inline]
-pub fn ic() -> usize {
-    NP
+pub fn ic(k: usize) -> usize {
+    NP + k
 }
 #[inline]
 pub fn it() -> usize {
@@ -99,6 +124,8 @@ pub struct PppSsat {
 }
 
 pub struct Ppp {
+    /// GLONASS FDMA channel per satellite (0 for non-GLO) — driver fills per epoch
+    pub glo_fcn: [i32; MAXSAT],
     /// satellite OSB corrections in metres, stored NEGATED per upstream udsatcb/udsatpb
     /// so application is a plain add. key: (sat, [u8;3] code) — fidelity: nav->osb.scb/spb
     pub osb_code: Vec<(i32, [u8; 3], f64)>,
@@ -144,6 +171,7 @@ impl Ppp {
 
     pub fn new(opt: PppOptions) -> Self {
         Ppp {
+            glo_fcn: [0; MAXSAT],
             opt,
             x: vec![0.0; NX],
             p: vec![0.0; NX * NX],
@@ -175,10 +203,15 @@ fn udpos(ppp: &mut Ppp, rr0: &[f64; 3]) {
 }
 
 /// fidelity: udclk_ppp — white noise reset each epoch
-fn udclk(ppp: &mut Ppp, dtr0: f64) {
-    // fidelity: udclk_ppp — upstream passes CLIGHT*sol.dtr because sol.dtr is in seconds;
-    // mrtk-spp yields clock already in metres, so no conversion here
-    initx(&mut ppp.x, &mut ppp.p, dtr0, VAR_CLK, ic());
+fn udclk(ppp: &mut Ppp, dtr: &[f64; NC]) {
+    // fidelity: udclk_ppp — EVERY clock state is re-initialized white noise each epoch;
+    // the system-i state seeds from dtr[0]+dtr[i] because the SPP inter-system terms
+    // hold the receiver inter-system bias (#521: without them the prefit gate rejects
+    // every satellite of the system). mrtk-spp yields clocks already in metres.
+    for i in 0..NC {
+        let d = if i == 0 { dtr[0] } else { dtr[0] + dtr[i] };
+        initx(&mut ppp.x, &mut ppp.p, d, VAR_CLK, ic(i));
+    }
 }
 
 /// fidelity: udtrop_ppp — init from model, then random-walk process noise
@@ -200,10 +233,18 @@ fn udtrop(ppp: &mut Ppp, time: Gtime, rr0: &[f64; 3]) {
 /// geometry-free code combination ionp = (P1-P2)/((f1/f1)²-(f1/f2)²);
 /// elevation-scaled process noise prn[1]/sin(el) afterwards.
 fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
-    let denom = 1.0 - (FREQ1 / FREQ2) * (FREQ1 / FREQ2);
     for (k, &sat) in sats.iter().enumerate() {
         let i = ii(sat);
         let o = obs[k];
+        // per-system slot frequencies — the iono-free denominator is the system's own
+        // pair ratio (reduces to FREQ1/FREQ2 for GPS)
+        let sys = mrtk_nav::satpos::satsys(sat).0;
+        let f0 = freq_of(ppp, sys, sat, 0);
+        let f1 = freq_of(ppp, sys, sat, 1);
+        if f0 == 0.0 || f1 == 0.0 {
+            continue;
+        }
+        let denom = 1.0 - (f0 / f1) * (f0 / f1);
         if ppp.x[i] == 0.0 {
             if o.p[0] == 0.0 || o.p[1] == 0.0 {
                 continue;
@@ -221,8 +262,8 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             } else {
                 // fidelity: ssat.ionc — phase-derived iono in metres, negative sign per
                 // upstream; corrected phases per corr_meas
-                let l0 = o.l[0] * CLIGHT / FREQ1 + ppp.osb_corr(sat, o.code[0], true);
-                let l1 = o.l[1] * CLIGHT / FREQ2 + ppp.osb_corr(sat, o.code[1], true);
+                let l0 = o.l[0] * CLIGHT / f0 + ppp.osb_corr(sat, o.code[0], true);
+                let l1 = o.l[1] * CLIGHT / f1 + ppp.osb_corr(sat, o.code[1], true);
                 ppp.ssat[(sat - 1) as usize].ionc = -(l0 - l1) / denom;
             }
         } else {
@@ -240,8 +281,8 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             if o.l[0] == 0.0 || o.l[1] == 0.0 {
                 continue;
             }
-            let l0c = o.l[0] * CLIGHT / FREQ1 + ppp.osb_corr(sat, o.code[0], true);
-            let l1c = o.l[1] * CLIGHT / FREQ2 + ppp.osb_corr(sat, o.code[1], true);
+            let l0c = o.l[0] * CLIGHT / f0 + ppp.osb_corr(sat, o.code[0], true);
+            let l1c = o.l[1] * CLIGHT / f1 + ppp.osb_corr(sat, o.code[1], true);
             let ionc = -(l0c - l1c) / denom;
             let prev = ppp.ssat[(sat - 1) as usize].ionc;
             if prev != 0.0 && std::env::var("PPP_NOSTEER").is_err() {
@@ -276,11 +317,14 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
     let tt = ppp.tt.abs();
     for (k, &sat) in sats.iter().enumerate() {
         let o = obs[k];
+        let sys = mrtk_nav::satpos::satsys(sat).0;
+        let f0 = freq_of(ppp, sys, sat, 0);
+        let f1 = freq_of(ppp, sys, sat, 1);
         // fidelity: detslp_gf — geometry-free phase jump detection (thresslip=0.05m default);
         // a jump marks slip on both frequencies, resetting the biases below
         let mut gf_slip = false;
-        if o.l[0] != 0.0 && o.l[1] != 0.0 {
-            let g1 = o.l[0] * CLIGHT / FREQ1 - o.l[1] * CLIGHT / FREQ2;
+        if o.l[0] != 0.0 && o.l[1] != 0.0 && f0 != 0.0 && f1 != 0.0 {
+            let g1 = o.l[0] * CLIGHT / f0 - o.l[1] * CLIGHT / f1;
             gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
             if gf_slip && std::env::var("PPP_DEBUG").is_ok() {
                 eprintln!("GF slip sat{}", sat);
@@ -318,12 +362,13 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             // the iono term uses corrected pseudoranges (differential OSB otherwise
             // mis-centers every bias state at initialization)
             if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
-                let freq = if f == 0 { FREQ1 } else { FREQ2 };
+                let freq = if f == 0 { f0 } else { f1 };
                 let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
                 let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
                 let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
                 let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
-                let ion = (p0 - p1) / (1.0 - (FREQ1 / FREQ2) * (FREQ1 / FREQ2));
+                let ion = (p0 - p1) / (1.0 - (f0 / f1) * (f0 / f1));
+                // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
                 let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
                 initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
             }
@@ -349,7 +394,7 @@ pub fn ppp_epoch(
     rs: &[[f64; 3]],
     dts: &[f64],
     rr0: &[f64; 3],
-    dtr0: f64,
+    dtr: &[f64; NC],
 ) -> Option<([f64; 3], u8)> {
     let n = obs.len();
     if n < 4 {
@@ -359,7 +404,7 @@ pub fn ppp_epoch(
     let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
     // temporal updates
     udpos(ppp, rr0);
-    udclk(ppp, dtr0);
+    udclk(ppp, dtr);
     udtrop(ppp, time, rr0);
     let pos0 = ecef2pos(rr0);
     let azels: Vec<[f64; 2]> = rs
@@ -665,6 +710,29 @@ pub fn filter_update(
 }
 
 /// iono coefficient. fidelity: C in ppp_res — phase negative, code positive, scaled by (f1/f)^2
+/// carrier frequency of a system+slot under the default signal plan.
+/// fidelity: sat2freq/freq_num2freq chain — GLONASS adds the per-satellite FDMA
+/// channel offset (dfrq*fcn); other systems are plan constants.
+pub fn freq_of(ppp: &Ppp, sys: NavSys, sat: i32, slot: usize) -> f64 {
+    use mrtk_io::sigplan::*;
+    let bits = match sys {
+        NavSys::Gps => SYS_GPS,
+        NavSys::Glo => SYS_GLO,
+        NavSys::Gal => SYS_GAL,
+        NavSys::Qzs => SYS_QZS,
+        NavSys::Sbs => SYS_SBS,
+        NavSys::Cmp => SYS_CMP,
+        NavSys::Irn => SYS_IRN,
+    };
+    let fn_ = freq_idx2freq_num(bits, slot, None);
+    let fcn = if sys == NavSys::Glo {
+        ppp.glo_fcn[(sat - 1).max(0) as usize % MAXSAT]
+    } else {
+        0
+    };
+    freq_num2freq(bits, fn_, fcn, None)
+}
+
 fn iono_coef(freq: f64, is_phase: bool) -> f64 {
     let c = (FREQ1 / freq) * (FREQ1 / freq);
     if is_phase {
@@ -788,7 +856,7 @@ fn ppp_res(
             } else {
                 0.0
             };
-            let cdtr = x[ic()];
+            let cdtr = x[ic(clk_index(sat))];
             if (std::env::var("PPP_DEBUG_V").is_ok()
                 || std::env::var("PPP_CMP_AT")
                     .ok()
@@ -821,7 +889,7 @@ fn ppp_res(
             h[base] = -e[0];
             h[base + 1] = -e[1];
             h[base + 2] = -e[2];
-            h[base + ic()] = 1.0;
+            h[base + ic(clk_index(sat))] = 1.0;
             h[base + it()] = m_w;
             h[base + ii(sat)] = ccoef;
             if is_phase {
