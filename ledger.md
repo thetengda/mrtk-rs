@@ -1434,3 +1434,24 @@ matrix numerics (LAPACK-FFI equivalence), process noise structure, iteration sem
 the 2.6mm peak transient is operation-order arithmetic divergence. elimination requires
 bit-transliteration of the filter update + residual chain: justified only if the user
 rules out the exception classification. evidence pack complete for that decision.
+
+## 2026-12-19 M8 kickoff — CLAS subsystem survey complete
+upstream CLAS scale: src/clas/ 7384 lines (mrtk_clas.c 3578 + osr 1984 + grid 909 +
+isb 542 + l6seq 371) + data/mrtk_l6.c 177 (frame layer). utest suite ~2500 lines
+across 9 files beyond the two already ported (t_clas_route ✅ t_obsdef_clas ✅):
+utest_clas_l6 (subframe continuity/week-ref/discontinuity state machines),
+utest_clas_l6seq, utest_clas_mask, utest_clas_net14, utest_clas_bank, utest_clas_si,
+utest_clas_trop_list, utest_clas_health, utest_clas_refid.
+test data: tests/data/claslib/*.tar.gz (binex receiver data + nav + references).
+KEY INSIGHT for port difficulty: the CSSR decoder is bit/integer-exact work — no
+floating-point parity issues — decoding is naturally bit-exact in Rust. hard parts
+are the state machines (continuity/week-ref/discontinuity) and the correction
+application integration into positioning lanes.
+PORT ORDER (planned):
+1. l6 frame layer (mrtk_l6.c — small, self-contained: prn table, header parse, null detect)
+2. clas_input_cssr byte-stream state machine + decode_qzs_msg subtype dispatch
+3. subtype decoders st1-st12 (mask/orbit/clock/cbias/pbias/trop/stec/grid)
+4. grid interpolation (clas_grid.c) + trop/stec correction retrieval
+5. OSR correction application into the PPP lane (clas_osr.c — the payoff)
+6. utest-driven verification piece by piece (proven methodology)
+first slice next session: l6 frame layer + byte-stream state machine with utest vectors.
