@@ -1698,3 +1698,6 @@ harness 复用 golden_mask_utest BitWriter/input_subframe + 新增 put_atmos(ST1
 4. 引擎 ssat outc/gf 跨历元记忆简化为每历元新建——影响滑跳检测连续性
 
 **验证资产**：ppprtk_full 完整线束（观测/L6/网格/改正/引擎全链），dbg 输出就位
+
+## 改正内容验证（23:55 补充）
+net7 改正在线束时刻检索正常：zwd 22/80 网格有数据、smode 活跃 (1,18,20,26)、pbias 有效值 ~±5m。改正内容本身完好——偏差根因收窄到：zwd 网格 index 对齐细节、udbias 模糊度初始化接线、或 missing 上游改正项（antr/wup/comp_l 目前全零——上游这些非零！特别是 windup 相位绕卷对相位测量影响直接）。**wupL 缺失是头号新嫌疑**——windup 可达半周级误差直接污染相位残差。
