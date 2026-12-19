@@ -1467,3 +1467,13 @@ ctx arrays l6delivery/l6facility[CLAS_CH_NUM]. decode semantics: frames assemble
 >1.5s discards when sf_ind=0 and nframe<5), 5 frames = 1 subframe. decode_qzs_msg can
 stub initially — utest continuity vectors then drive the subtype decoders.
 constants: L6FRMPREAMB=0x1ACFFC1D BLEN_MSG=218 CLAS_CH_NUM/CSSR_REF_MAX from mrtk_clas.h.
+
+## 2026-12-19 M8 progress 2: byte-stream machine ported (13/13 clas tests green)
+done: l6 frame layer + clas_input_cssr assembly state machine with bitbuffer helpers
+(setbitu/getbitu roundtrip-verified, frame assembly, gap-discard, non-CLAS skip).
+NEXT EXACT: decode_qzs_msg dispatch + subtype decoders. upstream structure read:
+ctype 4073 check (12 bits), subtype 4 bits, dispatch st1(mask)/st2(oc)/st3(cc)/
+st4(cb)/st5(pb)/st6(bias)/st7(ura)/st8(stec)/st9(grid)/st10-12 service info.
+each has check_bit_width_* pre-check then extraction into cssr_t per-channel struct.
+the cssr_t/dec state structs are the next skeleton needed — read mrtk_clas.h
+clas_dec_ssr_t family. utest_clas_l6 vectors drive exact parity.
