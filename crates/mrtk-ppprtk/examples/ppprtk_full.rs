@@ -158,6 +158,25 @@ fn main() {
                 feed_byte(&mut ch, b, 2068);
             }
             frame_idx += 1;
+            if std::env::var("IOD_DEBUG").is_ok() && frame_idx % 200 == 0 {
+                eprintln!("iod frame{} ch.iod={}", frame_idx, ch.iod);
+            }
+            if std::env::var("DISP_STATS").is_ok() && frame_idx % 400 == 0 {
+                eprintln!(
+                    "disp f{} att8={}/{} att9={}/{} att6={}/{} att2={}/{} att3={}/{}",
+                    frame_idx,
+                    ch.nmsg[8],
+                    ch.attempts[8],
+                    ch.nmsg[9],
+                    ch.attempts[9],
+                    ch.nmsg[6],
+                    ch.attempts[6],
+                    ch.nmsg[2],
+                    ch.attempts[2],
+                    ch.nmsg[3],
+                    ch.attempts[3]
+                );
+            }
             if std::env::var("NMSG_DEBUG").is_ok() && frame_idx % 400 == 0 {
                 eprintln!(
                     "nmsg frame{} st8={} st9={} st12={} tropbank={} tmin_trop={:.0}",

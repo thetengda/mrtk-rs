@@ -363,12 +363,23 @@ pub fn decode_cssr_bias(
     } else {
         0
     };
-    if netflag {
-        // network membership mask present but consumed without use at decode level
+    // fidelity: upstream reads the per-network membership mask with getbitu64
+    // (>32 satellites need the wide read) and SKIPS non-member satellites —
+    // their bias data is absent from the bitstream; decoding them anyway
+    // overreads and misaligns every subsequent message in the subframe
+    let netmask = if netflag {
         let nbits = sats.len();
-        let _netmask = getbitu(&l6.buff, i, nbits);
+        let v = if nbits <= 32 {
+            getbitu(&l6.buff, i, nbits) as u64
+        } else {
+            ((getbitu(&l6.buff, i, nbits - 32) as u64) << 32)
+                | getbitu(&l6.buff, i + nbits - 32, 32) as u64
+        };
         i += nbits;
-    }
+        v
+    } else {
+        0
+    };
     if !facility_match || iod_mask != h.iod {
         return None;
     }
@@ -390,6 +401,9 @@ pub fn decode_cssr_bias(
         }
     }
     for (k, &sat) in sats.iter().enumerate() {
+        if netflag && (netmask >> (sats.len() - 1 - k)) & 1 == 0 {
+            continue;
+        }
         let ssr = &mut dec[(sat - 1) as usize];
         if cbflag {
             ssr.t0[4][0] = time_gps_s as i64;

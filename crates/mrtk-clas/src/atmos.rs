@@ -114,7 +114,16 @@ pub fn decode_cssr_stec(
     let inet = getbitu(&l6.buff, i, 5) as usize;
     i += 5;
     if !facility_match || iod_mask != h.iod || inet >= CSSR_MAX_NET {
+        if std::env::var("ST8GATE_DEBUG").is_ok() {
+            eprintln!(
+                "st8 gate-fail: fac={} iod_mask={} h.iod={} inet={}",
+                facility_match, iod_mask, h.iod, inet
+            );
+        }
         return None;
+    }
+    if std::env::var("ST8GATE_DEBUG").is_ok() {
+        eprintln!("st8 gate-pass: iod={} inet={} tow={}", h.iod, inet, h.tow);
     }
     let nsat = sats.len();
     let net_svmask = getbitu64(&l6.buff, i, nsat);

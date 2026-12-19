@@ -23,6 +23,8 @@ pub struct ChannelState {
     pub iod: i32,
     /// decoded message counters per subtype (diagnostics)
     pub nmsg: [usize; 13],
+    /// dispatch attempt counters per subtype (diagnostics)
+    pub attempts: [usize; 16],
     /// grid positions per network (from grid definition file)
     pub grid_pos: crate::griddef::GridPos,
     pub si_data: [u64; 4],
@@ -41,6 +43,7 @@ impl Default for ChannelState {
             facility: 0,
             iod: -1,
             nmsg: [0; 13],
+            attempts: [0; 16],
             grid_pos: crate::griddef::GridPos::default(),
             si_data: [0; 4],
         }
@@ -114,6 +117,15 @@ pub fn mask_satlist_sys(mask: &CssrMask) -> Vec<(i32, usize, bool)> {
 pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
     let mut count = 0;
     loop {
+        if std::env::var("LEFTOVER_DEBUG").is_ok() && ch.l6.nbit >= 0 && count > 0 {
+            let left = ch.l6.havebit - ch.l6.nbit;
+            if left > 30 && ch.l6.nframe >= 5 {
+                eprintln!(
+                    "leftover nframe={} nbit={} have={} left={}",
+                    ch.l6.nframe, ch.l6.nbit, ch.l6.havebit, left
+                );
+            }
+        }
         if ch.l6.frame == 0 || ch.l6.nbit == -1 {
             break;
         }
@@ -138,6 +150,15 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
         let facility_match =
             ch.mask.l6facility == ch.facility || ch.mask.l6facility == 0 || ch.facility == 0;
         let before = ch.l6.nbit;
+        if std::env::var("DISP_DEBUG").is_ok() {
+            ch.attempts[subtype as usize & 0xF] += 1;
+        }
+        if std::env::var("SEQ_DEBUG").is_ok() {
+            eprintln!(
+                "seq subtype={} nbit={} have={}",
+                subtype, ch.l6.nbit, ch.l6.havebit
+            );
+        }
         match subtype {
             1 => {
                 if let Some((_end, _sync)) = decode_cssr_mask(
@@ -265,6 +286,9 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     time_gps_s,
                 };
                 if let Some(out) = decode_cssr_bias(&mut ch.l6, &mut ch.dec, &ctx, start) {
+                    if std::env::var("ST6END_DEBUG").is_ok() {
+                        eprintln!("st6 end={} start={}", out.end, start);
+                    }
                     if out.cb_present {
                         let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_cbias(
