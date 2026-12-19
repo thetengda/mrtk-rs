@@ -1674,3 +1674,15 @@ scenarios（utest_clas_trop_list.c）：
 2. 40 掩码截断为 32（CSSR_MAX_LOCAL_SV）— 前 20 GPS+12 GAL
 3. 40 列表溢出 — nsat=0 iod=-1 全零（拒绝语义）
 harness 复用 golden_mask_utest BitWriter/input_subframe + 新增 put_atmos(ST12)/put_grid(ST9)/put_netmask 构造器。rest_untouched 验证写越界为零。
+
+## 端到端拼装攻坚——信号翻译根因定位（23:20）
+
+**进展**：ppprtk_full 线束端到端运转——356 历元入引擎，网格选择/改正检索/卫星几何全通。修正两个架构错误：网格选择弧度/度单位、先位置定网络再检索改正（上游顺序）。
+
+**当前断点（精确定位）**：y 测量向量全零——`bias_smode` 信号模式解析对所有卫星失败。根因：**编号体系不通**——harness 传入 RINEX packed u16 观测码，而 corr.smode 是 CSSR 信号掩码 id，两者需要经 sigplan/CSSR 信号表翻译。这是 ledger 早先标记的 osrutil code_freq_idx 近似映射待对账项的具体爆发点。
+
+**下一精确任务**：
+1. 读上游 cssr2sig/sig2cssr 翻译表（mrtk_clas_osr.c 或 sigplan 模块）——CSSR 信号 id ↔ RINEX code 双向映射
+2. 移植映射到 osrutil，替换近似版
+3. harness 接入正确翻译 → y 非零 → 引擎首批解
+4. vsat/lock 记账语义对齐（引擎内 ssat 简化持久化问题）

@@ -1,0 +1,414 @@
+//! full end-to-end positioning: rover obs + nav + L6 corrections through the
+//! PPP-RTK engine, per-epoch positions written to stdout for comparison with
+//! the upstream golden references (tests/data/claslib/960627.*.pos upstream).
+//!
+//! lane: broadcast orbits + CLAS atmospheric/bias corrections, single-channel,
+//! GPS-first. tracked simplifications in ledger.md.
+
+use mrtk_clas::corrmeas::{corrmeas_assemble, GridCtx, SsrSatState};
+use mrtk_clas::dispatch::{feed_byte, ChannelState};
+use mrtk_clas::gridsel::{calc_3points_weight, find_grid_surround, pickup_candidates, GridInfo};
+use mrtk_clas::interp::StecSeries;
+use mrtk_clas::zdres::{assemble_corrections, model_rows};
+use mrtk_core::coord::{ecef2pos, geodist, satazel};
+use mrtk_core::time::Gtime;
+use mrtk_io::rinex_nav::read_rinex_nav;
+use mrtk_io::rinex_obs::read_rinex_obs;
+use mrtk_io::sigplan::{freq_idx2freq_num, sat_lambda, SigPlan};
+use mrtk_nav::satpos::NavSys;
+use mrtk_ppprtk::ddres::{DdresObs, DdresOpt};
+use mrtk_ppprtk::engine::{ppp_rtk_epoch, EpochInput, PppRtkEngine, SOLQ_FIX, SOLQ_FLOAT};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+const CLIGHT: f64 = 299_792_458.0;
+
+fn navsys_code(sys: NavSys) -> i32 {
+    match sys {
+        NavSys::Gps => 1,
+        NavSys::Glo => 2,
+        NavSys::Gal => 4,
+        NavSys::Qzs => 8,
+        NavSys::Cmp => 0x10,
+        NavSys::Sbs => 0x20,
+        _ => 0,
+    }
+}
+
+fn main() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests");
+    let obs = read_rinex_obs(Path::new(&format!("{dir}/0627239Q.obs"))).unwrap();
+    let nav = read_rinex_nav(Path::new(&format!("{dir}/sept_2019239.nav"))).unwrap();
+    let l6 = std::fs::read(format!("{dir}/2019239Q.l6")).unwrap();
+    let grid_text = std::fs::read_to_string(format!("{dir}/clas_grid.def")).unwrap();
+    let grid_def = mrtk_clas::griddef::read_grid_def(&grid_text).unwrap();
+    let plan = SigPlan::default_layout();
+
+    let mut epochs: BTreeMap<i64, Vec<_>> = BTreeMap::new();
+    for o in &obs {
+        if o.p[0] == 0.0 {
+            continue;
+        }
+        epochs.entry(o.time.sec).or_default().push(o);
+    }
+
+    let mut ch = ChannelState {
+        grid_pos: mrtk_clas::griddef::read_grid_def(&grid_text).unwrap(),
+        ..Default::default()
+    };
+    let frames = l6.len() / 250;
+    let mut frame_idx = 0usize;
+
+    let rr0 = [-3957240.1233, 3310370.8778, 3737527.7041];
+    let pos0 = ecef2pos(&rr0);
+
+    let mut eng = PppRtkEngine::new(2, true, 1);
+    let udion_params = mrtk_ppprtk::udstate::UdionParams {
+        std1: 0.03,
+        prn1: 1e-4,
+        prnionomax: 1e-2,
+        maxout: 5,
+        adaptive: false,
+    };
+    let udbias_params = mrtk_ppprtk::udstate::UdbiasParams {
+        maxout: 5,
+        minlock: 10,
+        prn0: 1e-4,
+        std0: 10.0,
+        modear_inst: false,
+        ionoopt_iflc: false,
+    };
+    let ddopt = DdresOpt {
+        nf: 2,
+        iono_est: true,
+        trop_est: true,
+        trop_estg: false,
+        glomodear: 0,
+        qzsmodear: 1,
+        lam_carr0: CLIGHT / 1.57542e9,
+    };
+    let varerr = |sys: i32, el: f64, ty: i32| -> f64 {
+        let _ = sys;
+        let base = if ty == 0 { 0.003 } else { 0.3 };
+        let sinel = el.sin().max(0.1);
+        (base / sinel).powi(2)
+    };
+
+    let mut out = String::new();
+    let mut n_epochs = 0usize;
+    let mut drop_corr = 0usize;
+    let mut drop_grid = 0usize;
+    let mut drop_series = 0usize;
+    let mut drop_biasage = 0usize;
+    let mut drop_iono = 0usize;
+    let mut drop_consistent = 0usize;
+    let mut drop_nsat = 0usize;
+    let mut n_fixed = 0usize;
+    let mut n_float = 0usize;
+    let tropmapf_base = vec![0.3f64; 64];
+
+    for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
+        if idx > 3599 {
+            break;
+        }
+        while frame_idx < frames && frame_idx as i64 <= idx as i64 {
+            for &b in &l6[frame_idx * 250..(frame_idx + 1) * 250] {
+                feed_byte(&mut ch, b, 2068);
+            }
+            frame_idx += 1;
+        }
+        let t = sec as f64;
+        let tf = ch
+            .bank
+            .trop
+            .iter()
+            .filter(|e| e.in_use)
+            .map(|e| e.time_gps_s)
+            .fold(0.0f64, f64::max);
+        // fidelity: clas_get_grid_index order — grid selection by receiver
+        // position FIRST determines the serving network, then corrections are
+        // retrieved for that network specifically
+        let pos_llh = [pos0[0], pos0[1]];
+        let empty_stat: Vec<Vec<i32>> = Vec::new();
+        let cands0 = pickup_candidates(&grid_def.pos, &empty_stat, 0, pos_llh);
+        let net = cands0.first().map(|c| c.network).unwrap_or(0);
+        if net <= 0 {
+            drop_corr += 1;
+            continue;
+        }
+        let mut corr = None;
+        for &tt in &[t, tf] {
+            if tt <= 0.0 {
+                continue;
+            }
+            if let Some(c) = mrtk_clas::corr::bank_get_close(&ch.bank, tt, net, false) {
+                corr = Some(c);
+                break;
+            }
+        }
+        let Some(corr) = corr else {
+            drop_corr += 1;
+            continue;
+        };
+        let cands = pickup_candidates(&grid_def.pos, &empty_stat, net, pos_llh);
+        let sel_idx = find_grid_surround(&cands);
+        if sel_idx.len() < 3 {
+            drop_grid += 1;
+            continue;
+        }
+        let sel: Vec<GridInfo> = sel_idx.iter().take(3).map(|&i| cands[i].clone()).collect();
+        let weights = calc_3points_weight(pos_llh, &sel);
+        // convert corr.stec grid series into StecSeries vector aligned to sel
+        let mut series: Vec<StecSeries> = Vec::new();
+        let mut index: Vec<usize> = Vec::new();
+        let mut wvec: Vec<f64> = Vec::new();
+        for (k, g) in sel.iter().enumerate() {
+            if let Some(sg) = corr.stec.get(g.index) {
+                series.push(StecSeries {
+                    data: sg
+                        .data
+                        .iter()
+                        .map(|d| mrtk_clas::interp::StecEntry {
+                            sat: d.sat as i32,
+                            time_gps_s: d.time_gps_s,
+                            iono: d.iono as f64,
+                            rate: d.rate as f64,
+                            rms: d.rms as f64,
+                            quality: d.quality as f64,
+                            slip: d.slip as i32,
+                        })
+                        .collect(),
+                });
+                index.push(k);
+                wvec.push(weights[k] as f64);
+            }
+        }
+        if series.is_empty() {
+            drop_series += 1;
+            continue;
+        }
+        let gridctx = GridCtx {
+            stec_series: &series,
+            index: &index,
+            weight: &wvec,
+            gmat: None,
+            emat: None,
+        };
+
+        // per-satellite measurement construction
+        let time = Gtime { sec, frac: 0.0 };
+        let mut ddobs: Vec<DdresObs> = Vec::new();
+        let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 2];
+        let mut slip_obs: Vec<mrtk_ppprtk::detslp::SlipObs> = Vec::new();
+        for o in epobs.iter() {
+            let Some((sys, _)) = mrtk_io::sig::satno2sysprn(o.sat) else {
+                continue;
+            };
+            if sys != NavSys::Gps && sys != NavSys::Qzs {
+                continue;
+            }
+            let Some(eph) = nav.eph_for(o.sat, time) else {
+                continue;
+            };
+            let mut tt = time.timeadd(-o.p[0] / CLIGHT);
+            let Some(dt) = mrtk_nav::ephclk::ephclk_with(tt, eph) else {
+                continue;
+            };
+            tt = tt.timeadd(-dt);
+            let sp = mrtk_nav::satpos::satpos_eph(tt, eph);
+            if sp.rs == [0.0; 3] {
+                continue;
+            }
+            let (r, e) = geodist(&sp.rs, &rr0);
+            if r <= 0.0 {
+                continue;
+            }
+            let (el, azel) = satazel(&pos0, &e);
+            if el < 0.26 {
+                continue;
+            }
+            // corrections per satellite
+            let sysc = navsys_code(sys);
+            let si = (o.sat - 1) as usize;
+            if si >= 300 {
+                continue;
+            }
+            let ssr = SsrSatState {
+                t0: corr.time[si],
+                cbias: corr.cbias[si],
+                pbias: corr.pbias[si],
+            };
+            // signal codes per frequency slot — slot resolution by freq index
+            let mut codes = [0i32; 5];
+            let mut lams = vec![0.0f64; 2];
+            let mut yv = vec![0.0f64; 4];
+            let mut cp_pr = [(0.0f64, 0.0f64); 2];
+            for f in 0..2usize {
+                let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
+                if fnum <= 0 {
+                    continue;
+                }
+                // obs slot mapping: slot index == frequency index in our reader
+                let l = o.l.get(f).copied().unwrap_or(0.0);
+                let p = o.p.get(f).copied().unwrap_or(0.0);
+                if l == 0.0 || p == 0.0 {
+                    continue;
+                }
+                let lam = sat_lambda(sysc as u32, f, '1', 0, Some(&plan));
+                if lam == 0.0 {
+                    continue;
+                }
+                lams[f] = lam;
+                cp_pr[f] = (l, p);
+                codes[f] = o.code.get(f).copied().unwrap_or(0) as i32;
+            }
+            if lams[0] == 0.0 {
+                continue;
+            }
+            let g2 = GridCtx {
+                stec_series: gridctx.stec_series,
+                index: gridctx.index,
+                weight: gridctx.weight,
+                gmat: None,
+                emat: None,
+            };
+            let osr = match corrmeas_assemble(&corr, &g2, &ssr, o.sat, t, sysc, &codes) {
+                Ok(v) => v,
+                Err(e) => {
+                    match e {
+                        mrtk_clas::corrmeas::CorrmeasErr::BiasAge => drop_biasage += 1,
+                        mrtk_clas::corrmeas::CorrmeasErr::IonoMissing => drop_iono += 1,
+                        _ => drop_consistent += 1,
+                    }
+                    continue;
+                }
+            };
+            // assemble corrections per freq → y vector (phase m, code m)
+            for f in 0..2usize {
+                if cp_pr[f].1 == 0.0 {
+                    continue;
+                }
+                if osr.pbias[f] <= -9000.0 || osr.cbias[f] <= -9000.0 {
+                    continue;
+                }
+                let fi = lams[f] / lams[0];
+                let cm = assemble_corrections(
+                    0.0,
+                    0.0,
+                    0.0,
+                    osr.iono,
+                    fi,
+                    osr.cbias[f],
+                    osr.pbias[f],
+                    0.0,
+                    osr.comp_l[f],
+                );
+                let (modl_ph, modl_pr) = model_rows(r, sp.dts, &cm);
+                // fidelity: clas_osr_zdres — y = meas − modl RESIDUALS (not
+                // corrected measurements); ddres differences them and the
+                // filter states carry the post-correction residual iono/trop/amb
+                yv[f] = cp_pr[f].0 * lams[f] - modl_ph;
+                yv[2 + f] = cp_pr[f].1 - modl_pr;
+                bias_obs[f].push((o.sat, cp_pr[f].0, cp_pr[f].1, lams[f]));
+            }
+            slip_obs.push(mrtk_ppprtk::detslp::SlipObs {
+                sat: o.sat,
+                l: vec![cp_pr[0].0, cp_pr[1].0],
+                lli: vec![
+                    o.lli.first().copied().unwrap_or(0),
+                    o.lli.get(1).copied().unwrap_or(0),
+                ],
+                lam: lams.clone(),
+            });
+            ddobs.push(DdresObs {
+                sat: o.sat,
+                sys: sysc,
+                y: yv,
+                e,
+                azel: [azel[0], azel[1]],
+                lam: lams,
+            });
+        }
+        if ddobs.len() < 5 {
+            drop_nsat += 1;
+            continue;
+        }
+        if n_epochs == 0 {
+            for d in ddobs.iter().take(4) {
+                println!(
+                    "ddobs sat={} sys={} y={:?} lam={:?}",
+                    d.sat, d.sys, d.y, d.lam
+                );
+            }
+        }
+        let inp = EpochInput {
+            time_gps_s: t,
+            sol_rr: [rr0[0], rr0[1], rr0[2], 0.0, 0.0, 0.0],
+            obs: ddobs,
+            bias_obs,
+            slip_obs,
+            tropmapf_base: tropmapf_base.clone(),
+            ddopt: DdresOpt {
+                ..ddopt_copy(&ddopt)
+            },
+            varerr: &varerr,
+            udion_params,
+            udbias_params,
+            std2_trop: 0.3,
+            prn2_trop: 1e-4,
+            trop_estg: false,
+            stats_tconstiono: 1800.0,
+            thresslip: 0.05,
+            elmaskar: 0.26,
+            glomodear: 0,
+            qzsmodear: 1,
+            thresar: 3.0,
+            posvar_ar_gate: 0.0,
+            minamb: 4,
+        };
+        let nx_dbg = eng.layout.nx();
+        let pre_x0 = eng.x.first().copied().unwrap_or(0.0);
+        let pre_p0 = eng.p.first().copied().unwrap_or(0.0);
+        let nobs = inp.obs.len();
+        ppp_rtk_epoch(&mut eng, &inp);
+        if n_epochs < 3 {
+            println!(
+                "epoch dbg t={sec} nobs={nobs} pre_x0={pre_x0:.2} pre_p0={pre_p0:.3e} stat={} ns={} nx={nx_dbg}",
+                eng.sol.stat, eng.sol.ns
+            );
+        }
+        n_epochs += 1;
+        match eng.sol.stat {
+            SOLQ_FIX => n_fixed += 1,
+            SOLQ_FLOAT => n_float += 1,
+            _ => {}
+        }
+        if eng.sol.stat == SOLQ_FIX || eng.sol.stat == SOLQ_FLOAT {
+            let x = &eng.x;
+            out.push_str(&format!(
+                "{} {:.4} {:.4} {:.4} {} {:.2}\n",
+                sec, x[0], x[1], x[2], eng.sol.stat, eng.sol.ratio
+            ));
+        }
+    }
+    println!("epochs run: {n_epochs} fixed: {n_fixed} float: {n_float}");
+    println!("drops: corr={drop_corr} grid={drop_grid} series={drop_series} biasage={drop_biasage} iono={drop_iono} consistent={drop_consistent} nsat={drop_nsat}");
+    println!("--- positions (first 10):");
+    for line in out.lines().take(10) {
+        println!("{line}");
+    }
+    std::fs::write("/tmp/ppprtk_full.pos", &out).unwrap();
+    println!("positions written: {} epochs", out.lines().count());
+}
+
+fn ddopt_copy(d: &DdresOpt) -> DdresOpt {
+    DdresOpt {
+        nf: d.nf,
+        iono_est: d.iono_est,
+        trop_est: d.trop_est,
+        trop_estg: d.trop_estg,
+        glomodear: d.glomodear,
+        qzsmodear: d.qzsmodear,
+        lam_carr0: d.lam_carr0,
+    }
+}

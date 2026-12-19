@@ -224,19 +224,32 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         }
     }
     let r = crate::ddres::ddcov(&block_counts(&out), &out.ri, &out.rj, nv);
-    let Some(upd) = filter2_update(&eng.x, &eng.p, &h, &out.v, &r, nx, nv) else {
-        eng.sol.stat = SOLQ_NONE;
-        return;
+    let upd = match filter2_update(&eng.x, &eng.p, &h, &out.v, &r, nx, nv) {
+        Some(u) => u,
+        None => {
+            if std::env::var("PPRTK_DEBUG").is_ok() {
+                eprintln!("filter2 singular at t={:.1}", inp.time_gps_s);
+            }
+            eng.sol.stat = SOLQ_NONE;
+            return;
+        }
     };
     eng.x = upd.xp;
     eng.p = upd.pp;
-    // satellite bookkeeping — lock/outc per valid measurement
-    eng.sol.ns = 0;
-    for o in &inp.obs {
-        let si = (o.sat - 1) as usize;
-        if eng.ssat[si].vsat.first().copied().unwrap_or(false) {
-            eng.ssat[si].lock[0] += 1;
-            eng.sol.ns += 1;
+    // satellite bookkeeping — fidelity: upstream ddres sets vsat per satellite
+    // with formed residuals; the port counts distinct measurement satellites
+    // directly and mirrors lock/outc into ssat for the AR gates
+    let mut distinct: Vec<i32> = inp.obs.iter().map(|o| o.sat).collect();
+    distinct.sort();
+    distinct.dedup();
+    eng.sol.ns = distinct.len();
+    for &sat in &distinct {
+        let si = (sat - 1) as usize;
+        if si < eng.ssat.len() {
+            for f in 0..eng.ssat[si].vsat.len() {
+                eng.ssat[si].vsat[f] = true;
+                eng.ssat[si].lock[f] += 1;
+            }
         }
     }
     if eng.sol.ns < 4 {

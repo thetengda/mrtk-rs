@@ -216,6 +216,7 @@ pub fn udtrop(
 // fidelity: udion — per-satellite slant iono states: init 1e-6/std[1]² on first
 // sight, outc overflow resets the state, elevation-scaled process noise with
 // optional adaptive clamping (IONOOPT_EST_ADPT keeps q inside [prn1², prnionomax²])
+#[derive(Clone, Copy)]
 pub struct UdionParams {
     pub std1: f64,
     pub prn1: f64,
@@ -285,6 +286,7 @@ pub fn udion(
 // difference minus the mean offset of already-tracking satellites, so the
 // bias zero-mean datum is preserved across satellite additions.
 
+#[derive(Clone, Copy)]
 pub struct UdbiasParams {
     pub maxout: u32,
     pub minlock: i32,
