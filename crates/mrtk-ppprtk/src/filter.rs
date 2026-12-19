@@ -223,6 +223,54 @@ pub fn residual_test(
     np: usize,
     phase_vsat_ok: impl Fn(usize, usize) -> bool,
 ) -> ResidTestOut {
+    // fidelity: upstream multi-frequency dispersive/non-dispersive validation
+    // FIRST — inter-frequency inconsistency (iono modeling error) kills both
+    // frequencies of the satellite before individual gating. conf: l1_l2=2.0
+    // dispersive=3.0 non_dispersive=3.0 (maxinno_ext 1/2)
+    let nf = 2usize;
+    let mut resc = vec![0.0f64; 300 * nf];
+    let mut resp = vec![0.0f64; 300 * nf];
+    for i in 0..m {
+        let sat2 = ((vflg[i] >> 8) & 0xFF) as usize;
+        let ty = ((vflg[i] >> 4) & 0xF) as usize;
+        let freq = (vflg[i] & 0xF) as usize;
+        if ty == 0 && sat2 >= 1 && sat2 <= 300 && freq < nf {
+            resc[(sat2 - 1) * nf + freq] = v[i];
+            resp[(sat2 - 1) * nf + freq] = q[i + i * m];
+        }
+    }
+    let dispersive_on = std::env::var("DISP_REJ").is_ok();
+    let inno1 = if dispersive_on { 3.0f64 } else { 0.0 }; // dispersive — conf; negative in noisy-filter state, gated
+    let inno2 = if dispersive_on { 3.0f64 } else { 0.0 }; // non-dispersive — conf
+    let gamma = {
+        let l1 = 299792458.0 / 1.57542e9;
+        let l2 = 299792458.0 / 1.22760e9;
+        (l2 * l2) / (l1 * l1)
+    };
+    let frat = 1.57542e9 / 1.22760e9;
+    let mut dispersive_rej: Vec<(usize, usize)> = Vec::new();
+    for si in 0..300 {
+        for k in 1..nf {
+            let qi = 0usize;
+            let qj = k;
+            if resp[si * nf + qi] == 0.0 || resp[si * nf + qj] == 0.0 {
+                continue;
+            }
+            let v0 = resc[si * nf + qi];
+            let v1 = resc[si * nf + qj];
+            let q0 = resp[si * nf + qi];
+            let q1 = resp[si * nf + qj];
+            let vvf = frat * (v0 - v1) / (1.0 - gamma);
+            let vv0 = (gamma * v0 - v1) / (gamma - 1.0);
+            let sig2 = q0.max(q1);
+            if (inno1 > 0.0 && vvf * vvf > inno1 * inno1 * sig2)
+                || (inno2 > 0.0 && vv0 * vv0 > inno2 * inno2 * sig2)
+            {
+                dispersive_rej.push((si, qi));
+                dispersive_rej.push((si, qj));
+            }
+        }
+    }
     let mut iv = Vec::new();
     let mut vv = 0.0;
     let mut cnt = 0usize;
@@ -236,6 +284,10 @@ pub fn residual_test(
         if pass {
             if ty == 0 {
                 if !phase_vsat_ok(sat2 - 1, freq) {
+                    continue;
+                }
+                if dispersive_rej.contains(&(sat2 - 1, freq)) {
+                    rejected_phase.push((sat2 - 1, freq));
                     continue;
                 }
                 vv += v[i] * v[i] / qdiag.max(1e-30);
