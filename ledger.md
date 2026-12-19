@@ -1125,3 +1125,11 @@ compliance (0.1mm at pos-file precision) not yet claimed for ep0 only.
 remaining M7 items: (1) ep0 2mm cold-start residue, (2) D2r RTK ratio column
 (manage_amb wrapper port), (3) PPP-AR lane alignment (OSB reference).
 workspace state at D3 close: 119/119 tests green, clippy clean, fmt clean, pushed.
+
+## 2026-12-19 M7 PPP-AR lane first measurement (with OSB both sides)
+allmean 0.0026m max 0.052m, 119/119 epochs both sides. mean already mm-level;
+max is a single-epoch excursion (fix-transition or cold start — unprofiled).
+LANE STATUS SUMMARY at this point: SPP 0.0mm exact | RTK 0.00mm exact positions |
+PPP float 0.9mm mean (ep0-only 2mm residual) | PPP-AR 2.6mm mean 5.2cm max.
+remaining M7: ep0 cold-start residue (float lane), AR-lane max-epoch profiling,
+D2r RTK ratio column. then M7 complete -> M8.
