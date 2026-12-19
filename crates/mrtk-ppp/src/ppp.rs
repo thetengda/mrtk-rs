@@ -342,8 +342,12 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
         let mut gf_slip = false;
         if o.l[0] != 0.0 && o.l[1] != 0.0 && f0 != 0.0 && f1 != 0.0 {
             let g1 = o.l[0] * CLIGHT / f0 - o.l[1] * CLIGHT / f1;
+            if std::env::var("PPP_GFDBG").is_ok() && sat == 10 {
+                let ss = &ppp.ssat[(sat - 1) as usize];
+                eprintln!("gfdbg sat10 ep{} g1={:.4} g0={:.4} dg={:.4}", EPOCH_NO.with(|e| e.get()), g1, ss.gf, g1 - ss.gf);
+            }
             gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
-            if gf_slip && std::env::var("PPP_DEBUG").is_ok() {
+            if gf_slip || std::env::var("PPP_GFDBG").is_ok() {
                 eprintln!("GF slip sat{}", sat);
             }
         }
@@ -666,6 +670,35 @@ pub fn ppp_epoch(
     // fidelity: upstream commits immediately on first rejection-free pass — no chi-square gate
     ppp.x.copy_from_slice(&xp);
     ppp.p.copy_from_slice(&pp);
+    if std::env::var("PPP_PDUMP").is_ok() {
+        use std::io::Write;
+        let mut fp = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/tmp/rsstates.txt")
+            .unwrap();
+        let ep = EPOCH_NO.with(|e| e.get());
+        write!(
+            fp,
+            "ep{} x0 {:.6} x1 {:.6} x2 {:.6} clk {:.4} ztd {:.5} zp {:.6e}",
+            ep, xp[0], xp[1], xp[2], xp[ic(0)], xp[it()], pp[it() + it() * NX]
+        )
+        .unwrap();
+        for (k, &sat) in sats.iter().take(12).enumerate() {
+            let _ = k;
+            write!(
+                fp,
+                " s{} ion {:.4} ip {:.3e} b1 {:.4} bp {:.3e}",
+                sat,
+                xp[ii(sat)],
+                pp[ii(sat) + ii(sat) * NX],
+                xp[ib(sat, 0)],
+                pp[ib(sat, 0) + ib(sat, 0) * NX]
+            )
+            .unwrap();
+        }
+        writeln!(fp).unwrap();
+    }
     if std::env::var("PPP_STD").is_ok() {
         let std3 = (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]).sqrt();
         eprintln!("pppstd pos={:.3}", std3);

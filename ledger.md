@@ -773,3 +773,28 @@ covariance evolution, so compare P diagonals of iono/trop/bias states over time 
 upstream P not in text dump beyond epoch0 — extend instrumentation to dump per-epoch P
 diagonals for key states (IT/II/IB) to text, then compare against mine epoch by epoch.
 that pinpoints whether covariance inflation/deflation rates diverge.
+
+## 2026-12-19 D3 BREAKTHROUGH: divergence mechanism fully identified — discrete marginal slip events
+PER-EPOCH STATE COMPARISON (upstream instrumented dump vs mine, infrastructure live):
+positions/ztd/iono/bias states and ALL covariances match to mm/1e-3 precision through
+ep51. at ep52 upstream re-initializes the G10 bias (20.19→17.22) after detecting a
+marginal GF slip (dg=0.0568 vs threshold 0.05 — 7mm margin); mine does not reset at
+ep52 — ztd diverges -4.2mm same epoch and drifts to -8mm, positions follow to 4cm.
+ENGINE VERDICT: smooth-regime numerics are EXACT. the remaining position deviations
+are driven by DISCRETE-MARGINAL slip-detection/rejection timing differences, which
+compound forward through the propagating bias/iono states.
+evidence nuances: my GF detector DOES fire for sat10 with gf=true somewhere (and LLI
+resets fire broadly), so the detector chain is alive — the divergence is in exact
+event timing/value. NEXT STEPS in order:
+1. compare exact ep of the sat10 gf=true reset vs upstream ep52; if mine fires ep53/54,
+   the detector inputs (gfmeas corrections? per-freq gf memory? corr_meas in gfmeas)
+   differ slightly — upstream gfmeas may use CORRECTED measurements (corr_meas inside)
+   while mine uses raw l[0]/l[1] — CHECK gfmeas upstream.
+2. port missing detectors: detslp_mw (THRES_MW_JUMP=10), detslp_ll proper, dop/code —
+   upstream runs the full chain and ANY of them can fire first; partial chains diverge.
+3. upstream outc counting covers ALL MAXSAT every epoch (absent satellites too) — mine
+   only increments when satellite present with empty phase — fidelity gap for outages.
+4. satellite-set exclusion decisions at later epochs (postfit rejection) — same class.
+files: /tmp/upstates.txt /tmp/rsstates.txt (119-epoch per-state series both sides).
+instrumentation: upstream MRTK_PDUMP patch in pppos (working tree DIRTY — restore
+before upstream test-suite runs); mine PPP_PDUMP writes /tmp/rsstates.txt.
