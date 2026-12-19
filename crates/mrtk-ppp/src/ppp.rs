@@ -319,7 +319,15 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             // but my detector chain is not yet bit-exact, so gating skips steering too often
             // (regression 0.021->0.032). disabled until the detector chain matches upstream;
             // missing-phase still skips per upstream.
-            if o.l[0] == 0.0 || o.l[1] == 0.0 {
+            // fidelity experiment NEGATIVE x2 (ledger): upstream gates steering on slip
+            // flags, but enabling the gate regresses end-to-end parity (0.021->0.032 both
+            // times, before and after detection was proven bit-exact). since detection
+            // inputs and events are bit-exact yet the gate hurts, the steering chain must
+            // differ from upstream in some subtler way; gate stays OFF (PPP_SLIPGATE=1 to
+            // enable experimentally) until the mechanism is understood.
+            let slipf = ppp.ssat[(sat - 1) as usize].slip;
+            let slippage = (slipf[0] & 1 != 0 || slipf[1] & 1 != 0) && std::env::var("PPP_SLIPGATE").is_ok();
+            if o.l[0] == 0.0 || o.l[1] == 0.0 || slippage {
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
             }

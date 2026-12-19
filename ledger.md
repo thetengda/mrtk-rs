@@ -1051,3 +1051,32 @@ BREAKTHROUGH correction of session-14's wrong conclusion:
   vs mine over tail epochs (dumps exist): if inputs bit-match but xa diverges, the
   residual is pure numerics — a candidate class-1 exception (Rust/C library numerics)
   requiring evidence-grade documentation; if inputs differ, keep digging.
+
+## 2026-12-19 D3 session 16: ep52 divergence isolated — iono +0.088 in filter INPUT
+forensic chain this session (all artifacts preserved):
+1. gf inputs bit-exact (positional, both sats, all 119 epochs).
+2. detection events bit-exact in count AND sequence position (21/6/19 both sides) —
+   session-14's "count gap" was a head-truncation artifact; upstream's slip file was
+   also double-appended (dedup required).
+3. obs file itself has no 00:25:30 epoch — upstream does NOT skip anything; the
+   numbering shift was a probe-label artifact.
+4. state-dump bisect: ep51 bit-exact; at ep52 sat10/sat27 iono states jump +0.088/+0.094
+   in mine vs upstream while bias reinit values stay bit-exact. ztd departs at ep53.
+5. filter-input comparison at ep52 (upfilter_102.bin vs fdump): bias states freshly
+   reinitialized match to 1e-10 — confirming same epoch — while iono states already
+   diverge BEFORE the filter update => the divergence is created in udstate (steering
+   or process noise), not in the measurement update.
+6. slip-gate experiment NEGATIVE for the second time (0.021->0.032) even with detection
+   bit-exact — so upstream fidelity is NOT simple slip gating as literally read; the
+   steering interaction is subtler. gate machinery kept, default OFF (PPP_SLIPGATE=1).
+OPEN THEORIES for next session (ranked):
+  a. upstream steering uses slip flags INCLUDING receiver LLI bits and detector chains
+     mine lacks (dop/code/ssr) — the effective skip pattern differs from both my
+     gate-on and gate-off variants. needs upstream per-epoch steering dump: instrument
+     udiono to log ionc/dion/applied per sat per epoch, compare against mine directly.
+     THIS IS THE DECISIVE COMPARISON — do it first.
+  b. process noise application differs in the slip epoch (outage/reset interaction).
+  c. matrix numerics — deprioritized: divergence appears before the filter.
+baseline restored: allmean 0.0213m max 0.081m. PPP_NOOSB note: the benchmark lane
+runs WITHOUT bia both sides (float reference); steering corrections in this lane are
+raw-observation equal so osb does not confound.
