@@ -130,16 +130,19 @@ pub fn parse_geph_record(lines: &str) -> Result<Geph, NavParseError> {
     );
     // RINEX GLO epochs are UTC — convert to GPST for storage (fidelity: utc2gpst(toc))
     let toc_utc = epoch2time(&[y, mo, d, h, mi, sec]);
-    let mut data = [0.0f64; 15];
+    let mut data = [0.0f64; 19];
     let f0line = format!("{:<80}", head);
     for (k, fld) in fields19(&f0line[23..]).iter().enumerate().take(3) {
         data[k] = str2num(fld);
     }
-    for (ri, row) in rows.take(3).enumerate() {
+    // fidelity: rinex 3.05 GLO — optional 4th BROADCAST ORBIT-4 row parsed when present
+    for (ri, row) in rows.take(4).enumerate() {
         let rl = format!("{:<80}", row);
         // continuation lines indent 4 spaces before the 19-char fields
         for (k, fld) in fields19(&rl[4..]).iter().enumerate().take(4) {
-            data[3 + ri * 4 + k] = str2num(fld);
+            if 3 + ri * 4 + k < 19 {
+                data[3 + ri * 4 + k] = str2num(fld);
+            }
         }
     }
     // fidelity: decode_geph time handling — round toc to 15 min in UTC frame,
@@ -168,8 +171,10 @@ pub fn parse_geph_record(lines: &str) -> Result<Geph, NavParseError> {
         sat,
         iode: ((tow + 10800.0) % 86400.0 / 900.0 + 0.5) as i32,
         frq,
-        svh: data[6] as i32,
-        sva: 0,
+        // fidelity: decode_geph n>=19 — extended svh bit1-or, flags/sva from orbit-4 row
+        svh: data[6] as i32 | ((data[18] as i32) << 1),
+        sva: data[17] as i32,
+        flags: data[15] as i32,
         age: data[14] as i32,
         toe: toc15.utc2gpst(),
         tof: tof.utc2gpst(),
@@ -362,6 +367,19 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
         }
         if got < nlines {
             break;
+        }
+        // rinex 3.05: GLO records may carry a 4th continuation row — consume it when the
+        // next line is whitespace-led continuation content rather than a system record
+        if matches!(sys, NavSys::Glo) {
+            if let Some(peek) = lines.peek() {
+                let continuation = !peek.is_empty()
+                    && peek.as_bytes()[0].is_ascii_whitespace()
+                    && peek.chars().any(|c| c.is_ascii_digit());
+                if continuation {
+                    rec.push_str(&lines.next().unwrap());
+                    rec.push('\n');
+                }
+            }
         }
         // SBAS records have a different layout — v1 scope: skip them
         if matches!(sys, NavSys::Sbs) {

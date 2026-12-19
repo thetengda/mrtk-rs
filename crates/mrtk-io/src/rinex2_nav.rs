@@ -187,6 +187,7 @@ fn decode_geph2(head: &str, rows: &mut dyn Iterator<Item = String>) -> Option<mr
         taun: -data[0],
         gamn: data[1],
         dtaun: 0.0,
+        flags: 0,
     })
 }
 

@@ -55,6 +55,8 @@ pub struct Geph {
     pub iode: i32,
     pub frq: i32,
     pub svh: i32,
+    /// rinex 3.05 BROADCAST ORBIT-4 status flags (fidelity: geph.flags)
+    pub flags: i32,
     pub sva: i32,
     pub age: i32,
     pub toe: Gtime,
