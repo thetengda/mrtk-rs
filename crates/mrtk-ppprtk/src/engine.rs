@@ -486,8 +486,8 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 eprintln!("ar pairs: {}", comp.join(" "));
                 // frequency histogram — ind are bias-block-relative offsets
                 let mut fcnt = [0usize; 3];
-                for k in 0..pairs.nb {
-                    let f = (pairs.ind_i[k] / 300).min(2);
+                for &ii in pairs.ind_i.iter().take(pairs.nb) {
+                    let f = (ii / 300).min(2);
                     fcnt[f] += 1;
                 }
                 let sats: Vec<String> = (0..pairs.nb)
