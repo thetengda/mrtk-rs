@@ -1491,3 +1491,19 @@ struct clas_dec_ssr_t in mrtk_clas.h:544-560 — t0[7] gtime/udi[7]/iod[7]/deph[
 ddeph[3]/dclk[3]/cbias[MAXCODE]/pbias[NFREQ+1]/update flags. CSSR_INVALID_VALUE check.
 after st2-6: stec/grid (st8/9) then si (st10-12), then the correction-retrieval +
 application into PPP lane (the actual payoff — clas_osr.c 1984 lines).
+
+## 2026-12-19 M8 progress 4: five slices landed — CI green throughout
+done (mrtk-clas, 18/18 tests green): l6 frame layer / byte-stream assembly machine /
+decode head+ST1 mask+week-ref / ST2-5 decoders (oc/cc/cb/pb) with dec_ssr state /
+bank persistence rings (orbit+clock 32-deep).
+KEY semantic notes gathered: decode slots t0[0]=orbit t0[1]=clock t0[4]=cbias
+t0[5]=pbias; CSSR_INVALID_VALUE=-10000; iod mismatch or facility mismatch drops the
+whole message (return -1); full-MAXSAT sweep resets state before per-sat extraction;
+bank rings keyed by (time,network), same-key refresh in place without advancing.
+NEXT EXACT: ST6 combined bias / ST7 URA / ST8 STEC / ST9 grid decoders (read
+decode_cssr_bias+stec+grid — stec/grid carry the network correction data feeding
+the troposphere/ionosphere correction retrieval). then service info ST10-12. then
+the correction retrieval chain (get_cssr_trop/iono/orbit/clock at positioning time)
+and clas_osr.c application into the PPP lane — THE payoff. the utest vectors
+(utest_clas_l6 continuity/week-ref/discnt) should be wired as golden tests once the
+decode chain is complete enough to run them.
