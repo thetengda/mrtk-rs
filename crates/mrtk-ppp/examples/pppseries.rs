@@ -10,16 +10,19 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 fn main() {
-    let obs = read_rinex_obs(Path::new("/tmp/rnxtest/ECJ02_26050100_01H.obs")).unwrap();
+    let obs = read_rinex_obs(Path::new("/home/ubuntu/pppwork/ECJ02_26050100_01H.obs")).unwrap();
     let sp3 = read_sp3(Path::new(
-        "/tmp/rnxtest/COD0MGXFIN_20261210000_01D_05M_ORB.SP3",
+        "/home/ubuntu/pppwork/COD0MGXFIN_20261210000_01D_05M_ORB.SP3",
     ))
     .unwrap();
     let clk = read_clk(Path::new(
-        "/tmp/rnxtest/COD0MGXFIN_20261210000_01D_30S_CLK.CLK",
+        "/home/ubuntu/pppwork/COD0MGXFIN_20261210000_01D_30S_CLK.CLK",
     ))
     .unwrap();
-    let nav = read_rinex_nav(Path::new("/tmp/rnxtest/BRDM00DLR_S_20261210000_01D_MN.rnx")).unwrap();
+    let nav = read_rinex_nav(Path::new(
+        "/home/ubuntu/pppwork/BRDM00DLR_S_20261210000_01D_MN.rnx",
+    ))
+    .unwrap();
     // group precise ephemeris per satellite
     let mut peps: BTreeMap<i32, Vec<Peph>> = BTreeMap::new();
     for p in &sp3 {
@@ -47,6 +50,7 @@ fn main() {
     let mut ppp = Ppp::new(PppOptions::default());
     let opt = SppOptions::default();
     let mut last_time: Option<mrtk_core::time::Gtime> = None;
+    let mut prev_sol: Option<([f64; 3], f64)> = None;
     println!("# tow lat lon h q nsat");
     let mut _cnt = 0;
     let mut _n = 0;
@@ -98,7 +102,7 @@ fn main() {
                 d
             };
             rs.push(r);
-            if std::env::var("PPP_DEBUG_V").is_ok() && _n == 1 {
+            if std::env::var("PPP_DEBUG_V").is_ok() && _n == 2 {
                 eprintln!(
                     "satpos sat{} rs={:.3} {:.3} {:.3} dtsm={:.3}",
                     o.sat,
@@ -141,12 +145,22 @@ fn main() {
         let Some(spp) = pntpos(&spobs, &nav, &opt, &nav.ion_gps) else {
             continue;
         };
+        // fidelity: upstream udpos_ppp reads rtk->sol.rr — the previous epoch's converged PPP
+        // solution once available, not a fresh noisy broadcast-SPP each epoch
+        // position seeds from previous converged PPP epoch (upstream sol.rr semantics);
+        // clock from per-epoch broadcast-SPP: it carries the receiver clock drift (~150 m/s here)
+        // which a stale seed would leak into every prefit residual and trip the rejection gate
+        let (rr0, dtr0) = match prev_sol {
+            Some((pr, _pd)) => (pr, spp.dtr[0]),
+            None => (spp.rr, spp.dtr[0]),
+        };
         let time = used[0].time;
         if let Some(lt) = last_time {
             ppp.tt = (time.sec - lt.sec) as f64 + (time.frac - lt.frac);
         }
-        if let Some(rr) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &spp.rr, spp.dtr[0]) {
+        if let Some(rr) = ppp_epoch(&mut ppp, time, &used, &rs, &dts, &rr0, dtr0) {
             last_time = Some(time);
+            prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic()]));
             let pos = ecef2pos(&rr);
             let (_w, tow) = time.time2gpst();
             println!(

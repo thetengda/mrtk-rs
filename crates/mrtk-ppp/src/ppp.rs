@@ -28,7 +28,7 @@ const MAXINNO: f64 = 30.0;
 const THRES_REJECT: f64 = 4.0;
 
 #[inline]
-fn ic() -> usize {
+pub fn ic() -> usize {
     NP
 }
 #[inline]
@@ -244,44 +244,42 @@ pub fn ppp_epoch(
         .collect();
     udiono(ppp, obs, &sats, &azels);
     udbias(ppp, obs, &sats);
-    // iteration
+    // fidelity: upstream pppos iteration — each iteration restarts from the pre-epoch state
+    // copy and applies ONE filter update; the loop only repeats when postfit residual rejection
+    // excludes another satellite (worst-first, one per iteration). It is an outlier-exclusion
+    // loop, not a nonlinear relinearization loop.
     let mut xp = ppp.x.clone();
     let mut pp = ppp.p.clone();
-    // fidelity: upstream exc[] — satellite excluded at iter0 prefit stays excluded all epoch
     let mut exc = vec![false; n];
-    for iter in 0..MAX_ITER {
-        let prefit = iter == 0;
-        let (nv, v, h, r, pos_ecef) = ppp_res(ppp, prefit, obs, rs, dts, &xp, &mut exc);
+    let mut ok = false;
+    for _iter in 0..MAX_ITER {
+        xp.copy_from_slice(&ppp.x);
+        pp.copy_from_slice(&ppp.p);
+        let (nv, v, h, r, _pos_ecef) = ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc);
         if std::env::var("PPP_DEBUG").is_ok() {
             let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
-            let vmean: f64 = v.iter().sum::<f64>() / v.len().max(1) as f64;
-            eprintln!(
-                "ppp iter{} nv={} vmax={:.2} vmean={:+.2} x0={:.2}",
-                iter, nv, vmax, vmean, xp[0]
-            );
+            eprintln!("ppp iter nv={} vmax={:.2} x0={:.2}", nv, vmax, xp[0]);
         }
         if nv == 0 {
             return None;
         }
         if !filter_update(&mut xp, &mut pp, &h, &v, &r, nv) {
-            if std::env::var("PPP_DEBUG").is_ok() {
-                eprintln!("ppp filter fail");
-            }
             return None;
         }
-        let _ = pos_ecef;
+        // postfit residuals — ppp_res excludes the worst outlier satellite and reports failure
+        let (nv2, _v2, _h2, _r2, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc);
+        if nv2 > 0 {
+            ok = true;
+            break;
+        }
     }
-    // postfit validation
-    let (nv, v, _h, r, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc);
-    if nv == 0 {
-        return None;
-    }
-    if !valpos(&v, &r, nv, THRES_REJECT) {
+    if !ok {
         if std::env::var("PPP_DEBUG").is_ok() {
-            eprintln!("ppp valpos fail nv={}", nv);
+            eprintln!("ppp no convergence");
         }
         return None;
     }
+    // fidelity: upstream commits immediately on first rejection-free pass — no chi-square gate
     ppp.x.copy_from_slice(&xp);
     ppp.p.copy_from_slice(&pp);
     ppp.tt = 30.0; // nominal epoch interval; refined by caller
@@ -469,6 +467,7 @@ fn ppp_res(
     let rr = [x[0], x[1], x[2]];
     let pos = ecef2pos(&rr);
     let mut v = Vec::new();
+    let mut msat = Vec::new(); // satellite index per measurement row, for postfit exclusion
     let mut h = vec![0.0; NX * n * NFREQ * 2];
     let mut rvec = Vec::new();
     let mut nv = 0;
@@ -572,6 +571,7 @@ fn ppp_res(
                 );
             }
             v.push(yv);
+            msat.push(i);
             // variance
             let mut var = ppp_varerr(el, f, !is_phase, &ppp.opt);
             // fidelity: mrtk_ppp.c:1783 — variance adds trop model error SQR(0.01) (vart) plus
@@ -585,10 +585,32 @@ fn ppp_res(
             if prefit && yv.abs() > MAXINNO {
                 exc[i] = true;
                 v.pop();
+                msat.pop();
                 rvec.pop();
                 continue;
             }
             nv += 1;
+        }
+    }
+    // fidelity: upstream postfit rejection — measurements beyond 4sigma are collected; the
+    // single worst satellite is excluded and the caller redoes the epoch update from scratch
+    if !prefit {
+        let mut worst: Option<(usize, f64)> = None; // (measurement row, normalized abs)
+        for (mrow, (&vv, &rv)) in v.iter().zip(rvec.iter()).enumerate() {
+            if vv.abs() > rv.sqrt() * THRES_REJECT {
+                let score = vv.abs() / rv.sqrt();
+                if worst.map_or(true, |(_, w)| score > w) {
+                    worst = Some((mrow, score));
+                }
+            }
+        }
+        if let Some((mrow, _)) = worst {
+            let si = msat[mrow];
+            if std::env::var("PPP_DEBUG").is_ok() {
+                eprintln!("postfit reject sat{} v={:.3}", obs[si].sat, v[mrow]);
+            }
+            exc[si] = true;
+            return (0, Vec::new(), Vec::new(), Vec::new(), rr);
         }
     }
     // assemble R as diagonal
