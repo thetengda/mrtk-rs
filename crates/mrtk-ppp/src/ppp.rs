@@ -315,7 +315,12 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             let eluse = if elmem > 0.0 { elmem } else { azels[k][1] };
             let sinel = eluse.max(5.0f64.to_radians()).sin();
             ppp.p[i + i * NX] += (ppp.opt.prn[1] / sinel) * (ppp.opt.prn[1] / sinel) * ppp.tt.abs();
+            // fidelity experiment NEGATIVE (ledger): upstream gates steering on slip flags,
+            // but my detector chain is not yet bit-exact, so gating skips steering too often
+            // (regression 0.021->0.032). disabled until the detector chain matches upstream;
+            // missing-phase still skips per upstream.
             if o.l[0] == 0.0 || o.l[1] == 0.0 {
+                ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
             }
             let l0c = o.l[0] * CLIGHT / f0 + ppp.osb_corr(sat, o.code[0], true);
@@ -366,6 +371,9 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
     for ssi in ppp.ssat.iter_mut() {
         for f in 0..NFREQ {
             ssi.outc[f] = ssi.outc[f].saturating_add(1);
+            // fidelity: udbias_ppp — slip flags are per-epoch: cleared before detection
+            // runs, so a flag set this epoch is visible to next epoch's udiono exactly once
+            ssi.slip[f] = 0;
         }
     }
     for (k, &sat) in sats.iter().enumerate() {
@@ -389,6 +397,10 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 );
             }
             gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
+            if gf_slip {
+                ppp.ssat[(sat - 1) as usize].slip[0] |= 1;
+                ppp.ssat[(sat - 1) as usize].slip[1] |= 1;
+            }
             // fidelity: detslp_mw — Melbourne-Wubbena jump, THRES_MW_JUMP=10 (m);
             // wide-lane combination catches slips GF smoothing can hide
             if o.p[0] != 0.0 && o.p[1] != 0.0 {

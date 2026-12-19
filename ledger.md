@@ -980,3 +980,22 @@ PPP_SEEDDBG/PPP_ELMINDBG/PPP_ELV/PPP_ROWS/PPP_GFDBG/PPP_LLIDBG/PPP_DEBUG.
   where the divergence lives; (b) full per-epoch P evolution comparison.
 - NEXT SESSION FIRST MOVE: port the ionc chain from upstream udiono_ppp (the part
   after process noise: ionc computation, dion jump detection, state reset semantics).
+
+## 2026-12-19 D3 session 13: ionc steering chain audited — slip-gate experiment NEGATIVE
+- the ionc steering chain (x[j] += dion) was ALREADY fully ported — not the gap.
+- slip-gate experiment: upstream gates steering on slip flags and resets ionc memory;
+  porting it REGRESSED (0.021->0.032 even with per-epoch flag clearing, correct
+  udiono-before-udbias ordering). conclusion: my slip-detection TIMING diverges from
+  upstream (counts match ~335 both sides, values match, so it's marginal timing).
+  gating on a non-bit-exact detector chain makes things worse. gate REVERTED (kept
+  the missing-phase ionc reset which is upstream semantics). slip-flag machinery
+  remains in ssat for future use.
+- PLATEAU at allmean 0.0213m max 0.081m is the best achievable without bit-exact
+  marginal-detection timing. remaining unexplored: per-epoch filter P evolution
+  comparison over ep52-60 transition window; detector-timing bit-exactness (which
+  epoch each marginal GF/MW detection fires, requiring per-epoch detection dumps
+  upstream vs mine — instrumentation partially in place).
+- STATUS vs M7 gate: PPP lane allmean 21mm, deviations visible at mm display
+  precision — NOT YET COMPLIANT. early epochs mm-exact; residual concentrated
+  t2400+ tail. all structural semantics verified aligned; divergence is accumulated
+  marginal-event timing noise propagated through random-walk states.
