@@ -104,6 +104,8 @@ fn main() {
         std1: 0.01,
         prn1: if std::env::var("IONO_FREEZE").is_ok() {
             1e-6
+        } else if let Ok(v) = std::env::var("IONO_PRN") {
+            v.parse().unwrap_or(1e-3)
         } else {
             1e-3
         },
