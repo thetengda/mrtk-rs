@@ -4,6 +4,7 @@ use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_obs::Obs;
+use mrtk_nav::satpos::NavSys;
 use mrtk_models::atmos::tropmodel;
 
 pub const NFREQ: usize = 2;
@@ -47,6 +48,8 @@ pub struct PppOptions {
     pub elmin: f64,
     pub err: [f64; 8],
     pub eratio: [f64; 3],
+    /// semi-codeless P(Y) code sigma factor — fidelity: opt.semicodeless_fact, default 1.0 (#616)
+    pub semicodeless_fact: f64,
     pub prn: [f64; 6],
     /// AR ratio-test threshold and position-std gate — fidelity: opt.thresar[0..1],
     /// defaults 3.0/0.9999 per upstream prcopt_default
@@ -66,6 +69,7 @@ impl Default for PppOptions {
             elmin: 15.0f64.to_radians(),
             err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
             eratio: [100.0, 100.0, 100.0],
+            semicodeless_fact: 1.0,
             prn: [1e-4, 1e-3, 1e-4, 1e-1, 1e-2, 0.0],
             thresar: [3.0, 0.9999],
             armaxiter: 1,
@@ -651,19 +655,27 @@ fn iono_coef(freq: f64, is_phase: bool) -> f64 {
     }
 }
 
-/// fidelity: ppp_varerr — PPP measurement variance (elevation dependent)
-fn ppp_varerr(el: f64, f: usize, is_phase: bool, opt: &PppOptions) -> f64 {
-    let fact = if is_phase {
-        1.0
-    } else if opt.eratio[f] > 0.0 {
-        opt.eratio[f]
-    } else {
-        opt.eratio[0]
+/// fidelity: mrtk_ppp.c ppp_varerr — per-measurement base variance.
+/// `code_attr` is the RINEX attribute character of the measurement (low byte of obs.code),
+/// used for the GPS semi-codeless P(Y) de-weighting (#616); 0 when unknown.
+pub fn ppp_varerr(sys: NavSys, el: f64, idx: usize, is_phase: bool, code_attr: u8, opt: &PppOptions) -> f64 {
+    let mut fact = 1.0;
+    if !is_phase {
+        fact *= if idx == 0 { opt.eratio[0] } else { opt.eratio[1] };
+        // fidelity: semi-codeless P(Y) can be much noisier than C1C (#616); GPS only and
+        // only outside the iono-free combination (IFLC handles the amplification itself)
+        if sys == NavSys::Gps && matches!(code_attr, b'P' | b'Y' | b'W' | b'D') {
+            fact *= opt.semicodeless_fact;
+        }
+    }
+    fact *= match sys {
+        NavSys::Glo => 1.5,  // EFACT_GLO
+        NavSys::Sbs => 3.0,  // EFACT_SBS
+        _ => 1.0,            // GPS/GAL/QZS/CMP/IRN
     };
-    let a = opt.err[1];
-    let b = opt.err[2];
-    let sinel = el.sin().max(1e-3);
-    fact * fact * (a * a + b * b / (sinel * sinel))
+    let a = fact * opt.err[1];
+    let b = fact * opt.err[2] / el.sin();
+    a * a + b * b
 }
 
 /// fidelity: ppp_res core — build residuals/design/covariance.
@@ -813,7 +825,9 @@ fn ppp_res(
             v.push(yv);
             msat.push(i);
             // variance
-            let mut var = ppp_varerr(el, f, is_phase, &ppp.opt);
+            let (sat_sys, _) = mrtk_nav::satpos::satsys(sat);
+            let code_attr = (obs[i].code[f] & 0xFF) as u8;
+            let mut var = ppp_varerr(sat_sys, el, f, is_phase, code_attr, &ppp.opt);
             // fidelity: mrtk_ppp.c:1783 — variance adds trop model error SQR(0.01) (vart) plus
             // uraratio*var_rs (ephemeris) and SQR(C)*vari (zero for IONOOPT_EST). vart dominates:
             // it inflates phase sigma from ~5mm to ~11mm, preventing the phase over-constraint
