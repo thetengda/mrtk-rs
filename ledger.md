@@ -952,3 +952,17 @@ PPP_SEEDDBG/PPP_ELMINDBG/PPP_ELV/PPP_ROWS/PPP_GFDBG/PPP_LLIDBG/PPP_DEBUG.
 - NEXT SESSION FIRST MOVE: dump upstream udiono process-noise application verbatim and
   compare against mine line by line — the iono random-walk rate determines how fast
   these states can drift apart when unmeasured.
+
+## 2026-12-19 D3 session 12b: micro-fidelity fixes, plateau assessment
+- sinel clamp ordering fixed (sin(max(el,5deg)) not max(sin(el),0.1)) — no numeric change
+- maxout 10 — no numeric change
+- PLATEAU at allmean 0.0214m: all structural/semantic fidelity items now aligned;
+  row sets exact, reinit values exact, zero rejections both sides. the residual tail
+  drift is continuous-numeric accumulation. untested candidates remaining:
+  (1) upstream process noise uses ssat.azel = PREVIOUS-epoch elevation (state memory)
+      vs mine current-epoch azels — subtle but systematic for rising/setting sats;
+  (2) ionc/phase-iono memory chain (dion reset logic) incompletely ported;
+  (3) trop gradient states — upstream NT may include gradients if tropopt differs;
+  (4) deeper: per-epoch P evolution row-level comparison over many epochs (expensive).
+- next-session entry point: test candidate (1) first — cheap: use previous-epoch azel
+  memory in udiono/udbias process noise exactly as upstream ssat.azel semantics.
