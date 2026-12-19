@@ -1235,3 +1235,23 @@ because fixes far above threshold either way. remaining candidates: arfilter rer
 logic (default off?), prev_ratio tracking, partial-AR exclusion (mindropsats),
 resamb internal covariance handling. NOT position-critical — documented as the
 last open RTK item.
+
+## 2026-12-19 🎯 noise-floor root cause localized: the SEED chain
+decisive evidence chain:
+1. upstream udpos_ppp for non-dynamics kinematic PPP re-inits position states from
+   rtk->sol.rr EVERY EPOCH (initx resets value+variance+decorrelates) — positions
+   are white-noise states reseeded per epoch. mine does the same structurally.
+2. upstream seed dump (MRTK_SEEDDUMP in rtkpos): upstream seed at ep1 x0=-3961907.3161
+   EXACTLY matches the filter input state — reset confirmed.
+3. SEED COMPARISON ep0-2: upstream vs mine differ ~0.3m in x0 SYSTEMATICALLY
+   (up -907.063/-907.316/-906.941 vs mine -907.370/-907.602/-907.245). the seed is
+   the linearization point for every epoch's update — seed noise propagates into
+   all coupled states even though the measurement update dominates.
+4. upstream seed is NOT plain SPP: rtkpos seeds with an enhanced sppopt —
+   C/N0 weighting (err[6]=0.5), TDCP velocity + jump-rejection QC (tdcp=1,
+   tdcpjump=5.0, thresdop=1.0), optional IGG-III robust — mine uses plain dual-freq
+   pntpos_ext. THIS is the remaining structural divergence behind the noise floor.
+NEXT ACTION (exact): port the enhanced-seed chain — at minimum the C/N0-dependent
+weighting in SPP (err[6] semantics) and the iteration/QC structure upstream pntpos
+uses with these options; TDCP velocity QC is the larger piece. verify by seed-series
+comparison first (target: seeds match cm-level), then end-to-end noise floor.
