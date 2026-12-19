@@ -3379,3 +3379,11 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 2. **单时间层**——set.trop 单条目——最新层缺星即终局——无跨层回退——上游同结构疑——差异或未明
 
 **续作开门**：bank trop 条目 rate 字段接通（decode 时 stec rate 是否有源——ST9 dstec 无 rate——或 stec 速率本就零——考古 upstream bank stec rate 来源）+ sat66 缺口时间线对齐上游同刻——若上游同缺则为流特性——**覆盖战役接近收尾——重心回归收敛质量**
+
+## 段终综合（12:40）——AR_L1ONLY 全局中位不变——reset 循环主导——ratio 矛盾再分析
+
+**测量**：AR_L1ONLY median 0.926 ≈ 基线——局部 fixed 改善被 reset 循环稀释——循环本身是主导病
+
+**ratio 矛盾最终分析**：同 fracs+同 Qb 应同 ratio——2.5× 差只能用**比较历元不对应**解释——上游 nb=0 早期（lock 时序不同）——pairs 形成时刻即接近固定时刻——**上游 lock 链提速嫌疑**——minlock/bias 初始化时序差异——upstream lock 起点或 minlock 值配置考古是唯一遗留——conf minlock 值未核！
+
+**续作开门一字符候选**：upstream conf minlock 值——若上游 minlock<10 则 pairs 早形成数历元——固定窗内优势——grep conf 即判
