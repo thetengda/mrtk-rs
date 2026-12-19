@@ -276,3 +276,170 @@ pub fn decode_cssr_si(l6: &mut L6Buf, i0: usize) -> (usize, bool, i32, i32, [u64
     l6.nbit = i as i32;
     (i, sync, cnt, sz, data)
 }
+
+const DSTEC_LSB_T: [f64; 4] = [0.04, 0.12, 0.16, 0.24];
+const DSTEC_SZ_T: [usize; 4] = [4, 4, 5, 7];
+
+/// fidelity: decode_cssr_atmos — ST12 combined atmospheric correction.
+/// trop polynomial + wet residual per grid; stec polynomial per network satellite
+/// with per-grid residual. avail bitmasks gate each section.
+pub fn decode_cssr_atmos(
+    l6: &mut L6Buf,
+    net: &mut SsrNet,
+    net_svmask_out: &mut u64,
+    c: &crate::atmos::NetCtx,
+    grid_pos: &[[f64; 3]],
+    i0: usize,
+) -> Option<(usize, i32)> {
+    let (sats, iod_mask, facility_match, time_gps_s) =
+        (c.sats, c.iod_mask, c.facility_match, c.time_gps_s);
+    let h = decode_cssr_head(l6, 12, i0);
+    let mut i = h.next;
+    check_week_ref(l6, h.tow, 11); // CSSR_REF_ATMOSPHERIC
+    let nsat = sats.len();
+    let trop_avail = getbitu(&l6.buff, i, 2) as i32;
+    i += 2;
+    let stec_avail = getbitu(&l6.buff, i, 2) as i32;
+    i += 2;
+    let inet = getbitu(&l6.buff, i, 5) as usize;
+    i += 5;
+    if !facility_match || iod_mask != h.iod || inet >= CSSR_MAX_NET {
+        return None;
+    }
+    net.ngp = getbitu(&l6.buff, i, 6) as usize;
+    i += 6;
+    net.t0[0] = time_gps_s;
+    let mut ct = [0.0f64; 6];
+    let mut trop_type = -1i32;
+    let mut stec_type = -1i32;
+    if trop_avail & 0x01 == 0x01 {
+        trop_type = getbitu(&l6.buff, i, 2) as i32;
+        i += 2;
+        ct = [0.0; 6];
+        ct[0] = decode_sval(&l6.buff, i, 9, 0.004);
+        i += 9;
+        if trop_type > 0 {
+            ct[1] = decode_sval(&l6.buff, i, 7, 0.002);
+            i += 7;
+            ct[2] = decode_sval(&l6.buff, i, 7, 0.002);
+            i += 7;
+        }
+        if trop_type > 1 {
+            ct[3] = decode_sval(&l6.buff, i, 7, 0.001);
+            i += 7;
+        }
+    }
+    let ngp = net.ngp.min(CLAS_MAX_GP).min(grid_pos.len());
+    for j in 0..ngp {
+        net.grid[j][0] = grid_pos[j][0] * D2R;
+        net.grid[j][1] = grid_pos[j][1] * D2R;
+        net.grid[j][2] = grid_pos[j][2];
+        let dlat = (net.grid[j][0] - net.grid[0][0]) * R2D;
+        let dlon = (net.grid[j][1] - net.grid[0][1]) * R2D;
+        let mut total = CSSR_TROP_HS_REF as f64 + ct[0];
+        if trop_type > 0 {
+            total += ct[1] * dlat + ct[2] * dlon;
+        }
+        if trop_type > 1 {
+            total += ct[3] * dlat * dlon;
+        }
+        net.trop_total[j] = total as f32;
+    }
+    if trop_avail & 0x02 == 0x02 {
+        let sz_idx_t = getbitu(&l6.buff, i, 1) as usize;
+        i += 1;
+        let trop_ofst = getbitu(&l6.buff, i, 4) as f64 * 0.02;
+        i += 4;
+        let sz = if sz_idx_t == 0 { 6 } else { 8 };
+        for j in 0..ngp {
+            let trop_residual = decode_sval(&l6.buff, i, sz, 0.004);
+            i += sz;
+            if trop_residual != CSSR_INVALID_VALUE {
+                net.trop_wet[j] = (trop_residual + trop_ofst) as f32;
+                net.trop_total[j] += net.trop_wet[j];
+            } else {
+                net.trop_total[j] = CSSR_INVALID_VALUE as f32;
+            }
+        }
+    }
+    if stec_avail != 0 {
+        let net_svmask = getbitu64(&l6.buff, i, nsat);
+        i += nsat;
+        if netmask2nsat(net_svmask) > CSSR_MAX_LOCAL_SV {
+            return None;
+        }
+        *net_svmask_out = net_svmask;
+        let mut s = 0usize;
+        for (j, &satj) in sats.iter().enumerate() {
+            if (net_svmask >> (nsat - 1 - j)) & 1 == 0 {
+                continue;
+            }
+            let a = getbitu(&l6.buff, i, 3) as i32;
+            i += 3;
+            let b = getbitu(&l6.buff, i, 3) as i32;
+            i += 3;
+            net.quality_f[s] = quality_stec(a, b);
+            let mut ci = [0.0; 6];
+            if stec_avail & 0x01 == 0x01 {
+                stec_type = getbitu(&l6.buff, i, 2) as i32;
+                i += 2;
+                ci[0] = decode_sval(&l6.buff, i, 14, 0.05);
+                i += 14;
+                if stec_type > 0 {
+                    ci[1] = decode_sval(&l6.buff, i, 12, 0.02);
+                    i += 12;
+                    ci[2] = decode_sval(&l6.buff, i, 12, 0.02);
+                    i += 12;
+                }
+                if stec_type > 1 {
+                    ci[3] = decode_sval(&l6.buff, i, 10, 0.02);
+                    i += 10;
+                }
+                if stec_type > 2 {
+                    ci[4] = decode_sval(&l6.buff, i, 8, 0.005);
+                    i += 8;
+                    ci[5] = decode_sval(&l6.buff, i, 8, 0.005);
+                    i += 8;
+                }
+            }
+            let sz_idx = if stec_avail & 0x02 == 0x02 {
+                let v = getbitu(&l6.buff, i, 2) as usize;
+                i += 2;
+                v
+            } else {
+                0
+            };
+            for k in 0..ngp {
+                let dlat = (net.grid[k][0] - net.grid[0][0]) * R2D;
+                let dlon = (net.grid[k][1] - net.grid[0][1]) * R2D;
+                let mut dstec = 0.0;
+                if stec_avail & 0x02 == 0x02 {
+                    dstec = decode_sval(&l6.buff, i, DSTEC_SZ_T[sz_idx], DSTEC_LSB_T[sz_idx]);
+                    i += DSTEC_SZ_T[sz_idx];
+                }
+                let mut stec0 = ci[0];
+                if stec_type > 0 {
+                    stec0 += ci[1] * dlat + ci[2] * dlon;
+                }
+                if stec_type > 1 {
+                    stec0 += ci[3] * dlat * dlon;
+                }
+                if stec_type > 2 {
+                    stec0 += ci[4] * dlat * dlat + ci[5] * dlon * dlon;
+                }
+                if dstec == CSSR_INVALID_VALUE {
+                    net.stec[k][s] = CSSR_INVALID_VALUE as f32;
+                } else {
+                    net.stec[k][s] = (stec0 + dstec) as f32;
+                }
+                net.stec0[k][s] = stec0 as f32;
+                net.sat[k][s] = satj;
+                net.nsat[k] += 1;
+            }
+            s += 1;
+        }
+    }
+    net.update[0] = true;
+    l6.nbit = i as i32;
+    Some((i, inet as i32))
+}

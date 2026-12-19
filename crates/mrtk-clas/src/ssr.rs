@@ -459,3 +459,112 @@ pub fn decode_cssr_ura(
     l6.nbit = i as i32;
     Some(i)
 }
+
+// fidelity: decode_cssr_combo — ST11 combined orbit+clock with optional network
+// window. flg_orbit/flg_clock gate families; flg_net gates 5-bit netid + per-sat
+// membership mask.
+pub fn decode_cssr_combo(
+    l6: &mut L6Buf,
+    dec: &mut [DecSsr],
+    sats: &[(i32, bool)],
+    iod_mask: i32,
+    facility_match: bool,
+    time_gps_s: f64,
+    i0: usize,
+) -> Option<(usize, bool, bool, i32)> {
+    let h = decode_cssr_head(l6, 11, i0);
+    let mut i = h.next;
+    check_week_ref(l6, h.tow, 10); // CSSR_REF_COMBINED
+    let flg_orbit = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let flg_clock = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let flg_net = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let netid = if flg_net {
+        let v = getbitu(&l6.buff, i, 5) as i32;
+        i += 5;
+        v
+    } else {
+        0
+    };
+    let nsat = sats.len();
+    let net_svmask = if flg_net {
+        let v = getbitu(&l6.buff, i, nsat);
+        i += nsat;
+        v
+    } else {
+        0
+    };
+    if !facility_match || iod_mask != h.iod {
+        return None;
+    }
+    for ssr in dec.iter_mut() {
+        if flg_orbit {
+            ssr.t0[0] = [0; 2];
+            ssr.udi[0] = 0.0;
+            ssr.iod[0] = 0;
+            ssr.update_oc = false;
+            ssr.update = false;
+            ssr.iode = 0;
+            ssr.deph = [0.0; 3];
+        }
+        if flg_clock {
+            ssr.t0[1] = [0; 2];
+            ssr.udi[1] = 0.0;
+            ssr.iod[1] = 0;
+            ssr.update_cc = false;
+            ssr.update = false;
+            ssr.dclk[0] = 0.0;
+        }
+    }
+    for (j, &(sat, is_gal)) in sats.iter().enumerate() {
+        if flg_net && (net_svmask >> (nsat - 1 - j)) & 1 == 0 {
+            continue;
+        }
+        let ssr = &mut dec[(sat - 1) as usize];
+        if flg_orbit {
+            let iode = if is_gal {
+                let v = getbitu(&l6.buff, i, 10) as i32;
+                i += 10;
+                v
+            } else {
+                let v = getbitu(&l6.buff, i, 8) as i32;
+                i += 8;
+                v
+            };
+            ssr.deph[0] = decode_sval(&l6.buff, i, 15, 0.0016);
+            i += 15;
+            ssr.deph[1] = decode_sval(&l6.buff, i, 13, 0.0064);
+            i += 13;
+            ssr.deph[2] = decode_sval(&l6.buff, i, 13, 0.0064);
+            i += 13;
+            ssr.iode = iode;
+            ssr.t0[0][0] = time_gps_s as i64;
+            ssr.udi[0] = h.udint;
+            ssr.iod[0] = iod_mask;
+            ssr.ddeph = [0.0; 3];
+            ssr.update_oc = true;
+            ssr.update = true;
+            if ssr.deph[0] == CSSR_INVALID_VALUE
+                || ssr.deph[1] == CSSR_INVALID_VALUE
+                || ssr.deph[2] == CSSR_INVALID_VALUE
+            {
+                ssr.deph = [CSSR_INVALID_VALUE; 3];
+            }
+        }
+        if flg_clock {
+            ssr.dclk[0] = decode_sval(&l6.buff, i, 15, 0.0016);
+            i += 15;
+            ssr.dclk[1] = 0.0;
+            ssr.dclk[2] = 0.0;
+            ssr.t0[1][0] = time_gps_s as i64;
+            ssr.udi[1] = h.udint;
+            ssr.iod[1] = iod_mask;
+            ssr.update_cc = true;
+            ssr.update = true;
+        }
+    }
+    l6.nbit = i as i32;
+    Some((i, flg_orbit, flg_clock, if flg_net { netid } else { 0 }))
+}
