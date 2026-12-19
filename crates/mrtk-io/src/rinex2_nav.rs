@@ -66,7 +66,8 @@ fn decode2(
         }
     }
     let mut eph = Eph::default();
-    eph.sat = satno(NavSys::Gps, prn);
+    // fidelity: mrtk_rinex.c:2008 — RINEX2 GPS-nav PRN 93..99 is the QZSS J193..J199 extension
+    eph.sat = if (93..=99).contains(&prn) { satno(NavSys::Qzs, prn + 100) } else { satno(NavSys::Gps, prn) };
     if eph.sat == 0 {
         return Err(crate::rinex_nav::NavParseError::BadRecord(format!(
             "bad prn {prn}"
