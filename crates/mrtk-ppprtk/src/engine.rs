@@ -354,6 +354,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             return;
         }
     };
+    let x_pre_update = eng.x.clone();
     // fidelity: adaptive ionosphere process noise (IONOOPT_EST_ADPT) —
     // vd = K·v is exactly the state correction xp-x; Qp[j,j]=vd[j]^2 feeds the
     // forgetting-factor recursion Q = forgetion·Q + (1-forgetion)·afgainion²·Qp
@@ -577,7 +578,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     let mut vv = 0.0;
                     let mut cnt = 0usize;
                     for row in 0..kacc {
+                        // posterior residual first: v_post = v - H·(x_post-x_pre)
+                        // — the pre-fit v is stale; validating xa against it
+                        // double-counts the float correction
                         let mut vf = v_acc[row];
+                        for c in 0..nx {
+                            let dupd = eng.x[c] - x_pre_update[c];
+                            if dupd != 0.0 {
+                                vf -= h_acc[c + row * nx] * dupd;
+                            }
+                        }
                         for c in 0..nx {
                             let d = res.xa.get(c).copied().unwrap_or(0.0) - eng.x[c];
                             if d != 0.0 {
