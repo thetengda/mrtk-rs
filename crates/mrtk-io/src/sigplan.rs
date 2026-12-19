@@ -19,6 +19,7 @@ pub const NFREQPCV: usize = 12;
 pub const MRTK_MAX_SIG_PRIORITY: usize = 11;
 
 // fidelity: frequency constants mrtk_const.h
+pub const CLIGHT: f64 = 299_792_458.0;
 pub const FREQ1: f64 = 1.57542e9;
 pub const FREQ2: f64 = 1.22760e9;
 pub const FREQ5: f64 = 1.17645e9;
@@ -801,14 +802,6 @@ pub fn sigcfg_freq_idx(
 // fidelity: sat_lambda — wavelength resolution per satellite/frequency:
 // sigplan-driven frequency lookup with GLONASS channel offsets, falling back
 // to the band-letter defaults when the plan yields nothing
-pub const CLIGHT: f64 = 299_792_458.0;
-pub const FREQ1: f64 = 1.57542e9;
-pub const FREQ2: f64 = 1.22760e9;
-pub const FREQ5: f64 = 1.17645e9;
-pub const FREQ6: f64 = 1.27875e9;
-pub const FREQ7: f64 = 1.20714e9;
-pub const FREQ8: f64 = 1.191795e9;
-
 #[allow(clippy::too_many_arguments)]
 pub fn sat_lambda(
     sys: u32,
