@@ -176,3 +176,105 @@ pub fn udpos(
     }
     false
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: udtrop — zwd init at INIT_ZWD with std[2]² variance, random-walk
+// process noise; gradient states when tropopt>=ESTG
+pub const INIT_ZWD: f64 = 0.15;
+pub const VAR_GRA: f64 = 0.01 * 0.01;
+
+#[allow(clippy::too_many_arguments)]
+pub fn udtrop(
+    x: &mut [f64],
+    p: &mut [f64],
+    layout: &StateLayout,
+    nx: usize,
+    tt: f64,
+    std2: f64,
+    prn2: f64,
+    trop_estg: bool,
+) {
+    let j = layout.it();
+    if x[j] == 0.0 {
+        initx(x, p, nx, INIT_ZWD, std2 * std2, j);
+        if trop_estg {
+            for k in 0..2 {
+                initx(x, p, nx, 1e-6, VAR_GRA, j + 1 + k);
+            }
+        }
+    } else {
+        p[j + j * nx] += prn2 * prn2 * tt;
+        if trop_estg {
+            for k in 0..2 {
+                let jj = j + 1 + k;
+                p[jj + jj * nx] += (prn2 * 0.3) * (prn2 * 0.3) * tt.abs();
+            }
+        }
+    }
+}
+
+// fidelity: udion — per-satellite slant iono states: init 1e-6/std[1]² on first
+// sight, outc overflow resets the state, elevation-scaled process noise with
+// optional adaptive clamping (IONOOPT_EST_ADPT keeps q inside [prn1², prnionomax²])
+pub struct UdionParams {
+    pub std1: f64,
+    pub prn1: f64,
+    pub prnionomax: f64,
+    pub adaptive: bool,
+    pub maxout: u32,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn udion(
+    x: &mut [f64],
+    p: &mut [f64],
+    q: &mut [f64],
+    layout: &StateLayout,
+    nx: usize,
+    tt: f64,
+    obs_sats: &[i32],
+    ssat_el: &[f64],
+    ssat_outc_max: &[u32],
+    params: &UdionParams,
+) {
+    // reset pass — satellites tracked but over the outage count lose the state
+    for &sat in obs_sats {
+        let j = layout.ii(sat as usize);
+        if j >= nx || x[j] == 0.0 {
+            continue;
+        }
+        let si = (sat - 1) as usize;
+        if ssat_outc_max.get(si).copied().unwrap_or(0) > params.maxout {
+            x[j] = 0.0;
+        }
+    }
+    // init/process-noise pass
+    for &sat in obs_sats {
+        let j = layout.ii(sat as usize);
+        if j >= nx {
+            continue;
+        }
+        if x[j] == 0.0 {
+            initx(x, p, nx, 1e-6, params.std1 * params.std1, j);
+            q[j + j * nx] = 0.0;
+        } else {
+            let el = ssat_el.get((sat - 1) as usize).copied().unwrap_or(0.0);
+            let fact = el.cos();
+            let qi = if params.adaptive {
+                if q[j + j * nx] == 0.0 {
+                    q[j + j * nx] = (params.prn1 * fact) * (params.prn1 * fact);
+                } else if q[j + j * nx] > params.prnionomax * params.prnionomax {
+                    q[j + j * nx] = params.prnionomax * params.prnionomax;
+                } else if q[j + j * nx] < params.prn1 * params.prn1 {
+                    q[j + j * nx] = params.prn1 * params.prn1;
+                }
+                q[j + j * nx]
+            } else {
+                let v = (params.prn1 * fact) * (params.prn1 * fact);
+                q[j + j * nx] = v;
+                v
+            };
+            p[j + j * nx] += qi * tt;
+        }
+    }
+}
