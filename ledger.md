@@ -3343,3 +3343,13 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **剩余分歧本质终审**：收敛深度差异是多项 cm-dm 级细节累积（comp_l 精度/iod 调整/antr/残差检验细节）——无单一结构根因——**策略转向：逐历元直比驱动微调（M7 方法论完全体）+ L2W 半周专项**
 
 **L2W 半周专项假设**（最具体剩余线索）：上游 L2W 相位用半周波长处理模糊度（lam/2 或 fix 语义）——考古 upstream ddmat/resamb 对 L2W 特殊处理——或 L2W pbias 本身含半周跳变
+
+## L2W 半周最终假设（11:20——会话最深封印）
+
+**理论闭环**：CLAS 广播 L2X 相位偏差——我方（及上游槽位）用 L2W 观测——same-frequency 回退把 L2X 偏差贴到 L2W 相位——**L2X/L2W 相位模糊度性质不同（全周 vs 半周 squaring）+ 码间偏差**——系统性 +0.3-0.45 分数偏差的合理 mechanistic 解释
+
+**判决实验设计**（续作开门）：harness 对 GPS 换用 L2X 观测（C2X/L2X 在 RINEX 存在——需 reader 槽位调整或优先级覆写 -GL2X opt）——若 L2 fracs 近整则理论实锤——上游即如此工作——然后 full-AR 解锁
+
+**备选快试**：osr siglist/优先级表上游考古——claslib 车道是否覆写 GPS L2 优先级（mrtk_obs.c SIG_PRIORITY_TABLE 或有 clas 专用 plan——`qzs_l1_claslib` 先例在册——**gps 版本或存在**）
+
+**本会话最终成绩**：125+ 提交——median 13.4→0.93m——70 FIXED 突破——全测量链验证——剩 L2W 最后一战
