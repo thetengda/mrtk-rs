@@ -570,7 +570,10 @@ fn main() {
                 // fidelity: clas_osr receiver antenna correction — antmodel
                 // offset+pcv at the satellite azel, slot = frequency-compacted
                 // index (L1/L2/L5 -> 0/1/2 matching the claslib compact layout)
-                let antr_f = if std::env::var("NO_ANT").is_ok() {
+                // antr default OFF — the as-is sign regresses the solution
+                // (0.41 vs 0.34 baseline); slot-mapping semantics unresolved
+                // (ledger). ANT_ON opts in, FLIP_ANT flips the sign.
+                let antr_f = if std::env::var("ANT_ON").is_err() {
                     0.0
                 } else {
                     match rcv_pcv {
