@@ -166,3 +166,28 @@ multi-token rover/base strings expand literally — matches test expectations.
 
 remaining utest (4): t_snrmask_post (postpos+snrmask — NOW UNBLOCKED, engine exists),
 t_ntrip (streams), t_clas_route (CLAS).
+
+## 2026-12-19 t_snrmask_post implementation spec (next target, postpos unblocked)
+
+test anatomy (upstream t_snrmask_post.c, fully read):
+1. warning text exact: "SNR mask is enabled for the rover but its observations have no C/N0"
+   (base variant: s/rover/base/). emission point: when an epoch's obs lack C/N0 while
+   the mask is enabled — ONCE per postpos call (static snrwarned[2] reset at postpos entry)
+2. 4 tu-sessions (600s) → rover warning EXACTLY once; second postpos call → once again
+3. solutions still produced in all cases (masked sats excluded, not fatal)
+4. mask off → no warnings
+5. DGPS case: mode=PMODE_DGPS with base obs 30400920.05o, infile n=3 [rov,bas,nav],
+   refpos=POSOPT_RINEX — needs base-obs pairing in postpos + a code-only relative
+   solution. NOTE: the test only asserts solutions exist + warnings, not accuracy,
+   but implement DGPS faithfully (code DD) — mrtk-rtk engine has the DD machinery,
+   dgps is the code-only subset (upstream rtkpos with PMODE_DGPS: no phase AR)
+6. snrmask tables: upstream snrmask_t.mask[NFREQ][9] elevation bins x10deg — my
+   SnrMaskOpt currently ONLY has ena[2]; ADD mask:[[f64;9];3]. popt.elmin=15deg, all
+   bins 30.0 in test. application point: obs filtering in the engine input path
+   (snr mask test: bin elevation → snr threshold; obs with snr < threshold dropped).
+   upstream semantics in mrtk_postpos/inputobs or pntpos — check where exactly applied
+   (grep snrmask in mrtklib/src: likely in the obs input filter chain)
+7. postpos currently uses SppOptions::default() — MUST plumb popt through: elmin,
+   navsys (done), snrmask, exsats. extend SppOptions or pass a config struct.
+
+then t_ntrip/t_clas_route remain — the two big subsystems (streams/CLAS engine).
