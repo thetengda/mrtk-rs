@@ -844,10 +844,12 @@ mod lambda_tests {
     }
 
     #[test]
-    fn unknown_band_zero() {
-        assert_eq!(
-            sat_lambda(1, 0, 'x', 0, None),
-            0.0_f64.min(sat_lambda(1, 0, 'x', 0, None))
-        );
+    fn unknown_band_zero_when_plan_fails() {
+        // freq_idx far outside the plan -> resolution fails -> band fallback;
+        // unknown letter yields zero
+        assert_eq!(sat_lambda(1, 99, 'x', 0, None), 0.0);
+        // known letter falls back to the band default
+        let lam = sat_lambda(1, 99, '2', 0, None);
+        assert!((lam - CLIGHT / FREQ2).abs() < 1e-9, "fallback l2 {lam}");
     }
 }
