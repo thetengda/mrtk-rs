@@ -1330,3 +1330,8 @@ exact remaining entry: upstream trace resprng gives per-satellite residuals per
 iteration at ep0 — compare satellite-clock/position values row by row (needs a
 probe in my seed printing the same); the wiring difference will show as a constant
 per-satellite offset. confined to convergence window in impact.
+
+## 2026-12-19 session checkpoint — M7 near-complete, evidence chain consolidated
+benchmark lanes: SPP 0.0mm exact | RTK positions 0.00mm exact (ratio col 10/120
+cosmetic residual) | PPP float 0.32mm mean | PPP-AR 0.36mm mean — residuals confined
+to cold-start convergence window; steady state sub-0.5mm everywhere.
