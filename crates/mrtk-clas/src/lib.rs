@@ -7,6 +7,7 @@ pub mod corr;
 pub mod decode;
 pub mod dispatch;
 pub mod griddef;
+pub mod gridsel;
 pub mod interp;
 pub mod l6;
 pub mod route;
