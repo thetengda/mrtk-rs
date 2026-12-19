@@ -2572,3 +2572,14 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 2. **sat_lambda 频率错误**——返回 0.187136（=GLONASS G1 1602MHz）非 E1 0.19029——navsys_code Gal=>4 与 sat_lambda 的 sys 索引体系错位——对照上游 sat lambda 表
 3. codes[1]=0——E5X 码未译——obs slot 错位下游症状
 **实证备注**：epoch 计数/轨迹与无 Galileo 完全等同——Galileo 全链静默 drop——上述三点修复前无测量贡献
+
+## Galileo 链路修复进展（11:35 三连修）
+
+**已修复并验证**：
+1. navsys_code 位掩码语义——原顺序映射使 Galileo 查 GLONASS 频率行（λ=0.1871 实证）——修后 lam0=0.19029 正确——**QZS 此前靠频率巧合掩盖同型错误**（命中 GAL 行但 L1/L2/L5 恰巧同频）
+2. 天线 sys_enum match 同步位掩码（原 5=>Qzs 永不命中）
+3. SLOT_MAP 复归 [0,1]——freq-index 层面 GAL idx1=E5a 直接在位（上游"slot1 unused"是 ANTEX pcv 槽层语义非频率索引）——codes=[12,26] 双频码到位
+
+**剩余断点（续作首动作）**：双频码齐了但轨迹零变化——Galileo 下游仍静默 drop——下一门在 corrmeas/bias_smode 的 X 码匹配（CSSR smode 表 E1C/E5Q vs obs 1X/5X——上游注释明示 X 合成码处理专逻辑）或 corr.smode 对 Galileo 的填充——探测时需用独立计数器非 match 臂插桩（一次错误尝试已 revert 在案）
+
+**全部测试保持绿/CI 绿——工作树已提交**

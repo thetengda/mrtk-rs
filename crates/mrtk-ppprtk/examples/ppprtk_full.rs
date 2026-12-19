@@ -23,14 +23,19 @@ use std::path::Path;
 
 const CLIGHT: f64 = 299_792_458.0;
 
+// fidelity: the downstream chain (sigplan frequency lookups, ddres system
+// tests, antenna indexing) uses the SYS_* bitmask constants (GPS=0x01,
+// GLO=0x04, GAL=0x08, QZS=0x10) — NOT sequential numbering. the earlier
+// sequential mapping made Galileo look up GLONASS frequencies and QZS hit
+// Galileo rows (silently correct only because L1/L2/L5 coincide)
 fn navsys_code(sys: NavSys) -> i32 {
     match sys {
-        NavSys::Gps => 1,
-        NavSys::Glo => 2,
-        NavSys::Gal => 4,
-        NavSys::Qzs => 8,
-        NavSys::Cmp => 0x10,
-        NavSys::Sbs => 0x20,
+        NavSys::Gps => 0x01,
+        NavSys::Glo => 0x04,
+        NavSys::Gal => 0x08,
+        NavSys::Qzs => 0x10,
+        NavSys::Cmp => 0x20,
+        NavSys::Sbs => 0x40,
         _ => 0,
     }
 }
@@ -565,12 +570,12 @@ fn main() {
             // signals G1C+G2W) — frequency index 1 maps to the L2 slot. the L5
             // lane stays behind L5_LANE for experiment; its bias resolution
             // proved inconsistent on this dataset
-            // fidelity: claslib slot layout — GPS/QZS L1/L2(/L5), Galileo
-            // E1(slot0)/unused(slot1)/E5a(slot2); upstream explicitly skips
-            // the Galileo slot 1 (clas_osr.c)
-            let SLOT_MAP: [usize; 2] = if sys == NavSys::Gal {
-                [0, 2]
-            } else if std::env::var("L5_LANE").is_ok() {
+            // fidelity: frequency-index layout (obsdef tables) — GAL idx1 IS
+            // E5a directly (no skip at the freq-index level; the upstream
+            // "Galileo slot 1 unused" note is the ANTEX pcv slot layer, see
+            // freq_num2ant_idx). obs slots follow the same freq indexing via
+            // code2freq_idx, so one map serves both
+            let SLOT_MAP: [usize; 2] = if std::env::var("L5_LANE").is_ok() {
                 [0, 2]
             } else {
                 [0, 1]
@@ -613,8 +618,8 @@ fn main() {
             }
             if std::env::var("GAL_DEBUG").is_ok() && n_epochs == 100 && sys == NavSys::Gal {
                 eprintln!(
-                    "galprobe sat{} lam0={} cp0={:?} codes={:?}",
-                    o.sat, lams[0], cp_pr[0], codes
+                    "galprobe sat{} lam0={} cp0={:?} codes={:?} ol={:?} oc={:?}",
+                    o.sat, lams[0], cp_pr[0], codes, o.l, o.code
                 );
             }
             if lams[0] == 0.0 {
@@ -716,8 +721,9 @@ fn main() {
                             let azel_pair = [azel[0], el];
                             let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
                             let sys_enum = match sysc {
-                                1 => mrtk_nav::satpos::NavSys::Gps,
-                                5 => mrtk_nav::satpos::NavSys::Qzs,
+                                0x01 => mrtk_nav::satpos::NavSys::Gps,
+                                0x10 => mrtk_nav::satpos::NavSys::Qzs,
+                                0x08 => mrtk_nav::satpos::NavSys::Gal,
                                 _ => mrtk_nav::satpos::NavSys::Gps,
                             };
                             let ai = mrtk_models::antenna::freq_num2ant_idx(sys_enum, fnum);
