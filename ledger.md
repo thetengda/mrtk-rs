@@ -1811,3 +1811,8 @@ tropmapf 常量→逐星湿映射修复后 trop 状态激活，但 zwd 发散至
 1. 读上游 udbias 全函数对照移植版逐行——重点 bias[i] 计算与 com_bias 参考处理
 2. 打印上游/我方 bias init 值逐星对比（若上游可跑）
 3. 验证参考星处理语义
+
+## udbias 上游对照 + 槽位布局核查（17:30）
+- 上游 udbias 移植逻辑一致（initx/com_bias/lock 语义核对无误）
+- 关键差异点：`sigplan_resolve(obs, f)` —— 上游按 sigplan 解析频率 f 对应槽位 e，我方 harness 假设 slot==freq——**本接收机信号 C1C/C2X/C2W/C5X 三频**，槽位分配依赖优先级——slot0=L1/slot1=L2 大概率对齐但需实证（打印 o.code 各槽 packed 值一对即可验证）
+- 下一最小探针：首历元打印每星 o.code[0..3] 解包值 + l/p 非零槽位，对照预期
