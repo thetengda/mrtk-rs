@@ -1613,3 +1613,30 @@ state/udpos/udtrop/udion/udbias/detslp/ddres/ddcov/filter2/ddmat/resamb/restamb 
 2. 写端到端线束：RINEX obs + L6 流 → 引擎历元循环 → pos 输出对比金标
 3. 迭代消除差异（参考 M7 战役方法论：上游插桩+逐层对比）
 4. 简化项按影响大小逐个对齐
+
+## M8 全量集成图（2026-12-19 22:30 收官锚点）
+
+**资产全景**（全部 master，CI 绿）：
+
+mrtk-clas（43 测试）：
+- l6/bytestream/decode/ssr/atmos/bank/corr/griddef/dispatch — 解码检索全环（金标 bank 5/5 + mask 5/5）
+- interp（STEC/trop 内插+MOPS）gridsel（格点选择）osrutil（信号匹配）satcorr（SSR 改正）corrmeas（装配）zdres（改正公式+epoch-hop+health）
+
+mrtk-ppprtk（12 测试）：
+- state（布局）udstate（udpos/udtrop/udion/udbias/prectrop2）detslp ddres（单通道）ddcov filter2 resamb（ddmat/assemble/validate/restamb）engine（历元编排全周期+真实 lambda）
+- integration_smoke.rs — 真实数据改正流验证通过（obs 读取 + 749+ 网络历元改正装配）
+
+**验证数据**（crates/mrtk-ppprtk/tests/）：0627239Q.obs（rover 10MB）0627157U.nav 2019239Q.l6；金标在上游 tests/data/claslib/960627.*.pos + ref_*.nmea
+
+**集成剩余精确清单**（端到端 pos 输出的距离）：
+1. 历元线束：obs 按历元分组迭代（复用 mrtk-ppp/spp 模式）+ eph 选择/发射时刻/地球自转修正 satpos 迭代（satpos_eph 已有）
+2. sigplan 槽位解析接入（mrtk-io sigplan resolve）——决定 lam/code per slot
+3. zdres 完整版拼装：satcorr_update per sat + corrmeas per sat + 格点选择 per epoch + prectrop_apply + model_rows → y 向量 → DdresObs
+4. ppp_rtk_epoch 调用 + sol 输出 → pos 文件对比金标
+5. 已知简化逐项对齐（ledger 前条所列 6 项）
+
+**关键公式备查**（免重读上游）：
+- PRC = trop+relatv+antr+fi²(F2/F1)iono+cbias；CPC = trop+relatv+antr−fi²(F2/F1)iono+pbias+wup+comp
+- prectrop = m_d·tdvd·ztd_ratio + m_w·twvd·zwd_ratio（zdres.rs 已精确）
+- pbias 滑跳检测 ±100cyc 窗口 [95,105]·lam —— zdres 尾部逻辑未移植
+- iode 变化时 adjust_r_dts 重算几何距离 —— 未移植
