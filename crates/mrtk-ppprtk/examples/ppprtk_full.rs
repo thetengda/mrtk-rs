@@ -258,6 +258,15 @@ fn main() {
                     hrclk: 0.0,
                     iod: [corr.iod[si][0] as i32, corr.iod[si][1] as i32, 0],
                 };
+                if std::env::var("AGE_DEBUG").is_ok() && o.sat == 26 && n_epochs % 20 == 0 {
+                    println!(
+                        "age ep{} t={:.0} orb_age={:.1} clk_age={:.1}",
+                        n_epochs,
+                        t,
+                        t - inp.t0[0],
+                        t - inp.t0[1]
+                    );
+                }
                 if let Some((_orb_los, clk_m)) =
                     mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr0)
                 {
