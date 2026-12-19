@@ -3200,3 +3200,14 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **下一会话开门两件**：
 1. **partial AR 移植**——上游 validation 失败分支的子集剔除重试——breaking first-fix 的概率倍增器——机制在 resamb_LAMBDA 尾部（mrtk_ppp_rtk.c 续读）
 2. 收敛深度解剖——上游 float 窗 fracs 对比（上游插桩 resamb 内 y+na 打印——基础设施在）——**直接量化我方 fracs 与上游差距**——决定性问题：同样收敛阶段上游 fracs 多紧
+
+## ★ AR 差距终极定位（04:00）——Qb 宽度非 fracs——partial AR 系伪线索
+
+**决定性证据**（上游 FRACPROBE 插桩）：上游首次固定 fracs ±0.13-0.20 与我相当——**ratio 2.79 vs 我 1.1**——fracs 非瓶颈——**Qb 协方差宽度/分离度是真差距**——且 partial_ar 在上游 PPP-RTK 车道不存在（partialar 零命中——配置不应用于此车道）——**partial AR 线索关闭**
+
+**Qb 宽度候选根因**（按序）：
+1. 偏置过程噪声过大/协方差累积不足——reset 循环周期性清零——上游同窗内 Qb 已紧——**直接对比 Qb 对角线量级是唯一判决实验**——上游插桩 resamb 内 Qb[i+i*nb] 打印 vs 我方同——一探针定方向
+2. Qab 交叉协方差结构差异——变换数学细节
+3. varerr R 矩阵——测量噪声过小→滤波过自信→协方差虚假收窄 hmm 或反向
+
+**续作开门**：Qb 对角线直比（双方插桩就位——上游 30s 迭代）——这是 AR 战役最后一个未量化矩阵件
