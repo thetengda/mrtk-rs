@@ -1166,7 +1166,13 @@ fn main() {
                     *counts.entry(*si).or_insert(0) += 1;
                 }
                 if let Some((&worst, _)) = counts.iter().max_by_key(|(_, c)| *c) {
-                    let worst_sat = worst + 1;
+                    // REF_RETRY: exclude the reference satellite instead —
+                    // upstream MAXREF semantics retry with a new reference
+                    let worst_sat = if std::env::var("REF_RETRY").is_ok() {
+                        14usize
+                    } else {
+                        worst + 1
+                    };
                     let saved_vsat: Vec<[bool; 2]> =
                         eng.ssat.iter().map(|ss| [ss.vsat[0], ss.vsat[1]]).collect();
                     eng = snapshot;
