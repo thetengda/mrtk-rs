@@ -32,6 +32,7 @@ fn compare_first_epoch_vs_c_reference() {
             sys,
             p: o.p[0],
             snr: o.snr[0],
+            p2: 0.0,
         });
     }
     let (_sec, epobs) = epochs.iter().next().unwrap();

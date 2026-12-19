@@ -117,6 +117,26 @@ impl Nav {
         }
         best
     }
+
+    /// GLONASS ephemeris selection: closest toe within MAXDTOE_GLO. fidelity: selgeph
+    pub fn geph_for(&self, sat: i32, time: Gtime) -> Option<&Geph> {
+        let mut best: Option<&Geph> = None;
+        let mut best_dt = MAXDTOE_GLO + 1.0;
+        for g in &self.geph {
+            if g.sat != sat {
+                continue;
+            }
+            let dt = g.toe.timediff(&time).abs();
+            if dt > MAXDTOE_GLO {
+                continue;
+            }
+            if dt <= best_dt {
+                best = Some(g);
+                best_dt = dt;
+            }
+        }
+        best
+    }
 }
 
 #[cfg(test)]

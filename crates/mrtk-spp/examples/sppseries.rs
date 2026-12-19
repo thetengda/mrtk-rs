@@ -31,6 +31,7 @@ fn main() {
             sys,
             p: o.p[0],
             snr: o.snr[0],
+            p2: 0.0,
         });
     }
     let mut opt = SppOptions::default();

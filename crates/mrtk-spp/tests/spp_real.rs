@@ -42,6 +42,7 @@ fn spp_first_epochs_real() {
             sys,
             p,
             snr: o.snr[0],
+            p2: 0.0,
         });
     }
     let opt = SppOptions::default();

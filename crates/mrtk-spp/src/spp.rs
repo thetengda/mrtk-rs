@@ -97,6 +97,23 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
             }
             // fidelity: satposs — ephemeris selection at the EPOCH time (teph),
             // shared by clock iteration and position evaluation
+            if o.sys == NavSys::Glo {
+                // fidelity: ephpos GLO branch — selgeph at teph, corrupted-clock
+                // rejection (|taun|>1), no clock iteration (dts linear in t)
+                let Some(geph) = nav.geph_for(o.sat, o.time) else {
+                    return out;
+                };
+                if geph.taun.abs() > 1.0 {
+                    return out;
+                }
+                let t = o.time.timeadd(-o.p / CLIGHT);
+                let sp = mrtk_nav::satpos::geph2pos(t, geph);
+                out.rs = sp.rs;
+                out.dts = sp.dts;
+                out.var = sp.var;
+                out.ok = true;
+                return out;
+            }
             let Some(eph) = nav.eph_for(o.sat, o.time) else {
                 return out;
             };
@@ -235,8 +252,17 @@ fn rescode(
         // are present (upstream nf=2 default); the IF combination eliminates the
         // first-order ionosphere so the broadcast-iono correction is skipped and
         // the per-frequency TGD cancels against the IF-referenced precise clock
-        let f1s = freq1_of(obs[i].sys);
-        let f2s = freq2_of(obs[i].sys);
+        // fidelity: sat2freq GLONASS FDMA — carrier frequency depends on the
+        // satellite's frequency channel number from its ephemeris
+        let (f1s, f2s) = if obs[i].sys == NavSys::Glo {
+            let frq = nav
+                .geph_for(obs[i].sat, obs[i].time)
+                .map(|g| g.frq)
+                .unwrap_or(0) as f64;
+            (1.602e9 + frq * 0.5625e6, 1.246e9 + frq * 0.4375e6)
+        } else {
+            (freq1_of(obs[i].sys), freq2_of(obs[i].sys))
+        };
         let (p, iono_free) = if obs[i].p2 != 0.0 && f2s > 0.0 {
             let g1 = f1s * f1s;
             let g2 = f2s * f2s;

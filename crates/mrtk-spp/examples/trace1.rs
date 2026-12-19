@@ -28,6 +28,7 @@ fn main() {
             sys,
             p: o.p[0],
             snr: o.snr[0],
+            p2: 0.0,
         });
     }
     let (_, epobs) = epochs.iter().next().unwrap();
