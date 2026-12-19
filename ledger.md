@@ -2669,3 +2669,17 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 - 完成后实测指标：inet=0 乱码条目消失+STEC 系列成员扩容（E07/E21 出现）+iono drop 计数下降+Galileo 入解
 
 **上游重放进程**（141404）仍在 rundir 后台跑——若生成 rtkrcv_trace2.trace 或新 .trace 可用于交叉验证，非阻塞
+
+## ctype-miss 法证（13:50）——ST9 嫌疑集中
+
+**SEQ_DEBUG+ctype-miss 探针**（已提交）：子帧内消息连续解码后，下一位置 ctype≠4073 即帧灭——**719/720 次 ctype-miss 的前一消息是 subtype 9**（1 次 subtype 3）。两种解释待判别：
+- A 良性：ST9 恰为多数子帧尾消息，后续是零 padding——ctype=0 必然
+- B 恶性：ST9 比特消耗错误——ngp/sz_idx/trop_type 依赖的变长计算与播发不符——游标错位落入 padding
+
+**判别实验（续作首动作，廉价确凿）**：打印单个子帧完整 (subtype,start,end) 序列+end 位置后 12bit 值——若 ST9 end 后恰遇 padding 起点（全零至帧尾）则 A；若 ST9 end 后还有非零数据块则 B 确诊——同时对照上游 check_bit_width_grid 公式 `ngp*(sz_trop+nsat_local*sz_stec)` 逐位核算一次真实 ST9
+
+**旁证**：网格解码 160/hr vs STEC 136/hr——ST9 比 ST8 多——部分 ST9 可能是错位虚警（inet=0 乱码同源）
+
+**ST9 消费链已核项目**：trop switch 仅 type1 消耗 17bit（与上游一致）；sz=sz_idx?16:7 ✓；消费循环 ngp 不依赖位置表 ✓——剩余嫌疑：ngp 本身的读取位置/成员计数/netmask 位序
+
+**全部探针已提交 master，CI 绿——上下文压缩后从本节续作**

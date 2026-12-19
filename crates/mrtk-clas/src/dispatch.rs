@@ -25,6 +25,7 @@ pub struct ChannelState {
     pub nmsg: [usize; 13],
     /// dispatch attempt counters per subtype (diagnostics)
     pub attempts: [usize; 16],
+    pub last_subtype: i32,
     /// grid positions per network (from grid definition file)
     pub grid_pos: crate::griddef::GridPos,
     pub si_data: [u64; 4],
@@ -44,6 +45,7 @@ impl Default for ChannelState {
             iod: -1,
             nmsg: [0; 13],
             attempts: [0; 16],
+            last_subtype: 0,
             grid_pos: crate::griddef::GridPos::default(),
             si_data: [0; 4],
         }
@@ -135,6 +137,12 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
         }
         let ctype = getbitu(&ch.l6.buff, i0, 12) as i32;
         if ctype != 4073 {
+            if std::env::var("SEQ_DEBUG").is_ok() {
+                eprintln!(
+                    "ctype-miss at nbit={} have={} prev_type={} ctype={}",
+                    i0, ch.l6.havebit, ch.last_subtype, ctype
+                );
+            }
             ch.l6.nbit = -1;
             ch.l6.frame = 0;
             break;
@@ -472,6 +480,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
             ch.l6.nbit = before;
             break;
         }
+        ch.last_subtype = subtype;
         if ch.l6.nbit == before {
             break; // no progress — avoid spinning
         }
