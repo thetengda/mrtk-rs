@@ -237,9 +237,37 @@ fn main() {
             if sys != NavSys::Gps && sys != NavSys::Qzs {
                 continue;
             }
-            let Some(eph) = nav.eph_for(o.sat, time) else {
-                continue;
+            // fidelity: satpos_ssr — when SSR corrections are in use, the
+            // broadcast position/clock MUST come from the ephemeris matching
+            // the correction's iode; corrections are deltas against that
+            // specific ephemeris generation. upstream excludes the satellite
+            // when the iode-matched ephemeris is missing (svh=-1).
+            // ZERO_BASELINE also disables iode-matched selection: the pure
+            // broadcast-chain control uses the time-nearest ephemeris
+            let zbl = std::env::var("ZERO_BASELINE").is_ok();
+            let ciode = if zbl {
+                0
+            } else {
+                corr.iode.get((o.sat - 1) as usize).copied().unwrap_or(0)
             };
+            let eph = if ciode > 0 {
+                match nav.seleph(time, o.sat, ciode) {
+                    Some(e) => e,
+                    None => continue,
+                }
+            } else {
+                match nav.eph_for(o.sat, time) {
+                    Some(e) => e,
+                    None => continue,
+                }
+            };
+            if std::env::var("IODE_PROBE").is_ok() && sec < 1566923822 {
+                let ciode = corr.iode.get((o.sat - 1) as usize).copied().unwrap_or(-1);
+                eprintln!(
+                    "iodeprobe sat{} bcst_iode={} corr_iode={}",
+                    o.sat, eph.iode, ciode
+                );
+            }
             let mut tt = time.timeadd(-o.p[0] / CLIGHT);
             let Some(dt) = mrtk_nav::ephclk::ephclk_with(tt, eph) else {
                 continue;
@@ -276,6 +304,15 @@ fn main() {
                     hrclk: 0.0,
                     iod: [corr.iod[si][0] as i32, corr.iod[si][1] as i32, 0],
                 };
+                if std::env::var("DEPH_DEBUG").is_ok()
+                    && (20..40).contains(&n_epochs)
+                    && [25, 26, 29].contains(&o.sat)
+                {
+                    eprintln!(
+                        "deph sat{} deph=[{:.3},{:.3},{:.3}] c0={:.3} ciode={}",
+                        o.sat, inp.deph[0], inp.deph[1], inp.deph[2], inp.dclk[0], ciode
+                    );
+                }
                 if std::env::var("AGE_DEBUG").is_ok() && o.sat == 26 && n_epochs % 20 == 0 {
                     println!(
                         "age ep{} t={:.0} orb_age={:.1} clk_age={:.1}",
