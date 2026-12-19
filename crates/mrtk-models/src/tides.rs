@@ -2,7 +2,6 @@
 //! (non-IERS branch; ocean tide loading and pole tide are separate opt bits, gated).
 use crate::astro::sunmoonpos;
 use mrtk_core::time::Gtime;
-use std::f64::consts::PI;
 
 const GME: f64 = 3.986004415e14;
 const GMS: f64 = 1.327124e20;

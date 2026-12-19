@@ -376,7 +376,7 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
                     && peek.as_bytes()[0].is_ascii_whitespace()
                     && peek.chars().any(|c| c.is_ascii_digit());
                 if continuation {
-                    rec.push_str(&lines.next().unwrap());
+                    rec.push_str(lines.next().unwrap());
                     rec.push('\n');
                 }
             }

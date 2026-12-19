@@ -36,7 +36,9 @@ pub const FREQ3_CMP: f64 = 1.26852e9;
 
 /// physical bands. fidelity: mrtk_band_t
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum Band {
+    #[default]
     Unknown,
     GpsL1, GpsL2, GpsL5,
     GloG1, GloG2, GloG3,
@@ -489,7 +491,7 @@ pub fn get_signal_priority(sys: u32, band: Band, plan: Option<&SigPlan>) -> Opti
     }
     if let Some(p) = plan {
         if p.set && p.qzs_l1_claslib && sys == SYS_QZS && band == Band::QzsL1 {
-            return Some(&QZS_L1_PRIORITY_CLASLIB);
+            return Some(QZS_L1_PRIORITY_CLASLIB);
         }
     }
     for (s, b, codes) in SIG_PRIORITY_TABLE {
@@ -567,11 +569,6 @@ pub struct SigCfgEntry {
     pub preferred_code: u8,
 }
 
-impl Default for Band {
-    fn default() -> Self {
-        Band::Unknown
-    }
-}
 
 /// per-constellation signal config. fidelity: mrtk_sigcfg_t
 #[derive(Debug, Clone, Copy, Default)]
