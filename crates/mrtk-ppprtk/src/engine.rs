@@ -786,6 +786,27 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             }
         }
     }
+    if std::env::var("BTRK_DEBUG").is_ok() {
+        let nep = (inp.time_gps_s - 1566921620.0) as i64;
+        if nep % 100 == 50 {
+            for psat in [25usize, 26, 31, 32] {
+                let ib0 = eng.layout.ib(psat, 0);
+                let ib1 = eng.layout.ib(psat, 1);
+                let l0 = eng.ssat[psat - 1].lock.first().copied().unwrap_or(0);
+                let l1 = eng.ssat[psat - 1].lock.get(1).copied().unwrap_or(0);
+                eprintln!(
+                    "btrk ep{} sat{} xb0={:.2} xb1={:.2} lock={}/{} slip={:?}",
+                    nep,
+                    psat,
+                    eng.x.get(ib0).copied().unwrap_or(0.0),
+                    eng.x.get(ib1).copied().unwrap_or(0.0),
+                    l0,
+                    l1,
+                    eng.ssat[psat - 1].slip
+                );
+            }
+        }
+    }
     eng.prev_time = inp.time_gps_s;
 }
 
