@@ -220,19 +220,27 @@ pub fn decode_cssr_cc(
     Some(i)
 }
 
+/// grouped decode context to satisfy the arity lint
+pub struct BiasCtx<'a> {
+    pub sats: &'a [i32],
+    pub nsig: &'a [usize],
+    pub sig: &'a [Vec<i32>],
+    pub iod_mask: i32,
+    pub facility_match: bool,
+    pub time_gps_s: f64,
+}
+
 // fidelity: decode_cssr_cb — ST4 code bias. per-signal 11-bit 0.02m values indexed
 // by the cellmask signal expansion (sig list per satellite).
-pub fn decode_cssr_cb(
-    l6: &mut L6Buf,
-    dec: &mut [DecSsr],
-    sats: &[i32],
-    nsig: &[usize],
-    sig: &[Vec<i32>], // per-satellite signal numbers in cellmask order
-    iod_mask: i32,
-    facility_match: bool,
-    time_gps_s: f64,
-    i0: usize,
-) -> Option<usize> {
+pub fn decode_cssr_cb(l6: &mut L6Buf, dec: &mut [DecSsr], c: &BiasCtx, i0: usize) -> Option<usize> {
+    let (sats, nsig, sig, iod_mask, facility_match, time_gps_s) = (
+        c.sats,
+        c.nsig,
+        c.sig,
+        c.iod_mask,
+        c.facility_match,
+        c.time_gps_s,
+    );
     let h = decode_cssr_head(l6, 4, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, 3); // CSSR_REF_CBIAS
@@ -269,17 +277,15 @@ pub fn decode_cssr_cb(
 }
 
 // fidelity: decode_cssr_pb — ST5 phase bias. 15-bit 0.001m + 2-bit discontinuity.
-pub fn decode_cssr_pb(
-    l6: &mut L6Buf,
-    dec: &mut [DecSsr],
-    sats: &[i32],
-    nsig: &[usize],
-    sig: &[Vec<i32>],
-    iod_mask: i32,
-    facility_match: bool,
-    time_gps_s: f64,
-    i0: usize,
-) -> Option<usize> {
+pub fn decode_cssr_pb(l6: &mut L6Buf, dec: &mut [DecSsr], c: &BiasCtx, i0: usize) -> Option<usize> {
+    let (sats, nsig, sig, iod_mask, facility_match, time_gps_s) = (
+        c.sats,
+        c.nsig,
+        c.sig,
+        c.iod_mask,
+        c.facility_match,
+        c.time_gps_s,
+    );
     let h = decode_cssr_head(l6, 5, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, 4); // CSSR_REF_PBIAS
