@@ -115,5 +115,51 @@ pub fn tidedisp_solid(tutc: Gtime, rr: &[f64; 3], opt: i32, erpv: &[f64; 3]) -> 
     let pos = [(rr[2] / r).asin(), rr[1].atan2(rr[0])];
     let e = xyz2enu2(&pos);
     let (rs, rm, gmst) = sunmoonpos(tutc, erpv);
-    tide_solid(&rs, &rm, &pos, &e, gmst, opt)
+    let mut dr = tide_solid(&rs, &rm, &pos, &e, gmst, opt);
+    // fidelity: tidedisp opt&4 — pole tide: enu displacement rotated to ecef
+    // rows of E are the east/north/up unit vectors — ecef += E-row × enu-comp
+    if opt & 4 != 0 {
+        let denu = tide_pole(tutc, &pos, erpv);
+        for i in 0..3 {
+            dr[i] += e[i * 3] * denu[0] + e[i * 3 + 1] * denu[1] + e[i * 3 + 2] * denu[2];
+        }
+    }
+    dr
+}
+
+/// iers mean pole (mas). fidelity: iers_mean_pole — piecewise cubic/linear in
+/// years since 2000-01-01
+fn iers_mean_pole(tut: Gtime) -> (f64, f64) {
+    let ep2000 = crate_gtime_epoch(2000, 1, 1);
+    let y = tut.timediff(&ep2000) / 86400.0 / 365.25;
+    if y < 3653.0 / 365.25 {
+        let y2 = y * y;
+        let y3 = y2 * y;
+        (
+            55.974 + 1.8243 * y + 0.18413 * y2 + 0.007024 * y3,
+            346.346 + 1.7896 * y - 0.10729 * y2 - 0.000908 * y3,
+        )
+    } else {
+        (23.513 + 7.6141 * y, 358.891 - 0.6287 * y)
+    }
+}
+
+fn crate_gtime_epoch(y: i32, m: u32, d: u32) -> Gtime {
+    mrtk_core::time::epoch2time(&[y as f64, m as f64, d as f64, 0.0, 0.0, 0.0])
+}
+
+/// pole tide displacement in enu (m). fidelity: tide_pole — erpv xp/yp in
+/// radians (as2r-scaled upstream); zero erp reduces to the mean-pole term
+pub fn tide_pole(tut: Gtime, pos: &[f64; 2], erpv: &[f64; 3]) -> [f64; 3] {
+    const AS2R: f64 = std::f64::consts::PI / (180.0 * 3600.0);
+    let (xp_bar, yp_bar) = iers_mean_pole(tut);
+    let m1 = erpv[0] / AS2R - xp_bar * 1e-3;
+    let m2 = -erpv[1] / AS2R + yp_bar * 1e-3;
+    let cosl = pos[1].cos();
+    let sinl = pos[1].sin();
+    [
+        9e-3 * pos[0].sin() * (m1 * sinl - m2 * cosl),
+        -9e-3 * (2.0 * pos[0]).cos() * (m1 * cosl + m2 * sinl),
+        -33e-3 * (2.0 * pos[0]).sin() * (m1 * cosl + m2 * sinl),
+    ]
 }

@@ -297,7 +297,7 @@ fn main() {
             };
             let tutc = gt.gpst2utc();
             let erpv = [0.0f64; 3];
-            let disp = mrtk_models::tides::tidedisp_solid(tutc, &rr_cur, 1, &erpv);
+            let disp = mrtk_models::tides::tidedisp_solid(tutc, &rr_cur, 5, &erpv);
             [
                 rr_cur[0] + disp[0],
                 rr_cur[1] + disp[1],
