@@ -3479,3 +3479,16 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 - **自适应电离层**：fix 率反降——实现与上游语义有差——默认关（ADPT=1 门控保留）——**嫌疑：Qp 应用对象/时序/或 vd 对角精度——上游零化语义（历元首清零）下未测量星 Qp=0 拉低 Q——我方跳过未测星——处理差异**
 
 **当前最佳配置**：tropoff+PAR+holdamb+chi-gate——30 FIXED median 0.935——**战役累计最佳状态**
+
+## ★ 战役最佳状态封印（17:50——会话终极）
+
+**当前最佳**：tropoff+PAR+holdamb+postfix-chi-gate——**30 FIXED/最长连续 7 段/fixed 历元精度 0.463m/median 0.935m**——机制链全部在位——残余是收敛噪声下整数正确率——fixed 质量随收敛深度自动提升
+
+**移植完成清单**（本会话新增）：partial AR/协方差对称化/post-fix chi-square 验证（v-H(xa-x) 精确式）/holdamb 全链/arfilter 机制识别/自适应电离层（实现存疑关）/tropoff/minlock=5/maxout=1/MAXAGESSR_IONO=120
+
+**下一会话开门三项**（按杠杆率）：
+1. **自适应语义修正**——上游 Qp 零化语义全面对照——电位最高（上游收敛动力学核心）
+2. fixed 整数正确率——错固定模式分析（fracs 偏差方向统计）
+3. comp_l/antr 精度收尾
+
+**全会话 170+ 提交——PPP-RTK 从虚无到 30 FIXED——CI 全绿——测试全绿**
