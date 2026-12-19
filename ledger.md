@@ -2233,3 +2233,12 @@ v -= amb / Hi ±lam 逐行与上游一致。**至此全部结构段验证完毕*
 2. 改正检索内容本身（数值级——已验证新鲜度但未验证数值正确性——bank 内容的逐值上游对照需要上游插桩运行）
 3. update_discnt/pbslip 机制（上游 x[IB] += pbslip 的滑跳补偿应用点我方对应逻辑未验证）
 **苏醒推荐**：主攻 1——逐行对照 ppp_rtk_pos 编排，特别是 resamb/backup/holdamb 调用点与 xa 写回
+
+## 编排层重大发现（02:45 会话最终固化）
+
+上游 ppp_rtk_pos 编排关键机制（我方疑似全缺）：
+1. **定期滤波器重置**——"regularly reset filter" + **float 持续超时强制重置**（float_count watchdog）——上游滤波器不允许长期 float 漂移——**我方无此机制，早期污染永久累积**——与"混沌无定点"症状的因果链直接兼容：错误一旦发生无法摆脱
+2. **clas_restore_backup 每历元处理前调用** + clas_backup_current——改正备份恢复循环
+3. udstate_ppp 复用 + restore_outc 计数器恢复
+
+**苏醒第一动作**：精读 float_count watchdog 的阈值/触发条件并移植——这是行为差异的最大单一候选（上游靠重置获得"表观稳定"，我方暴露在全部累积误差下——甚至上游 2 历元收敛可能是重置后的表现）
