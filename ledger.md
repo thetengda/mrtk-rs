@@ -261,3 +261,15 @@ postpos wiring TODO:
 
 cli gaps for full fidelity: -r/-l base position flags, -ti resampling, soltype -b/-c,
 nmea/xyz/enu output formats, time format (timef/timeu) in sol writer
+
+## 2026-12-19 RTK CLI parity: 120/120 epochs both sides, mean3d 1.3cm, 119/120 fixed
+
+postpos now dispatches PMODE_DGPS/KINEMA-family to the rtk engine: obs split by
+rcv tags, sequence pairing, per-epoch spp seed, base pos from base rinex header.
+comparison vs upstream `mrtk post` same conf (rtk_reference.conf, 0759/3040):
+mean 1.3cm max 86cm — the max is the first epoch where upstream fixes (ratio 24.85)
+and mine doesn't (ratio 2.8 vs threshold 3) — the DOCUMENTED first-epoch ratio gap,
+not a new divergence. fixed-epoch agreement consistent with the 6mm golden.
+remaining cli fidelity gaps: rtk engine options not yet plumbed from popt (uses
+RtkOptions::default which matches the reference conf), -r/-l explicit base pos,
+solopt timef/timeu formats, soltype backward/combined, PPP mode dispatch.

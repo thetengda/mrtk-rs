@@ -10,3 +10,4 @@ mrtk-io = { path = "../mrtk-io" }
 mrtk-nav = { path = "../mrtk-nav" }
 mrtk-spp = { path = "../mrtk-spp" }
 mrtk-opt = { path = "../mrtk-opt" }
+mrtk-rtk = { path = "../mrtk-rtk" }

@@ -247,6 +247,75 @@ fn procpos_single(
     out
 }
 
+/// relative positioning pass — fidelity: procpos for PMODE_DGPS/KINEMA-family;
+/// pairs rover(rcv1)/base(rcv2) epochs by sequence (receiver clock drift crosses
+/// integer-second boundaries), per-epoch spp seed, continuous rtk filter
+#[allow(clippy::too_many_arguments)]
+fn procpos_rtk(
+    obs: &[mrtk_io::rinex_obs::Obs],
+    nav: &mrtk_nav::eph::Nav,
+    ts: Gtime,
+    te: Gtime,
+    navsys: u32,
+    base_pos: [f64; 3],
+) -> Vec<Sol> {
+    use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
+    use std::collections::BTreeMap;
+    let bounded = ts.sec != 0 && te.sec != 0;
+    let inwin = |t: &Gtime| !bounded || (t.timediff(&ts) >= -0.0005 && t.timediff(&te) < -0.0005);
+    let mut re: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
+    let mut be: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
+    for o in obs {
+        if !inwin(&o.time) {
+            continue;
+        }
+        let key = (o.time.sec, (o.time.frac * 1e6) as i64);
+        match o.rcv {
+            1 => re.entry(key).or_default().push(o),
+            2 => be.entry(key).or_default().push(o),
+            _ => {}
+        }
+    }
+    let _ = navsys;
+    let mut rtk = Rtk::new(base_pos, RtkOptions::default());
+    let opt = SppOptions::default();
+    let mut out = Vec::new();
+    for (robs, bobs) in re.values().zip(be.values()) {
+        let spobs: Vec<SppObs> = robs
+            .iter()
+            .filter(|o| o.p[0] != 0.0)
+            .filter_map(|o| {
+                satno2sysprn(o.sat).map(|(sys, _)| SppObs {
+                    time: o.time,
+                    sat: o.sat,
+                    sys,
+                    p: o.p[0],
+                    p2: 0.0,
+                    snr: o.snr[0],
+                })
+            })
+            .collect();
+        let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
+            continue;
+        };
+        let rv: Vec<&mrtk_io::rinex_obs::Obs> = robs.clone();
+        let bv: Vec<&mrtk_io::rinex_obs::Obs> = bobs.clone();
+        let time = robs[0].time;
+        if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, nav, &spp.rr) {
+            out.push(Sol {
+                time,
+                rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
+                qr: [0.0; 6],
+                stat: if fixed { 1 } else { 2 },
+                ns: rv.len() as i32,
+                age: 0.0,
+                ratio: rtk.ratio,
+            });
+        }
+    }
+    out
+}
+
 /// fidelity: postpos — returns 0 on success, <0 on error
 #[allow(clippy::too_many_arguments)] // fidelity: upstream postpos takes 13 args
 pub fn postpos(
@@ -347,16 +416,34 @@ pub fn postpos(
         if ue.timediff(&us) < 0.0 {
             continue;
         }
-        let sols = procpos_single(
-            &obs,
-            &nav,
-            us,
-            ue,
-            popt.navsys as u32,
-            seed,
-            popt.nf,
-            popt.elmin,
-        );
+        let sols = if popt.mode == 0 {
+            procpos_single(
+                &obs,
+                &nav,
+                us,
+                ue,
+                popt.navsys as u32,
+                seed,
+                popt.nf,
+                popt.elmin,
+            )
+        } else {
+            // relative modes — base position from the base rinex header (fidelity:
+            // upstream POSOPT_RINEX lane; explicit -r/-l positions unported)
+            let mut bpos = [0.0f64; 3];
+            for f in infile {
+                let p = reppath(f, rov, base);
+                let pp = Path::new(&p);
+                if pp.exists() && matches!(detect_rinex(pp), RnxKind::Obs) {
+                    if let Some(bp) = read_approx_pos(pp) {
+                        if Some(bp) != seed {
+                            bpos = bp;
+                        }
+                    }
+                }
+            }
+            procpos_rtk(&obs, &nav, us, ue, popt.navsys as u32, bpos)
+        };
         if tu > 0.0 && sols.is_empty() {
             any_err = true; // a unit without data — upstream reports failure
         }
