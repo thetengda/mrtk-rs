@@ -103,3 +103,14 @@
 - utest 25/33: t_seleph_ssr exact-parity green first-try. ported: Eph.type_ field (0=LNAV/D1,1=CNAV,2/3=CNV1/2,4=CNV3), Nav.eph_sel[6]+eph_prev (2 slots/sat for GAL+B2B-BDS), ssr_navtype (GPS/QZS type==0, BDS type<2 unless sel==1), BDS toes%2048 CSSR-iode match vs PPP-B2b explicit CNAV iode, eph_prev fallback chain. remaining 8: t_rinex4(cnav decoders) t_obsdef_clas+t_toml(TOML) t_ntrip t_clas_route t_snrmask_post+t_postpos_status(postpos pipeline).
 - SESSION SEGMENT CHECKPOINT: multi-GNSS PPP milestone COMPLETE + utest 25/33. RINEX4 assessed: requires full `> STO`-marker nav-record decoder subsystem (CNAV/CNV1/CNV2/CNV3 layouts) — subsystem-scale, not started; test data available gzipped at mrtklib/tests/data/rinex4/BRD400DLR_S_20260680000_01D_MN.rnx.gz (needs gunzip handling). remaining 8 utest all subsystem-gated as recorded. next-session candidates by cost: t_toml+t_obsdef_clas (shared TOML parser prerequisite, 2-for-1), t_snrmask_post+t_postpos_status (postpos pipeline, 2-for-1 but large), t_rinex4 (decoders), t_ntrip (streams), t_clas_route (CLAS).
 - CONTEXT-HANDOFF NOTE for t_toml/t_obsdef_clas: requires the FULL options infrastructure — TOML parser + sysopts table + loadopts_toml/getsysopts/resetsysopts + saveopts round-trip + stderr rejection diagnostics. This is the CLI-milestone prerequisite too (conf compatibility), so it unifies two roadmap items — prioritize it next session. test file 387 lines with fixture-based rejection/roundtrip checks. upstream sources: src/core/mrtk_toml.c + src/pos/mrtk_options.c.
+
+## 2026-12-19 utest 26/33: t_toml PASS — TOML options infrastructure
+
+mrtk-opt crate landed: prcopt/solopt/filopt field-for-field, 205-entry sysopts table
+mechanically generated from upstream, TOML loader (237 mappings/27 aliases/shadowing/
+string-list keys/sweep dedup), conf interop, rtkrcv combined save. golden_toml_utest 6/6.
+method note: table extraction + mechanical codegen is the right pattern for upstream's
+void*-table designs — behavior identical, structure Rust-native.
+
+next: t_obsdef_clas (needs sigplan+clas sigcfg over the same opt infra), then
+t_rinex4 / postpos pipeline / ntrip / clas_route.
