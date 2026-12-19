@@ -467,7 +467,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
                 let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
                 // fidelity: same GPS-L1-referenced denominator as udiono_ppp
-                let ion = (o.p[0] - o.p[1]) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
+                let ion =
+                    (o.p[0] - o.p[1]) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
                 // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
                 let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
                 if std::env::var("PPP_PROBE").is_ok() {
