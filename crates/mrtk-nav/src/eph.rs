@@ -13,6 +13,9 @@ pub const MAXDTOE_IRN: f64 = 7200.0;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Eph {
     pub sat: i32,
+    /// message type: 0=LNAV/D1 legacy, 1=CNAV, 2=CNV2/CNV1, 3=CNV2, 4=CNV3 —
+    /// fidelity: eph_t.type; seleph SSR filtering keys on it (ssr_navtype)
+    pub type_: i32,
     pub iode: i32,
     pub iodc: i32,
     pub sva: i32,
@@ -74,6 +77,12 @@ pub struct Nav {
     pub ion_gps: [f64; 8],
     pub eph: Vec<Eph>,
     pub geph: Vec<Geph>,
+    /// ephemeris selection mode per system — fidelity: nav->eph_sel (getseleph/setseleph);
+    /// for BDS sel==1 selects the PPP-B2b B-CNAV records in seleph
+    pub eph_sel: [i32; 6],
+    /// previous-epoch ephemerides, 2 slots per satellite — fidelity: nav->eph_prev;
+    /// seleph falls back to them for SSR iode matching when current records don't
+    pub eph_prev: Vec<Eph>,
 }
 
 impl Nav {
@@ -121,6 +130,135 @@ impl Nav {
     }
 
     /// GLONASS ephemeris selection: closest toe within MAXDTOE_GLO. fidelity: selgeph
+
+    /// ephemeris selection mode of a system — fidelity: getseleph (index into eph_sel
+    /// follows the upstream order gps,glo,gal,qzs,cmp,irn)
+    pub fn getseleph(&self, sys_idx: usize) -> i32 {
+        self.eph_sel[sys_idx.min(5)]
+    }
+
+    pub fn setseleph(&mut self, sys_idx: usize, v: i32) {
+        self.eph_sel[sys_idx.min(5)] = v;
+    }
+
+    /// fidelity: seleph — SSR-aware ephemeris selection. iode >= 0 restricts to the
+    /// SSR-referenced legacy message types (ssr_navtype) and exact IODE matches, with
+    /// fallback to eph_prev; iode < 0 is plain broadcast use (nearest toe).
+    pub fn seleph(&self, time: Gtime, sat: i32, iode: i32) -> Option<&Eph> {
+        use crate::satpos::satsys;
+        let (sys, _) = satsys(sat);
+        let sys_idx = match sys {
+            crate::satpos::NavSys::Gps => 0,
+            crate::satpos::NavSys::Gal => 2,
+            crate::satpos::NavSys::Qzs => 3,
+            crate::satpos::NavSys::Cmp => 4,
+            crate::satpos::NavSys::Irn => 5,
+            _ => 0,
+        };
+        let tmax = match sys {
+            crate::satpos::NavSys::Gal => MAXDTOE_GAL,
+            crate::satpos::NavSys::Qzs => MAXDTOE_QZS + 1.0,
+            crate::satpos::NavSys::Cmp => MAXDTOE_CMP + 1.0,
+            crate::satpos::NavSys::Irn => MAXDTOE_IRN + 1.0,
+            _ => MAXDTOE + 1.0,
+        };
+        let sel = self.eph_sel[sys_idx];
+        let is_cmp = sys == crate::satpos::NavSys::Cmp;
+        let is_gal = sys == crate::satpos::NavSys::Gal;
+        // fidelity: ssr_navtype — GPS/QZS legacy only, BDS legacy unless PPP-B2b mode
+        let navtype_ok = |type_: i32| -> bool {
+            if matches!(sys, crate::satpos::NavSys::Gps | crate::satpos::NavSys::Qzs) {
+                return type_ == 0;
+            }
+            if is_cmp && sel != 1 {
+                return type_ < 2;
+            }
+            true
+        };
+        let iode_match = |e: &Eph| -> bool {
+            if iode < 0 {
+                return true;
+            }
+            if is_cmp {
+                if sel == 1 {
+                    // PPP-B2b: match explicit CNAV1/2 iode (types 2/3)
+                    (e.type_ == 2 || e.type_ == 3) && e.iode == iode
+                } else {
+                    // D1/D2: toes-derived CSSR iode
+                    (e.toes as i32).rem_euclid(2048) == (iode * 8).rem_euclid(2048)
+                }
+            } else {
+                e.iode == iode
+            }
+        };
+        let gal_ok = |e: &Eph, time: Gtime| -> bool {
+            let gsel = self.eph_sel[2];
+            if gsel == 0 && e.code & (1 << 9) == 0 {
+                return false; // I/NAV required
+            }
+            if gsel == 1 && e.code & (1 << 8) == 0 {
+                return false; // F/NAV required
+            }
+            e.toe.timediff(&time) < 0.0 // AOD > 0 required
+        };
+        let mut best: Option<&Eph> = None;
+        let mut tmin = tmax + 1.0;
+        for e in &self.eph {
+            if e.sat != sat {
+                continue;
+            }
+            if iode >= 0 && !navtype_ok(e.type_) {
+                continue;
+            }
+            if iode >= 0 && !iode_match(e) {
+                continue;
+            }
+            if is_cmp && sel == 1 && iode >= 0 && !(e.type_ == 2 || e.type_ == 3) {
+                continue;
+            }
+            if is_gal && !gal_ok(e, time) {
+                continue;
+            }
+            let t = e.toe.timediff(&time).abs();
+            if t > tmax {
+                continue;
+            }
+            if iode >= 0 {
+                return Some(e);
+            }
+            if t <= tmin {
+                best = Some(e);
+                tmin = t;
+            }
+        }
+        if iode >= 0 {
+            // fidelity: eph_prev fallback — slot_count 2 for GAL/PPP-B2b-BDS else 1
+            let slot_count = if is_gal || (is_cmp && sel == 1) { 2 } else { 1 };
+            for k in 0..slot_count {
+                let slot = (sat - 1) as usize + 221 * k;
+                let Some(e) = self.eph_prev.get(slot) else { continue };
+                if e.sat != sat || !navtype_ok(e.type_) {
+                    continue;
+                }
+                if !iode_match(e) {
+                    continue;
+                }
+                if is_cmp && sel == 1 && !(e.type_ == 2 || e.type_ == 3) {
+                    continue;
+                }
+                if is_gal && !gal_ok(e, time) {
+                    continue;
+                }
+                if e.toe.timediff(&time).abs() > tmax {
+                    continue;
+                }
+                return Some(e);
+            }
+            return None;
+        }
+        best
+    }
+
     pub fn geph_for(&self, sat: i32, time: Gtime) -> Option<&Geph> {
         let mut best: Option<&Geph> = None;
         let mut best_dt = MAXDTOE_GLO + 1.0;
