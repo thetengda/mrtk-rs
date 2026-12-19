@@ -136,12 +136,16 @@ fn main() {
         "/home/ubuntu/pppwork/COD0MGXFIN_20261210000_01D_01D_OSB.BIA",
     ))
     .unwrap_or_default();
-    for b in &bia {
-        let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
-        if b.code1[0] == b'C' {
-            ppp.osb_code.push((b.sat, b.code1, bm));
-        } else if b.code1[0] == b'L' {
-            ppp.osb_phase.push((b.sat, b.code1, bm));
+    // diagnostic: PPP_NOOSB disables OSB application entirely — required for the
+    // float-vs-float comparison lane against the no-OSB upstream reference
+    if std::env::var("PPP_NOOSB").is_err() {
+        for b in &bia {
+            let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
+            if b.code1[0] == b'C' {
+                ppp.osb_code.push((b.sat, b.code1, bm));
+            } else if b.code1[0] == b'L' {
+                ppp.osb_phase.push((b.sat, b.code1, bm));
+            }
         }
     }
     eprintln!(
