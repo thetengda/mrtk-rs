@@ -2186,3 +2186,8 @@ validobs/valid_zd_sig 语义已捕获：y 零值排除 + test_sys/lambda 有效�
 居中逻辑/原始cp·lami-pr/子集语义全部与上游一致——udbias 排除。
 
 **最后未验证结构段**（苏醒唯一主线）：**我方 ddres 的 y 测量流入路径**——harness 计算的改正如何/在哪里注入 ddres 的双差残差。上游：y[] 数组在 zdres 装配（meas - (r - c·dts + CPC/PRC)），ddres 只做双差。我方 harness 逐星算 yv 传入——**逐行对照 yv 的符号/组成与上游 zdres 是最后的未开凿面**。具体怀疑点：cp/pr 的改正应用是否对相位/码分别正确使用 CPC/PRC（混用即产生系统性频率间误差——与 f=1 残差 0.95m 症状相容）
+
+## yv 注入审计——结构正确（01:40）
+yv 布局 [ph0,ph1,pr0,pr1] 与上游 validobs stride nf·2 一致；y = meas·λ - (base+CPC) 残差形式正确；相位米 conversion 一致。**仅剩两个微验证点**：(a) windup 符号约定（phase_windup 返回值符号 vs CPC 内 +wup 装配）——低成本高嫌疑，因为 windup 是相位专属系统项 (b) model_rows 内 base 的 dts 符号。两者皆可构造单星解析算例判决：固定几何手算预期残差符号
+
+**战役方法论最终建议**（苏醒必读）：逐组件排除已穷尽——剩余病灶必在**符号类微观错误**（此类错误被 bias 状态吸收伪装成"自洽"）。最高效路径转为：**单星解析算例**——固定几何+已知改正，手算 y 预期值精确到符号，与我方 harness 输出对照。一网打尽全部符号类错误
