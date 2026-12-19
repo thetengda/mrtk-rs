@@ -1025,12 +1025,21 @@ pub fn process_epoch(
     if std::env::var("RTK_DEBUG_SELSAT").is_ok() {
         eprintln!("SELSAT epoch: kept={:?}", sat);
         for k in 0..sat.len() {
-            eprintln!("  sat{} elu={:.1} elr={:.1}", sat[k], azel[1 + iu[k] * 2].to_degrees(), azel[1 + (nu + ir[k]) * 2].to_degrees());
+            eprintln!(
+                "  sat{} elu={:.1} elr={:.1}",
+                sat[k],
+                azel[1 + iu[k] * 2].to_degrees(),
+                azel[1 + (nu + ir[k]) * 2].to_degrees()
+            );
         }
         // also print excluded low-elevation candidates seen in rover
         for ii in 0..nu {
             if !sat.contains(&rover[ii].sat) {
-                eprintln!("  EXCL sat{} elu={:.1}", rover[ii].sat, azel[1 + ii * 2].to_degrees());
+                eprintln!(
+                    "  EXCL sat{} elu={:.1}",
+                    rover[ii].sat,
+                    azel[1 + ii * 2].to_degrees()
+                );
             }
         }
     }
