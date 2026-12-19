@@ -3185,3 +3185,10 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 
 ## 续作最高杠杆判定（段终）
 测量分量级验证后——**主差距确证在 AR/滤波机制非测量**——续作开门即 **holdamb+restamb 全链+fracs 精查**——若 first-fix 仍需收敛深度——则 reset 循环绕开方案（上游 fix-and-hold 语义：一旦固定 watchdof 不再重置——hold 状态自维持）——**fix-and-hold 是打破鸡生蛋的结构钥匙**——这正是上游 84s 固定后永不回退的机制
+
+## resamb 差异三件（03:00 段终封存）
+1. **阈值**：上游 qf[alpha][nb-1] F检验表（alpha=10% 对应索引待查——典型 1.8-2.2）vs 我方固定 3.0——过严
+2. **xa/Pa 变换**：上游 xa=xa-Qab·Qb\(b0-b) 协方差 Qa-Qab·Qb⁻¹·Qab'——我方 restamb 需逐行核对此数学
+3. **partial_ar**：validation 失败后的子集重试机制（config true）——未移植——**打破首固定僵局的概率倍增器**
+
+**续作开门**：qf 表值确认→阈值对齐→partial AR 移植→holdamb——此四件是 AR 战役全部剩余结构件
