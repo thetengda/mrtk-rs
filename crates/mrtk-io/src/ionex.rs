@@ -20,7 +20,11 @@ pub struct Tec {
 
 fn getindex(value: f64, range: &[f64; 3]) -> i32 {
     if range[2] == 0.0 {
-        return if (value - range[0]).abs() < 1e-6 { 0 } else { -1 };
+        return if (value - range[0]).abs() < 1e-6 {
+            0
+        } else {
+            -1
+        };
     }
     let i = ((value - range[0]) / range[2] + 0.5) as i32;
     if i < 0 || (range[1] - range[0]) / range[2] < i as f64 {
@@ -34,14 +38,24 @@ fn nitem(range: &[f64; 3]) -> usize {
 }
 
 fn dataindex(i: i32, j: i32, k: i32, ndata: &[usize; 3]) -> Option<usize> {
-    if i < 0 || i as usize >= ndata[0] || j < 0 || j as usize >= ndata[1] || k < 0 || k as usize >= ndata[2] {
+    if i < 0
+        || i as usize >= ndata[0]
+        || j < 0
+        || j as usize >= ndata[1]
+        || k < 0
+        || k as usize >= ndata[2]
+    {
         return None;
     }
     Some(i as usize + ndata[0] * (j as usize + ndata[1] * k as usize))
 }
 
 fn str2num(s: &str, i: usize, n: usize) -> f64 {
-    s.get(i..(i + n).min(s.len())).unwrap_or("").trim().parse().unwrap_or(0.0)
+    s.get(i..(i + n).min(s.len()))
+        .unwrap_or("")
+        .trim()
+        .parse()
+        .unwrap_or(0.0)
 }
 
 struct Hdr {
@@ -54,7 +68,14 @@ struct Hdr {
 }
 
 fn read_header(lines: &[&str], pos: &mut usize) -> Hdr {
-    let mut h = Hdr { lats: [0.0; 3], lons: [0.0; 3], hgts: [0.0; 3], rb: 0.0, nexp: -1.0, ver: 0.0 };
+    let mut h = Hdr {
+        lats: [0.0; 3],
+        lons: [0.0; 3],
+        hgts: [0.0; 3],
+        rb: 0.0,
+        nexp: -1.0,
+        ver: 0.0,
+    };
     while *pos < lines.len() {
         let buff = lines[*pos];
         *pos += 1;
@@ -69,11 +90,23 @@ fn read_header(lines: &[&str], pos: &mut usize) -> Hdr {
         } else if label.starts_with("BASE RADIUS") {
             h.rb = str2num(buff, 0, 8);
         } else if label.starts_with("HGT1 / HGT2 / DHGT") {
-            h.hgts = [str2num(buff, 2, 6), str2num(buff, 8, 6), str2num(buff, 14, 6)];
+            h.hgts = [
+                str2num(buff, 2, 6),
+                str2num(buff, 8, 6),
+                str2num(buff, 14, 6),
+            ];
         } else if label.starts_with("LAT1 / LAT2 / DLAT") {
-            h.lats = [str2num(buff, 2, 6), str2num(buff, 8, 6), str2num(buff, 14, 6)];
+            h.lats = [
+                str2num(buff, 2, 6),
+                str2num(buff, 8, 6),
+                str2num(buff, 14, 6),
+            ];
         } else if label.starts_with("LON1 / LON2 / DLON") {
-            h.lons = [str2num(buff, 2, 6), str2num(buff, 8, 6), str2num(buff, 14, 6)];
+            h.lons = [
+                str2num(buff, 2, 6),
+                str2num(buff, 8, 6),
+                str2num(buff, 14, 6),
+            ];
         } else if label.starts_with("EXPONENT") {
             h.nexp = str2num(buff, 0, 6);
         } else if label.starts_with("END OF HEADER") {
@@ -84,7 +117,10 @@ fn read_header(lines: &[&str], pos: &mut usize) -> Hdr {
 }
 
 fn parse_epoch(buff: &str) -> Option<Gtime> {
-    let f: Vec<f64> = buff[..36.min(buff.len())].split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    let f: Vec<f64> = buff[..36.min(buff.len())]
+        .split_whitespace()
+        .filter_map(|v| v.parse().ok())
+        .collect();
     if f.len() < 6 {
         return None;
     }
@@ -145,7 +181,11 @@ pub fn read_ionex(path: &Path) -> Result<Vec<Tec>, MrtkError> {
         } else if label.starts_with("LAT/LON1/LON2/DLON/H") {
             let Some(ci) = cur else { continue };
             let lat = str2num(buff, 2, 6);
-            let lon = [str2num(buff, 8, 6), str2num(buff, 14, 6), str2num(buff, 20, 6)];
+            let lon = [
+                str2num(buff, 8, 6),
+                str2num(buff, 14, 6),
+                str2num(buff, 20, 6),
+            ];
             let hgt = str2num(buff, 26, 6);
             let (lats, lons, hgts, ndata) = {
                 let t = &out[ci];
@@ -170,7 +210,9 @@ pub fn read_ionex(path: &Path) -> Result<Vec<Tec>, MrtkError> {
             }
             for (m, x) in values.iter().enumerate().take(n) {
                 let j = getindex(lon[0] + lon[2] * m as f64, &lons);
-                let Some(index) = dataindex(i, j, k, &ndata) else { continue };
+                let Some(index) = dataindex(i, j, k, &ndata) else {
+                    continue;
+                };
                 if (*x - 9999.0).abs() < 0.5 {
                     continue;
                 }

@@ -3,14 +3,16 @@
 //! broadcast geph2pos positions differ from precise sp3 interpolation by < 10 m all day.
 use mrtk_core::time::epoch2time;
 use mrtk_io::rinex2_nav::read_rinex2_nav;
-use mrtk_io::sp3::read_sp3;
 use mrtk_io::sig::satno;
+use mrtk_io::sp3::read_sp3;
 use mrtk_nav::peph::pephpos;
 use mrtk_nav::satpos::{geph2pos, NavSys};
 use std::path::Path;
 
 fn data(f: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(f)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(f)
 }
 
 #[test]
@@ -38,13 +40,19 @@ fn utest6_broadcast_vs_precise() {
     let mut maxd = 0.0f64;
     for i in 0..nstep {
         let t = ep0.timeadd(tint * i as f64);
-        let Some(g) = nav.geph_for(sat, t) else { continue };
+        let Some(g) = nav.geph_for(sat, t) else {
+            continue;
+        };
         if g.taun.abs() > 1.0 {
             continue;
         }
         let sp = geph2pos(t, g);
-        let Some((rs, _dts, _vare, _varc)) = pephpos(t, &prec) else { continue };
-        let d = ((sp.rs[0] - rs[0]).powi(2) + (sp.rs[1] - rs[1]).powi(2) + (sp.rs[2] - rs[2]).powi(2)).sqrt();
+        let Some((rs, _dts, _vare, _varc)) = pephpos(t, &prec) else {
+            continue;
+        };
+        let d =
+            ((sp.rs[0] - rs[0]).powi(2) + (sp.rs[1] - rs[1]).powi(2) + (sp.rs[2] - rs[2]).powi(2))
+                .sqrt();
         maxd = maxd.max(d);
         // fidelity: upstream asserts norm(dr) < 10 m at every step
         assert!(d < 10.0, "step {} broadcast-precise {:.3} m", i, d);

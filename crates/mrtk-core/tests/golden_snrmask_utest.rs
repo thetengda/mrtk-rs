@@ -13,7 +13,10 @@ fn snrmask_vectors() {
             mask.mask[f][k] = 35.0;
         }
     }
-    assert!(!testsnr(0, 0, el, 20.0, &mask), "disabled mask must not mask");
+    assert!(
+        !testsnr(0, 0, el, 20.0, &mask),
+        "disabled mask must not mask"
+    );
     mask.ena[0] = true;
     assert!(testsnr(0, 0, el, 20.0, &mask));
     assert!(!testsnr(0, 0, el, 45.0, &mask));

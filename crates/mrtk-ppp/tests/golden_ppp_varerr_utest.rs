@@ -8,7 +8,8 @@ fn ratio(sys: NavSys, idx: usize, is_phase: bool, code_attr: u8, fact: f64) -> f
     let a = PppOptions::default();
     let mut b = PppOptions::default();
     b.semicodeless_fact = fact;
-    ppp_varerr(sys, el, idx, is_phase, code_attr, &b) / ppp_varerr(sys, el, idx, is_phase, code_attr, &a)
+    ppp_varerr(sys, el, idx, is_phase, code_attr, &b)
+        / ppp_varerr(sys, el, idx, is_phase, code_attr, &a)
 }
 
 #[test]
@@ -17,8 +18,21 @@ fn semicodeless_fact_ratios() {
     let tol = 1e-12;
     // GPS P(Y) semi-codeless codes on L1/L2: sigma x1.5 -> variance x2.25, phase unchanged.
     // upstream CODE_L1P/L1Y/L1W/L2P/L2Y/L2W/L2D map to rinex attribute chars P/Y/W/D.
-    for (idx, attr) in [(0usize, b'P'), (0, b'Y'), (0, b'W'), (1, b'P'), (1, b'Y'), (1, b'W'), (1, b'D')] {
-        assert!((ratio(NavSys::Gps, idx, false, attr, 1.5) - 2.25).abs() < tol, "code {} attr {}", idx, attr);
+    for (idx, attr) in [
+        (0usize, b'P'),
+        (0, b'Y'),
+        (0, b'W'),
+        (1, b'P'),
+        (1, b'Y'),
+        (1, b'W'),
+        (1, b'D'),
+    ] {
+        assert!(
+            (ratio(NavSys::Gps, idx, false, attr, 1.5) - 2.25).abs() < tol,
+            "code {} attr {}",
+            idx,
+            attr
+        );
         assert!((ratio(NavSys::Gps, idx, true, attr, 1.5) - 1.0).abs() < tol);
     }
     // other GPS codes unaffected

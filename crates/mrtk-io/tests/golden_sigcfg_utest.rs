@@ -14,10 +14,34 @@ fn sigcfg_decode_vectors() {
     let l2w = obs2code("2W");
     let l2l = obs2code("2L");
     let l2i = obs2code("2I");
-    assert_eq!(sigcfg_freq_idx(SYS_GLO, l1c, &cfg, Some(&plan)), 0, "GLO L1C -> 0");
-    assert_eq!(sigcfg_freq_idx(SYS_GLO, l2c, &cfg, Some(&plan)), 1, "GLO L2C -> 1");
-    assert_eq!(sigcfg_freq_idx(SYS_GLO, l2p, &cfg, Some(&plan)), -1, "GLO L2P dropped");
-    assert_eq!(sigcfg_freq_idx(SYS_GPS, l2w, &cfg, Some(&plan)), 1, "GPS L2W -> 1");
-    assert_eq!(sigcfg_freq_idx(SYS_GPS, l2l, &cfg, Some(&plan)), -1, "GPS L2L dropped");
-    assert_eq!(sigcfg_freq_idx(SYS_CMP, l2i, &cfg, Some(&plan)), SIGCFG_NOOPINION, "BDS unconfigured");
+    assert_eq!(
+        sigcfg_freq_idx(SYS_GLO, l1c, &cfg, Some(&plan)),
+        0,
+        "GLO L1C -> 0"
+    );
+    assert_eq!(
+        sigcfg_freq_idx(SYS_GLO, l2c, &cfg, Some(&plan)),
+        1,
+        "GLO L2C -> 1"
+    );
+    assert_eq!(
+        sigcfg_freq_idx(SYS_GLO, l2p, &cfg, Some(&plan)),
+        -1,
+        "GLO L2P dropped"
+    );
+    assert_eq!(
+        sigcfg_freq_idx(SYS_GPS, l2w, &cfg, Some(&plan)),
+        1,
+        "GPS L2W -> 1"
+    );
+    assert_eq!(
+        sigcfg_freq_idx(SYS_GPS, l2l, &cfg, Some(&plan)),
+        -1,
+        "GPS L2L dropped"
+    );
+    assert_eq!(
+        sigcfg_freq_idx(SYS_CMP, l2i, &cfg, Some(&plan)),
+        SIGCFG_NOOPINION,
+        "BDS unconfigured"
+    );
 }

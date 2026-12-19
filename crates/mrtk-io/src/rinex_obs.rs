@@ -70,7 +70,6 @@ struct Header {
     obs_types: Vec<(NavSys, Vec<String>, Vec<i32>)>,
 }
 
-
 /// navsys -> upstream system bits for the sigplan tables
 fn sys_bits(sys: NavSys) -> u32 {
     use crate::sigplan::*;
@@ -100,7 +99,11 @@ fn assign_slots(sys: NavSys, types: &[String], opt: &str) -> Vec<i32> {
     let mut code = vec![0u8; n];
     for (i, t) in types.iter().enumerate() {
         // rinex obs type labels are C1C/L1C/... — the code is the last two chars
-        let label = if t.len() >= 3 { &t[t.len() - 2..] } else { t.as_str() };
+        let label = if t.len() >= 3 {
+            &t[t.len() - 2..]
+        } else {
+            t.as_str()
+        };
         code[i] = obs2code(label);
         idx[i] = code2freq_idx(bits, code[i], None);
         pri[i] = getcodepri(bits, code[i], opt, None);
@@ -192,7 +195,6 @@ fn parse_field3(line: &str, idx: usize) -> (f64, u8, u8) {
     (val, lli, ss)
 }
 
-
 /// Read a RINEX 3.x observation file into per-satellite epoch observations.
 /// fidelity: readrnx rcv parameter — receiver number stored on every record (VRS
 /// multi-receiver files distinguish batches by it). read_rinex_obs delegates with rcv=1.
@@ -264,7 +266,8 @@ fn read_impl(
         // fidelity: readrnxt time screening — out-of-window epochs are still PARSED and
         // still feed the slip cache (upstream test comment: "blank+LLI epoch outside the
         // time window: carried by the slip cache"); only the output records are dropped
-        let in_window = ts.is_none_or(|t| time.timediff(&t) >= -1e-3) && te.is_none_or(|t| time.timediff(&t) <= 1e-3);
+        let in_window = ts.is_none_or(|t| time.timediff(&t) >= -1e-3)
+            && te.is_none_or(|t| time.timediff(&t) <= 1e-3);
         for _ in 0..nsat {
             let Some(ol) = lines.next() else { break };
             if ol.len() < 3 {

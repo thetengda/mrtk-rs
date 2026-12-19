@@ -8,7 +8,10 @@ fn reppath_vectors() {
     let t1 = epoch2time(&[1990.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
     let t2 = epoch2time(&[2010.0, 12.0, 31.0, 23.0, 59.0, 59.99999]);
     // no percent: identity regardless of inputs
-    assert_eq!(reppath("01234567890123456789", t1, "", "").unwrap().0, "01234567890123456789");
+    assert_eq!(
+        reppath("01234567890123456789", t1, "", "").unwrap().0,
+        "01234567890123456789"
+    );
     assert!(!reppath("01234567890123456789", t1, "", "").unwrap().1);
     let (r, stat) = reppath("abcde_%Y/%m/%d_%h:%M:%S_%Y%m%d%h%M%S", t1, "", "").unwrap();
     assert!(stat);

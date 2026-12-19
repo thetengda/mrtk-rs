@@ -6,18 +6,27 @@ use crate::toml::{loadopts_toml_str, saveopts_toml_str, LoadOutcome};
 
 /// fidelity: loadopts — extension dispatch (.toml → TOML loader), else key=value
 /// lines with the input-only pos2-rejphase → pos2-rejionno rename (#563)
-pub fn loadopts_str(text: &str, is_toml: bool, sys: &mut SysOpts, sweep: &mut Option<String>) -> LoadOutcome {
+pub fn loadopts_str(
+    text: &str,
+    is_toml: bool,
+    sys: &mut SysOpts,
+    sweep: &mut Option<String>,
+) -> LoadOutcome {
     if is_toml {
         return loadopts_toml_str(text, sys, sweep);
     }
-    let mut out = LoadOutcome { ok: true, ..Default::default() };
+    let mut out = LoadOutcome {
+        ok: true,
+        ..Default::default()
+    };
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         let Some(eq) = line.find('=') else {
-            out.warnings.push(format!("invalid option {} (line {})", line, n + 1));
+            out.warnings
+                .push(format!("invalid option {} (line {})", line, n + 1));
             continue;
         };
         let mut name = line[..eq].trim().to_string();
@@ -28,7 +37,8 @@ pub fn loadopts_str(text: &str, is_toml: bool, sys: &mut SysOpts, sweep: &mut Op
         }
         let Some(e) = find_entry(&name) else { continue };
         if !set_target(sys, e.target, &val) {
-            out.warnings.push(format!("invalid option value {} (line {})", name, n + 1));
+            out.warnings
+                .push(format!("invalid option value {} (line {})", name, n + 1));
             continue;
         }
         out.count += 1;
@@ -38,7 +48,12 @@ pub fn loadopts_str(text: &str, is_toml: bool, sys: &mut SysOpts, sweep: &mut Op
 
 /// fidelity: saveopts — TOML append rejected (#342); conf writes every entry as
 /// name=value with the pos2-rejphase entry never emitted (input-only)
-pub fn saveopts_str(sys: &SysOpts, is_toml: bool, append: bool, comment: Option<&str>) -> Option<String> {
+pub fn saveopts_str(
+    sys: &SysOpts,
+    is_toml: bool,
+    append: bool,
+    comment: Option<&str>,
+) -> Option<String> {
     if is_toml {
         if append {
             return None; // TOML append unsupported — report error

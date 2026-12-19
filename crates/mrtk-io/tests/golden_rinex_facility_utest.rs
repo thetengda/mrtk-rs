@@ -10,11 +10,23 @@ fn write_input(path: &std::path::Path) {
     let hdr = |fp: &mut std::fs::File, body: &str, label: &str| {
         writeln!(fp, "{:<60}{:<20}", body, label).unwrap();
     };
-    hdr(&mut fp, "     3.04           OBSERVATION DATA    M", "RINEX VERSION / TYPE");
+    hdr(
+        &mut fp,
+        "     3.04           OBSERVATION DATA    M",
+        "RINEX VERSION / TYPE",
+    );
     hdr(&mut fp, "VRS", "MARKER NAME");
-    hdr(&mut fp, "  -3957000.0000  3310000.0000  3737000.0000", "APPROX POSITION XYZ");
+    hdr(
+        &mut fp,
+        "  -3957000.0000  3310000.0000  3737000.0000",
+        "APPROX POSITION XYZ",
+    );
     hdr(&mut fp, "G    2 C1C L1C", "SYS / # / OBS TYPES");
-    hdr(&mut fp, "  2025     6     6    20     0    1.0000000     GPS", "TIME OF FIRST OBS");
+    hdr(
+        &mut fp,
+        "  2025     6     6    20     0    1.0000000     GPS",
+        "TIME OF FIRST OBS",
+    );
     hdr(&mut fp, "", "END OF HEADER");
     for (i, &f) in fac.iter().enumerate() {
         if f < 0 {
@@ -22,8 +34,20 @@ fn write_input(path: &std::path::Path) {
         } else {
             writeln!(fp, "> 2025 06 06 20 00 {:10.7}  0  2 {}", 1.0 + i as f64, f).unwrap();
         }
-        writeln!(fp, "G01{:14.3}  {:14.3}  ", 21000000.0 + i as f64, 110000000.0 + i as f64).unwrap();
-        writeln!(fp, "G02{:14.3}  {:14.3}  ", 22000000.0 + i as f64, 115000000.0 + i as f64).unwrap();
+        writeln!(
+            fp,
+            "G01{:14.3}  {:14.3}  ",
+            21000000.0 + i as f64,
+            110000000.0 + i as f64
+        )
+        .unwrap();
+        writeln!(
+            fp,
+            "G02{:14.3}  {:14.3}  ",
+            22000000.0 + i as f64,
+            115000000.0 + i as f64
+        )
+        .unwrap();
     }
 }
 

@@ -14,14 +14,27 @@ fn obsdef_vectors() {
     let mut plan = SigPlan::default_layout();
     // default: GAL E1,E5a,E5b,E6,E5ab = 1,5,7,6,8
     assert!(
-        gal(Some(&plan), 0) == 1 && gal(Some(&plan), 1) == 5 && gal(Some(&plan), 2) == 7 && gal(Some(&plan), 3) == 6 && gal(Some(&plan), 4) == 8,
+        gal(Some(&plan), 0) == 1
+            && gal(Some(&plan), 1) == 5
+            && gal(Some(&plan), 2) == 7
+            && gal(Some(&plan), 3) == 6
+            && gal(Some(&plan), 4) == 8,
         "GAL default"
     );
-    assert!(gps(Some(&plan), 0) == 1 && gps(Some(&plan), 1) == 2 && gps(Some(&plan), 2) == 5, "GPS default");
+    assert!(
+        gps(Some(&plan), 0) == 1 && gps(Some(&plan), 1) == 2 && gps(Some(&plan), 2) == 5,
+        "GPS default"
+    );
     let other = plan;
     apply_pppsig(&mut plan, &[1, 0, 1, 0, 0]);
-    assert!(gal(Some(&plan), 0) == 1 && gal(Some(&plan), 1) == 7 && gal(Some(&plan), 2) == 0, "GAL E1-E5b trimmed");
-    assert!(gps(Some(&plan), 0) == 1 && gps(Some(&plan), 1) == 5 && gps(Some(&plan), 2) == 0, "GPS L1-L5 trimmed");
+    assert!(
+        gal(Some(&plan), 0) == 1 && gal(Some(&plan), 1) == 7 && gal(Some(&plan), 2) == 0,
+        "GAL E1-E5b trimmed"
+    );
+    assert!(
+        gps(Some(&plan), 0) == 1 && gps(Some(&plan), 1) == 5 && gps(Some(&plan), 2) == 0,
+        "GPS L1-L5 trimmed"
+    );
     // selections do not stack: re-applying restores the default-table bands
     apply_pppsig(&mut plan, &[0, 0, 0, 0, 0]);
     assert_eq!(gal(Some(&plan), 1), 5, "GAL idx1 restored to E5a");
@@ -30,7 +43,13 @@ fn obsdef_vectors() {
     assert!(gal(Some(&other), 1) == 5 && gal(Some(&other), 2) == 7 && gps(Some(&other), 2) == 5);
     // a never-built plan (set=false) resolves as the default layout
     let zero = SigPlan::default();
-    assert!(gal(Some(&zero), 1) == 5 && gal(Some(&zero), 4) == 8 && gps(Some(&zero), 2) == 5, "never-built = default");
+    assert!(
+        gal(Some(&zero), 1) == 5 && gal(Some(&zero), 4) == 8 && gps(Some(&zero), 2) == 5,
+        "never-built = default"
+    );
     // and so does a NULL plan
-    assert!(gal(None, 1) == 5 && gps(None, 2) == 5, "null plan = default");
+    assert!(
+        gal(None, 1) == 5 && gps(None, 2) == 5,
+        "null plan = default"
+    );
 }

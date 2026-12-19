@@ -50,14 +50,26 @@ fn post(args: &[String]) -> i32 {
                 i += 1;
             }
             "-ts" => {
-                let d: Vec<f64> = args[i + 1].split('/').filter_map(|s| s.parse().ok()).collect();
-                let t: Vec<f64> = args[i + 2].split(':').filter_map(|s| s.parse().ok()).collect();
+                let d: Vec<f64> = args[i + 1]
+                    .split('/')
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
+                let t: Vec<f64> = args[i + 2]
+                    .split(':')
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
                 ts = epoch2time(&[d[0], d[1], d[2], t[0], t[1], t[2]]);
                 i += 2;
             }
             "-te" => {
-                let d: Vec<f64> = args[i + 1].split('/').filter_map(|s| s.parse().ok()).collect();
-                let t: Vec<f64> = args[i + 2].split(':').filter_map(|s| s.parse().ok()).collect();
+                let d: Vec<f64> = args[i + 1]
+                    .split('/')
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
+                let t: Vec<f64> = args[i + 2]
+                    .split(':')
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
                 te = epoch2time(&[d[0], d[1], d[2], t[0], t[1], t[2]]);
                 i += 2;
             }
@@ -100,13 +112,17 @@ fn post(args: &[String]) -> i32 {
                 i += 1;
             }
             "-m" => {
-                elmin = args.get(i + 1).and_then(|s| s.parse::<f64>().ok()).map(|v| v.to_radians());
+                elmin = args
+                    .get(i + 1)
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .map(|v| v.to_radians());
                 i += 1;
             }
             "-x" | "-s" | "-d" | "-y" | "-v" => {
                 i += 1; // consumed but unapplied in v1 — solopt/trace lane
             }
-            "-b" | "-c" | "-i" | "-h" | "-t" | "-u" | "-e" | "-a" | "-n" | "-g" | "-ign_chierr" => {}
+            "-b" | "-c" | "-i" | "-h" | "-t" | "-u" | "-e" | "-a" | "-n" | "-g" | "-ign_chierr" => {
+            }
             _ => {
                 if !a.starts_with('-') {
                     infile.push(a.to_string());

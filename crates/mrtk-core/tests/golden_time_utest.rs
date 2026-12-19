@@ -26,14 +26,25 @@ fn utest3_epoch_roundtrip_exhaustive() {
     let mday = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     for year in 1970..=2099u32 {
         for month in 1..=12u32 {
-            let md = if month == 2 && year % 4 == 0 { 29 } else { mday[(month - 1) as usize] };
+            let md = if month == 2 && year % 4 == 0 {
+                29
+            } else {
+                mday[(month - 1) as usize]
+            };
             for day in 1..=md {
                 if year == 1970 && month == 1 && day == 1 {
                     continue;
                 }
                 let c = [year as f64, month as f64, day as f64, 0.0, 0.0, 0.0];
                 let ep = ep_of(epoch2time(&c));
-                assert_eq!([ep[0], ep[1], ep[2]], [c[0], c[1], c[2]], "{}-{}-{}", year, month, day);
+                assert_eq!(
+                    [ep[0], ep[1], ep[2]],
+                    [c[0], c[1], c[2]],
+                    "{}-{}-{}",
+                    year,
+                    month,
+                    day
+                );
             }
         }
     }
@@ -46,7 +57,10 @@ fn utest4_gpst_time() {
     let ep = ep_of(Gtime::gpst(1400, 86400.0));
     assert_eq!([ep[0], ep[1], ep[2]], [2006.0, 11.0, 6.0]);
     let ep = ep_of(Gtime::gpst(1400, 86400.0 * 7.0 - 1.0));
-    assert_eq!([ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]], [2006.0, 11.0, 11.0, 23.0, 59.0, 59.0]);
+    assert_eq!(
+        [ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]],
+        [2006.0, 11.0, 11.0, 23.0, 59.0, 59.0]
+    );
     let ep = ep_of(Gtime::gpst(4000, 0.0));
     assert_eq!([ep[0], ep[1], ep[2]], [2056.0, 9.0, 3.0]);
     // roundtrip sweep (upstream w=1000..1100 hourly on 32-bit time)
@@ -88,7 +102,10 @@ fn utest7_gpst2utc_leaps() {
     let ep = ep_of(epoch2time(&[1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]).gpst2utc());
     assert_eq!([ep[0], ep[1], ep[2]], [1980.0, 1.0, 6.0]);
     let ep = ep_of(epoch2time(&[1992.0, 7.0, 1.0, 0.0, 0.0, 7.0]).gpst2utc());
-    assert_eq!([ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]], [1992.0, 7.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        [ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]],
+        [1992.0, 7.0, 1.0, 0.0, 0.0, 0.0]
+    );
     let ep = ep_of(epoch2time(&[1992.0, 7.0, 1.0, 0.0, 0.0, 6.999999]).gpst2utc());
     assert_eq!([ep[0], ep[1], ep[2]], [1992.0, 6.0, 30.0]);
     let ep = ep_of(epoch2time(&[2006.0, 1.0, 1.0, 0.0, 0.0, 0.0]).gpst2utc());

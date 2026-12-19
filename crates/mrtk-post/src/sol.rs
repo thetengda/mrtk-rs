@@ -54,7 +54,11 @@ pub fn outsol(sol: &Sol) -> String {
     // covariance: sol.qr holds variances — fidelity uses soltocov+covenu rotated to ENU;
     // v1 approximation: qr[0..2] treated as ENU-ish variances (upstream covariance
     // transform to be ported with the full covenu chain)
-    let (sdn, sde, sdu) = (sol.qr[0].max(0.0).sqrt(), sol.qr[1].max(0.0).sqrt(), sol.qr[2].max(0.0).sqrt());
+    let (sdn, sde, sdu) = (
+        sol.qr[0].max(0.0).sqrt(),
+        sol.qr[1].max(0.0).sqrt(),
+        sol.qr[2].max(0.0).sqrt(),
+    );
     let sdne = sqvar(0.0);
     let sdeu = sqvar(0.0);
     let sdun = sqvar(0.0);

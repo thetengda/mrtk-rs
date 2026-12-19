@@ -501,7 +501,6 @@ mod geph_tests {
     }
 }
 
-
 // BDT conversion helpers — fidelity: mrtk_time.c bdt0 = 2006-01-01 epoch with its
 // own week numbering; the time SCALE is GPST-14s but week counts from bdt0
 fn bdt0_time() -> Gtime {
@@ -509,7 +508,11 @@ fn bdt0_time() -> Gtime {
 }
 fn bdt2time(week: i32, tow: f64) -> Gtime {
     let t0 = bdt0_time();
-    let tow = if !(-1e9..=1e9).contains(&tow) { 0.0 } else { tow };
+    let tow = if !(-1e9..=1e9).contains(&tow) {
+        0.0
+    } else {
+        tow
+    };
     let isec = tow as i64;
     Gtime {
         sec: t0.sec + 86400 * 7 * week as i64 + isec,
@@ -588,11 +591,11 @@ fn v4_marker_type(line: &str) -> i32 {
 /// system of a v4type EPH marker — fidelity: the v4type/sys correspondence table
 fn v4_sys(v4type: i32) -> Option<NavSys> {
     match v4type {
-        1 | 2 | 3 => Some(NavSys::Gps),
+        1..=3 => Some(NavSys::Gps),
         11 => Some(NavSys::Sbs),
         21 => Some(NavSys::Glo),
         31 | 32 => Some(NavSys::Gal),
-        41 | 42 | 43 => Some(NavSys::Qzs),
+        41..=43 => Some(NavSys::Qzs),
         51..=55 => Some(NavSys::Cmp),
         61 => Some(NavSys::Irn),
         _ => None,
@@ -611,6 +614,7 @@ fn v4_eph_ndata(v4type: i32) -> usize {
 }
 
 /// fidelity: decode_eph_cnav — GPS/QZSS CNAV(type1)/CNV2(type2) record layout
+#[allow(clippy::field_reassign_with_default)]
 fn decode_eph_cnav(sat: i32, toc: Gtime, data: &[f64], v4type: i32) -> Eph {
     let mut eph = Eph::default();
     eph.sat = sat;
@@ -665,6 +669,7 @@ fn decode_eph_cnav(sat: i32, toc: Gtime, data: &[f64], v4type: i32) -> Eph {
 
 /// fidelity: decode_eph_bds_cnav — BDS CNV1(type2)/CNV2(type3)/CNV3(type4);
 /// no week field: derived from Toc, times converted BDT→GPST
+#[allow(clippy::field_reassign_with_default)]
 fn decode_eph_bds_cnav(sat: i32, toc: Gtime, data: &[f64], v4type: i32) -> Eph {
     let mut eph = Eph::default();
     eph.sat = sat;
@@ -728,7 +733,10 @@ fn decode_eph_bds_cnav(sat: i32, toc: Gtime, data: &[f64], v4type: i32) -> Eph {
 /// STO/ION records are consumed for state-machine correctness (typed data is
 /// skipped — upstream stores UTC/iono parameters into nav but no consumer of
 /// this crate reads them yet).
-fn read_rnx4_body<'a, I: Iterator<Item = &'a str>>(lines: &mut std::iter::Peekable<I>, nav: &mut Nav) {
+fn read_rnx4_body<'a, I: Iterator<Item = &'a str>>(
+    lines: &mut std::iter::Peekable<I>,
+    nav: &mut Nav,
+) {
     let mut v4type = 0i32;
     // EPH accumulation state
     let mut i = 0usize;
@@ -740,7 +748,7 @@ fn read_rnx4_body<'a, I: Iterator<Item = &'a str>>(lines: &mut std::iter::Peekab
     let mut rec_text = String::new();
     // STO consumption state: first line carries the type id, second the data
     let mut sto_first = true;
-    while let Some(line) = lines.next() {
+    for line in lines.by_ref() {
         if line.starts_with('>') {
             v4type = v4_marker_type(line);
             sto_first = true;
@@ -751,11 +759,7 @@ fn read_rnx4_body<'a, I: Iterator<Item = &'a str>>(lines: &mut std::iter::Peekab
         }
         if (100..200).contains(&v4type) {
             // STO: two lines per record — fidelity: first carries the type, second data
-            if sto_first {
-                sto_first = false;
-            } else {
-                sto_first = true;
-            }
+            sto_first = !sto_first;
             continue;
         }
         if (300..400).contains(&v4type) {
@@ -781,18 +785,19 @@ fn read_rnx4_body<'a, I: Iterator<Item = &'a str>>(lines: &mut std::iter::Peekab
             if sat == 0 {
                 continue;
             }
-            rec_text = format!("{}
-", line);
+            rec_text = format!(
+                "{}
+",
+                line
+            );
             let ep = parse_epoch19(&padded[4..23]);
             toc = epoch2time(&ep);
-            let mut k = 0;
-            for fld in fields19(&padded[23..]).iter() {
+            for (k, fld) in fields19(&padded[23..]).iter().enumerate() {
                 if k >= 3 {
                     break;
                 }
                 data[i] = str2num(fld);
                 i += 1;
-                k += 1;
             }
         } else {
             rec_text.push_str(line);
@@ -814,7 +819,7 @@ fn read_rnx4_body<'a, I: Iterator<Item = &'a str>>(lines: &mut std::iter::Peekab
                     let eph = decode_eph_cnav(sat, toc, &data, eph_v4type);
                     nav.eph.push(eph);
                 }
-                53 | 54 | 55 => {
+                53..=55 => {
                     let eph = decode_eph_bds_cnav(sat, toc, &data, eph_v4type);
                     nav.eph.push(eph);
                 }
@@ -844,12 +849,13 @@ fn sat_from_id(id: &str, sys: NavSys) -> i32 {
 
 fn parse_epoch19(s: &str) -> [f64; 6] {
     // whitespace-separated y/m/d/h/m/s — the rinex epoch columns
-    let v: Vec<f64> = s.split_whitespace().map(|x| x.parse().unwrap_or(0.0)).collect();
+    let v: Vec<f64> = s
+        .split_whitespace()
+        .map(|x| x.parse().unwrap_or(0.0))
+        .collect();
     let mut ep = [0.0; 6];
     for (i, x) in v.iter().take(6).enumerate() {
         ep[i] = *x;
     }
     ep
 }
-
-

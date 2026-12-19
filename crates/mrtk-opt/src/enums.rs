@@ -5,7 +5,8 @@ pub const ARMOPT: &str = "0:off,1:continuous,2:instantaneous,3:fix-and-hold";
 pub const BDS2OPT: &str = "satid(C01-C18),.. BDS-2 in PRN 1-18 (\\:no BDS-2)";
 pub const BDSGEOOPT: &str = "satid,.. BDS-3 GEO, PPP-B2b (\\:C01-C04)";
 pub const COMOPT: &str = "0:off,1:ssr,2:meas";
-pub const CORROPT: &str = "-1:auto,0:none,1:igs,2:igs-rts,3:qzs-madoca,4:gal-has,5:bds-b2b,6:qzs-clas,7:southpan-pvs";
+pub const CORROPT: &str =
+    "-1:auto,0:none,1:igs,2:igs-rts,3:qzs-madoca,4:gal-has,5:bds-b2b,6:qzs-clas,7:southpan-pvs";
 pub const DFTOPT: &str = "0:deg,1:dms";
 pub const DOPOPT: &str = "0:zd,1:sd";
 pub const EPHOPT: &str = "0:brdc,1:precise,2:brdc+sbas,3:brdc+ssrapc,4:brdc+ssrcom";
@@ -15,7 +16,8 @@ pub const GAROPT: &str = "0:off,1:on";
 pub const GEOOPT: &str = "0:internal,1:egm96,2:egm08_2.5,3:egm08_1,4:gsi2000";
 pub const HGTOPT: &str = "0:ellipsoidal,1:geodetic";
 pub const IGSOOPT: &str = "satid,.. BDS-3 IGSO (\\:C06-C08)";
-pub const IONOPT: &str = "0:off,1:brdc,2:sbas,3:dual-freq,4:est-stec,5:ionex-tec,6:qzs-brdc,9:est-adaptive";
+pub const IONOPT: &str =
+    "0:off,1:brdc,2:sbas,3:dual-freq,4:est-stec,5:ionex-tec,6:qzs-brdc,9:est-adaptive";
 pub const ISBOPT: &str = "0:off,1:table,1:on";
 pub const MODOPT: &str = "0:single,1:dgps,2:kinematic,3:static,4:movingbase,5:fixed,6:ppp-kine,7:ppp-static,8:ppp-fixed,9:ppp-rtk,10:ssr2osr,11:ssr2osr-fixed,12:vrs-rtk";
 pub const NAVOPT: &str = "1:gps+2:sbas+4:glo+8:gal+16:qzs+32:bds+64:navic";

@@ -25,7 +25,16 @@ fn synth_file() -> String {
     }
     s.push_str("> 2026 01 01 00 00  0.0000000  0  8\n");
     // one line per satellite, values all nonzero so every surviving type is stored
-    for (id, nval) in [("G01", 3), ("R01", 2), ("E01", 5), ("J01", 4), ("S20", 2), ("C19", 6), ("C09", 3), ("I01", 2)] {
+    for (id, nval) in [
+        ("G01", 3),
+        ("R01", 2),
+        ("E01", 5),
+        ("J01", 4),
+        ("S20", 2),
+        ("C19", 6),
+        ("C09", 3),
+        ("I01", 2),
+    ] {
         let mut line = String::from(id);
         for k in 0..nval {
             line.push_str(&format!("{:14.3}  ", 2.1e7 + k as f64));
@@ -59,7 +68,11 @@ fn sigplan_invariant() {
                 continue;
             }
             // my packed code u16 -> obs string -> sigplan code
-            let cl = format!("{}{}", (rawcode >> 8) as u8 as char, (rawcode & 0xFF) as u8 as char);
+            let cl = format!(
+                "{}{}",
+                (rawcode >> 8) as u8 as char,
+                (rawcode & 0xFF) as u8 as char
+            );
             let code = obs2code(&cl);
             assert!(code != 0, "code string {cl} resolves");
             // invariant: the stored code's band frequency number IS the slot's band
@@ -77,10 +90,26 @@ fn sigplan_freq_num_vectors() {
     let def = SigPlan::default_layout();
     // upstream: gal slot1 = E5a(5); clas layout moves it out
     assert_eq!(freq_idx2freq_num(SYS_GAL, 1, Some(&def)), 5);
-    assert_eq!(freq_idx2freq_num(SYS_GAL, 1, None), 5, "null plan = default");
+    assert_eq!(
+        freq_idx2freq_num(SYS_GAL, 1, None),
+        5,
+        "null plan = default"
+    );
     let mut clas = def;
     apply_claslib_ppprtk_obsdef(&mut clas);
-    assert_eq!(freq_idx2freq_num(SYS_GAL, 1, Some(&clas)), 0, "clas gal slot1 empty");
-    assert_eq!(freq_idx2freq_num(SYS_QZS, 1, Some(&clas)), 2, "clas qzs slot1 = L2");
-    assert_eq!(freq_idx2freq_num(SYS_GAL, 2, Some(&clas)), 5, "clas gal slot2 = E5a");
+    assert_eq!(
+        freq_idx2freq_num(SYS_GAL, 1, Some(&clas)),
+        0,
+        "clas gal slot1 empty"
+    );
+    assert_eq!(
+        freq_idx2freq_num(SYS_QZS, 1, Some(&clas)),
+        2,
+        "clas qzs slot1 = L2"
+    );
+    assert_eq!(
+        freq_idx2freq_num(SYS_GAL, 2, Some(&clas)),
+        5,
+        "clas gal slot2 = E5a"
+    );
 }

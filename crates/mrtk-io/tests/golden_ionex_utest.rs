@@ -5,7 +5,8 @@ use std::path::Path;
 #[test]
 fn ionex_epoch_counts() {
     // upstream: igrg3380.10i yields 13 tec maps
-    let tec = read_ionex(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/igrg3380.10i")).unwrap();
+    let tec =
+        read_ionex(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/igrg3380.10i")).unwrap();
     assert_eq!(tec.len(), 13, "tec map count");
     // sanity: grid dimensions and nonzero data
     let t = &tec[0];

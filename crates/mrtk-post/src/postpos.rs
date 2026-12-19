@@ -40,7 +40,9 @@ fn reppath(path: &str, rov: &str, base: &str) -> String {
 }
 
 fn rinex_version(path: &Path) -> f64 {
-    let Ok(text) = std::fs::read_to_string(path) else { return 0.0 };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return 0.0;
+    };
     for line in text.lines().take(5) {
         if line.contains("RINEX VERSION / TYPE") {
             return line[0..9.min(line.len())].trim().parse().unwrap_or(0.0);
@@ -57,24 +59,30 @@ enum RnxKind {
 }
 
 fn detect_rinex(path: &Path) -> RnxKind {
-    let Ok(text) = std::fs::read_to_string(path) else { return RnxKind::Unknown };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return RnxKind::Unknown;
+    };
     for line in text.lines().take(60) {
-        if line.contains("RINEX VERSION / TYPE") {
-            if line.len() > 20 {
-                let t = line.as_bytes()[20];
-                return match t {
-                    b'O' => RnxKind::Obs,
-                    b'N' | b'G' | b'H' | b'J' | b'L' | b'C' | b'E' | b'R' | b'I' | b'S' | b'M' => RnxKind::Nav,
-                    _ => RnxKind::Unknown,
-                };
-            }
+        if line.contains("RINEX VERSION / TYPE") && line.len() > 20 {
+            let t = line.as_bytes()[20];
+            return match t {
+                b'O' => RnxKind::Obs,
+                b'N' | b'G' | b'H' | b'J' | b'L' | b'C' | b'E' | b'R' | b'I' | b'S' | b'M' => {
+                    RnxKind::Nav
+                }
+                _ => RnxKind::Unknown,
+            };
         }
     }
     RnxKind::Unknown
 }
 
 /// read all input files, splitting obs/nav — fidelity: readobsnav input dispatch
-fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<(Vec<mrtk_io::rinex_obs::Obs>, mrtk_nav::eph::Nav)> {
+fn read_inputs(
+    infile: &[&str],
+    rov: &str,
+    base: &str,
+) -> Option<(Vec<mrtk_io::rinex_obs::Obs>, mrtk_nav::eph::Nav)> {
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
     let mut nobs_files = 0;
@@ -144,7 +152,9 @@ fn procpos_single(
         if bounded && (o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005) {
             continue;
         }
-        let Some((sys, _)) = satno2sysprn(o.sat) else { continue };
+        let Some((sys, _)) = satno2sysprn(o.sat) else {
+            continue;
+        };
         if sys == NavSys::Irn || sys == NavSys::Sbs {
             continue;
         }
@@ -193,6 +203,7 @@ fn procpos_single(
 }
 
 /// fidelity: postpos — returns 0 on success, <0 on error
+#[allow(clippy::too_many_arguments)] // fidelity: upstream postpos takes 13 args
 pub fn postpos(
     ts: Gtime,
     te: Gtime,
@@ -211,13 +222,21 @@ pub fn postpos(
     // tu-unit period loop — fidelity: gpst-week-aligned unit splitting; a unit with
     // no overlapping data is an error for the whole call (upstream test semantics)
     let (week, sow) = ts.time2gpst();
-    let mut tunit = if tu == 0.0 || tu > 86400.0 * MAXPRCDAYS { 86400.0 * MAXPRCDAYS } else { tu };
+    let mut tunit = if tu == 0.0 || tu > 86400.0 * MAXPRCDAYS {
+        86400.0 * MAXPRCDAYS
+    } else {
+        tu
+    };
     if tunit > 86400.0 {
         tunit = 86400.0;
     }
     let unbounded = ts.sec == 0 || te.sec == 0;
     let span = if unbounded { 0.0 } else { te.timediff(&ts) };
-    let nunit = if tu > 0.0 && !unbounded { ((span / tu).ceil() as i32).max(1) } else { 1 };
+    let nunit = if tu > 0.0 && !unbounded {
+        ((span / tu).ceil() as i32).max(1)
+    } else {
+        1
+    };
     let tss = tunit * (sow / tunit).floor();
     let read = read_inputs(infile, rov, base);
     let Some((obs, nav)) = read else { return -1 };
@@ -249,11 +268,27 @@ pub fn postpos(
     let mut any_err = false;
     let out_path = reppath(outfile, rov, base);
     for i in 0..nunit.max(1) {
-        let unit_start = if tu > 0.0 { mrtk_core::time::Gtime::gpst(week, tss + i as f64 * tu) } else { ts };
-        let unit_end = if tu > 0.0 { unit_start.timeadd(tu) } else { te.timeadd(0.001) };
+        let unit_start = if tu > 0.0 {
+            mrtk_core::time::Gtime::gpst(week, tss + i as f64 * tu)
+        } else {
+            ts
+        };
+        let unit_end = if tu > 0.0 {
+            unit_start.timeadd(tu)
+        } else {
+            te.timeadd(0.001)
+        };
         // clip to requested span
-        let us = if unit_start.timediff(&ts) < 0.0 { ts } else { unit_start };
-        let ue = if unit_end.timediff(&te) > 0.0 { te.timeadd(0.001) } else { unit_end };
+        let us = if unit_start.timediff(&ts) < 0.0 {
+            ts
+        } else {
+            unit_start
+        };
+        let ue = if unit_end.timediff(&te) > 0.0 {
+            te.timeadd(0.001)
+        } else {
+            unit_end
+        };
         if ue.timediff(&us) < 0.0 {
             continue;
         }

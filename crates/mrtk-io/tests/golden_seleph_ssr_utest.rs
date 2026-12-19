@@ -3,9 +3,9 @@
 //! eph_prev fallback. assertions replicate the upstream test verbatim.
 
 use mrtk_core::time::Gtime;
-use mrtk_nav::eph::{Eph, Nav};
 use mrtk_io::sig::satno;
 use mrtk_io::NavSys;
+use mrtk_nav::eph::{Eph, Nav};
 
 fn t0() -> Gtime {
     mrtk_core::time::epoch2time(&[2026.0, 11.0, 8.0, 0.0, 0.0, 0.0])
@@ -41,12 +41,19 @@ fn golden_seleph_ssr_utest() {
         ];
         let mut nav = Nav::default();
         nav.eph = eph.to_vec();
-        assert!(ptr_eq(nav.seleph(time, sat, 0), &nav.eph[2]), "LNAV selected for sys prn {}", prn);
+        assert!(
+            ptr_eq(nav.seleph(time, sat, 0), &nav.eph[2]),
+            "LNAV selected for sys prn {}",
+            prn
+        );
 
         // no LNAV: no fallback to CNAV/CNV2
         nav.eph = eph[..2].to_vec();
         assert!(nav.seleph(time, sat, 0).is_none(), "no CNAV fallback");
-        assert!(nav.seleph(time, sat, -1).is_some(), "broadcast use unchanged");
+        assert!(
+            nav.seleph(time, sat, -1).is_some(),
+            "broadcast use unchanged"
+        );
     }
 
     // test_bds
@@ -64,7 +71,10 @@ fn golden_seleph_ssr_utest() {
         let mut nav = Nav::default();
         nav.eph = eph.to_vec();
         assert_eq!(nav.getseleph(4), 0);
-        assert!(ptr_eq(nav.seleph(time, sat, 192), &nav.eph[3]), "D1 selected for iode 192");
+        assert!(
+            ptr_eq(nav.seleph(time, sat, 192), &nav.eph[3]),
+            "D1 selected for iode 192"
+        );
 
         // no D1: no fallback to CNV1-3
         nav.eph = eph[..3].to_vec();
@@ -74,7 +84,10 @@ fn golden_seleph_ssr_utest() {
         // the first CNV1/CNV2-type record scanned
         nav.eph = eph.to_vec();
         nav.setseleph(4, 1);
-        assert!(ptr_eq(nav.seleph(time, sat, 99), &nav.eph[1]), "PPP-B2b CNV1 selected");
+        assert!(
+            ptr_eq(nav.seleph(time, sat, 99), &nav.eph[1]),
+            "PPP-B2b CNV1 selected"
+        );
     }
 
     // test_eph_prev — previous ephemeris fallback under the same type rules
@@ -93,7 +106,10 @@ fn golden_seleph_ssr_utest() {
         nav.eph_prev = vec![Eph::default(); 2 * 221];
 
         nav.eph_prev[(g05 - 1) as usize] = mkeph(g05, 1, 0, toe, 0.0, 0.0); // CNAV
-        assert!(nav.seleph(time, g05, 0).is_none(), "eph_prev CNAV not used for SSR");
+        assert!(
+            nav.seleph(time, g05, 0).is_none(),
+            "eph_prev CNAV not used for SSR"
+        );
         nav.eph_prev[(g05 - 1) as usize].type_ = 0; // LNAV
         assert!(
             ptr_eq(nav.seleph(time, g05, 0), &nav.eph_prev[(g05 - 1) as usize]),
@@ -101,12 +117,18 @@ fn golden_seleph_ssr_utest() {
         );
 
         nav.eph_prev[(c28 - 1) as usize] = mkeph(c28, 4, 99, toe, toes, 0.0); // CNV3
-        assert!(nav.seleph(time, c28, 192).is_none(), "eph_prev CNV3 not used");
-        nav.eph_prev[(c28 - 1) as usize].type_ = 0; // D1
-        // note: type 0 passes ssr_navtype but the iode path is the toes-derived one;
-        // toes=345600 matches iode 192 as in test_bds
         assert!(
-            ptr_eq(nav.seleph(time, c28, 192), &nav.eph_prev[(c28 - 1) as usize]),
+            nav.seleph(time, c28, 192).is_none(),
+            "eph_prev CNV3 not used"
+        );
+        nav.eph_prev[(c28 - 1) as usize].type_ = 0; // D1
+                                                    // note: type 0 passes ssr_navtype but the iode path is the toes-derived one;
+                                                    // toes=345600 matches iode 192 as in test_bds
+        assert!(
+            ptr_eq(
+                nav.seleph(time, c28, 192),
+                &nav.eph_prev[(c28 - 1) as usize]
+            ),
             "eph_prev D1 fallback"
         );
     }

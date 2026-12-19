@@ -190,7 +190,8 @@ pub fn read_antex(path: &Path) -> Result<Vec<Pcv>, mrtk_core::MrtkError> {
             }
             let step = if pcv.sat != 0 { 1.0 } else { 5.0 };
             let body = &line[8.min(line.len())..];
-            let (mut vals, filled) = decodefn(body, 19, -zen1 / dzen, step / dzen, (zen2 - zen1) / dzen);
+            let (mut vals, filled) =
+                decodefn(body, 19, -zen1 / dzen, step / dzen, (zen2 - zen1) / dzen);
             // flat-extrapolate unfilled tail (fidelity: upstream copy-forward loop)
             for i in filled..19 {
                 if i > 0 {
@@ -212,7 +213,9 @@ fn parse_atx_time(line: &str) -> Option<Gtime> {
     if f.len() < 6 {
         return None;
     }
-    Some(mrtk_core::time::epoch2time(&[f[0], f[1], f[2], f[3], f[4], f[5]]))
+    Some(mrtk_core::time::epoch2time(&[
+        f[0], f[1], f[2], f[3], f[4], f[5],
+    ]))
 }
 
 /// satellite id string ("G01"/"R13"-ish) to internal sat number. fidelity: satid2no

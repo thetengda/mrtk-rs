@@ -10,7 +10,10 @@ fn pri(sys: u32, obs: &str, opt: &str, plan: Option<&SigPlan>) -> i32 {
 
 #[test]
 fn freqidx_vectors() {
-    assert!(idx(SYS_GPS, "1C") == 0 && idx(SYS_GPS, "2W") == 1 && idx(SYS_GPS, "5Q") == 2, "GPS L1/L2/L5");
+    assert!(
+        idx(SYS_GPS, "1C") == 0 && idx(SYS_GPS, "2W") == 1 && idx(SYS_GPS, "5Q") == 2,
+        "GPS L1/L2/L5"
+    );
     assert_eq!(idx(SYS_GAL, "1C"), 0);
     assert_eq!(idx(SYS_GAL, "5Q"), 1, "GAL E5a -> 1");
     assert_eq!(idx(SYS_GAL, "7Q"), 2, "GAL E5b -> 2");

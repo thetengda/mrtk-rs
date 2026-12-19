@@ -40,6 +40,11 @@ fn qzs_prn_extension() {
     for (i, e) in nav.eph.iter().enumerate() {
         let (sys, prn) = satno2sysprn(e.sat).unwrap();
         let exp = [93, 97, 98, 99][i] + 100;
-        assert!(sys == NavSys::Qzs && prn == exp, "rec {i}: sys {:?} prn {}", sys, prn);
+        assert!(
+            sys == NavSys::Qzs && prn == exp,
+            "rec {i}: sys {:?} prn {}",
+            sys,
+            prn
+        );
     }
 }

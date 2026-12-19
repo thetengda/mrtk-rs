@@ -35,93 +35,44 @@ pub const FREQ2_CMP: f64 = 1.20714e9;
 pub const FREQ3_CMP: f64 = 1.26852e9;
 
 /// physical bands. fidelity: mrtk_band_t
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Band {
     #[default]
     Unknown,
-    GpsL1, GpsL2, GpsL5,
-    GloG1, GloG2, GloG3,
-    GalE1, GalE5a, GalE5b, GalE6, GalE5ab,
-    QzsL1, QzsL2, QzsL5, QzsL6,
-    SbsL1, SbsL5,
-    BdsB1i, BdsB1c, BdsB2a, BdsB2b, BdsB2ab, BdsB3,
-    IrnL5, IrnS,
+    GpsL1,
+    GpsL2,
+    GpsL5,
+    GloG1,
+    GloG2,
+    GloG3,
+    GalE1,
+    GalE5a,
+    GalE5b,
+    GalE6,
+    GalE5ab,
+    QzsL1,
+    QzsL2,
+    QzsL5,
+    QzsL6,
+    SbsL1,
+    SbsL5,
+    BdsB1i,
+    BdsB1c,
+    BdsB2a,
+    BdsB2b,
+    BdsB2ab,
+    BdsB3,
+    IrnL5,
+    IrnS,
 }
 
 /// fidelity: obscodes[] verbatim — index IS the CODE_??? value
 pub const OBSCODES: [&str; 71] = [
-    "",
-    "1C",
-    "1P",
-    "1W",
-    "1Y",
-    "1M",
-    "1N",
-    "1S",
-    "1L",
-    "1E",
-    "1A",
-    "1B",
-    "1X",
-    "1Z",
-    "2C",
-    "2D",
-    "2S",
-    "2L",
-    "2X",
-    "2P",
-    "2W",
-    "2Y",
-    "2M",
-    "2N",
-    "5I",
-    "5Q",
-    "5X",
-    "7I",
-    "7Q",
-    "7X",
-    "6A",
-    "6B",
-    "6C",
-    "6X",
-    "6Z",
-    "6S",
-    "6L",
-    "8I",
-    "8Q",
-    "8X",
-    "2I",
-    "2Q",
-    "6I",
-    "6Q",
-    "3I",
-    "3Q",
-    "3X",
-    "1I",
-    "1Q",
-    "5A",
-    "5B",
-    "5C",
-    "9A",
-    "9B",
-    "9C",
-    "9X",
-    "1D",
-    "5D",
-    "5P",
-    "5Z",
-    "6E",
-    "7D",
-    "7P",
-    "7Z",
-    "8D",
-    "8P",
-    "4A",
-    "4B",
-    "4X",
-    "6D",
-    "6P",
+    "", "1C", "1P", "1W", "1Y", "1M", "1N", "1S", "1L", "1E", "1A", "1B", "1X", "1Z", "2C", "2D",
+    "2S", "2L", "2X", "2P", "2W", "2Y", "2M", "2N", "5I", "5Q", "5X", "7I", "7Q", "7X", "6A", "6B",
+    "6C", "6X", "6Z", "6S", "6L", "8I", "8Q", "8X", "2I", "2Q", "6I", "6Q", "3I", "3Q", "3X", "1I",
+    "1Q", "5A", "5B", "5C", "9A", "9B", "9C", "9X", "1D", "5D", "5P", "5Z", "6E", "7D", "7P", "7Z",
+    "8D", "8P", "4A", "4B", "4X", "6D", "6P",
 ];
 
 /// obs string -> code (0: unknown). fidelity: obs2code
@@ -152,14 +103,78 @@ pub fn code2freq_num(code: u8) -> i32 {
 }
 
 // fidelity: obsdef_t per-system default tables {freq_num, freq_hz}
-const OBSDEF_GPS: [(i32, f64); MAXFREQ] = [(1, FREQ1), (2, FREQ2), (5, FREQ5), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)];
-const OBSDEF_GLO: [(i32, f64); MAXFREQ] = [(1, FREQ1_GLO), (2, FREQ2_GLO), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)];
-const OBSDEF_GAL: [(i32, f64); MAXFREQ] = [(1, FREQ1), (5, FREQ5), (7, FREQ7), (6, FREQ6), (8, FREQ8), (0, 0.0), (0, 0.0)];
-const OBSDEF_QZS: [(i32, f64); MAXFREQ] = [(1, FREQ1), (5, FREQ5), (2, FREQ2), (6, FREQ6), (0, 0.0), (0, 0.0), (0, 0.0)];
-const OBSDEF_SBS: [(i32, f64); MAXFREQ] = [(1, FREQ1), (5, FREQ5), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)];
-const OBSDEF_BDS: [(i32, f64); MAXFREQ] = [(2, FREQ1_CMP), (6, FREQ3_CMP), (7, FREQ2_CMP), (1, FREQ1), (5, FREQ5), (8, FREQ8), (0, 0.0)];
-const OBSDEF_BD2: [(i32, f64); MAXFREQ] = [(2, FREQ1_CMP), (6, FREQ3_CMP), (7, FREQ2_CMP), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)];
-const OBSDEF_IRN: [(i32, f64); MAXFREQ] = [(5, FREQ5), (9, FREQ9), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+const OBSDEF_GPS: [(i32, f64); MAXFREQ] = [
+    (1, FREQ1),
+    (2, FREQ2),
+    (5, FREQ5),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+];
+const OBSDEF_GLO: [(i32, f64); MAXFREQ] = [
+    (1, FREQ1_GLO),
+    (2, FREQ2_GLO),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+];
+const OBSDEF_GAL: [(i32, f64); MAXFREQ] = [
+    (1, FREQ1),
+    (5, FREQ5),
+    (7, FREQ7),
+    (6, FREQ6),
+    (8, FREQ8),
+    (0, 0.0),
+    (0, 0.0),
+];
+const OBSDEF_QZS: [(i32, f64); MAXFREQ] = [
+    (1, FREQ1),
+    (5, FREQ5),
+    (2, FREQ2),
+    (6, FREQ6),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+];
+const OBSDEF_SBS: [(i32, f64); MAXFREQ] = [
+    (1, FREQ1),
+    (5, FREQ5),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+];
+const OBSDEF_BDS: [(i32, f64); MAXFREQ] = [
+    (2, FREQ1_CMP),
+    (6, FREQ3_CMP),
+    (7, FREQ2_CMP),
+    (1, FREQ1),
+    (5, FREQ5),
+    (8, FREQ8),
+    (0, 0.0),
+];
+const OBSDEF_BD2: [(i32, f64); MAXFREQ] = [
+    (2, FREQ1_CMP),
+    (6, FREQ3_CMP),
+    (7, FREQ2_CMP),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+];
+const OBSDEF_IRN: [(i32, f64); MAXFREQ] = [
+    (5, FREQ5),
+    (9, FREQ9),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+    (0, 0.0),
+];
 
 fn get_obsdef(sys: u32) -> Option<&'static [(i32, f64); MAXFREQ]> {
     Some(match sys {
@@ -202,7 +217,9 @@ impl SigPlan {
     /// fidelity: mrtk_sigplan_default — every band in default slots
     pub fn default_layout() -> Self {
         let mut p = SigPlan::default();
-        for sys in [SYS_GPS, SYS_GLO, SYS_GAL, SYS_QZS, SYS_SBS, SYS_CMP, SYS_IRN, SYS_BD2] {
+        for sys in [
+            SYS_GPS, SYS_GLO, SYS_GAL, SYS_QZS, SYS_SBS, SYS_CMP, SYS_IRN, SYS_BD2,
+        ] {
             let def = get_obsdef(sys).unwrap();
             let row = sigplan_row(sys) as usize;
             for (j, d) in def.iter().enumerate() {
@@ -216,7 +233,9 @@ impl SigPlan {
 
 /// fidelity: sigplan_slot_fn — a None plan or never-built plan is the default layout
 fn slot_fn(plan: Option<&SigPlan>, sys: u32, i: usize) -> i32 {
-    let Some(def) = get_obsdef(sys) else { return -1 };
+    let Some(def) = get_obsdef(sys) else {
+        return -1;
+    };
     let row = sigplan_row(sys);
     if row < 0 {
         return -1;
@@ -257,7 +276,9 @@ pub fn freq_num2freq_idx(sys: u32, freq_num: i32, plan: Option<&SigPlan>) -> i32
 /// GLONASS adds dfrq*fcn for bands 1/2
 pub fn freq_num2freq(sys: u32, freq_num: i32, fcn: i32, plan: Option<&SigPlan>) -> f64 {
     let dfrq_glo = [DFRQ1_GLO, DFRQ2_GLO];
-    let Some(obsdef) = get_obsdef(sys) else { return 0.0 };
+    let Some(obsdef) = get_obsdef(sys) else {
+        return 0.0;
+    };
     if freq_num <= 0 || freq_num2freq_idx(sys, freq_num, plan) < 0 {
         return 0.0;
     }
@@ -388,6 +409,7 @@ pub fn apply_pppsig(plan: &mut SigPlan, pppsig: &[i32; 5]) {
 }
 
 /// fidelity: apply_claslib_ppprtk_obsdef — CLAS slot layout + qzs L1 order flag
+#[allow(clippy::result_unit_err)]
 pub fn apply_claslib_ppprtk_obsdef(plan: &mut SigPlan) {
     const GPS_CLAS: [i32; MAXFREQ] = [1, 2, 5, 0, 0, 0, 0];
     const GAL_CLAS: [i32; MAXFREQ] = [1, 0, 5, 6, 7, 8, 0];
@@ -454,7 +476,11 @@ pub fn rinex_freq_to_band(sys: u32, rinex_freq_id: i32) -> Band {
 // fidelity: SIG_PRIORITY_TABLE verbatim — (sys bits, band, code indices into OBSCODES)
 static SIG_PRIORITY_TABLE: &[(u32, Band, &[u8])] = &[
     (SYS_GPS, Band::GpsL1, &[1, 2, 4, 3, 5, 6, 7, 8]),
-    (SYS_GPS, Band::GpsL2, &[19, 21, 20, 14, 22, 23, 15, 17, 16, 18]),
+    (
+        SYS_GPS,
+        Band::GpsL2,
+        &[19, 21, 20, 14, 22, 23, 15, 17, 16, 18],
+    ),
     (SYS_GPS, Band::GpsL5, &[25, 26, 24]),
     (SYS_GLO, Band::GloG1, &[1, 2]),
     (SYS_GLO, Band::GloG2, &[14, 19]),
@@ -526,7 +552,11 @@ pub fn getcodepri(sys: u32, code: u8, opt: &str, plan: Option<&SigPlan>) -> i32 
         if full.len() >= 5 && full.starts_with(prefix) {
             let sig = &full[3..5.min(full.len() - 3) + 3];
             if !sig.is_empty() && sig.as_bytes()[0] == obs.as_bytes()[0] {
-                return if sig.len() > 1 && sig.as_bytes()[1] == obs.as_bytes()[1] { 15 } else { 0 };
+                return if sig.len() > 1 && sig.as_bytes()[1] == obs.as_bytes()[1] {
+                    15
+                } else {
+                    0
+                };
             }
         }
     }
@@ -535,7 +565,9 @@ pub fn getcodepri(sys: u32, code: u8, opt: &str, plan: Option<&SigPlan>) -> i32 
     if band == Band::Unknown {
         return 0;
     }
-    let Some(plist) = get_signal_priority(sys, band, plan) else { return 0 };
+    let Some(plist) = get_signal_priority(sys, band, plan) else {
+        return 0;
+    };
     for (i, c) in plist.iter().enumerate() {
         if *c == 0 {
             break;
@@ -568,7 +600,6 @@ pub struct SigCfgEntry {
     pub band: Band,
     pub preferred_code: u8,
 }
-
 
 /// per-constellation signal config. fidelity: mrtk_sigcfg_t
 #[derive(Debug, Clone, Copy, Default)]
@@ -676,13 +707,16 @@ fn sys2sigcfg_idx(sys: u32) -> i32 {
 }
 
 /// fidelity: mrtk_sigcfg_from_signals — Err(()) on invalid/duplicate/overflow
+#[allow(clippy::result_unit_err)]
 pub fn sigcfg_from_signals(sigs: &[&str]) -> Result<([SigCfg; MRTK_NSYS], usize), ()> {
     let mut cfg = [SigCfg::default(); MRTK_NSYS];
     if sigs.is_empty() {
         return Err(());
     }
     for s in sigs {
-        let Some((sys, band, code)) = parse_signal_str(s) else { return Err(()) };
+        let Some((sys, band, code)) = parse_signal_str(s) else {
+            return Err(());
+        };
         let idx = sys2sigcfg_idx(sys);
         if idx < 0 {
             return Err(());
@@ -695,7 +729,10 @@ pub fn sigcfg_from_signals(sigs: &[&str]) -> Result<([SigCfg; MRTK_NSYS], usize)
         if c.sig[..c.nsig].iter().any(|e| e.band == band) {
             return Err(());
         }
-        c.sig[c.nsig] = SigCfgEntry { band, preferred_code: code };
+        c.sig[c.nsig] = SigCfgEntry {
+            band,
+            preferred_code: code,
+        };
         c.nsig += 1;
     }
     let nf = cfg.iter().map(|c| c.nsig).max().unwrap_or(0);
@@ -703,8 +740,11 @@ pub fn sigcfg_from_signals(sigs: &[&str]) -> Result<([SigCfg; MRTK_NSYS], usize)
 }
 
 /// fidelity: mrtk_sigcfg_to_obsdef — configured constellations only
+#[allow(clippy::result_unit_err)]
 pub fn sigcfg_to_obsdef(cfg: &[SigCfg; MRTK_NSYS], plan: &mut SigPlan) -> Result<(), ()> {
-    const SYS_LIST: [u32; MRTK_NSYS] = [SYS_GPS, SYS_GLO, SYS_GAL, SYS_QZS, SYS_SBS, SYS_CMP, SYS_IRN];
+    const SYS_LIST: [u32; MRTK_NSYS] = [
+        SYS_GPS, SYS_GLO, SYS_GAL, SYS_QZS, SYS_SBS, SYS_CMP, SYS_IRN,
+    ];
     for (i, c) in cfg.iter().enumerate() {
         if c.nsig == 0 {
             continue;
@@ -724,7 +764,12 @@ pub fn sigcfg_to_obsdef(cfg: &[SigCfg; MRTK_NSYS], plan: &mut SigPlan) -> Result
 /// fidelity: mrtk_sigcfg_freq_idx — configured constellation: only the preferred
 /// code of a configured band survives at its obsdef slot; NOOPINION when the
 /// system has no sigcfg entry
-pub fn sigcfg_freq_idx(sys: u32, code: u8, cfg: &[SigCfg; MRTK_NSYS], plan: Option<&SigPlan>) -> i32 {
+pub fn sigcfg_freq_idx(
+    sys: u32,
+    code: u8,
+    cfg: &[SigCfg; MRTK_NSYS],
+    plan: Option<&SigPlan>,
+) -> i32 {
     const NFREQ_SLOTS: i32 = 3;
     let idx = sys2sigcfg_idx(sys);
     if idx < 0 {
@@ -741,7 +786,11 @@ pub fn sigcfg_freq_idx(sys: u32, code: u8, cfg: &[SigCfg; MRTK_NSYS], plan: Opti
         }
         if e.preferred_code == 0 || e.preferred_code == code {
             let base = code2freq_idx(sys, code, plan);
-            return if (0..NFREQ_SLOTS).contains(&base) { base } else { -1 };
+            return if (0..NFREQ_SLOTS).contains(&base) {
+                base
+            } else {
+                -1
+            };
         }
         return -1;
     }

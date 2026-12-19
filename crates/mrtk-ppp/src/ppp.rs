@@ -4,8 +4,8 @@ use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_obs::Obs;
-use mrtk_nav::satpos::NavSys;
 use mrtk_models::atmos::tropmodel;
+use mrtk_nav::satpos::NavSys;
 
 pub const NFREQ: usize = 2;
 /// full constellation numbering space — fidelity: upstream nx=674 confirms
@@ -304,10 +304,18 @@ pub fn ppp_gfslip(ssat: &mut PppSsat, time: Gtime, g1: f64, thres: f64) -> bool 
     let g0 = ssat.gf;
     let dg = g1 - g0;
     let rate = ssat.gfr;
-    let dt = if g0 != 0.0 { time.timediff(&ssat.gft) } else { 0.0 };
+    let dt = if g0 != 0.0 {
+        time.timediff(&ssat.gft)
+    } else {
+        0.0
+    };
     ssat.gf = g1;
     ssat.gft = time;
-    ssat.gfr = if dt.abs() > GF_RATE_MINDT { dg / dt } else { 0.0 };
+    ssat.gfr = if dt.abs() > GF_RATE_MINDT {
+        dg / dt
+    } else {
+        0.0
+    };
     if g0 == 0.0 || dg.abs() <= thres {
         return false;
     }
@@ -748,10 +756,21 @@ fn iono_coef(freq: f64, is_phase: bool) -> f64 {
 /// fidelity: mrtk_ppp.c ppp_varerr — per-measurement base variance.
 /// `code_attr` is the RINEX attribute character of the measurement (low byte of obs.code),
 /// used for the GPS semi-codeless P(Y) de-weighting (#616); 0 when unknown.
-pub fn ppp_varerr(sys: NavSys, el: f64, idx: usize, is_phase: bool, code_attr: u8, opt: &PppOptions) -> f64 {
+pub fn ppp_varerr(
+    sys: NavSys,
+    el: f64,
+    idx: usize,
+    is_phase: bool,
+    code_attr: u8,
+    opt: &PppOptions,
+) -> f64 {
     let mut fact = 1.0;
     if !is_phase {
-        fact *= if idx == 0 { opt.eratio[0] } else { opt.eratio[1] };
+        fact *= if idx == 0 {
+            opt.eratio[0]
+        } else {
+            opt.eratio[1]
+        };
         // fidelity: semi-codeless P(Y) can be much noisier than C1C (#616); GPS only and
         // only outside the iono-free combination (IFLC handles the amplification itself)
         if sys == NavSys::Gps && matches!(code_attr, b'P' | b'Y' | b'W' | b'D') {
@@ -759,9 +778,9 @@ pub fn ppp_varerr(sys: NavSys, el: f64, idx: usize, is_phase: bool, code_attr: u
         }
     }
     fact *= match sys {
-        NavSys::Glo => 1.5,  // EFACT_GLO
-        NavSys::Sbs => 3.0,  // EFACT_SBS
-        _ => 1.0,            // GPS/GAL/QZS/CMP/IRN
+        NavSys::Glo => 1.5, // EFACT_GLO
+        NavSys::Sbs => 3.0, // EFACT_SBS
+        _ => 1.0,           // GPS/GAL/QZS/CMP/IRN
     };
     let a = fact * opt.err[1];
     let b = fact * opt.err[2] / el.sin();

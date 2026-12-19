@@ -2,19 +2,26 @@
 //! sanity, BDS CNV1/2/3 week+IODE rules, QZSS CNV2 fields. assertions verbatim.
 
 use mrtk_io::rinex_nav::read_rinex_nav;
-use mrtk_nav::satpos::satsys;
 use mrtk_io::NavSys;
+use mrtk_nav::satpos::satsys;
 use std::path::Path;
 
 fn fixture() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/rinex4/BRD400DLR_S_20260680000_01D_MN.rnx")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/rinex4/BRD400DLR_S_20260680000_01D_MN.rnx")
 }
 
 #[test]
 fn golden_rinex4_counts_and_fields() {
     let nav = read_rinex_nav(&fixture()).expect("parse rinex4");
-    let (mut n_gps_lnav, mut n_gps_cnav, mut n_qzs_cnv2, mut n_bds_cnv1, mut n_bds_cnv2, mut n_bds_cnv3) =
-        (0, 0, 0, 0, 0, 0);
+    let (
+        mut n_gps_lnav,
+        mut n_gps_cnav,
+        mut n_qzs_cnv2,
+        mut n_bds_cnv1,
+        mut n_bds_cnv2,
+        mut n_bds_cnv3,
+    ) = (0, 0, 0, 0, 0, 0);
     for e in &nav.eph {
         let (sys, _) = satsys(e.sat);
         match sys {
@@ -89,7 +96,10 @@ fn golden_rinex4_counts_and_fields() {
             cnv3_ok += 1;
         }
     }
-    assert!(cnv1_ok > 0 && cnv2_ok > 0 && cnv3_ok > 0, "BDS CNV1/2/3 all checked");
+    assert!(
+        cnv1_ok > 0 && cnv2_ok > 0 && cnv3_ok > 0,
+        "BDS CNV1/2/3 all checked"
+    );
 
     // QZSS CNV2 fields
     let mut qfound = 0;

@@ -67,7 +67,11 @@ fn decode2(
     }
     let mut eph = Eph::default();
     // fidelity: mrtk_rinex.c:2008 — RINEX2 GPS-nav PRN 93..99 is the QZSS J193..J199 extension
-    eph.sat = if (93..=99).contains(&prn) { satno(NavSys::Qzs, prn + 100) } else { satno(NavSys::Gps, prn) };
+    eph.sat = if (93..=99).contains(&prn) {
+        satno(NavSys::Qzs, prn + 100)
+    } else {
+        satno(NavSys::Gps, prn)
+    };
     if eph.sat == 0 {
         return Err(crate::rinex_nav::NavParseError::BadRecord(format!(
             "bad prn {prn}"
@@ -143,13 +147,21 @@ fn decode_geph2(head: &str, rows: &mut dyn Iterator<Item = String>) -> Option<mr
     // NOTE rinex2 timestamps are UTC (GLONASS) — convert through gpst leap handling as upstream
     let mut data = [0.0f64; 15];
     let f0line = format!("{:<80}", head);
-    for (k, fld) in fields19(&f0line[22.min(f0line.len())..]).iter().enumerate().take(3) {
+    for (k, fld) in fields19(&f0line[22.min(f0line.len())..])
+        .iter()
+        .enumerate()
+        .take(3)
+    {
         data[k] = str2num(fld);
     }
     for row in 0..3 {
         let line = rows.next()?;
         let padded = format!("{:<80}", line);
-        for (k, fld) in fields19(&padded[3.min(padded.len())..]).iter().enumerate().take(4) {
+        for (k, fld) in fields19(&padded[3.min(padded.len())..])
+            .iter()
+            .enumerate()
+            .take(4)
+        {
             data[3 + row * 4 + k] = str2num(fld);
         }
     }

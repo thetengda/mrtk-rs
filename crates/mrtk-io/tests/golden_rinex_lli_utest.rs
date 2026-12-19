@@ -3,8 +3,8 @@
 //! assertions replicated verbatim. the "-JL6L" opt is a signal-priority override
 //! (getcodepri exact match), threaded through as upstream does.
 
-use mrtk_io::rinex_obs::read_rinex_obs_opt;
 use mrtk_core::time::{epoch2time, Gtime};
+use mrtk_io::rinex_obs::read_rinex_obs_opt;
 
 fn fld(val: f64, lli: i32) -> String {
     let mut s = if val == 0.0 {
@@ -24,12 +24,21 @@ fn write_input() -> String {
     let sec = [0.0f64, 30.0, 60.0, 90.0];
     let mut out = String::new();
     let hdr = |body: &str, label: &str| format!("{:<60}{:<20}\n", body, label);
-    out.push_str(&hdr("     3.04           OBSERVATION DATA    M", "RINEX VERSION / TYPE"));
+    out.push_str(&hdr(
+        "     3.04           OBSERVATION DATA    M",
+        "RINEX VERSION / TYPE",
+    ));
     out.push_str(&hdr("GABO", "MARKER NAME"));
-    out.push_str(&hdr("  -4420000.0000  2650000.0000 -3870000.0000", "APPROX POSITION XYZ"));
+    out.push_str(&hdr(
+        "  -4420000.0000  2650000.0000 -3870000.0000",
+        "APPROX POSITION XYZ",
+    ));
     out.push_str(&hdr("G    2 C1C L1C", "SYS / # / OBS TYPES"));
     out.push_str(&hdr("J    4 C1C L1C C6L L6L", "SYS / # / OBS TYPES"));
-    out.push_str(&hdr("  2026    11     8    10    18    0.0000000     GPS", "TIME OF FIRST OBS"));
+    out.push_str(&hdr(
+        "  2026    11     8    10    18    0.0000000     GPS",
+        "TIME OF FIRST OBS",
+    ));
     out.push_str(&hdr("", "END OF HEADER"));
     for (i, &sc) in sec.iter().enumerate() {
         out.push_str(&format!(
@@ -45,7 +54,10 @@ fn write_input() -> String {
         out.push_str(&fld(38000000.0 + i as f64, -1));
         out.push_str(&fld(200000000.0 + i as f64, 0));
         out.push_str(&fld(44080420.0 + i as f64, -1));
-        out.push_str(&fld(if i < 2 { 0.0 } else { 180727180.0 + i as f64 }, if i == 0 { 1 } else { 0 }));
+        out.push_str(&fld(
+            if i < 2 { 0.0 } else { 180727180.0 + i as f64 },
+            if i == 0 { 1 } else { 0 },
+        ));
         out.push('\n');
     }
     out
@@ -64,10 +76,15 @@ fn lli_of(o: &mrtk_io::rinex_obs::Obs, want_l6: bool) -> i32 {
     }
 }
 
-fn find<'a>(obs: &'a [mrtk_io::rinex_obs::Obs], sat: i32, sec: f64) -> Option<&'a mrtk_io::rinex_obs::Obs> {
+fn find<'a>(
+    obs: &'a [mrtk_io::rinex_obs::Obs],
+    sat: i32,
+    sec: f64,
+) -> Option<&'a mrtk_io::rinex_obs::Obs> {
     let ep = [2026.0, 11.0, 8.0, 10.0, 18.0, 0.0];
     let t = epoch2time(&ep).timeadd(sec);
-    obs.iter().find(|o| o.sat == sat && o.time.timediff(&t).abs() < 1e-3)
+    obs.iter()
+        .find(|o| o.sat == sat && o.time.timediff(&t).abs() < 1e-3)
 }
 
 fn check_obs(tag: &str, obs: &[mrtk_io::rinex_obs::Obs], t0: f64, slip0: bool) {
@@ -75,7 +92,8 @@ fn check_obs(tag: &str, obs: &[mrtk_io::rinex_obs::Obs], t0: f64, slip0: bool) {
     let g01 = mrtk_io::sig::satno(mrtk_io::NavSys::Gps, 1);
     let mut t = t0;
     while t <= 90.0 {
-        let o = find(obs, j02, t).unwrap_or_else(|| panic!("{}: J02 epoch +{:.0} s present", tag, t));
+        let o =
+            find(obs, j02, t).unwrap_or_else(|| panic!("{}: J02 epoch +{:.0} s present", tag, t));
         assert_eq!(
             lli_of(o, false),
             if slip0 && t == t0 { 1 } else { 0 },
@@ -84,15 +102,29 @@ fn check_obs(tag: &str, obs: &[mrtk_io::rinex_obs::Obs], t0: f64, slip0: bool) {
             t
         );
         if t == 60.0 {
-            assert!(lli_of(o, true) >= 0 && (lli_of(o, true) & 1) != 0, "{}: blank-phase slip carried to first valid L6L", tag);
+            assert!(
+                lli_of(o, true) >= 0 && (lli_of(o, true) & 1) != 0,
+                "{}: blank-phase slip carried to first valid L6L",
+                tag
+            );
         }
         if t == 90.0 {
-            assert_eq!(lli_of(o, true), 0, "{}: slip not repeated on the second valid L6L", tag);
+            assert_eq!(
+                lli_of(o, true),
+                0,
+                "{}: slip not repeated on the second valid L6L",
+                tag
+            );
         }
         t += 30.0;
     }
     let o = find(obs, g01, 30.0).expect("G01 epoch +30 s present");
-    assert_eq!(lli_of(o, false), 0, "{}: G01 L1C after a blank without LLI has no slip", tag);
+    assert_eq!(
+        lli_of(o, false),
+        0,
+        "{}: G01 L1C after a blank without LLI has no slip",
+        tag
+    );
 }
 
 #[test]

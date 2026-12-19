@@ -23,14 +23,23 @@ impl Val {
             Val::Str(s) => s.clone(),
             Val::Bool(b) => if *b { "on" } else { "off" }.to_string(),
             Val::Int(i) => i.to_string(),
-            Val::Dbl(d) => format!("{:.15}", d).trim_end_matches('0').trim_end_matches('.').to_string(),
+            Val::Dbl(d) => format!("{:.15}", d)
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string(),
             Val::Arr(items) => items
                 .iter()
                 .map(|v| match v {
                     Val::Str(s) => s.clone(),
                     Val::Int(i) => i.to_string(),
                     Val::Dbl(d) => format!("{:.0}", d),
-                    Val::Bool(b) => if *b { "on".to_string() } else { "off".to_string() },
+                    Val::Bool(b) => {
+                        if *b {
+                            "on".to_string()
+                        } else {
+                            "off".to_string()
+                        }
+                    }
                     Val::Arr(_) => String::new(),
                 })
                 .collect::<Vec<_>>()
@@ -90,7 +99,10 @@ pub fn parse(text: &str) -> Result<Doc, String> {
             // create nested tables
             let mut cur = &mut doc.root;
             for part in &cur_path {
-                cur = match cur.entry(part.clone()).or_insert_with(|| Node::Table(Default::default())) {
+                cur = match cur
+                    .entry(part.clone())
+                    .or_insert_with(|| Node::Table(Default::default()))
+                {
                     Node::Table(t) => t,
                     other => {
                         *other = Node::Table(Default::default());
@@ -112,7 +124,10 @@ pub fn parse(text: &str) -> Result<Doc, String> {
         // insert into current table path
         let mut cur = &mut doc.root;
         for part in &cur_path {
-            cur = match cur.entry(part.clone()).or_insert_with(|| Node::Table(Default::default())) {
+            cur = match cur
+                .entry(part.clone())
+                .or_insert_with(|| Node::Table(Default::default()))
+            {
                 Node::Table(t) => t,
                 _ => return Err("path conflict".into()),
             };
@@ -194,10 +209,27 @@ fn split_array(inner: &str) -> Vec<String> {
 /// constellation name → system bit — fidelity: navsys_str2mask
 pub fn navsys_str2mask(name: &str) -> i32 {
     const TBL: &[(&str, i32)] = &[
-        ("gps", 0x01), ("g", 0x01), ("sbas", 0x04), ("s", 0x04), ("glonass", 0x02), ("glo", 0x02), ("r", 0x02),
-        ("galileo", 0x08), ("gal", 0x08), ("e", 0x08), ("qzss", 0x10), ("qzs", 0x10), ("j", 0x10),
-        ("beidou", 0x20), ("bds", 0x20), ("cmp", 0x20), ("c", 0x20), ("navic", 0x40), ("irnss", 0x40),
-        ("irn", 0x40), ("i", 0x40),
+        ("gps", 0x01),
+        ("g", 0x01),
+        ("sbas", 0x04),
+        ("s", 0x04),
+        ("glonass", 0x02),
+        ("glo", 0x02),
+        ("r", 0x02),
+        ("galileo", 0x08),
+        ("gal", 0x08),
+        ("e", 0x08),
+        ("qzss", 0x10),
+        ("qzs", 0x10),
+        ("j", 0x10),
+        ("beidou", 0x20),
+        ("bds", 0x20),
+        ("cmp", 0x20),
+        ("c", 0x20),
+        ("navic", 0x40),
+        ("irnss", 0x40),
+        ("irn", 0x40),
+        ("i", 0x40),
     ];
     let lname = name.to_lowercase();
     for (s, m) in TBL {
@@ -219,7 +251,11 @@ pub struct LoadOutcome {
 
 /// fidelity: loadopts_toml — mapping walk, alias walk with deprecation semantics,
 /// special string-list keys, fingerprint-deduplicated unknown-key sweep
-pub fn loadopts_toml_str(text: &str, sys: &mut SysOpts, sweep_state: &mut Option<String>) -> LoadOutcome {
+pub fn loadopts_toml_str(
+    text: &str,
+    sys: &mut SysOpts,
+    sweep_state: &mut Option<String>,
+) -> LoadOutcome {
     let mut out = LoadOutcome::default();
     let doc = match parse(text) {
         Ok(d) => d,
@@ -231,8 +267,12 @@ pub fn loadopts_toml_str(text: &str, sys: &mut SysOpts, sweep_state: &mut Option
     out.ok = true;
     // mapping walk
     for (section, key, legacy) in TOML_MAPPING {
-        let Some(v) = doc.val(section, key) else { continue };
-        let Some(e) = find_entry(legacy) else { continue };
+        let Some(v) = doc.val(section, key) else {
+            continue;
+        };
+        let Some(e) = find_entry(legacy) else {
+            continue;
+        };
         let vs = v.to_opt_string();
         if !set_target(sys, e.target, &vs) {
             out.warnings.push(format!(
@@ -245,8 +285,12 @@ pub fn loadopts_toml_str(text: &str, sys: &mut SysOpts, sweep_state: &mut Option
     }
     // alias walk — new location takes precedence
     for (old_sec, old_key, new_sec, new_key, legacy) in TOML_ALIAS {
-        let Some(v) = doc.val(old_sec, old_key) else { continue };
-        let Some(e) = find_entry(legacy) else { continue };
+        let Some(v) = doc.val(old_sec, old_key) else {
+            continue;
+        };
+        let Some(e) = find_entry(legacy) else {
+            continue;
+        };
         let vs = v.to_opt_string();
         if doc.key_exists(new_sec, new_key) {
             out.warnings.push(format!(
@@ -277,7 +321,10 @@ pub fn loadopts_toml_str(text: &str, sys: &mut SysOpts, sweep_state: &mut Option
                 if m != 0 {
                     mask |= m;
                 } else {
-                    out.warnings.push(format!("TOML: unknown constellation '{}' in positioning.systems", s));
+                    out.warnings.push(format!(
+                        "TOML: unknown constellation '{}' in positioning.systems",
+                        s
+                    ));
                 }
             }
         }
@@ -287,7 +334,13 @@ pub fn loadopts_toml_str(text: &str, sys: &mut SysOpts, sweep_state: &mut Option
     if let Some(Val::Arr(items)) = doc.val("positioning", "excluded_sats") {
         let strs: Vec<String> = items
             .iter()
-            .filter_map(|v| if let Val::Str(s) = v { Some(s.clone()) } else { None })
+            .filter_map(|v| {
+                if let Val::Str(s) = v {
+                    Some(s.clone())
+                } else {
+                    None
+                }
+            })
             .collect();
         sys.aux.exsats_str = strs.join(" ");
     }
@@ -311,11 +364,19 @@ fn fnv(s: &str) -> u64 {
 
 /// fidelity: check_unknown_keys — walk tables, flag keys not in mapping/alias/app-sections
 fn sweep_unknown(doc: &Doc, _root: &str, warnings: &mut Vec<String>) {
-    fn walk(tbl: &std::collections::BTreeMap<String, Node>, path: &str, warnings: &mut Vec<String>) {
+    fn walk(
+        tbl: &std::collections::BTreeMap<String, Node>,
+        path: &str,
+        warnings: &mut Vec<String>,
+    ) {
         for (key, node) in tbl {
             match node {
                 Node::Table(sub) => {
-                    let subpath = if path.is_empty() { key.clone() } else { format!("{}.{}", path, key) };
+                    let subpath = if path.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{}.{}", path, key)
+                    };
                     walk(sub, &subpath, warnings);
                 }
                 Node::Key(_) => {
@@ -362,7 +423,11 @@ pub fn saveopts_toml_str(sys: &SysOpts, comment: Option<&str>) -> String {
 /// combined-table variant — fidelity: rtkrcv "save x.toml" (#342): the caller's own
 /// option table is merged over sysopts; extra entries are (legacy_name, fmt, value)
 /// triples resolved through the same TOML path mapping, sections written once
-pub fn saveopts_toml_ext(sys: &SysOpts, comment: Option<&str>, extra: &[(&str, i32, String)]) -> String {
+pub fn saveopts_toml_ext(
+    sys: &SysOpts,
+    comment: Option<&str>,
+    extra: &[(&str, i32, String)],
+) -> String {
     let mut out = String::from("# MRTKLIB Configuration (TOML v1.0.0)\n");
     if let Some(c) = comment {
         out.push_str(&format!("# {}\n", c));

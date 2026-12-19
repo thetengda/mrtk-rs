@@ -11,7 +11,11 @@ struct Seq {
 
 impl Seq {
     fn new() -> Self {
-        let mut s = Seq { ssat: PppSsat::default(), t0: 0.0, g: 1.0 };
+        let mut s = Seq {
+            ssat: PppSsat::default(),
+            t0: 0.0,
+            g: 1.0,
+        };
         assert!(!s.step(0.0, 0.0), "first value: nothing to compare");
         s
     }
@@ -37,13 +41,19 @@ fn upstream_step_sequence() {
     assert!(!s.step(120.0, 0.10));
     assert!(!s.step(120.0, 0.12));
     assert!(s.step(120.0, 0.10 + 0.19), "one L1 cycle on top");
-    assert!(s.step(120.0, 0.10), "rate learned over the slip: flagged again");
+    assert!(
+        s.step(120.0, 0.10),
+        "rate learned over the slip: flagged again"
+    );
     assert!(!s.step(120.0, 0.10));
 
     let mut s = Seq::new();
     assert!(s.step(120.0, 0.10));
     assert!(!s.step(120.0, 0.10));
-    assert!(s.step(30.0, 0.06), "0.06-0.10/120*30=0.035 but the interval is 30 s");
+    assert!(
+        s.step(30.0, 0.06),
+        "0.06-0.10/120*30=0.035 but the interval is 30 s"
+    );
 
     let mut s = Seq::new();
     assert!(!s.step(30.0, 0.04));

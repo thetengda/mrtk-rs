@@ -11,8 +11,12 @@ fn rinex_dir() -> std::path::PathBuf {
 }
 
 fn count_sol(path: &Path) -> usize {
-    let Ok(text) = std::fs::read_to_string(path) else { return 0 };
-    text.lines().filter(|l| !l.starts_with('%') && !l.trim().is_empty()).count()
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return 0;
+    };
+    text.lines()
+        .filter(|l| !l.starts_with('%') && !l.trim().is_empty())
+        .count()
 }
 
 fn run(
@@ -32,7 +36,17 @@ fn run(
     popt.navsys = 0x01; // SYS_GPS
     let solpath = Path::new(solfile);
     let _ = std::fs::remove_file(solpath);
-    let stat = postpos(epoch2time(&ep0), epoch2time(&ep1), 0.0, tu, &popt, &infile, outfile, rov, base);
+    let stat = postpos(
+        epoch2time(&ep0),
+        epoch2time(&ep1),
+        0.0,
+        tu,
+        &popt,
+        &infile,
+        outfile,
+        rov,
+        base,
+    );
     let nsol = count_sol(solpath);
     if want_err {
         assert!(stat < 0, "{}: status {} expected < 0", name, stat);
@@ -58,15 +72,114 @@ fn golden_postpos_status() {
     std::env::set_current_dir("/tmp").ok();
 
     // processing units
-    run("units, all with data", d0, d1, 1200.0, [&obs, &nav], "status_units.pos", "status_units.pos", "", "", false);
-    run("units, first without data", b0, b1, 1200.0, [&obs, &nav], "status_before.pos", "status_before.pos", "", "", true);
-    run("units, last without data", a0, a1, 1200.0, [&obs, &nav], "status_after.pos", "status_after.pos", "", "", true);
+    run(
+        "units, all with data",
+        d0,
+        d1,
+        1200.0,
+        [&obs, &nav],
+        "status_units.pos",
+        "status_units.pos",
+        "",
+        "",
+        false,
+    );
+    run(
+        "units, first without data",
+        b0,
+        b1,
+        1200.0,
+        [&obs, &nav],
+        "status_before.pos",
+        "status_before.pos",
+        "",
+        "",
+        true,
+    );
+    run(
+        "units, last without data",
+        a0,
+        a1,
+        1200.0,
+        [&obs, &nav],
+        "status_after.pos",
+        "status_after.pos",
+        "",
+        "",
+        true,
+    );
     // rover keyword
-    run("rovers, all with data", d0, d1, 0.0, [&key_r, &nav], "status_r_%r.pos", "status_r_0759.pos", "0759", "", false);
-    run("rovers, first without data", d0, d1, 0.0, [&key_r, &nav], "status_r1_%r.pos", "status_r1_0759.pos", "XXXX 0759", "", true);
-    run("rovers, last without data", d0, d1, 0.0, [&key_r, &nav], "status_r2_%r.pos", "status_r2_0759.pos", "0759 XXXX", "", true);
+    run(
+        "rovers, all with data",
+        d0,
+        d1,
+        0.0,
+        [&key_r, &nav],
+        "status_r_%r.pos",
+        "status_r_0759.pos",
+        "0759",
+        "",
+        false,
+    );
+    run(
+        "rovers, first without data",
+        d0,
+        d1,
+        0.0,
+        [&key_r, &nav],
+        "status_r1_%r.pos",
+        "status_r1_0759.pos",
+        "XXXX 0759",
+        "",
+        true,
+    );
+    run(
+        "rovers, last without data",
+        d0,
+        d1,
+        0.0,
+        [&key_r, &nav],
+        "status_r2_%r.pos",
+        "status_r2_0759.pos",
+        "0759 XXXX",
+        "",
+        true,
+    );
     // base station keyword
-    run("bases, all with data", d0, d1, 0.0, [&key_b, &nav], "status_b_%b.pos", "status_b_0759.pos", "", "0759", false);
-    run("bases, first without data", d0, d1, 0.0, [&key_b, &nav], "status_b1_%b.pos", "status_b1_0759.pos", "", "XXXX 0759", true);
-    run("bases, last without data", d0, d1, 0.0, [&key_b, &nav], "status_b2_%b.pos", "status_b2_0759.pos", "", "0759 XXXX", true);
+    run(
+        "bases, all with data",
+        d0,
+        d1,
+        0.0,
+        [&key_b, &nav],
+        "status_b_%b.pos",
+        "status_b_0759.pos",
+        "",
+        "0759",
+        false,
+    );
+    run(
+        "bases, first without data",
+        d0,
+        d1,
+        0.0,
+        [&key_b, &nav],
+        "status_b1_%b.pos",
+        "status_b1_0759.pos",
+        "",
+        "XXXX 0759",
+        true,
+    );
+    run(
+        "bases, last without data",
+        d0,
+        d1,
+        0.0,
+        [&key_b, &nav],
+        "status_b2_%b.pos",
+        "status_b2_0759.pos",
+        "",
+        "0759 XXXX",
+        true,
+    );
 }

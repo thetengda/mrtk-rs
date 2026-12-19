@@ -1,8 +1,8 @@
 //! Satellite antenna PCO corrections. fidelity: mrtk_peph.c satantoff + mrtk_eph.c satantpco —
 //! body-fixed frame (ez earth-nadir, ey from sun cross), iono-free LC offset for the APC
 //! reference, per-slot residuals for the PPP measurement chain.
-use crate::astro::sunmoonpos;
 use crate::antenna::Pcv;
+use crate::astro::sunmoonpos;
 use mrtk_core::time::Gtime;
 use mrtk_io::sigplan::{freq_idx2ant_idx, freq_idx2freq_num, freq_num2freq, SigPlan};
 
@@ -54,9 +54,17 @@ pub fn sat_body_frame(time: Gtime, rs: &[f64; 3]) -> Option<([f64; 3], [f64; 3],
 /// dant = C1*(off[a1] in frame) + C2*(off[a2] in frame), added to the CoM position
 /// by peph2pos when the antenna-phase-center reference is requested.
 /// GLO per-satellite FDMA frequencies are not yet threaded (v1: base frequencies).
-pub fn satantoff(time: Gtime, rs: &[f64; 3], sys: u32, pcv: &Pcv, plan: Option<&SigPlan>) -> [f64; 3] {
+pub fn satantoff(
+    time: Gtime,
+    rs: &[f64; 3],
+    sys: u32,
+    pcv: &Pcv,
+    plan: Option<&SigPlan>,
+) -> [f64; 3] {
     let mut dant = [0.0; 3];
-    let Some((ex, ey, ez)) = sat_body_frame(time, rs) else { return dant };
+    let Some((ex, ey, ez)) = sat_body_frame(time, rs) else {
+        return dant;
+    };
     let fn0 = freq_idx2freq_num(sys, 0, plan);
     let fn1 = freq_idx2freq_num(sys, 1, plan);
     let freq0 = freq_num2freq(sys, fn0, 0, plan);
@@ -114,15 +122,28 @@ pub fn satantpco(
     {
         return;
     }
-    let Some((ex, ey, ez)) = sat_body_frame(time_tx, xyz_com) else { return };
-    let refv = [rs_apc[0] - xyz_com[0], rs_apc[1] - xyz_com[1], rs_apc[2] - xyz_com[2]];
+    let Some((ex, ey, ez)) = sat_body_frame(time_tx, xyz_com) else {
+        return;
+    };
+    let refv = [
+        rs_apc[0] - xyz_com[0],
+        rs_apc[1] - xyz_com[1],
+        rs_apc[2] - xyz_com[2],
+    ];
     for (j, code) in codes.iter().enumerate() {
-        if *code == 0 || p.get(j).copied().unwrap_or(0.0) == 0.0 || l.get(j).copied().unwrap_or(0.0) == 0.0 {
+        if *code == 0
+            || p.get(j).copied().unwrap_or(0.0) == 0.0
+            || l.get(j).copied().unwrap_or(0.0) == 0.0
+        {
             continue;
         }
         let signal = code2obs(*code);
         let digit = signal.as_bytes().first().copied().unwrap_or(0);
-        let fnum = if digit.is_ascii_digit() { (digit - b'0') as i32 } else { 0 };
+        let fnum = if digit.is_ascii_digit() {
+            (digit - b'0') as i32
+        } else {
+            0
+        };
         let slot = freq_num2ant_idx(sys, fnum);
         if slot >= NFREQPCV - 1
             || slot != freq_idx2ant_idx(sys, j, plan)
@@ -131,7 +152,9 @@ pub fn satantpco(
             continue;
         }
         for k in 0..3 {
-            dant[slot][k] = ex[k] * pcv.off[slot][0] + ey[k] * pcv.off[slot][1] + ez[k] * pcv.off[slot][2] - refv[k];
+            dant[slot][k] =
+                ex[k] * pcv.off[slot][0] + ey[k] * pcv.off[slot][1] + ez[k] * pcv.off[slot][2]
+                    - refv[k];
         }
     }
 }

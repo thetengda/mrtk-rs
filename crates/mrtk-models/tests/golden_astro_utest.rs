@@ -48,6 +48,11 @@ fn utest3_tidedisp() {
     let dp = [-0.05294, 0.075607, 0.03644];
     let dr = tidedisp_solid(t, &rr, 1, &[0.0; 3]);
     for i in 0..3 {
-        assert!((dr[i] - dp[i]).abs() < 0.001, "dr[{i}] {} vs {}", dr[i], dp[i]);
+        assert!(
+            (dr[i] - dp[i]).abs() < 0.001,
+            "dr[{i}] {} vs {}",
+            dr[i],
+            dp[i]
+        );
     }
 }

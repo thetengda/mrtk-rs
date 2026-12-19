@@ -60,7 +60,8 @@ fn tide_pl(eu: &[f64; 3], rp: &[f64; 3], gmp: f64, pos: &[f64; 2], dr: &mut [f64
     du += k3 * (H3 * (2.5 * a * a * a - 1.5 * a) - L3 * (7.5 * a * a - 1.5) * a);
 
     // step1 out of phase (only radial)
-    du += 3.0 / 4.0 * 0.0025 * k2 * (2.0 * latp).sin() * (2.0 * pos[0]).sin() * (pos[1] - lonp).sin();
+    du +=
+        3.0 / 4.0 * 0.0025 * k2 * (2.0 * latp).sin() * (2.0 * pos[0]).sin() * (pos[1] - lonp).sin();
     du += 3.0 / 4.0 * 0.0022 * k2 * cosp * cosp * cosl * cosl * (2.0 * (pos[1] - lonp)).sin();
 
     dr[0] += dp * ep[0] + du * eu[0];
@@ -69,7 +70,14 @@ fn tide_pl(eu: &[f64; 3], rp: &[f64; 3], gmp: f64, pos: &[f64; 2], dr: &mut [f64
 }
 
 /// fidelity: tide_solid — sun+moon step1 plus the K1 radial frequency-domain term
-fn tide_solid(rsun: &[f64; 3], rmoon: &[f64; 3], pos: &[f64; 2], e: &[f64; 9], gmst: f64, opt: i32) -> [f64; 3] {
+fn tide_solid(
+    rsun: &[f64; 3],
+    rmoon: &[f64; 3],
+    pos: &[f64; 2],
+    e: &[f64; 9],
+    gmst: f64,
+    opt: i32,
+) -> [f64; 3] {
     let eu = [e[2], e[5], e[8]];
     let mut dr1 = [0.0; 3];
     let mut dr2 = [0.0; 3];

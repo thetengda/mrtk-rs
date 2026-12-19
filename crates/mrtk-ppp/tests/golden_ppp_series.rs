@@ -106,12 +106,24 @@ fn golden_ppp_series_alignment() {
             diffs_m.push((dlat * dlat + dlon * dlon + dh * dh).sqrt());
         }
     }
-    assert!(diffs_m.len() >= 100, "multi aligned epochs {}", diffs_m.len());
+    assert!(
+        diffs_m.len() >= 100,
+        "multi aligned epochs {}",
+        diffs_m.len()
+    );
     let mean3d_m = diffs_m.iter().sum::<f64>() / diffs_m.len() as f64;
     let max3d_m = diffs_m.iter().cloned().fold(0.0f64, f64::max);
     eprintln!("multi-lane mean3d {:.3} max3d {:.3}", mean3d_m, max3d_m);
-    assert!(mean3d_m < 0.55, "multi mean3d {:.3} > 0.55 (measured 0.33 all-epoch)", mean3d_m);
-    assert!(max3d_m < 10.0, "multi max3d {:.3} > 10 (measured 6.2 cold-start)", max3d_m);
+    assert!(
+        mean3d_m < 0.55,
+        "multi mean3d {:.3} > 0.55 (measured 0.33 all-epoch)",
+        mean3d_m
+    );
+    assert!(
+        max3d_m < 10.0,
+        "multi max3d {:.3} > 10 (measured 6.2 cold-start)",
+        max3d_m
+    );
     eprintln!("ppp golden: mean3d={mean3d:.3} max3d={max3d:.3} noise={noise:.3}");
     assert!(mean3d < 0.6, "mean3d {mean3d} regression (locked at 0.36)");
     assert!(

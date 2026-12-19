@@ -130,7 +130,6 @@ impl Nav {
     }
 
     /// GLONASS ephemeris selection: closest toe within MAXDTOE_GLO. fidelity: selgeph
-
     /// ephemeris selection mode of a system — fidelity: getseleph (index into eph_sel
     /// follows the upstream order gps,glo,gal,qzs,cmp,irn)
     pub fn getseleph(&self, sys_idx: usize) -> i32 {
@@ -236,7 +235,9 @@ impl Nav {
             let slot_count = if is_gal || (is_cmp && sel == 1) { 2 } else { 1 };
             for k in 0..slot_count {
                 let slot = (sat - 1) as usize + 221 * k;
-                let Some(e) = self.eph_prev.get(slot) else { continue };
+                let Some(e) = self.eph_prev.get(slot) else {
+                    continue;
+                };
                 if e.sat != sat || !navtype_ok(e.type_) {
                     continue;
                 }

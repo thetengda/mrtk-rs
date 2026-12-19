@@ -5,7 +5,9 @@ use mrtk_io::rinex2_obs::read_rinex2_obs;
 use std::path::Path;
 
 fn data(f: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(f)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(f)
 }
 
 #[test]

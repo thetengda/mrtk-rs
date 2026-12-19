@@ -14,8 +14,12 @@ fn rinex_dir() -> std::path::PathBuf {
 }
 
 fn count_sol(path: &Path) -> usize {
-    let Ok(text) = std::fs::read_to_string(path) else { return 0 };
-    text.lines().filter(|l| !l.starts_with('%') && !l.trim().is_empty()).count()
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return 0;
+    };
+    text.lines()
+        .filter(|l| !l.starts_with('%') && !l.trim().is_empty())
+        .count()
 }
 
 fn run(name: &str, popt: &PrcOpt, tu: f64, infile: &[&str]) -> usize {
@@ -23,7 +27,17 @@ fn run(name: &str, popt: &PrcOpt, tu: f64, infile: &[&str]) -> usize {
     let ep1 = [2005.0, 4.0, 2.0, 0.0, 39.0, 30.0];
     let out = format!("snrmask_{}.pos", name);
     let _ = std::fs::remove_file(&out);
-    let stat = postpos(epoch2time(&ep0), epoch2time(&ep1), 0.0, tu, popt, infile, &out, "", "");
+    let stat = postpos(
+        epoch2time(&ep0),
+        epoch2time(&ep1),
+        0.0,
+        tu,
+        popt,
+        infile,
+        &out,
+        "",
+        "",
+    );
     assert_eq!(stat, 0, "{}: postpos error", name);
     count_sol(Path::new(&out))
 }

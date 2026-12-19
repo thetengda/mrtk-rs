@@ -12,6 +12,7 @@ fn repstr(path: &mut String, from: &str, to: &str) -> bool {
 
 /// fidelity: reppath — returns Ok(stat) where stat>0 means a substitution happened,
 /// Err(()) for a time-token template with no valid time (upstream -1).
+#[allow(clippy::result_unit_err)]
 pub fn reppath(path: &str, time: Gtime, rov: &str, base: &str) -> Result<(String, bool), ()> {
     let mut rpath = path.to_string();
     if !rpath.contains('%') {
@@ -32,7 +33,11 @@ pub fn reppath(path: &str, time: Gtime, rov: &str, base: &str) -> Result<(String
         let doy = (time.timediff(&epoch2time(&ep0)) / 86400.0).floor() as i32 + 1;
         stat |= repstr(&mut rpath, "%ha", &format!("{:02}", (ep[3] as i32 / 3) * 3));
         stat |= repstr(&mut rpath, "%hb", &format!("{:02}", (ep[3] as i32 / 6) * 6));
-        stat |= repstr(&mut rpath, "%hc", &format!("{:02}", (ep[3] as i32 / 12) * 12));
+        stat |= repstr(
+            &mut rpath,
+            "%hc",
+            &format!("{:02}", (ep[3] as i32 / 12) * 12),
+        );
         stat |= repstr(&mut rpath, "%Y", &format!("{:04}", ep[0] as i32));
         stat |= repstr(&mut rpath, "%y", &format!("{:02}", ep[0] as i32 % 100));
         stat |= repstr(&mut rpath, "%m", &format!("{:02}", ep[1] as i32));
@@ -43,11 +48,21 @@ pub fn reppath(path: &str, time: Gtime, rov: &str, base: &str) -> Result<(String
         stat |= repstr(&mut rpath, "%n", &format!("{:03}", doy));
         stat |= repstr(&mut rpath, "%W", &format!("{:04}", week));
         stat |= repstr(&mut rpath, "%D", &format!("{}", dow));
-        stat |= repstr(&mut rpath, "%H", &format!("{}", (b'a' + ep[3] as u8) as char));
-        stat |= repstr(&mut rpath, "%t", &format!("{:02}", (ep[4] as i32 / 15) * 15));
-    } else if ["%ha", "%hb", "%hc", "%Y", "%y", "%m", "%d", "%h", "%M", "%S", "%n", "%W", "%D", "%H", "%t"]
-        .iter()
-        .any(|t| rpath.contains(t))
+        stat |= repstr(
+            &mut rpath,
+            "%H",
+            &format!("{}", (b'a' + ep[3] as u8) as char),
+        );
+        stat |= repstr(
+            &mut rpath,
+            "%t",
+            &format!("{:02}", (ep[4] as i32 / 15) * 15),
+        );
+    } else if [
+        "%ha", "%hb", "%hc", "%Y", "%y", "%m", "%d", "%h", "%M", "%S", "%n", "%W", "%D", "%H", "%t",
+    ]
+    .iter()
+    .any(|t| rpath.contains(t))
     {
         return Err(());
     }
