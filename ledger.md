@@ -3152,3 +3152,15 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 **此里程碑意味着**：剩余 median 0.96m 差距主要来自滤波/AR 机制非测量——fix-and-hold 移植+reset 语义+fracs 攻坚的权重进一步升高
 
 **cpc/prc 子链分解实验**（续作开门）：ycomp 探针扩展打印 trop/antr/cbias 分量——与上游 osrlog 同字段直比——0.1-0.2m 残余定位
+
+## 分量解剖（02:15）——antr=0 实锤缺陷 + comp_l 回归归零
+
+**ycomp-det 首批**：
+- **antr=0.0000 全零**——天线改正链断裂/未生效——配置启用且 atx 加载——下一首攻（上游 antr cm-dm 级——垂直残差主嫌）
+- **comp_l=-0.0000 归零**——早前验证 cm 级活跃——回归或 sat26/29/32 不在 comp 状态——时序核查
+- trop 3.5-4.5m 量级正常 / cbias f0=0 与流缺失一致 / pbias 2.8-6.1m 大值待与上游核对
+
+**续作开门序列**：
+1. antr=0 根因——pcv 查找逻辑/atel 传参/antr_f 计算——ycomp-det 探针已在位验证
+2. comp_l 归零回归——compdisp 状态输入 stec_time 链
+3. pbias 量级上游对照（osrlog 或插桩）

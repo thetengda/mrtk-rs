@@ -855,10 +855,18 @@ fn main() {
                         osr.comp_l[f],
                     )
                 };
-                if std::env::var("YCOMP_DEBUG").is_ok() && (((1566921645.0 - t).abs() < 1.5) || ((1566922200.0 - t).abs() < 1.5) || ((1566922800.0 - t).abs() < 1.5)) {
+                if std::env::var("YCOMP_DEBUG").is_ok()
+                    && (((1566921645.0 - t).abs() < 1.5)
+                        || ((1566922200.0 - t).abs() < 1.5)
+                        || ((1566922800.0 - t).abs() < 1.5))
+                {
                     eprintln!(
                         "ycomp sat{} f{} cpc={:.3} prc={:.3} iono={:.3}",
                         o.sat, f, cm.cpc, cm.prc, iono_c
+                    );
+                    eprintln!(
+                        "ycomp-det sat{} f{} trop={:.3} antr={:.4} cbias={:.3} pbias={:.3} wup={:.4} comp={:.4}",
+                        o.sat, f, trop_corr, antr_f, osr.cbias[f], osr.pbias[f], wup_l, osr.comp_l[f]
                     );
                     if f == 0 {
                         for (k, se) in series.iter().enumerate().take(2) {
