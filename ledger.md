@@ -2653,3 +2653,19 @@ antr 原样: 0.413   翻转: 0.280   关闭: 0.340
 1. 上游 trace 就绪后：grep decode_cssr_mask 行收集 Galileo/QZS 掩码成员——与我方 mask 序列对比
 2. grep 'no iono' 看上游哪些卫星缺 STEC——若上游 E07 从不缺而我方缺→解码侧；若上游也缺但照样用→处理链差异（重启/时序容忍）
 3. check_bit_width_stec/grid/si 上游移植（mrtk_clas.c 已读——stec 宽度依赖 stec_type+ngp——移植规范直接照抄）
+
+## 逻辑强制结论（13:25）——跳过上游插桩直接攻坚
+
+**推理闭环**：上游硬跳过语义（stec_data 无回退已逐行核实）+ 上游稳定使用 E07/E15/E19/E21/J07 ⇒ 上游 STEC 数据必含这些卫星 ⇒ **我方解码/检索链确定丢失数据**——无需上游插桩再证——问题只在定位丢失点
+
+**丢失点三候选**（按嫌疑序）：
+1. **比特错位毁损消息**——inet=0 乱码条目（nsat_f 飘忽 0-10、a0 -51~-127）是实锤存在的错位症状——且稳定网络 inet 仅奇数（1/3/5/7）可疑——**check_bit_width_* 移植即直治**（上游 mrtk_clas.c 已读：check_bit_width_stec 按 stec_type 宽度表+ngp 变长/grid 类似/si 固定 40*(sz+1)——照抄即可——在 subtype 分发前预检失败则跳过该消息保比特流完整）
+2. 检索/快照合并丢失——series[0]/[1] 完全相同可疑——bank 合并时网络覆盖语义错（一处覆盖另一处）
+3. inet=0 乱码污染 bank——错位解码写入合法条目位置覆盖真数据
+
+**续作精确规范——check_bit_width 移植**：
+- 上游位置：mrtk_clas.c 搜索 check_bit_width_stec/grid/si/cb/pb 等——每个返回 0/1——在 decode_cssr 分发循环中各 subtype 调用前预检
+- 移植目标：crates/mrtk-clas/src/dispatch.rs 的 decode_available 循环——在调用各解码器前按类型预检，失败 break（保留比特不消耗）
+- 完成后实测指标：inet=0 乱码条目消失+STEC 系列成员扩容（E07/E21 出现）+iono drop 计数下降+Galileo 入解
+
+**上游重放进程**（141404）仍在 rundir 后台跑——若生成 rtkrcv_trace2.trace 或新 .trace 可用于交叉验证，非阻塞
