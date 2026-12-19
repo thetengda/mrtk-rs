@@ -1106,10 +1106,14 @@ fn main() {
             // which tracks the converged solution; a static seed would teleport
             // the position back to the (metres-off) approximate position every
             // time the large-variance reset fires
-            sol_rr: if let Some(rr) = spp_rr {
-                [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0]
-            } else if eng.x[0].abs() > 1e-9 {
+            // fidelity: upstream passes rtk->sol.rr — the filter's own
+            // previous output (which carries fixed-position accuracy once
+            // converged), NOT the noisy per-epoch SPP seed. the seed is only
+            // the cold-start fallback
+            sol_rr: if eng.x[0].abs() > 1e-9 {
                 [eng.x[0], eng.x[1], eng.x[2], 0.0, 0.0, 0.0]
+            } else if let Some(rr) = spp_rr {
+                [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0]
             } else {
                 [rr0[0], rr0[1], rr0[2], 0.0, 0.0, 0.0]
             },
