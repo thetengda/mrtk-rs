@@ -1667,3 +1667,10 @@ l6buf-time 回退（用最新 trop 时间为后备检索历元）将可用率 13
 4. pos 输出对比金标 960627.*.pos
 5. backup restore 接入填补 32%→更高可用率
 全部依赖件已就位，纯拼装工作。
+
+## trop_list 金标场景精确规范（下段入口补充）
+scenarios（utest_clas_trop_list.c）：
+1. 32 星恰好容纳（16 GPS+16 GAL）— satnum=32，prn[0]=satno(GPS,1) prn[15]=satno(GPS,16) prn[16]=satno(GAL,1) prn[31]=satno(GAL,16)，iono=40.3e16/(F1·F2)·stec
+2. 40 掩码截断为 32（CSSR_MAX_LOCAL_SV）— 前 20 GPS+12 GAL
+3. 40 列表溢出 — nsat=0 iod=-1 全零（拒绝语义）
+harness 复用 golden_mask_utest BitWriter/input_subframe + 新增 put_atmos(ST12)/put_grid(ST9)/put_netmask 构造器。rest_untouched 验证写越界为零。
