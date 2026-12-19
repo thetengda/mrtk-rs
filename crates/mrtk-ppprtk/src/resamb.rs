@@ -7,6 +7,7 @@
 use crate::state::StateLayout;
 
 /// per-satellite tracking inputs for ambiguity resolution
+#[derive(Clone)]
 pub struct SsatAr {
     pub outc: Vec<u32>,
     pub sys: i32,

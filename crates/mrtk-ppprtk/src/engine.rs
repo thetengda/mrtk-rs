@@ -19,6 +19,7 @@ pub const MAXREF: usize = 3;
 pub const CLAS_GAP_BRIDGE: f64 = 30.0;
 
 /// solution outcome of one epoch
+#[derive(Clone)]
 pub struct Solution {
     pub stat: i32,
     pub rr: [f64; 6],
@@ -29,6 +30,7 @@ pub struct Solution {
 }
 
 /// engine persistent state — the rtk_t equivalent for the PPP-RTK lane
+#[derive(Clone)]
 pub struct PppRtkEngine {
     pub chisq: f64,
     /// persistent geometry-free slip-detection memory across epochs —

@@ -5,6 +5,7 @@
 
 pub const MAXSAT: usize = 300;
 
+#[derive(Clone)]
 pub struct StateLayout {
     pub nf: usize,
     pub np: usize,
