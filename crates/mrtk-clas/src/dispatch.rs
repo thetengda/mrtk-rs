@@ -138,9 +138,19 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
         let ctype = getbitu(&ch.l6.buff, i0, 12) as i32;
         if ctype != 4073 {
             if std::env::var("SEQ_DEBUG").is_ok() {
+                let mut nonzero = 0usize;
+                let mut first_nz = 0usize;
+                for p in i0..ch.l6.havebit as usize {
+                    if getbitu(&ch.l6.buff, p, 1) != 0 {
+                        nonzero += 1;
+                        if first_nz == 0 {
+                            first_nz = p - i0;
+                        }
+                    }
+                }
                 eprintln!(
-                    "ctype-miss at nbit={} have={} prev_type={} ctype={}",
-                    i0, ch.l6.havebit, ch.last_subtype, ctype
+                    "ctype-miss at nbit={} have={} prev_type={} ctype={} trailing_nonzero={} first_nz_at={}",
+                    i0, ch.l6.havebit, ch.last_subtype, ctype, nonzero, first_nz
                 );
             }
             ch.l6.nbit = -1;
