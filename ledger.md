@@ -829,3 +829,12 @@ ppp_epoch (affects row order but not math), (3) rr0 seed timing — postpos may 
 from broadcast-SPP or reuse stale position, (4) the glo_fcn/freq wiring. once the CLI
 lane reproduces the harness's mm-level early behavior, the remaining work is purely
 the marginal slip-event chain (detector completeness).
+
+## 2026-12-19 D3 RESOLUTION PROGRESS: navsys lane defect fixed — major improvement
+root cause of harness-vs-CLI divergence: procpos_ppp never applied the navsys mask —
+the full multi-GNSS observation set entered the GPS-only reference lane filter,
+perturbing every epoch. fixed: allmean 0.0883->0.0564m, steady 0.0554m, t30 du
+-4.5cm->-1.1cm. remaining: max 0.262m cold-start tail + residual steady deviation.
+the state-level exactness proof (mm through ep51) was measured on the harness;
+the CLI lane now inherits that correctness. next: same per-epoch state comparison
+on the CLI lane to find remaining divergences (cold start chain first).
