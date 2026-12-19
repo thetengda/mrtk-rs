@@ -3126,3 +3126,13 @@ tow=230445 sat=86 f=0 yL=5.786 yP=2.188 cpc=2.917 prc=4.213 iono=1.436
 1. 对比脚本固化（本段 python 内联版入 tools/ 或 examples——M7 compare 模式）
 2. reset 循环破解——holdamb/fix-and-hold 机制移植（上游 mode=fix-and-hold 配置在案——hold 一旦固定即保持——我方未移植）——**fix-and-hold 可能是上游破局的钥匙机制**
 3. 上游 elmaskar=20°/hold_elevation=30°/partial_ar 配置对齐核查
+
+## 上游测量使用真相（01:40）——早窗 Galileo-only 过滤
+
+**$SAT tow230450 证据**：上游早期 FLOAT 窗 **GPS 全零残差 flag=0 未入滤波**——仅 Galileo E07/E27 有 ±2cm 残差——GPS lock=-5（minlock 期）Galileo=-4——**上游早期定位实质 Galileo-only 驱动**——GPS 入滤波更晚——与我方全系统混合策略根本不同
+
+**我方残差对比**（tow231000）：L1 散布 ±0.5m vs 上游固定态 cm 级——2-5×——含位置误差投影——非纯测量病
+
+**战略重定向候选**： Galileo 车道优先——上游既然 Galileo 早熟——我方 Galileo 断链（iono drops）修复的杠杆率重估升高——sat66/80/89 STEC 时序覆盖攻坚+Galileo-only 实验（GPS_EXCLUDE 门控对照）
+
+**CI 状态**：fmt 修复推送——跟进确认
