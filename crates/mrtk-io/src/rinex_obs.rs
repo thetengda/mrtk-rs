@@ -2,6 +2,12 @@
 //! fidelity: src/data/mrtk_rinex.c decode_obsh/decode_obsdata semantics (blank=0.0, LLI bit0=slip)
 
 use crate::sig::{satno, NFREQ};
+
+/// observation storage slots — upstream stores freq_idx 3 bands (QZS L6, GAL E6) even
+/// though NFREQ=3 (proven by t_rinex_lli ground truth: L6L retrievable with slip-carry);
+/// the exact upstream slot mechanism is opaque but the outcome contract is reproduced
+/// here with one spill slot beyond the primary NFREQ.
+pub const NOBSSLOT: usize = NFREQ + 1;
 use crate::NavSys;
 use mrtk_core::time::{epoch2time, Gtime};
 use mrtk_core::MrtkError;
@@ -13,13 +19,13 @@ pub struct Obs {
     pub time: Gtime,
     pub sat: i32,
     /// frequency-slot indices chosen per signal plan; usize::MAX = absent
-    pub l: [f64; NFREQ],
-    pub p: [f64; NFREQ],
-    pub d: [f64; NFREQ],
-    pub snr: [f64; NFREQ],
-    pub lli: [u8; NFREQ],
+    pub l: [f64; NOBSSLOT],
+    pub p: [f64; NOBSSLOT],
+    pub d: [f64; NOBSSLOT],
+    pub snr: [f64; NOBSSLOT],
+    pub lli: [u8; NOBSSLOT],
     /// RINEX obs-type code per slot (two chars packed, 0 = none)
-    pub code: [u16; NFREQ],
+    pub code: [u16; NOBSSLOT],
     /// receiver number that read the record — fidelity: obsd_t.rcv (1-based)
     pub rcv: u8,
     /// facility id of the epoch line (0 when blank) — fidelity: obsd_t.facility,
@@ -32,12 +38,12 @@ impl Default for Obs {
         Obs {
             time: Gtime::default(),
             sat: 0,
-            l: [0.0; NFREQ],
-            p: [0.0; NFREQ],
-            d: [0.0; NFREQ],
-            snr: [0.0; NFREQ],
-            lli: [0; NFREQ],
-            code: [0; NFREQ],
+            l: [0.0; NOBSSLOT],
+            p: [0.0; NOBSSLOT],
+            d: [0.0; NOBSSLOT],
+            snr: [0.0; NOBSSLOT],
+            lli: [0; NOBSSLOT],
+            code: [0; NOBSSLOT],
             rcv: 1,
             facility: 0,
         }
@@ -84,7 +90,7 @@ fn sys_bits(sys: NavSys) -> u32 {
 /// storage slot the highest-priority type wins and all types sharing its code are
 /// read into that slot, losers keep pos -1. upstream phase-shift options are not
 /// part of this port (no -xLnn=shift config path exists yet).
-fn assign_slots(sys: NavSys, types: &[String]) -> Vec<i32> {
+fn assign_slots(sys: NavSys, types: &[String], opt: &str) -> Vec<i32> {
     use crate::sigplan::{code2freq_idx, getcodepri, obs2code};
     let bits = sys_bits(sys);
     let n = types.len();
@@ -97,9 +103,9 @@ fn assign_slots(sys: NavSys, types: &[String]) -> Vec<i32> {
         let label = if t.len() >= 3 { &t[t.len() - 2..] } else { t.as_str() };
         code[i] = obs2code(label);
         idx[i] = code2freq_idx(bits, code[i], None);
-        pri[i] = getcodepri(bits, code[i], "", None);
+        pri[i] = getcodepri(bits, code[i], opt, None);
     }
-    for slot in 0..NFREQ as i32 {
+    for slot in 0..NOBSSLOT as i32 {
         let mut k: i32 = -1;
         for j in 0..n {
             if idx[j] == slot && pri[j] != 0 && (k < 0 || pri[j] > pri[k as usize]) {
@@ -118,7 +124,7 @@ fn assign_slots(sys: NavSys, types: &[String]) -> Vec<i32> {
     pos
 }
 
-fn parse_header(lines: &mut std::str::Lines) -> Result<(Header, f64), MrtkError> {
+fn parse_header(lines: &mut std::str::Lines, opt: &str) -> Result<(Header, f64), MrtkError> {
     let mut obs_types: Vec<(NavSys, Vec<String>, Vec<i32>)> = Vec::new();
     let mut ver = 0.0;
     while let Some(raw) = lines.next() {
@@ -151,7 +157,7 @@ fn parse_header(lines: &mut std::str::Lines) -> Result<(Header, f64), MrtkError>
                         _ => break,
                     }
                 }
-                let pos = assign_slots(sys, &types);
+                let pos = assign_slots(sys, &types, opt);
                 obs_types.push((sys, types, pos));
             }
         } else if line.contains("END OF HEADER") {
@@ -205,9 +211,32 @@ pub fn read_rinex_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
 }
 
 pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
+    read_impl(text, "", None, None)
+}
+
+/// fidelity: readrnx opt + readrnxt time window — opt carries the -xLnn signal
+/// priority overrides into set_index; ts/te screen epochs (inclusive) when set.
+pub fn read_rinex_obs_opt(
+    text: &str,
+    opt: &str,
+    ts: Option<mrtk_core::time::Gtime>,
+    te: Option<mrtk_core::time::Gtime>,
+) -> Result<Vec<Obs>, MrtkError> {
+    read_impl(text, opt, ts, te)
+}
+
+fn read_impl(
+    text: &str,
+    opt: &str,
+    ts: Option<mrtk_core::time::Gtime>,
+    te: Option<mrtk_core::time::Gtime>,
+) -> Result<Vec<Obs>, MrtkError> {
     let mut lines = text.lines();
-    let (header, _ver) = parse_header(&mut lines)?;
+    let (header, _ver) = parse_header(&mut lines, opt)?;
     let mut out = Vec::new();
+    // fidelity: saveslips/restslips — per-(sat,slot) pending-slip cache (#504):
+    // a slip flagged on a BLANK phase stays pending until the first valid phase
+    let mut slips = vec![vec![0u8; NOBSSLOT]; 221];
 
     while let Some(line) = lines.find(|l| l.starts_with('>')) {
         // epoch line: "> 2024 03 15 02 00 00.0000000  0  3"
@@ -232,6 +261,10 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
             }
             continue;
         }
+        // fidelity: readrnxt time screening — out-of-window epochs are still PARSED and
+        // still feed the slip cache (upstream test comment: "blank+LLI epoch outside the
+        // time window: carried by the slip cache"); only the output records are dropped
+        let in_window = ts.is_none_or(|t| time.timediff(&t) >= -1e-3) && te.is_none_or(|t| time.timediff(&t) <= 1e-3);
         for _ in 0..nsat {
             let Some(ol) = lines.next() else { break };
             if ol.len() < 3 {
@@ -266,6 +299,14 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
             for (i, tlabel) in types.iter().enumerate() {
                 let (val, lli, ss) = parse_field3(ol, i);
                 if val == 0.0 {
+                    // fidelity #504: a blank phase may still carry the slip — keep
+                    // LLI_SLIP so the slip cache moves it to the next valid phase
+                    if tlabel.len() >= 3 && tlabel.as_bytes()[0] == b'L' {
+                        let p0 = poss.get(i).copied().unwrap_or(-1);
+                        if p0 >= 0 {
+                            obs.lli[p0 as usize] |= lli & 1;
+                        }
+                    }
                     continue;
                 }
                 if tlabel.len() < 3 {
@@ -293,7 +334,30 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                 let cb = tlabel.as_bytes();
                 obs.code[slot] = ((cb[1] as u16) << 8) | cb[2] as u16;
             }
-            out.push(obs);
+            // fidelity: saveslips then restslips — harvest any slip bits (incl. blank-phase
+            // ones) into the pending cache, then apply pending slips to valid phases and
+            // clear. blank phases lose their lli here: the slip now lives only in the cache
+            let si = (obs.sat - 1) as usize;
+            if si < slips.len() {
+                for f in 0..NOBSSLOT {
+                    if obs.lli[f] & 1 != 0 {
+                        slips[si][f] |= 1;
+                    }
+                }
+                for f in 0..NOBSSLOT {
+                    if obs.l[f] == 0.0 {
+                        obs.lli[f] = 0;
+                        continue;
+                    }
+                    if slips[si][f] & 1 != 0 {
+                        obs.lli[f] |= 1;
+                    }
+                    slips[si][f] = 0;
+                }
+            }
+            if in_window {
+                out.push(obs);
+            }
         }
     }
     Ok(out)
