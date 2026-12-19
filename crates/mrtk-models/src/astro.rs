@@ -47,7 +47,7 @@ pub fn utc2gmst(t: Gtime, ut1_utc: f64) -> f64 {
 }
 
 /// fidelity: ast_args — iau 1980 nutation arguments l, l', F, D, omega
-fn ast_args(t: f64) -> [f64; 5] {
+pub(crate) fn ast_args(t: f64) -> [f64; 5] {
     #[rustfmt::skip]
     const FC: [[f64; 5]; 5] = [
         [134.96340251, 1717915923.2178, 31.8792, 0.051635, -0.00024470],
@@ -221,4 +221,58 @@ pub fn eci2ecef(tutc: Gtime, erpv: &[f64; 3]) -> ([f64; 9], f64) {
     let r = mm(&w, &rz(gast));
     let u = mm(&r, &mm(&n, &p)); // U = W Rz(gast) N P
     (u, gmst)
+}
+
+/// fidelity: sunmoonpos_eci — analytical sun/moon positions in eci (m). mrtk_astro.c
+pub fn sunmoonpos_eci(tut: Gtime) -> ([f64; 3], [f64; 3]) {
+    const AU: f64 = 149597870691.0;
+    const RE_WGS84: f64 = 6378137.0;
+    let ep2000 = [2000.0, 1.0, 1.0, 12.0, 0.0, 0.0];
+    let t = tut.timediff(&epoch2time(&ep2000)) / 86400.0 / 36525.0;
+    let f = ast_args(t);
+    let eps = 23.439291 - 0.0130042 * t;
+    let d2r = PI / 180.0;
+    let sine = (eps * d2r).sin();
+    let cose = (eps * d2r).cos();
+    // sun
+    let ms = 357.5277233 + 35999.05034 * t;
+    let ls = 280.460 + 36000.770 * t + 1.914666471 * (ms * d2r).sin() + 0.019994643 * (2.0 * ms * d2r).sin();
+    let rs = AU * (1.000140612 - 0.016708617 * (ms * d2r).cos() - 0.000139589 * (2.0 * ms * d2r).cos());
+    let sinl = (ls * d2r).sin();
+    let cosl = (ls * d2r).cos();
+    let rsun = [rs * cosl, rs * cose * sinl, rs * sine * sinl];
+    // moon
+    let lm = 218.32 + 481267.883 * t + 6.29 * f[0].sin() - 1.27 * (f[0] - 2.0 * f[3]).sin()
+        + 0.66 * (2.0 * f[3]).sin() + 0.21 * (2.0 * f[0]).sin() - 0.19 * f[1].sin() - 0.11 * (2.0 * f[2]).sin();
+    let pm = 5.13 * f[2].sin() + 0.28 * (f[0] + f[2]).sin() - 0.28 * (f[2] - f[0]).sin()
+        - 0.17 * (f[2] - 2.0 * f[3]).sin();
+    let rm = RE_WGS84
+        / ((0.9508 + 0.0518 * f[0].cos() + 0.0095 * (f[0] - 2.0 * f[3]).cos()
+            + 0.0078 * (2.0 * f[3]).cos() + 0.0028 * (2.0 * f[0]).cos())
+            * d2r)
+            .sin();
+    let sinl = (lm * d2r).sin();
+    let cosl = (lm * d2r).cos();
+    let sinp = (pm * d2r).sin();
+    let cosp = (pm * d2r).cos();
+    let rmoon = [
+        rm * cosp * cosl,
+        rm * (cose * cosp * sinl - sine * sinp),
+        rm * (sine * cosp * sinl + cose * sinp),
+    ];
+    (rsun, rmoon)
+}
+
+/// fidelity: sunmoonpos — ecef positions via eci2ecef. mrtk_astro.c
+pub fn sunmoonpos(tutc: Gtime, erpv: &[f64; 3]) -> ([f64; 3], [f64; 3], f64) {
+    let tut = tutc.timeadd(erpv[2]);
+    let (rs, rm) = sunmoonpos_eci(tut);
+    let (u, gmst) = eci2ecef(tutc, erpv);
+    let mut rsun = [0.0; 3];
+    let mut rmoon = [0.0; 3];
+    for i in 0..3 {
+        rsun[i] = u[i] * rs[0] + u[i + 3] * rs[1] + u[i + 6] * rs[2];
+        rmoon[i] = u[i] * rm[0] + u[i + 3] * rm[1] + u[i + 6] * rm[2];
+    }
+    (rsun, rmoon, gmst)
 }

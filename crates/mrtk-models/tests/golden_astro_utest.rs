@@ -1,6 +1,6 @@
 //! fidelity: tests/utest/t_ppp.c utest1 — eci2ecef exact matrix, tolerance 1e-11.
 use mrtk_core::time::epoch2time;
-use mrtk_models::astro::eci2ecef;
+use mrtk_models::astro::{eci2ecef, sunmoonpos};
 use std::f64::consts::PI;
 
 #[test]
@@ -22,5 +22,19 @@ fn utest1_eci2ecef_matrix() {
             let exp = u1[j + i * 3];
             assert!((got - exp).abs() < 1e-11, "U[{i},{j}] {got} vs {exp}");
         }
+    }
+}
+
+#[test]
+fn utest2_sunmoonpos() {
+    // fidelity: upstream de405 reference positions, 3% relative tolerance
+    let t = epoch2time(&[2010.0, 12.0, 31.0, 8.0, 9.0, 10.0]);
+    let erpv = [0.0; 3];
+    let (rsun, rmoon, _) = sunmoonpos(t, &erpv);
+    let rs = [70842740307.0837, 115293403265.153, -57704700666.9715];
+    let rm = [350588081.147922, 29854134.6432052, -136870369.169738];
+    for i in 0..3 {
+        assert!(((rsun[i] - rs[i]) / rsun[i]).abs() < 0.03, "sun[{i}]");
+        assert!(((rmoon[i] - rm[i]) / rmoon[i]).abs() < 0.03, "moon[{i}]");
     }
 }
