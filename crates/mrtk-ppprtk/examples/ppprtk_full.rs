@@ -382,6 +382,9 @@ fn main() {
                 continue;
             }
             let (el, azel) = satazel(&pos0, &e);
+            if std::env::var("EL_DEBUG").is_ok() && n_epochs == 30 {
+                eprintln!("el sat{} el={:.1}", o.sat, el.to_degrees());
+            }
             if el < 0.26 {
                 continue;
             }

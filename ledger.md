@@ -2345,3 +2345,13 @@ iono 原值:  v=-5.13   归零: v=-1.37   翻转: v=+2.39   → 完美线性 v(k
 - sat29/31 全链完美——引擎/装配/改正框架本身正确
 - STEC 解码位序/卫星索引语义与上游逐字一致（已对照排除）
 - sat96 iono=-1.12 负值可疑（slant TEC 应正——或 STEC 是相对基准的残差语义——解码 stec0+dstec 合成时再核对）
+
+## 仰角排除证伪 + 配置金矿 + 上游运行资产备齐（06:00 会话最终固化）
+
+**仰角证伪**：sat25@30°/sat26@49° 非低仰角（mask15° 不解释）；sat29@51° 同仰角却健康——**但关键异常：sat26@49° iono=6.52 vs sat29@51° iono=1.79——同仰角 3.6 倍差**——若大气梯度不能解释则是 STEC 值错误的独立旁证
+
+**上游配置揭示**（conf/claslib/rnx2rtkp.toml 完整在案）：
+- signals 含 G2W——GPS 车道是 **L1+L2** 不是 L1+L5——**车道级嫌疑**：我方 SLOT_MAP=[0,2] 用 L5——若上游对 GPS 用 L1+L2W，信号选择本身错位（QZS J5Q 存在混合）——**苏醒高优先核查**
+- snr_mask 启用、iono_compensation="meas"（测量补偿时间变化——我方未实现）、exclude_eclipse、min_ambiguities=6（我方 4）
+
+**上游直跑资产全部备齐**：/tmp/upstream_run/ 已解包——全部输入+ref_L6_2CH_RT.nmea/rtkrcv_clas_ref.nmea 参考+clas_grid.def+vrs obs——mrtk 二进制在 /home/ubuntu/repos/mrtklib/build/mrtk——conf/claslib/rtkrcv.toml 为实时车道配置——run_rtkrcv_test.sh 为运行范例
