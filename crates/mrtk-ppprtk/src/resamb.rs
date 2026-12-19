@@ -209,6 +209,8 @@ fn matmul_cm(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
 }
 
 pub struct ResambResult {
+    /// (sat-1, freq) members of the dd pairs — the fix/hold marking set
+    pub pairs_used: Vec<(usize, usize)>,
     pub ratio: f64,
     pub fixed: bool,
     pub xa: Vec<f64>,
@@ -243,12 +245,23 @@ pub fn resamb_validate(
             pa[i + j * na] = p[i + j * nx];
         }
     }
+    let mut pairs_used: Vec<(usize, usize)> = Vec::new();
+    for k in 0..nb {
+        for idx in [pairs.ind_i[k], pairs.ind_j[k]] {
+            let sat0 = idx % 300;
+            let fr = idx / 300;
+            pairs_used.push((sat0, fr));
+        }
+    }
+    pairs_used.sort_unstable();
+    pairs_used.dedup();
     let mut out = ResambResult {
         ratio,
         fixed: false,
         xa,
         pa,
         bias_fixed: Vec::new(),
+        pairs_used,
     };
     if s[0] <= 0.0 || ratio < thres || nb == 0 {
         return out;
@@ -366,4 +379,78 @@ mod tests {
         assert_eq!(pairs.nb, 2, "sat1 anchors, sat2/sat3 pair");
         assert_eq!(pairs.ind_i.len(), 2);
     }
+}
+
+// ---------------------------------------------------------------------------
+// fidelity: holdamb — after a validated fix (chi-square < hold threshold),
+// the fixed integer double-differences are pinned as pseudo-measurements with
+// variance varholdamb, pulling the float biases onto the integers every epoch.
+// satellites at fix[f]==2 enter the hold set and become fix[f]==3
+
+pub fn holdamb(
+    x: &mut [f64],
+    p: &mut [f64],
+    xa: &[f64],
+    ssat: &mut [SsatAr],
+    layout: &StateLayout,
+    nf: usize,
+    elmaskhold: f64,
+    varholdamb: f64,
+) -> usize {
+    let nx = x.len();
+    let na = layout.nr();
+    let maxsat = ssat.len();
+    let mut index: Vec<usize> = Vec::new();
+    let mut v: Vec<f64> = Vec::new();
+    let mut h = vec![0.0f64; 0];
+    // collect held candidates per frequency — upstream iterates system groups;
+    // the per-group reference collapse is equivalent for single-epoch pinning
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for f in 0..nf {
+        let mut group: Vec<(usize, usize)> = Vec::new(); // (sat-1, ib)
+        for i in 0..maxsat {
+            let s = &ssat[i];
+            if s.fix[f] == 2 && s.vsat[f] && s.el >= elmaskhold {
+                group.push((i, na + layout.ib(i + 1, f)));
+            }
+        }
+        if group.len() >= 2 {
+            rows.push(Vec::new());
+            let ridx = rows.len() - 1;
+            let ref_ib = group[0].1;
+            for &(si, ib) in &group {
+                ssat[si].fix[f] = 3;
+                index.push(ib);
+            }
+            for k in 1..group.len() {
+                let ib = group[k].1;
+                v.push((xa[ref_ib] - xa[ib]) - (x[ref_ib] - x[ib]));
+                rows[ridx].push(k); // marker
+                let mut row = vec![0.0f64; nx];
+                row[ref_ib] = 1.0;
+                row[ib] = -1.0;
+                h.extend_from_slice(&row);
+            }
+        }
+    }
+    let nv = v.len();
+    if nv == 0 {
+        return 0;
+    }
+    // h currently row-major nv×nx — filter needs column-major nx×nv: transpose
+    let mut hcm = vec![0.0f64; nx * nv];
+    for r in 0..nv {
+        for c in 0..nx {
+            hcm[c + r * nx] = h[r * nx + c];
+        }
+    }
+    let mut r = vec![0.0f64; nv * nv];
+    for i in 0..nv {
+        r[i + i * nv] = varholdamb;
+    }
+    if let Some(out) = crate::filter::filter2_update(x, p, &hcm, &v, &r, nx, nv) {
+        x.copy_from_slice(&out.xp);
+        p.copy_from_slice(&out.pp);
+    }
+    nv
 }

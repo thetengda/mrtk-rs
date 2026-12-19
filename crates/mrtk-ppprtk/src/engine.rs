@@ -104,6 +104,8 @@ use crate::udstate::{udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, Udion
 
 /// per-epoch inputs the caller (integration layer) must resolve
 pub struct EpochInput<'a> {
+    pub elmaskhold: f64,
+    pub varholdamb: f64,
     pub partial_ar: bool,
     pub dynamics: bool,
     pub time_gps_s: f64,
@@ -648,6 +650,41 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     }
                     eng.sol.stat = SOLQ_FIX;
                     eng.float_count = 0;
+                    // fidelity: successful validation marks the pair members
+                    // fix[f]=2 — the hold set for subsequent pinning
+                    {
+                        let pairs_used = &res_final.pairs_used;
+                        for &(si, fr) in pairs_used {
+                            if si < eng.ssat.len() && fr < eng.ssat[si].fix.len() {
+                                eng.ssat[si].fix[fr] = 2;
+                            }
+                        }
+                    }
+                    // fidelity: holdamb — pin fixed ambiguities as pseudo-
+                    // measurements when the post-fix chi-square passes the
+                    // stricter hold threshold (0.5)
+                    if eng.chisq < 0.5 || eng.chisq == 0.0 {
+                        let xa_copy = eng.xa.clone();
+                        let layout_ref = &eng.layout;
+                        let nx_copy = eng.x.len();
+                        let mut x_vec = eng.x.clone();
+                        let mut p_vec = eng.p.clone();
+                        let nheld = crate::resamb::holdamb(
+                            &mut x_vec,
+                            &mut p_vec,
+                            &xa_copy,
+                            &mut eng.ssat,
+                            layout_ref,
+                            nf,
+                            inp.elmaskhold,
+                            inp.varholdamb,
+                        );
+                        let _ = nx_copy;
+                        if nheld > 0 {
+                            eng.x = x_vec;
+                            eng.p = p_vec;
+                        }
+                    }
                 }
             }
         }

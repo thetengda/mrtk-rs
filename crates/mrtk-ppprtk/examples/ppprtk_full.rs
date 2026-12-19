@@ -1033,6 +1033,9 @@ fn main() {
             // fidelity: upstream partial_ar=true — exclusion retry breaks the
             // first-fix deadlock in marginal windows
             partial_ar: std::env::var("NO_PAR").is_err(),
+            // fidelity: upstream hold_elevation=30°, variance=0.001
+            elmaskhold: 30.0f64.to_radians(),
+            varholdamb: 0.001,
             dynamics: true,
             time_gps_s: t,
             // fidelity: upstream passes rtk->sol.rr — the CURRENT best position
