@@ -1,6 +1,7 @@
 //! fidelity: tests/utest/t_ppp.c utest1 — eci2ecef exact matrix, tolerance 1e-11.
 use mrtk_core::time::epoch2time;
 use mrtk_models::astro::{eci2ecef, sunmoonpos};
+use mrtk_models::tides::tidedisp_solid;
 use std::f64::consts::PI;
 
 #[test]
@@ -36,5 +37,17 @@ fn utest2_sunmoonpos() {
     for i in 0..3 {
         assert!(((rsun[i] - rs[i]) / rsun[i]).abs() < 0.03, "sun[{i}]");
         assert!(((rmoon[i] - rm[i]) / rmoon[i]).abs() < 0.03, "moon[{i}]");
+    }
+}
+
+#[test]
+fn utest3_tidedisp() {
+    // fidelity: upstream tidedisp solid-only vector at TSKB, 1 mm tolerance
+    let t = epoch2time(&[2010.0, 6.0, 7.0, 1.0, 2.0, 3.0]);
+    let rr = [-3957198.431, 3310198.621, 3737713.474];
+    let dp = [-0.05294, 0.075607, 0.03644];
+    let dr = tidedisp_solid(t, &rr, 1, &[0.0; 3]);
+    for i in 0..3 {
+        assert!((dr[i] - dp[i]).abs() < 0.001, "dr[{i}] {} vs {}", dr[i], dp[i]);
     }
 }
