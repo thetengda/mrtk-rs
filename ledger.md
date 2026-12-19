@@ -378,3 +378,31 @@ classes. This supersedes all earlier tolerance language in this ledger.
 4. PPP cold-start epoch0 tail (~3.6m) — NOT compliant; unresolved
 These four are the campaign's top targets. NO exceptions have been filed yet —
 the default assumption is implementation deviation, to be eliminated by debugging.
+
+### ATTACK PLAN — the four benchmark deviations (2026-12-19, execute in order):
+
+**D1. RTK epoch0 ratio 2.8 vs 24.85** (single deterministic epoch — most tractable):
+- upstream instrumentation point: resamb() in src/rtk/mrtk_rtkpos.c — dump the DD
+  ambiguity vector a[] and covariance Qa[] fed to lambda(), plus na/nv/sat list,
+  for epoch0 only. The FDUMP-instrumented build technique is proven (used for the
+  PPP boolean inversion case) — rebuild a fresh instrumented libmrtklib.a from
+  CURRENT upstream source (the stale one is untrustworthy per the audit rule).
+- ours: add a one-off debug print in mrtk-rtk resamb at epoch0 with identical layout.
+- compare a[]/Qa[] elementwise. The ratio difference with identical a would mean
+  Qa scaling; differing a means upstream ddres ud noise/bias accumulation.
+- suspects ranked: (i) integer-growth of x[] covariance before first lambda call —
+  upstream runs several prefit iterations?, (ii) iono-free vs raw ambiguity choice,
+  (iii) elevation weighting in the DD covariance R matrix.
+
+**D2. RTK mean 1.3cm**: likely dominated by D1's epoch0 + tail epochs. Fix D1 first,
+  re-measure before independent investigation.
+
+**D3. PPP steady 5.9cm / D4. cold start**: after the boolean-inversion fix the noise
+  median already beats upstream (0.021 vs 0.07m) — the residual is a small systematic
+  vertical offset + convergence tail. Plan: matrix-dump comparison of pppos epoch0
+  (the proven harness) — H/v/R per measurement row, plus the post-update x[]/P[]
+  diagonal. The ephemeris/clock chain is already verified to mm, so the residual
+  must be in the correction assembly (tides/relativity/antenna PCO) or seed path.
+  Check FIRST whether upstream's epoch0 uses RINEX approx pos seed while ours starts
+  cold — the read_approx_pos seeding was added for CLI but verify the PPP lane path
+  actually receives it (the seeds pass through Inputs not postpos()).
