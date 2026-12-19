@@ -415,8 +415,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                     }
                 }
             }
-            if gf_slip || std::env::var("PPP_GFDBG").is_ok() {
-                eprintln!("GF slip sat{}", sat);
+            if gf_slip {
+                eprintln!("GF slip ep{} sat{}", EPOCH_NO.with(|e| e.get()), sat);
             }
         }
         for f in 0..NFREQ {

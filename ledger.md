@@ -999,3 +999,19 @@ PPP_SEEDDBG/PPP_ELMINDBG/PPP_ELV/PPP_ROWS/PPP_GFDBG/PPP_LLIDBG/PPP_DEBUG.
   precision — NOT YET COMPLIANT. early epochs mm-exact; residual concentrated
   t2400+ tail. all structural semantics verified aligned; divergence is accumulated
   marginal-event timing noise propagated through random-walk states.
+
+## 2026-12-19 D3 session 14: detector timing comparison — key events match, counts differ
+upstream GF slip dump (MRTK_SLIPDUMP): 46 events total. sat10: sec433560/ep52 dg0.0568,
+ep54 dg0.0501, sec435090 dg14.35 (big real slip), sec435210 dg-6.08.
+mine: 30 GF events total; sat10 ep52/ep54/ep103 — KEY MARGINAL EVENTS MATCH in timing.
+the 46-vs-30 count gap means mine misses ~1/3 of upstream's marginal detections on
+various satellites — each missed detection is a bias/iono state that never resets,
+diverging forward. PROBABLE CAUSE: upstream gfmeas uses sigplan-resolved slots and
+freq pairs possibly differing from mine for some satellites, or upstream's gf memory
+per-frequency (mine single shared) — upstream detslp_gf loops f=1..nf and stores
+gf[f] per frequency; mine stores one gf for the L1-L2 pair only. ALSO missing
+entirely: detslp_dop, detslp_code, detslp_ssr chains — each can fire events mine
+never sees (the remaining detection asymmetry), plus detslp_ll edge semantics.
+NEXT session entry: compare the full event lists (/tmp/upslip.txt vs PPP_DEBUG output)
+sat by sat, find which sats mine misses, port per-frequency gf memory + remaining
+detectors. this is the final mile for M7 PPP compliance.
