@@ -117,6 +117,9 @@ pub struct PppSsat {
     pub gf: f64,
     /// Melbourne-Wubbena combination memory (fidelity: ssat.mw)
     pub mw: f64,
+    /// last elevation used in residual generation (fidelity: ssat.azel[1]) — upstream
+    /// process noise reads the PREVIOUS epoch's elevation, not the current one
+    pub azel_el: f64,
     /// epoch of the last gf value (fidelity: ssat.gft)
     pub gft: Gtime,
     /// learned gf rate m/s (fidelity: ssat.gfr)
@@ -306,8 +309,11 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             // fidelity: udiono_ppp — elevation-scaled process noise + phase steering:
             // the slant iono state is stepped by the change in carrier-derived iono (mm-precision
             // phase evolution) so the state tracks ionospheric drift between measurement updates
-            // fidelity: udiono_ppp — elevation clamped BEFORE sin: sin(max(el,5deg))
-            let sinel = azels[k][1].max(5.0f64.to_radians()).sin();
+            // fidelity: udiono_ppp — process noise uses ssat.azel, the PREVIOUS epoch's
+            // elevation (updated in ppp_res), clamped before sin: sin(max(el,5deg))
+            let elmem = ppp.ssat[(sat - 1) as usize].azel_el;
+            let eluse = if elmem > 0.0 { elmem } else { azels[k][1] };
+            let sinel = eluse.max(5.0f64.to_radians()).sin();
             ppp.p[i + i * NX] += (ppp.opt.prn[1] / sinel) * (ppp.opt.prn[1] / sinel) * ppp.tt.abs();
             if o.l[0] == 0.0 || o.l[1] == 0.0 {
                 continue;
@@ -1081,6 +1087,7 @@ fn ppp_res(
             continue;
         }
         let (el, _az) = satazel(&pos, &e);
+        ppp.ssat[(sat - 1) as usize].azel_el = el;
         if std::env::var("PPP_ELMINDBG").is_ok() && EPOCH_NO.with(|e| e.get()) == 1 {
             eprintln!(
                 "elmin value {:.4} rad ({:.1} deg)",

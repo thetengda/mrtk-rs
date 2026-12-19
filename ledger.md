@@ -966,3 +966,17 @@ PPP_SEEDDBG/PPP_ELMINDBG/PPP_ELV/PPP_ROWS/PPP_GFDBG/PPP_LLIDBG/PPP_DEBUG.
   (4) deeper: per-epoch P evolution row-level comparison over many epochs (expensive).
 - next-session entry point: test candidate (1) first — cheap: use previous-epoch azel
   memory in udiono/udbias process noise exactly as upstream ssat.azel semantics.
+
+## 2026-12-19 D3 session 12c: const_iono exonerated by nv match; azelmem ported
+- const_iono constraint exonerated cheaply: nv identical 28 both sides at ep100 — if
+  ionocorr pseudo-rows were active upstream, nv would exceed mine. OFF both sides.
+- azelmem (previous-epoch elevation in process noise, upstream ssat.azel semantics)
+  ported — fidelity-correct, no numeric change (0.0213 vs 0.0214 noise-level).
+- PLATEAU CONFIRMED at allmean 0.0213m / max 0.081m. everything structural aligned.
+  deep-dive remaining: (a) ionc/phase-iono memory chain with dion reset logic —
+  upstream udiono computes ionc per epoch and RESETS THE IONO STATE when the
+  ionc difference jumps (slip-coupled iono reset) — MINE LACKS THIS ENTIRELY —
+  this is now the TOP candidate: it directly shapes iono-state evolution, exactly
+  where the divergence lives; (b) full per-epoch P evolution comparison.
+- NEXT SESSION FIRST MOVE: port the ionc chain from upstream udiono_ppp (the part
+  after process noise: ionc computation, dion jump detection, state reset semantics).
