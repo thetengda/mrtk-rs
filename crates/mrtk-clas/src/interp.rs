@@ -149,3 +149,108 @@ pub fn trop_data_ratio(
     }
     Some(((ztd_raw - zwd_raw) / tdvd, zwd_raw / twvd))
 }
+
+// ---------------------------------------------------------------------------
+// MOPS seasonal meteorology + troposphere vertical delays
+// fidelity: mrtklib src/clas/mrtk_clas_grid.c get_mops/get_Tdv/get_Twv/get_stTv
+
+/// MOPS seasonal lookup — pressure/temp/water-vapor/lapse rates interpolated
+/// in latitude and seasonal phase. returns (p0 mbar, t0 K, e0 mbar, beta0, lambda0)
+pub fn get_mops(lat_rad: f64, doy: f64) -> Option<(f64, f64, f64, f64, f64)> {
+    let latdeg = lat_rad.to_degrees().abs(); // hemispheres symmetric via the seasonal phase
+    let dmin = 28.0f64;
+    let interval = [15.0, 30.0, 45.0, 60.0, 75.0];
+    let p_ave = [1013.25, 1017.25, 1015.75, 1011.75, 1013.00];
+    let t_ave = [299.65, 294.15, 283.15, 272.15, 263.65];
+    let w_ave = [26.31, 21.79, 11.66, 6.78, 4.11];
+    let tl_ave = [6.30e-3, 6.05e-3, 5.58e-3, 5.39e-3, 4.53e-3];
+    let wl_ave = [2.77, 3.15, 2.57, 1.81, 1.55];
+    let p_s = [0.00, -3.75, -2.25, -1.75, -0.50];
+    let t_s = [0.00, 7.00, 11.00, 15.00, 14.50];
+    let w_s = [0.00, 8.85, 7.24, 5.36, 3.39];
+    let tl_s = [0.00e-3, 0.25e-3, 0.32e-3, 0.81e-3, 0.62e-3];
+    let wl_s = [0.00, 0.33, 0.46, 0.74, 0.30];
+    let cosv = (2.0 * std::f64::consts::PI * (doy - dmin) / 365.25).cos();
+    let row = |ave: &[f64; 5], sea: &[f64; 5], i: usize| ave[i] - sea[i] * cosv;
+    if !(15.0..=75.0).contains(&latdeg) {
+        return None;
+    }
+    // bracketing rows + linear interpolation in latitude
+    let (k, frac) = if latdeg <= 15.0 {
+        (0usize, 0.0f64)
+    } else if latdeg >= 75.0 {
+        (3, 1.0)
+    } else {
+        let mut k = 0;
+        for i in 0..4 {
+            if latdeg >= interval[i] && latdeg < interval[i + 1] {
+                k = i;
+                break;
+            }
+        }
+        (k, (latdeg - interval[k]) / (interval[k + 1] - interval[k]))
+    };
+    let lerp = |ave: &[f64; 5], sea: &[f64; 5]| {
+        let a = row(ave, sea, k);
+        let b = row(ave, sea, (k + 1).min(4));
+        a + (b - a) * frac
+    };
+    Some((
+        lerp(&p_ave, &p_s),
+        lerp(&t_ave, &t_s),
+        lerp(&w_ave, &w_s),
+        lerp(&tl_ave, &tl_s),
+        lerp(&wl_ave, &wl_s),
+    ))
+}
+
+// fidelity: get_Tdv — dry vertical delay scale
+pub fn get_tdv(lat_rad: f64, hs: f64, ps: f64) -> f64 {
+    2.2768 / (1.0 - 0.00266 * (2.0 * lat_rad).cos() - 2.8e-7 * hs) * ps * 0.001
+}
+
+// fidelity: get_Twv — wet vertical delay scale
+pub fn get_twv(ts: f64, es: f64) -> f64 {
+    2.2768 * (1255.0 / ts + 0.05) * es * 0.001
+}
+
+/// surface vertical delay scales at the user location
+/// fidelity: get_stTv — MOPS seasonal surface values extrapolated to height
+pub fn get_sttv(doy: f64, lat_rad: f64, hs_ell: f64, hg_geoid: f64) -> Option<(f64, f64)> {
+    let (p0, t0_, e0, beta0, lambda0) = get_mops(lat_rad, doy)?;
+    let g = 9.80665f64;
+    let rd = 287.0537625f64;
+    let hs = hs_ell - hg_geoid;
+    let ts = t0_ - beta0 * hs;
+    let ps = p0 * (1.0 - beta0 * hs / t0_).powf(g / (rd * beta0));
+    let mut es = e0 * (1.0 - beta0 * hs / t0_).powf((lambda0 + 1.0) * g / (rd * beta0));
+    // saturation vapor pressure cap
+    let t0k = 273.15f64;
+    let tc = ts - t0k;
+    let et = 6.11 * (ts / t0k).powf(-5.3) * (25.2 * tc / ts).exp();
+    if es > et {
+        es = et;
+    }
+    Some((get_tdv(lat_rad, hs, ps), get_twv(ts, es)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mops_midlat_reasonable() {
+        let (p, t, _e, beta, _l) = get_mops(35.0f64.to_radians(), 100.0).unwrap();
+        assert!((1011.0..=1018.0).contains(&p), "p {p}");
+        assert!((270.0..=300.0).contains(&t), "t {t}");
+        assert!((0.004..=0.007).contains(&beta), "beta {beta}");
+    }
+
+    #[test]
+    fn sttv_positive_scales() {
+        let (tdv, twv) = get_sttv(100.0, 35.0f64.to_radians(), 50.0, 30.0).unwrap();
+        // dry zenith ~2.3m at sea level, wet ~0.1-0.2m
+        assert!((2.2..=2.4).contains(&tdv), "tdv {tdv}");
+        assert!((0.0..=0.4).contains(&twv), "twv {twv}");
+    }
+}
