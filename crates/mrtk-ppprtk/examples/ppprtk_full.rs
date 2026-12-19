@@ -977,6 +977,20 @@ fn main() {
             mrtk_spp::pntpos(&spobs, &nav, &mrtk_spp::SppOptions::default(), &nav.ion_gps)
                 .map(|s| s.rr)
         };
+        if std::env::var("SERIES_DEBUG").is_ok() && n_epochs % 300 == 100 {
+            for probe_sat in [66i32, 80, 86, 89] {
+                let n_member = series
+                    .iter()
+                    .filter(|se| se.data.iter().any(|d| d.sat == probe_sat))
+                    .count();
+                let fresh = series
+                    .iter()
+                    .filter_map(|se| se.data.iter().find(|d| d.sat == probe_sat))
+                    .map(|d| (t - d.time_gps_s) as i64)
+                    .min();
+                eprintln!("series ep{} sat{} member_of={} freshest_age={:?}", n_epochs, probe_sat, n_member, fresh);
+            }
+        }
         if std::env::var("BISOBS_DEBUG").is_ok() && (1566921639.0 - t).abs() < 0.5 {
             eprintln!(
                 "bisobs f0={} f1={}",
