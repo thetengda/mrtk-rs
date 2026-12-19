@@ -88,8 +88,8 @@ impl Default for ClasCorr {
         ClasCorr {
             stec: vec![StecGrid::default(); CLAS_MAX_GP],
             zwd: vec![ZwdGrid::default(); CLAS_MAX_GP],
-            cbias: Box::new([[0.0; MAXCODE]; MAXSAT]),
-            pbias: Box::new([[0.0; MAXCODE]; MAXSAT]),
+            cbias: Box::new([[-10000.0; MAXCODE]; MAXSAT]),
+            pbias: Box::new([[-10000.0; MAXCODE]; MAXSAT]),
             discnt: Box::new([[0; MAXCODE]; MAXSAT]),
             smode: Box::new([[0; MAXCODE]; MAXSAT]),
             deph0: [0.0; MAXSAT],

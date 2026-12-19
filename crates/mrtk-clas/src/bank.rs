@@ -251,8 +251,8 @@ impl Default for BiasBankEntry {
             iod: [0; MAXSAT],
             smode: Box::new([[0; MAXCODE]; MAXSAT]),
             sflag: Box::new([[0; MAXCODE]; MAXSAT]),
-            cbias: Box::new([[0.0; MAXCODE]; MAXSAT]),
-            pbias: Box::new([[0.0; MAXCODE]; MAXSAT]),
+            cbias: Box::new([[-10000.0; MAXCODE]; MAXSAT]),
+            pbias: Box::new([[-10000.0; MAXCODE]; MAXSAT]),
             discnt: Box::new([[0; MAXCODE]; MAXSAT]),
         }
     }
