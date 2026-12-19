@@ -82,6 +82,20 @@ pub const CLIGHT: f64 = 299792458.0;
 pub const OMGE: f64 = 7.2921151467e-5;
 
 /// geometric distance with sagnac correction. fidelity: geodist
+/// enu vector to ecef. fidelity: mrtk_coords.c enu2ecef — transpose rotation of xyz2enu
+pub fn enu2ecef(pos: &[f64; 3], e: &[f64; 3]) -> [f64; 3] {
+    let em = xyz2enu(pos);
+    // column-major E: r[i] = sum_j E[i + j*3] * e[j] is the NN product; the transpose
+    // product r = E^T e uses r[i] = sum_j E[j + i*3] * e[j]
+    // upstream matmul("TN"): r[i] = sum_j E[j + i*3] e[j] — column i of the
+    // column-major matrix dotted with e
+    let mut r = [0.0; 3];
+    for i in 0..3 {
+        r[i] = em[i] * e[0] + em[i + 3] * e[1] + em[i + 6] * e[2];
+    }
+    r
+}
+
 pub fn geodist(rs: &[f64; 3], rr: &[f64; 3]) -> (f64, [f64; 3]) {
     let rn = (rs[0] * rs[0] + rs[1] * rs[1] + rs[2] * rs[2]).sqrt();
     if rn < RE_WGS84 {
