@@ -385,7 +385,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             inp.glomodear,
             inp.qzsmodear,
         );
-        if std::env::var("AR_DEBUG").is_ok() && inp.time_gps_s % 60.0 < 1.0 {
+        if std::env::var("AR_DEBUG").is_ok()
+            && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
+            && (1566921626.0..=1566921635.0).contains(&inp.time_gps_s)
+        {
             eprintln!(
                 "ar ep t={:.0} nb={} minamb={}",
                 inp.time_gps_s, pairs.nb, inp.minamb
@@ -398,7 +401,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             // vector and covariance; the port lives in mrtk-rtk::lambda
             let mut f_out = vec![0.0f64; pairs.nb * 2];
             let mut s_out = vec![0.0f64; 2];
-            if std::env::var("AR_DEBUG").is_ok() && inp.time_gps_s % 60.0 < 1.0 {
+            if std::env::var("AR_DEBUG").is_ok()
+                && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
+                && (1566921626.0..=1566921635.0).contains(&inp.time_gps_s)
+            {
                 let fracs: Vec<String> = y
                     .iter()
                     .take(10)
@@ -419,7 +425,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     &s_out,
                     inp.thresar,
                 );
-                if std::env::var("AR_DEBUG").is_ok() && inp.time_gps_s % 60.0 < 1.0 {
+                if std::env::var("AR_DEBUG").is_ok()
+                    && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
+                    && (1566921626.0..=1566921635.0).contains(&inp.time_gps_s)
+                {
                     eprintln!("ar validate ratio={:.2} fixed={}", res.ratio, res.fixed);
                 }
                 eng.sol.ratio = res.ratio;
