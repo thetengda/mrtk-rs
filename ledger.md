@@ -1587,3 +1587,29 @@ utest vectors to wire later: utest_clas_l6 continuity/week-ref/discnt state mach
 - iono 状态在 PPP-RTK 初值 1e-6（非 GF 初始化——STEC 改正替代）
 - trop init INIT_ZWD=0.15，非 sbstropcorr（与单 PPP 不同！）
 - prtk_ctx 全局：use_ch/pre_use_ch 通道选择记忆、float_count/floatcnt_reset、tupd
+
+## PPP-RTK 引擎骨架端到端成型（2026-12-19 22:20 更新）
+
+**mrtk-ppprtk 全链路结构完成**（CI 绿，10/10 测试）：
+state/udpos/udtrop/udion/udbias/detslp/ddres/ddcov/filter2/ddmat/resamb/restamb + **engine.rs 历元编排**（时间更新→测量更新→AR 全周期，真实 lambda 已接线）
+
+**验证数据已定位**：`tests/data/claslib/`（上游仓库）——
+- 金标输出 960627.19.pos / 960627.25.pos
+- 配置 gps_l1l5.toml/l1l2l5.toml/iono_comp_ssr.toml/alpha_0p1.toml
+- 参考 nmea 多车道（L6/2CH/VRS/AUTH/L1CL5 等）
+- 压缩测试数据 claslib_testdata.tar.gz（含 rover obs + L6 流）
+- generate_reference*.sh 是金标生成协议
+
+**已知简化**（必须在验证前补齐或记录在案）：
+1. ddres 单通道版——l6mrg 多通道分支未接
+2. residual_test 测量剔除未移植（filter2 直接全量接收）
+3. niter×MAXREF 精化循环简化为单遍
+4. block_counts 回退为单块（ddcov 分块近似）
+5. ionmapf_simple 近似映射（需接 mrtk-models 真值）
+6. 引擎 ssat outc/gf 记忆跨历元持久化未完整
+
+**下一精确任务**：
+1. 解压 claslib_testdata.tar.gz 勘察输入格式（obs/nav/l6）
+2. 写端到端线束：RINEX obs + L6 流 → 引擎历元循环 → pos 输出对比金标
+3. 迭代消除差异（参考 M7 战役方法论：上游插桩+逐层对比）
+4. 简化项按影响大小逐个对齐
