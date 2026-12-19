@@ -286,7 +286,9 @@ fn main() {
                             }
                         }
                     }
-                    dts_c += clk_m / CLIGHT;
+                    if std::env::var("NO_CLK").is_err() {
+                        dts_c += clk_m / CLIGHT;
+                    }
                 }
             }
             let (r, e) = geodist(&rs_c, &rr0);
