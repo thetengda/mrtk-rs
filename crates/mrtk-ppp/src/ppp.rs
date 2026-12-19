@@ -244,7 +244,9 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
         if f0 == 0.0 || f1 == 0.0 {
             continue;
         }
-        let denom = 1.0 - (f0 / f1) * (f0 / f1);
+        // fidelity: udiono_ppp denominator — SQR(FREQ1/f0)-SQR(FREQ1/f1): the slant
+        // iono state is ALWAYS in GPS-L1-equivalent metres, even for other systems
+        let denom = (FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1);
         if ppp.x[i] == 0.0 {
             if o.p[0] == 0.0 || o.p[1] == 0.0 {
                 continue;
@@ -367,7 +369,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
                 let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
                 let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
-                let ion = (p0 - p1) / (1.0 - (f0 / f1) * (f0 / f1));
+                // fidelity: same GPS-L1-referenced denominator as udiono_ppp
+                let ion = (p0 - p1) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
                 // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
                 let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
                 initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
