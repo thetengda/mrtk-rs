@@ -51,11 +51,68 @@ fn sys_from_char(c: char) -> Option<NavSys> {
 }
 
 struct Header {
-    obs_types: Vec<(NavSys, Vec<String>)>, // per system, ordered obs type labels like "C1C","L1C","D1C","S1C"
+    /// per system: ordered obs type labels ("C1C",...) plus each type's assigned storage
+    /// slot — fidelity: rinex.c set_index pos[], -1 when the type loses the priority
+    /// competition for its band slot or maps outside NFREQ
+    obs_types: Vec<(NavSys, Vec<String>, Vec<i32>)>,
+}
+
+
+/// navsys -> upstream system bits for the sigplan tables
+fn sys_bits(sys: NavSys) -> u32 {
+    use crate::sigplan::*;
+    match sys {
+        NavSys::Gps => SYS_GPS,
+        NavSys::Glo => SYS_GLO,
+        NavSys::Gal => SYS_GAL,
+        NavSys::Qzs => SYS_QZS,
+        NavSys::Sbs => SYS_SBS,
+        NavSys::Cmp => SYS_CMP,
+        NavSys::Irn => SYS_IRN,
+    }
+}
+
+/// fidelity: rinex.c set_index — every header type gets its band slot from
+/// code2freq_idx under the default plan and its priority from getcodepri; for each
+/// storage slot the highest-priority type wins and all types sharing its code are
+/// read into that slot, losers keep pos -1. upstream phase-shift options are not
+/// part of this port (no -xLnn=shift config path exists yet).
+fn assign_slots(sys: NavSys, types: &[String]) -> Vec<i32> {
+    use crate::sigplan::{code2freq_idx, getcodepri, obs2code};
+    let bits = sys_bits(sys);
+    let n = types.len();
+    let mut idx = vec![0i32; n];
+    let mut pri = vec![0i32; n];
+    let mut pos = vec![-1i32; n];
+    let mut code = vec![0u8; n];
+    for (i, t) in types.iter().enumerate() {
+        // rinex obs type labels are C1C/L1C/... — the code is the last two chars
+        let label = if t.len() >= 3 { &t[t.len() - 2..] } else { t.as_str() };
+        code[i] = obs2code(label);
+        idx[i] = code2freq_idx(bits, code[i], None);
+        pri[i] = getcodepri(bits, code[i], "", None);
+    }
+    for slot in 0..NFREQ as i32 {
+        let mut k: i32 = -1;
+        for j in 0..n {
+            if idx[j] == slot && pri[j] != 0 && (k < 0 || pri[j] > pri[k as usize]) {
+                k = j as i32;
+            }
+        }
+        if k < 0 {
+            continue;
+        }
+        for j in 0..n {
+            if code[j] == code[k as usize] {
+                pos[j] = slot;
+            }
+        }
+    }
+    pos
 }
 
 fn parse_header(lines: &mut std::str::Lines) -> Result<(Header, f64), MrtkError> {
-    let mut obs_types: Vec<(NavSys, Vec<String>)> = Vec::new();
+    let mut obs_types: Vec<(NavSys, Vec<String>, Vec<i32>)> = Vec::new();
     let mut ver = 0.0;
     while let Some(raw) = lines.next() {
         let owned = raw.to_string();
@@ -87,7 +144,8 @@ fn parse_header(lines: &mut std::str::Lines) -> Result<(Header, f64), MrtkError>
                         _ => break,
                     }
                 }
-                obs_types.push((sys, types));
+                let pos = assign_slots(sys, &types);
+                obs_types.push((sys, types, pos));
             }
         } else if line.contains("END OF HEADER") {
             break;
@@ -121,13 +179,6 @@ fn parse_field3(line: &str, idx: usize) -> (f64, u8, u8) {
     (val, lli, ss)
 }
 
-/// Assign an obs type label (e.g. "1C") to a frequency slot using the preference table.
-fn slot_for(sys: NavSys, label: &str) -> Option<usize> {
-    if label.len() != 2 {
-        return None;
-    }
-    (0..NFREQ).find(|&slot| crate::sig::preferred_codes(sys, slot).contains(&label))
-}
 
 /// Read a RINEX 3.x observation file into per-satellite epoch observations.
 pub fn read_rinex_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
@@ -172,7 +223,14 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                 continue;
             };
             let prn: i32 = ol[1..3].trim().parse().unwrap_or(0);
-            let prn = if sys == NavSys::Qzs { prn + 192 } else { prn };
+            // fidelity: rinex3 satellite numbering — QZSS Jnn = prn+192, SBAS Snn = prn+100
+            let prn = if sys == NavSys::Qzs {
+                prn + 192
+            } else if sys == NavSys::Sbs {
+                prn + 100
+            } else {
+                prn
+            };
             let sat = satno(sys, prn);
             if sat == 0 {
                 continue;
@@ -182,7 +240,7 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                 sat,
                 ..Default::default()
             };
-            let Some((_, types)) = header.obs_types.iter().find(|(s, _)| *s == sys) else {
+            let Some((_, types, poss)) = header.obs_types.iter().find(|(s, _, _)| *s == sys) else {
                 continue;
             };
             for (i, tlabel) in types.iter().enumerate() {
@@ -194,10 +252,13 @@ pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                     continue;
                 }
                 let kind = tlabel.as_bytes()[0];
-                let band_label = &tlabel[1..3];
-                let Some(slot) = slot_for(sys, band_label) else {
+                // fidelity: storage slot from the header-time priority competition,
+                // not a per-field preference lookup
+                let p = poss.get(i).copied().unwrap_or(-1);
+                if p < 0 {
                     continue;
-                };
+                }
+                let slot = p as usize;
                 match kind {
                     b'C' => obs.p[slot] = val,
                     b'L' => {
