@@ -690,12 +690,25 @@ fn main() {
                 if let Some(zg) = corr.zwd.get(g.index) {
                     if let Some(zd) = zg.data {
                         let age = t - zd.time_gps_s;
+                        // fidelity: upstream normalizes by the seasonal vertical
+                        // delays AT THE GRID POINT (get_stTv), not constants
+                        let doy = {
+                            let sec_of_year = t - 1546300800.0; // 2019-01-01 unix
+                            sec_of_year / 86400.0 + 1.0
+                        };
+                        let glat = g.pos[0].to_radians();
+                        let gh = mrtk_models::geoid::geoidh(&[
+                            g.pos[0].to_radians(),
+                            g.pos[1].to_radians(),
+                        ]);
+                        let (tdv_g, twv_g) = mrtk_clas::interp::get_sttv(doy, glat, g.pos[2], gh)
+                            .unwrap_or((2.3, 0.15));
                         if let Some((zr, wr)) = mrtk_clas::interp::trop_data_ratio(
                             zd.ztd as f64,
                             zd.zwd as f64,
                             age,
-                            2.3,
-                            0.15,
+                            tdv_g,
+                            twv_g,
                         ) {
                             if n_epochs == 0 && o.sat == 26 {
                                 println!("interp g{}: ztd={:.3} zwd={:.3} age={age:.0} zr={zr:.2} wr={wr:.2}", g.index, zd.ztd, zd.zwd);
@@ -718,8 +731,15 @@ fn main() {
             // component; nmf gives the pair directly
             let (m_d, m_w) = mrtk_models::atmos::nmf(time, &pos0, &azel_pair);
             let _ = mrtk_models::atmos::tropmapf(time, &pos0, &azel_pair);
+            // fidelity: user-location seasonal vertical delays (get_stTv)
+            let (tdv_u, twv_u) = {
+                let sec_of_year = t - 1546300800.0;
+                let doy = sec_of_year / 86400.0 + 1.0;
+                let gh = mrtk_models::geoid::geoidh(&pos_llh);
+                mrtk_clas::interp::get_sttv(doy, pos_llh[0], pos0[2], gh).unwrap_or((2.3, 0.15))
+            };
             let trop_corr =
-                mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, 2.3, 0.15, m_d, m_w);
+                mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, tdv_u, twv_u, m_d, m_w);
             if n_epochs == 0 && o.sat == 26 {
                 println!("tropprobe: ztdr={ztd_ratio:.3} zwdr={zwd_ratio:.3} md={m_d:.2} mw={m_w:.2} wsum={wsum:.2}");
             }
