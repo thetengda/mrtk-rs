@@ -42,6 +42,7 @@ fn hexval(h: u8) -> Option<u32> {
 
 /// incremental decoder — fidelity: chunk_decode; consumes from input slice,
 /// returns (bytes_written, input_consumed) or Err on malformed input
+#[allow(clippy::result_unit_err)]
 pub fn chunk_decode(
     dec: &mut ChunkDec,
     input: &[u8],
@@ -72,9 +73,9 @@ pub fn chunk_decode(
                                 .position(|&b| b == 0)
                                 .unwrap_or(CHUNK_HDR_MAX)
                         };
-                        let mut valid = true;
-                        for i in 0..nhex {
-                            match hexval(dec.hdr[i]) {
+                        let valid = true;
+                        for &hb in dec.hdr.iter().take(nhex) {
+                            match hexval(hb) {
                                 Some(d) => {
                                     size = (size << 4) | d;
                                     ndigits += 1;
@@ -171,9 +172,10 @@ pub fn chunk_decode(
 
 /// encoder — fidelity: chunk_encode: "sizehex\r\n<payload>" or the zero terminator;
 /// returns bytes written or Err if the buffer is too small
+#[allow(clippy::result_unit_err)]
 pub fn chunk_encode(out: &mut [u8], data: &[u8]) -> Result<usize, ()> {
     let hdr = format!("{:x}\r\n", data.len());
-    let need = hdr.len() + data.len() + if data.is_empty() { 2 } else { 2 };
+    let need = hdr.len() + data.len() + 2;
     // fidelity: upstream writes hdr + payload + trailing \r\n; empty chunk is the
     // terminator "0\r\n\r\n"
     if out.len() < need {
@@ -238,7 +240,7 @@ pub fn http_find_header<'a>(buff: &'a [u8], name: &str) -> Option<&'a [u8]> {
         .collect::<Vec<_>>();
     let mut p = 0usize;
     while p < nb {
-        if p + nlen + 1 <= nb
+        if p + nlen < nb
             && buff[p..p + nlen]
                 .iter()
                 .map(|c| c.to_ascii_lowercase())
