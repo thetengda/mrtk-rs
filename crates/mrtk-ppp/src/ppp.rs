@@ -75,6 +75,10 @@ pub struct PppSsat {
 }
 
 pub struct Ppp {
+    /// satellite OSB corrections in metres, stored NEGATED per upstream udsatcb/udsatpb
+    /// so application is a plain add. key: (sat, [u8;3] code) — fidelity: nav->osb.scb/spb
+    pub osb_code: Vec<(i32, [u8; 3], f64)>,
+    pub osb_phase: Vec<(i32, [u8; 3], f64)>,
     pub opt: PppOptions,
     pub x: Vec<f64>,
     pub p: Vec<f64>,
@@ -101,6 +105,8 @@ impl Ppp {
             xa: vec![0.0; NX],
             pa: vec![0.0; NX * NX],
             tt: 0.0,
+            osb_code: Vec::new(),
+            osb_phase: Vec::new(),
             ssat: vec![PppSsat::default(); MAXSAT],
         }
     }
@@ -520,16 +526,30 @@ fn ppp_res(
             let f = j / 2;
             let is_phase = j % 2 == 0;
             let freq = if f == 0 { FREQ1 } else { FREQ2 };
+            // fidelity: corr_meas OSB application — satellite code bias to pseudorange,
+            // satellite phase bias to carrier (stored negated at load; plain add here).
+            // Removing the satellite phase bias makes the float ambiguity integer-recoverable
+            let osb_corr = |phase: bool| -> f64 {
+                let tbl = if phase { &ppp.osb_phase } else { &ppp.osb_code };
+                let cc = o.code[f];
+                for &(s2, c2, b) in tbl.iter() {
+                    // osb code is 3 bytes (e.g. C1C); obs packs the two suffix chars (1C)
+                    if s2 == sat && c2[1] as u16 == (cc >> 8) && c2[2] as u16 == (cc & 0xff) {
+                        return b;
+                    }
+                }
+                0.0
+            };
             let meas = if is_phase {
                 if o.l[f] == 0.0 {
                     continue;
                 }
-                o.l[f] * CLIGHT / freq
+                o.l[f] * CLIGHT / freq + osb_corr(true)
             } else {
                 if o.p[f] == 0.0 {
                     continue;
                 }
-                o.p[f]
+                o.p[f] + osb_corr(false)
             };
             let ccoef = iono_coef(freq, is_phase);
             let dion = if x[ii(sat)] != 0.0 {

@@ -130,6 +130,25 @@ fn main() {
             .push(o);
     }
     let mut ppp = Ppp::new(PppOptions::default());
+    // fidelity: udsatcb/udsatpb — OSB values negated at load and converted ns->m so the
+    // correction is a plain add in corr_meas
+    let bia = mrtk_io::bias_sinex::read_bias_sinex(std::path::Path::new(
+        "/home/ubuntu/pppwork/COD0MGXFIN_20261210000_01D_01D_OSB.BIA",
+    ))
+    .unwrap_or_default();
+    for b in &bia {
+        let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
+        if b.code1[0] == b'C' {
+            ppp.osb_code.push((b.sat, b.code1, bm));
+        } else if b.code1[0] == b'L' {
+            ppp.osb_phase.push((b.sat, b.code1, bm));
+        }
+    }
+    eprintln!(
+        "osb loaded: code={} phase={}",
+        ppp.osb_code.len(),
+        ppp.osb_phase.len()
+    );
     let opt = SppOptions::default();
     let mut last_time: Option<mrtk_core::time::Gtime> = None;
     let mut prev_sol: Option<([f64; 3], f64)> = None;
