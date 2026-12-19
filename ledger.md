@@ -711,3 +711,24 @@ final sub-30cm polish. D3 steady residual 9.1cm — now the primary open deviati
    matrix-level A/B (H/R/K) against instrumented upstream — infra exists in
    /tmp or needs rebuild; that method broke the boolean-inversion case before.
 ALSO committed: probes in harness, teph-selection fix verified end-to-end.
+
+## 2026-12-19 D3 session 6: drift characterized — filter-state evolution divergence
+- steady deviation is a SLOW DRIFT not constant offset: t=30 du -0.045, builds to
+  -0.08 by t=1200 (vertical dominated). positions nearly perfect in early epochs.
+- NOSTEER experiment: 0.093→0.62m — iono steering is correct and necessary (excluded).
+- tt=30.0 hardcode in ppp.tt is a LATENT fidelity gap but benign for 30s data
+  (should be actual epoch dt — fix when multi-rate data matters; NOT the current cause).
+- dead ends now confirmed: tides/PCO/steering/tt. remaining suspects in drift order:
+  (1) process noise scheduling subtlety in iono/trop update (prn/sinel or tt edge cases),
+  (2) covariance propagation numerics in repeated filter updates (Joseph vs upstream
+  exact form at machine precision), (3) exclusion/rejection decisions diverging at
+  isolated epochs (a single rejected/kept measurement difference compounds forward).
+- DECISION: the definitive method is matrix-level A/B against instrumented upstream
+  filter (the method that broke the boolean-inversion root cause). the libmrtklib.a
+  instrumented artifacts no longer exist on disk — rebuild needed: patch upstream
+  filter() to dump x/P/H/v/R per epoch for the ppp.conf float lane, build a small
+  driver linking it, then diff row-by-row against rust dump. ESTIMATED 2-4h focused
+  work. this is the D3 critical path; everything else is guessing.
+- meanwhile cheap scan available: compare exclusion decisions per epoch — count rows
+  per epoch mine vs upstream (nv upstream printed per res block). if any epoch differs
+  in satellite set, the divergence source is found without matrix A/B. DO THIS FIRST.
