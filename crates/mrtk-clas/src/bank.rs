@@ -70,13 +70,13 @@ impl Default for ClockBankEntry {
 pub struct BankCtrl {
     pub orbits: Vec<OrbitBankEntry>,
     pub clocks: Vec<ClockBankEntry>,
-    pub cbias: Vec<BiasBankEntry>,
-    pub pbias: Vec<BiasBankEntry>,
+    // fidelity: upstream BiasBank is ONE ring shared by both families —
+    // entries merge code and phase bias via bflag bits when time+network match
+    pub bias: Vec<BiasBankEntry>,
     pub trop: Vec<TropBankEntry>,
     pub next_orbit: usize,
     pub next_clock: usize,
-    pub next_cbias: usize,
-    pub next_pbias: usize,
+    pub next_bias: usize,
     pub next_trop: usize,
     /// network separation bitmap — bit (net-1) set when net-specific combos arrive
     pub separation: u32,
@@ -88,10 +88,7 @@ impl Default for BankCtrl {
         BankCtrl {
             orbits: vec![OrbitBankEntry::default(); CLAS_BANK_NUM],
             clocks: vec![ClockBankEntry::default(); CLAS_BANK_NUM],
-            cbias: (0..CLAS_BANK_NUM)
-                .map(|_| BiasBankEntry::default())
-                .collect(),
-            pbias: (0..CLAS_BANK_NUM)
+            bias: (0..CLAS_BANK_NUM)
                 .map(|_| BiasBankEntry::default())
                 .collect(),
             trop: (0..CLAS_BANK_NUM)
@@ -99,8 +96,7 @@ impl Default for BankCtrl {
                 .collect(),
             next_orbit: 0,
             next_clock: 0,
-            next_cbias: 0,
-            next_pbias: 0,
+            next_bias: 0,
             next_trop: 0,
             separation: 0,
             in_use: true,
@@ -381,7 +377,13 @@ pub fn get_close_clock(
 }
 
 // fidelity: get_close_cbias/pbias shared shape — latest within age of reference
-fn get_close_bias(entries: &[BiasBankEntry], time: f64, network: i32, age: f64) -> Option<usize> {
+fn get_close_bias(
+    entries: &[BiasBankEntry],
+    time: f64,
+    network: i32,
+    age: f64,
+    family: u8,
+) -> Option<usize> {
     let mut pos: Option<usize> = None;
     for (i, e) in entries.iter().enumerate() {
         if !e.in_use || e.network != network {
@@ -389,6 +391,9 @@ fn get_close_bias(entries: &[BiasBankEntry], time: f64, network: i32, age: f64) 
         }
         // fidelity: one-sided — reject entries more than age AFTER the reference
         if e.time_gps_s - time > age {
+            continue;
+        }
+        if e.bflag & (family as i32) != family as i32 {
             continue;
         }
         if let Some(p) = pos {
@@ -404,19 +409,19 @@ fn get_close_bias(entries: &[BiasBankEntry], time: f64, network: i32, age: f64) 
 // fidelity: get_close_net_cbias — net partition preferred, global fallback
 pub fn get_close_net_cbias(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Option<usize> {
     if network != 0 {
-        get_close_bias(&bank.cbias, time, network, age)
-            .or_else(|| get_close_bias(&bank.cbias, time, 0, age))
+        get_close_bias(&bank.bias, time, network, age, 0x01)
+            .or_else(|| get_close_bias(&bank.bias, time, 0, age, 0x01))
     } else {
-        get_close_bias(&bank.cbias, time, 0, age)
+        get_close_bias(&bank.bias, time, 0, age, 0x01)
     }
 }
 
 pub fn get_close_net_pbias(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Option<usize> {
     if network != 0 {
-        get_close_bias(&bank.pbias, time, network, age)
-            .or_else(|| get_close_bias(&bank.pbias, time, 0, age))
+        get_close_bias(&bank.bias, time, network, age, 0x02)
+            .or_else(|| get_close_bias(&bank.bias, time, 0, age, 0x02))
     } else {
-        get_close_bias(&bank.pbias, time, 0, age)
+        get_close_bias(&bank.bias, time, 0, age, 0x02)
     }
 }
 
@@ -488,15 +493,32 @@ pub fn sub_get_close_cssr(
         !fastfix,
     )?;
     // re-align pbias to trop if outside [0,30)
-    let dt_tp = bank.trop[trop].time_gps_s - bank.pbias[pbias].time_gps_s;
+    let dt_tp = bank.trop[trop].time_gps_s - bank.bias[pbias].time_gps_s;
     if dt_tp < 0.0 || dt_tp >= 30.0 {
         pbias = get_close_net_pbias(bank, bank.trop[trop].time_gps_s, network, 0.0)?;
     }
-    // cbias: prefer an entry at-or-after pbias but not after the observation time
-    let cbias = get_close_net_cbias(bank, bank.pbias[pbias].time_gps_s, network, 30.0)?;
+    // fidelity: two-step cbias pairing (#406/#242) — first the latest entry
+    // at-or-before pbias (age 0); if missing or older than pbias, take the
+    // newest entry within 30s forward of pbias that is not after the obs time
+    let pbtime = bank.bias[pbias].time_gps_s;
+    let mut cbias = match get_close_net_cbias(bank, pbtime, network, 0.0) {
+        Some(c) if bank.bias[pbias].time_gps_s - bank.bias[c].time_gps_s <= 0.0 => Some(c),
+        other => other,
+    };
+    let needs_forward =
+        cbias.is_none() || bank.bias[pbias].time_gps_s - bank.bias[cbias.unwrap()].time_gps_s > 0.0;
+    if needs_forward {
+        if let Some(next) = get_close_net_cbias(bank, pbtime, network, 30.0) {
+            if bank.bias[next].time_gps_s - pbtime > 0.0 && time - bank.bias[next].time_gps_s >= 0.0
+            {
+                cbias = Some(next);
+            }
+        }
+    }
+    let cbias = cbias?;
     let clock = get_close_clock(bank, time, bank.orbits[orbit].time_gps_s, network, 30.0)?;
     // final consistency windows (fidelity: upstream tail checks)
-    let dt_pc = bank.pbias[pbias].time_gps_s - bank.cbias[cbias].time_gps_s;
+    let dt_pc = bank.bias[pbias].time_gps_s - bank.bias[cbias].time_gps_s;
     if dt_pc < -30.0 || dt_pc > 0.0 {
         return None;
     }
@@ -504,7 +526,7 @@ pub fn sub_get_close_cssr(
     if dt_to < -30.0 || dt_to >= 30.0 {
         return None;
     }
-    let dt_tp2 = bank.trop[trop].time_gps_s - bank.pbias[pbias].time_gps_s;
+    let dt_tp2 = bank.trop[trop].time_gps_s - bank.bias[pbias].time_gps_s;
     if dt_tp2 < 0.0 || dt_tp2 >= 30.0 {
         return None;
     }

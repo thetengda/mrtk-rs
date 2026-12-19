@@ -127,8 +127,8 @@ pub fn bank_get_close(bank: &BankCtrl, time: f64, network: i32, fastfix: bool) -
     }
     let set = sub_get_close_cssr(bank, time, network, fastfix)?;
     let mut corr = ClasCorr::default();
-    let pb = &bank.pbias[set.pbias];
-    let cb = &bank.cbias[set.cbias];
+    let pb = &bank.bias[set.pbias];
+    let cb = &bank.bias[set.cbias];
     let ob = &bank.orbits[set.orbit];
     let ck = &bank.clocks[set.clock];
     let tr = &bank.trop[set.trop];

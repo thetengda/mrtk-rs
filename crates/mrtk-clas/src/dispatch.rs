@@ -221,25 +221,25 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 };
                 if r.is_some() {
                     if subtype == 4 {
-                        let mut nx = ch.bank.next_cbias;
+                        let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_cbias(
-                            &mut ch.bank.cbias,
+                            &mut ch.bank.bias,
                             &mut nx,
                             &ch.dec,
                             time_gps_s,
                             0,
                         );
-                        ch.bank.next_cbias = nx;
+                        ch.bank.next_bias = nx;
                     } else {
-                        let mut nx = ch.bank.next_pbias;
+                        let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_pbias(
-                            &mut ch.bank.pbias,
+                            &mut ch.bank.bias,
                             &mut nx,
                             &ch.dec,
                             time_gps_s,
                             0,
                         );
-                        ch.bank.next_pbias = nx;
+                        ch.bank.next_bias = nx;
                     }
                     ch.nmsg[subtype as usize] += 1;
                     count += 1;
@@ -264,26 +264,26 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 };
                 if let Some(out) = decode_cssr_bias(&mut ch.l6, &mut ch.dec, &ctx, start) {
                     if out.cb_present {
-                        let mut nx = ch.bank.next_cbias;
+                        let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_cbias(
-                            &mut ch.bank.cbias,
+                            &mut ch.bank.bias,
                             &mut nx,
                             &ch.dec,
                             time_gps_s,
                             out.network,
                         );
-                        ch.bank.next_cbias = nx;
+                        ch.bank.next_bias = nx;
                     }
                     if out.pb_present {
-                        let mut nx = ch.bank.next_pbias;
+                        let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_pbias(
-                            &mut ch.bank.pbias,
+                            &mut ch.bank.bias,
                             &mut nx,
                             &ch.dec,
                             time_gps_s,
                             out.network,
                         );
-                        ch.bank.next_pbias = nx;
+                        ch.bank.next_bias = nx;
                     }
                     ch.nmsg[6] += 1;
                     count += 1;
