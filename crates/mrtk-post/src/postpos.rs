@@ -510,6 +510,12 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             if o.p[0] == 0.0 {
                 continue;
             }
+            // fidelity: the iono-free seed requires BOTH frequencies — satellites without
+            // a valid second-frequency pseudorange (e.g. G02/G16 L2-less in this dataset)
+            // are excluded from the upstream seed (verified in upstream trace: no res line).
+            if o.p[1] == 0.0 {
+                continue;
+            }
             let Some((sys, _)) = satno2sysprn(o.sat) else {
                 continue;
             };

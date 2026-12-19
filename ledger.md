@@ -1285,3 +1285,15 @@ NEXT exact entry: trace WHY upstream drops sat2 (read the upstream resprng/valid
 path — likely obsL/obsP at the resolved slot is zero), compare mine's resolution for
 the same satellite, align the exclusion. seed sat-set parity => seed parity => noise
 floor test. this is a bounded concrete fix, not open-ended forensic.
+
+## 2026-12-19 🎯 noise floor collapses: seed dual-frequency gate (allmean 0.9->0.32mm)
+root cause chain CLOSED: the seed observation set included satellites without a valid
+second frequency (G02/G16 are L2-less in this dataset — verified in raw obs rows: only
+C1C/L1C/D1C/S1C present). upstream excludes them from the IFLC seed; mine corrupted the
+seed by including them. positions reset to the seed every epoch (white-noise states) =>
+seed error injected fresh each epoch => stationary noise floor, exactly as observed.
+fix: require p[1]!=0 in the seed observation set.
+RESULT: seeds match to 1-5cm (was 30cm), allmean 0.0009m -> 0.00032m, median 0.25mm,
+only 11/119 epochs >0.5mm ALL inside the t30-t300 convergence transient.
+residual: early-epoch transient from remaining ~2-5cm seed error — candidates: SPP
+iteration count/convergence tolerance, snr/elevation weighting detail, or rejection.
