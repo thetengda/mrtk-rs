@@ -120,7 +120,11 @@ impl Ppp {
     /// satellite OSB correction lookup in metres (already negated at load — a plain add).
     /// fidelity: corr_meas osb_sel_code/osb_sel_phase application
     pub fn osb_corr(&self, sat: i32, code16: u16, phase: bool) -> f64 {
-        let tbl = if phase { &self.osb_phase } else { &self.osb_code };
+        let tbl = if phase {
+            &self.osb_phase
+        } else {
+            &self.osb_code
+        };
         for &(s2, c2, b) in tbl.iter() {
             // osb code is 3 bytes (e.g. C1C); obs packs the two suffix chars (1C)
             if s2 == sat && c2[1] as u16 == (code16 >> 8) && c2[2] as u16 == (code16 & 0xff) {
@@ -147,7 +151,7 @@ impl Ppp {
     }
 }
 
-/// fidelity: udpos_ppp kinematic-no-dynamics + first-epoch init
+// fidelity: udpos_ppp kinematic-no-dynamics + first-epoch init
 thread_local! {
     static EPOCH_NO: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DUMP_DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -276,7 +280,10 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
             }
             // slip reset — LLI flag or GF jump
             if std::env::var("PPP_LLIDBG").is_ok() && (o.lli[f] & 1 != 0 || gf_slip) {
-                eprintln!("slipreset sat{} f{} lli={} gf={}", sat, f, o.lli[f], gf_slip);
+                eprintln!(
+                    "slipreset sat{} f{} lli={} gf={}",
+                    sat, f, o.lli[f], gf_slip
+                );
             }
             if o.lli[f] & 1 != 0 || gf_slip {
                 initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
@@ -371,20 +378,64 @@ pub fn ppp_epoch(
             }
             return None;
         }
-        if std::env::var("PPP_DUMP_FILTER").is_ok() && EPOCH_NO.with(|e| e.get()) == 1 && _iter == 0 && !DUMP_DONE.with(|d| d.replace(true)) {
+        if std::env::var("PPP_DUMP_FILTER").is_ok()
+            && EPOCH_NO.with(|e| e.get()) == 1
+            && _iter == 0
+            && !DUMP_DONE.with(|d| d.replace(true))
+        {
             use std::io::Write;
             let mut f = std::fs::File::create("/tmp/fdump.txt").unwrap();
             writeln!(f, "nx {} nv {}", NX, nv).unwrap();
-            writeln!(f, "x {}", xp.iter().map(|v| format!("{:.10e}", v)).collect::<Vec<_>>().join(" ")).unwrap();
-            writeln!(f, "v {}", v.iter().map(|v| format!("{:.10e}", v)).collect::<Vec<_>>().join(" ")).unwrap();
+            writeln!(
+                f,
+                "x {}",
+                xp.iter()
+                    .map(|v| format!("{:.10e}", v))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "v {}",
+                v.iter()
+                    .map(|v| format!("{:.10e}", v))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+            .unwrap();
             for row in 0..nv {
-                writeln!(f, "h {}", (0..NX).map(|c| format!("{:.6e}", h[c + row * NX])).collect::<Vec<_>>().join(" ")).unwrap();
+                writeln!(
+                    f,
+                    "h {}",
+                    (0..NX)
+                        .map(|c| format!("{:.6e}", h[c + row * NX]))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+                .unwrap();
             }
             for row in 0..nv {
-                writeln!(f, "r {}", (0..nv).map(|c| format!("{:.6e}", r[c + row * nv])).collect::<Vec<_>>().join(" ")).unwrap();
+                writeln!(
+                    f,
+                    "r {}",
+                    (0..nv)
+                        .map(|c| format!("{:.6e}", r[c + row * nv]))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+                .unwrap();
             }
             for row in 0..NX {
-                writeln!(f, "p {}", (0..NX).map(|c| format!("{:.6e}", pp[c + row * NX])).collect::<Vec<_>>().join(" ")).unwrap();
+                writeln!(
+                    f,
+                    "p {}",
+                    (0..NX)
+                        .map(|c| format!("{:.6e}", pp[c + row * NX]))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+                .unwrap();
             }
             eprintln!("filter matrices dumped");
         }
@@ -427,7 +478,12 @@ pub fn ppp_epoch(
         let sd = |i: usize| pp[i + i * NX].sqrt();
         eprintln!(
             "state ztd={:.4}({:.2}) ion1={:.4}({:.2}) b1={:.4}({:.2}) posstd={:.2}",
-            xp[it()], sd(it()), xp[ii(1)], sd(ii(1)), xp[ib(1, 0)], sd(ib(1, 0)),
+            xp[it()],
+            sd(it()),
+            xp[ii(1)],
+            sd(ii(1)),
+            xp[ib(1, 0)],
+            sd(ib(1, 0)),
             (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]).sqrt()
         );
     }

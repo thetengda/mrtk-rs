@@ -5,7 +5,6 @@
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sig::satno2sysprn;
-use mrtk_nav::satpos::NavSys;
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;

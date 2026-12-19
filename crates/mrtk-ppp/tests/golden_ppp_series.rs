@@ -78,6 +78,9 @@ fn golden_ppp_series_alignment() {
         heights.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f64>() / (heights.len() - 1) as f64;
     eprintln!("ppp golden: mean3d={mean3d:.3} max3d={max3d:.3} noise={noise:.3}");
     assert!(mean3d < 0.6, "mean3d {mean3d} regression (locked at 0.36)");
-    assert!(max3d < 14.5, "max3d {max3d} regression (locked at 12.8, convergence transient)");
+    assert!(
+        max3d < 14.5,
+        "max3d {max3d} regression (locked at 12.8, convergence transient)"
+    );
     assert!(noise < 0.4, "noise {noise} regression (locked at 0.18)");
 }

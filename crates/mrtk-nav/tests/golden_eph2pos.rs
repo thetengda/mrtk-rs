@@ -7,10 +7,12 @@ use mrtk_nav::satpos::satpos_eph;
 use mrtk_nav::Eph;
 
 fn fixture_eph() -> Eph {
-    let mut e = Eph::default();
-    e.sat = 1;
-    e.week = 2416;
-    e.toes = 432000.0;
+    let mut e = Eph {
+        sat: 1,
+        week: 2416,
+        toes: 432000.0,
+        ..Default::default()
+    };
     e.f0 = 2.857083454728e-04;
     e.f1 = -8.867573342286e-12;
     e.f2 = 0.0;

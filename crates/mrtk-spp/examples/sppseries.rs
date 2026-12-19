@@ -4,7 +4,7 @@ use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_nav::satpos::NavSys;
-use mrtk_spp::{pntpos, SppObs, SppOptions};
+use mrtk_spp::{SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -34,7 +34,7 @@ fn main() {
             p2: 0.0,
         });
     }
-    let mut opt = SppOptions::default();
+    let opt = SppOptions::default();
     // fidelity: warm-start — seed with RINEX approx position, carry across epochs
     let mut x0 = [0.0f64; 10];
     x0[0] = -3961912.6242;

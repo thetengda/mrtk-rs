@@ -69,6 +69,7 @@ fn golden_rtk_series() {
                 sat: o.sat,
                 sys: NavSys::Gps,
                 p: o.p[0],
+                p2: 0.0,
                 snr: o.snr[0],
             })
             .collect();

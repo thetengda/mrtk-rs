@@ -105,7 +105,7 @@ fn adjweek(t: Gtime, t0: Gtime) -> Gtime {
 /// Parse a complete LNAV nav record: 8 lines of 4x19-char fields each.
 /// `lines` is the full record text starting at the epoch line.
 /// fidelity: decode_eph GPS/QZS/GAL/CMP shared layout (Galileo/BDS branches follow upstream)
-
+// -----------------------------------------------------------------------------
 /// parse a GLONASS 4-line nav record. fidelity: decode_geph — Toc rounded to 15min in UTC,
 /// Tof adjusted to the same day, km→m conversion, negative freq channel unwrap
 pub fn parse_geph_record(lines: &str) -> Result<Geph, NavParseError> {

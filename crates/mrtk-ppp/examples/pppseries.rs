@@ -12,6 +12,7 @@ use std::path::Path;
 /// minimal iterative weighted-LSQ position+clock solution on precise orbits/clocks.
 /// fidelity: upstream uses full pntpos with precise ephemeris for the PPP seed — this is the
 /// same chain minus atmospheric corrections (decimetre-level, absorbed by the filter seed anyway)
+#[allow(dead_code)]
 fn lsq_seed(
     obs: &[&mrtk_io::rinex_obs::Obs],
     rs: &[[f64; 3]],
@@ -159,7 +160,7 @@ fn main() {
     println!("# tow lat lon h q nsat");
     let mut _cnt = 0;
     let mut _n = 0;
-    for (_k, ep) in epochs.iter() {
+    for ep in epochs.values() {
         _n += 1;
         if std::env::var("PPP_DEBUG_V").is_ok() && _n > 2 {
             break;
@@ -268,11 +269,9 @@ fn main() {
         // solution once available, not a fresh noisy broadcast-SPP each epoch
         // fidelity: upstream seeds from pntpos with PRECISE ephemeris (sateph=precise for PPP),
         // giving cm-dm accurate position and drift-accurate clock — broadcast-SPP seeds are
-        #[allow(unused)]
         // metres off and poison cold-start convergence
         // fidelity: upstream seeds position+clock EVERY epoch from a fresh pntpos
         // solution using PRECISE ephemeris (mrtk_rtkpos.c:2849 — pntpos overwrites
-        #[allow(unused)]
         // rtk->sol before pppos runs), statistically independent of the filter history
         let mut xseed = [
             spp.rr[0], spp.rr[1], spp.rr[2], spp.dtr[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,

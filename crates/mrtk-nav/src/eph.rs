@@ -146,10 +146,12 @@ mod tests {
     #[test]
     fn seleph_picks_closest_toe_within_tolerance() {
         let mut nav = Nav::default();
-        let mut e1 = Eph::default();
-        e1.sat = 1;
-        e1.week = 2000;
-        e1.toe = Gtime::gpst(2000, 100000.0);
+        let e1 = Eph {
+            sat: 1,
+            week: 2000,
+            toe: Gtime::gpst(2000, 100000.0),
+            ..Default::default()
+        };
         let mut e2 = e1;
         e2.toe = Gtime::gpst(2000, 104000.0);
         e2.iode = 7;

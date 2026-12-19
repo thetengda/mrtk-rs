@@ -69,7 +69,7 @@ fn golden_multignss_spp() {
     }
     let mut diffs = Vec::new();
     let mut ns_pairs = Vec::new();
-    for ((sec, _nanos), epobs) in &epochs {
+    for ((_sec, _nanos), epobs) in epochs.iter() {
         if epobs.len() < 5 {
             continue;
         }

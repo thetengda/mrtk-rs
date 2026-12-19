@@ -214,10 +214,8 @@ pub fn geph2pos(time: Gtime, geph: &Geph) -> SatPos {
     let mut t = time.timediff(&geph.toe);
     let dts = -geph.taun + geph.gamn * t;
     let mut x = [0.0; 6];
-    for i in 0..3 {
-        x[i] = geph.pos[i];
-        x[i + 3] = geph.vel[i];
-    }
+    x[..3].copy_from_slice(&geph.pos);
+    x[3..].copy_from_slice(&geph.vel);
     let mut tt = if t < 0.0 { -TSTEP } else { TSTEP };
     while t.abs() > 1e-9 {
         if t.abs() < TSTEP {
