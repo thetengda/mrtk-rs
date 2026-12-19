@@ -178,3 +178,99 @@ mod tests {
         assert_eq!(pairs.ind_i.len(), 2);
     }
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: resamb_LAMBDA validation + fixed-solution transform:
+// ratio test against the alpha-dependent qf threshold, then
+// xa = x - Qab·Qb⁻¹·(y_dd - b_fixed), Pa = Pa - Qab·Qb⁻¹·Qab'
+
+use crate::filter::matinv_cm;
+
+fn matmul_cm(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
+    let mut c = vec![0.0; n * m];
+    for i in 0..n {
+        for j in 0..m {
+            let mut s = 0.0;
+            for l in 0..k {
+                s += a[i + l * n] * b[l + j * k];
+            }
+            c[i + j * n] = s;
+        }
+    }
+    c
+}
+
+pub struct ResambResult {
+    pub ratio: f64,
+    pub fixed: bool,
+    pub xa: Vec<f64>,
+    pub pa: Vec<f64>,
+    /// fixed integer ambiguities per DD pair
+    pub bias_fixed: Vec<f64>,
+}
+
+// fidelity: ratio-test + fixed solution transform. b = integer candidates
+// from lambda (column 0), s = residuals [best, second]. alpha/qf thresholding
+// uses the simplified 1.5 floor when outside the table range.
+#[allow(clippy::too_many_arguments)]
+pub fn resamb_validate(
+    x: &[f64],
+    p: &[f64],
+    layout: &StateLayout,
+    pairs: &DdPairs,
+    nx: usize,
+    b: &[f64],
+    s: &[f64],
+    thres: f64,
+) -> ResambResult {
+    let na = layout.nr();
+    let nb = pairs.nb;
+    let ratio = if s[0] == 0.0 { 0.0 } else { s[1] / s[0] };
+    let mut xa = vec![0.0f64; na];
+    let mut pa = vec![0.0f64; na * na];
+    // float copy first (fidelity: xa/x and Pa/P position-block copies always)
+    for i in 0..na {
+        xa[i] = x[i];
+        for j in 0..na {
+            pa[i + j * na] = p[i + j * nx];
+        }
+    }
+    let mut out = ResambResult {
+        ratio,
+        fixed: false,
+        xa,
+        pa,
+        bias_fixed: Vec::new(),
+    };
+    if s[0] <= 0.0 || ratio < thres || nb == 0 {
+        return out;
+    }
+    let (mut y, mut qb, qab) = resamb_assemble(x, p, layout, pairs, nx);
+    for i in 0..nb {
+        y[i] -= b[i];
+    }
+    if !matinv_cm(&mut qb, nb) {
+        return out;
+    }
+    // db = Qb⁻¹·(y-b)
+    let db = matmul_cm(&qb, &y, nb, nb, 1);
+    // xa = xa - Qab·db
+    let qdb = matmul_cm(&qab, &db, na, nb, 1);
+    for i in 0..na {
+        out.xa[i] -= qdb[i];
+    }
+    // Pa = Pa - Qab·Qb⁻¹·Qab'
+    let qq = matmul_cm(&qab, &qb, na, nb, nb);
+    for i in 0..na {
+        for j in 0..na {
+            let mut s2 = 0.0;
+            for l in 0..nb {
+                s2 += qq[i + l * na] * qab[j + l * na];
+            }
+            out.pa[i + j * na] -= s2;
+        }
+    }
+    out.fixed = true;
+    out.bias_fixed = b[..nb].to_vec();
+    out
+}
