@@ -459,6 +459,12 @@ fn main() {
             if sys != NavSys::Gps && sys != NavSys::Qzs && sys != NavSys::Gal {
                 continue;
             }
+            if std::env::var("NO_GAL").is_ok() && sys == NavSys::Gal {
+                continue;
+            }
+            if std::env::var("NO_QZS").is_ok() && sys == NavSys::Qzs {
+                continue;
+            }
             // fidelity: satpos_ssr — when SSR corrections are in use, the
             // broadcast position/clock MUST come from the ephemeris matching
             // the correction's iode; corrections are deltas against that
@@ -968,6 +974,25 @@ fn main() {
                         o.sat,
                         el.to_degrees(),
                         antr_f
+                    );
+                }
+                if std::env::var("STECRAW_DEBUG").is_ok() && n_epochs % 400 == 150 && o.sat == 8 {
+                    for (k2, se) in series.iter().enumerate() {
+                        for d in se.data.iter().filter(|d| d.sat == 8 || d.sat == 80).take(3) {
+                            eprintln!(
+                                "stecraw ser{} sat{} iono={:.2} t={:.0}",
+                                k2, d.sat, d.iono, d.time_gps_s
+                            );
+                        }
+                    }
+                }
+                if std::env::var("IONOVAL_DEBUG").is_ok() && n_epochs % 200 == 50 {
+                    eprintln!(
+                        "ionoval sat{} el{:.0} iono={:.3} trop={:.3}",
+                        o.sat,
+                        el.to_degrees(),
+                        osr.iono,
+                        trop_corr
                     );
                 }
                 let cm = if zero_mode {
