@@ -306,7 +306,7 @@ pub fn readbsnx_str(text: &str, mut report: Option<&mut dyn FnMut(&str)>) -> Rea
     let mut closed = false;
     let mut skipn = [0usize; 6];
     let mut skipl = [0usize; 6];
-    let mut note = |k: usize, lineno: usize, skipn: &mut [usize; 6], skipl: &mut [usize; 6]| {
+    let note = |k: usize, lineno: usize, skipn: &mut [usize; 6], skipl: &mut [usize; 6]| {
         if skipn[k] == 0 {
             skipl[k] = lineno;
         }
@@ -351,7 +351,6 @@ pub fn readbsnx_str(text: &str, mut report: Option<&mut dyn FnMut(&str)>) -> Rea
             note(0, lineno, &mut skipn, &mut skipl);
             continue;
         }
-        let b = line.as_bytes();
         let typeid = ["DSB ", "ISB ", "OSB "];
         let mut type_ = 3usize;
         for (i, t) in typeid.iter().enumerate() {
@@ -451,7 +450,7 @@ pub fn readbsnx_str(text: &str, mut report: Option<&mut dyn FnMut(&str)>) -> Rea
     for k in 0..6 {
         if skipn[k] > 0 {
             skips.push((k, skipn[k], skipl[k]));
-            if let Some(rep) = report.as_deref_mut() {
+            if let Some(rep) = report.as_mut() {
                 rep(&format!(
                     "warning : bias sinex input: {} record{} skipped ({}), first at line {}",
                     skipn[k],
@@ -476,7 +475,7 @@ pub fn readbsnx_str(text: &str, mut report: Option<&mut dyn FnMut(&str)>) -> Rea
         ""
     };
     if !reject_why.is_empty() {
-        if let Some(rep) = report.as_deref_mut() {
+        if let Some(rep) = report.as_mut() {
             rep(&format!("warning : bias sinex input: {reject_why}"));
         }
         return ReadbsnxOut {
