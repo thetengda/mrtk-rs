@@ -338,6 +338,14 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             eprintln!("resid231000 sat{} f{} r={:.4}", sat, f, r);
         }
     }
+    if std::env::var("RESP_DUMP").is_ok() {
+        // unified-theory comparison probe — upstream $SAT steady-state phase
+        // residuals median ~0.15 units; distribution divergence exposes the
+        // correction-quality gap
+        for &(sat, f, r) in out.resp.iter() {
+            eprintln!("respd t={:.0} sat{} f{} r={:.4}", inp.time_gps_s, sat, f, r);
+        }
+    }
     if out.v.is_empty() {
         eng.sol.stat = SOLQ_NONE;
         return;

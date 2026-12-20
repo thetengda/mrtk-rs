@@ -1023,6 +1023,9 @@ fn main() {
                 for f in 0..2 {
                     osr.comp_l[f] = cl[f];
                 }
+                if std::env::var("COMP_DUMP").is_ok() && cl.iter().any(|&c| c != 0.0) {
+                    eprintln!("compd t={:.0} sat{} cl={:?}", t, o.sat, cl);
+                }
                 if std::env::var("COMP_DEBUG").is_ok() && n_epochs % 200 == 100 && o.sat == 25 {
                     eprintln!(
                         "comp sat25 ep{} cl={:?} coef={} stec_time={:?} t={}",
