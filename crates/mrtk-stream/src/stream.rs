@@ -17,6 +17,7 @@ pub struct Ftp {
 
 /// fidelity: stream_t (counter/path subset — port object is a trait object
 /// keyed by stream type as the consumers are ported)
+#[derive(Default)]
 pub struct Stream {
     pub type_: i32,
     pub mode: i32,
@@ -28,23 +29,6 @@ pub struct Stream {
     pub path: String,
     pub msg: String,
     pub ftp: Option<Box<Ftp>>,
-}
-
-impl Default for Stream {
-    fn default() -> Self {
-        Stream {
-            type_: 0,
-            mode: 0,
-            state: 0,
-            inb: 0,
-            inr: 0,
-            outb: 0,
-            outr: 0,
-            path: String::new(),
-            msg: String::new(),
-            ftp: None,
-        }
-    }
 }
 
 /// fidelity: strinit
