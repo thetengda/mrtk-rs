@@ -4751,3 +4751,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### CI 连红事故与纪律修复（12-21）
 - 三次推送 CI 红（clippy -D warnings）：本地 `grep -c warning` 计数非零被忽视——**纪律修正：提交前 clippy 计数必须为 0，非零即处理不得以"后续清理"跳过**
 - 清零：rtcm crate 级允许 needless_range_loop（位布局索引算术语义清晰性——正当化在案）/double_comparisons/精度字面量/unused_mut
+
+### geoid_threads 落地（12-21）——utest 30/57
+- geoid 文件模型层移植：opengeoid/closegeoid 模型轮换+egm96 15' 网格文件读取（fget2b 大端厘米/双线性——pos 度制语义修正）+互斥锁调度分发——并发查询/轮换竞争期返回值恒为文件或嵌入合法值（上游 NITER 20000/NCYCLE 2000 全参数）
+- 简化在案：egm2008/gsi 车道接受模型号但读取未实现（返回 0.0——其网格数据车道随用例落地）
