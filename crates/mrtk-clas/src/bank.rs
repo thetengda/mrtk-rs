@@ -955,7 +955,7 @@ pub fn get_latest_trop(
     }
     let ni = (network - 1) as usize;
     if index < lt.gridnum[ni] as usize
-        && (time - lt.troptime[lt2(ni, index)]).abs() <= CSSR_TROPVALIDAGE
+        && time - lt.troptime[lt2(ni, index)] <= CSSR_TROPVALIDAGE
     {
         return Some((lt.total[lt2(ni, index)], lt.wet[lt2(ni, index)]));
     }
@@ -980,7 +980,7 @@ pub fn get_latest_iono(
     }
     if index < lt.gridnum[ni] as usize
         && lt.prn[lt3(ni, index, si)] == sat
-        && (time - lt.stectime[lt3(ni, index, si)]).abs() <= CSSR_STECVALIDAGE
+        && time - lt.stectime[lt3(ni, index, si)] <= CSSR_STECVALIDAGE
     {
         const FREQ1: f64 = 1.57542e9;
         const FREQ2: f64 = 1.22760e9;

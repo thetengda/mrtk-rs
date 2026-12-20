@@ -41,8 +41,8 @@
 21. ~~CLAS_MAX_NETWORK 32 vs 13~~ ✅ 已对齐
 
 ### 🟡
-22. **LatestTrop 已移植但 stec0/stec 双轨语义细节**（上游 stec0 基础值+stec 残差合成）待深验
-23. **vintage/BASE_COMPOSE/LATEST_BIAS/BIAS_SHIFT** 实验性门控——上游 bias delta+base 合成语义未最终裁决（BASE_COMPOSE 实验回归在案）
+~~22. stec0/stec 双轨语义~~ ✅ **逐项深验收官（12-21）**——全链行级对齐实证：写入守卫（stec 非 INVALID 才存双轨）/prn 匹配/有效期/回退选择（stec INVALID→stec0 基线）——唯一分歧修复：有效期比较上游单侧 timediff<=AGE（未来时间戳永不拒绝）vs 我方 abs() 双侧——已对齐（239Q 基准行为中性实证 0.053/3287 不变——流内时间戳从不未来预期内）
+~~23. bias delta+base 合成~~ ✅ **证据链裁决（12-21）**——合成移植行级忠实（含跨 network-0 配对——上游调用点 `network==0?network:0` 实证）——**决定性证据：我方未合成检索值与上游 golden 探针逐星完全一致**（前期战役取证）——上游对复现流的合成必为无操作（否则值不可能一致）——BASE_COMPOSE 回归与之一致：复现流携带绝对值或上游合成空转——默认不合成即上游等效——vintage 残余语义考古级悬案维持第 3 项在案
 24. **isi/quality 数值链部分抽样验证**——非全量逐位
 25. **通道合并/multi-channel borrowing** 未实现（anchor_week_ref 简化注释在案）
 
