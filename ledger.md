@@ -4695,3 +4695,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 4. legacy_l2_slot/glo_l2_pri：1004/1012 L2 槽位语义——观测码优先级链（rtk.rs 侧已有部分）
 **其余族续后**：rtksvr（6504 行 stream 全族）/rcv 解析器/HAS（has_mt1+has_rs——RS 擦除解码独立模块）/MADOCA（madoca_l6gap+mcssr）/geoid_threads（模型替换+线程安全——内嵌版已在）/bias_incoherent（银行已在）/sta_limit（bias_sinex 833 行 station 分组存储——主战场保真相关）
 **状态锚**：utest 23/57·全工作区绿·CI 绿——下一动作：mrtk-rtcm crate 帧层开工
+
+### ★RTCM 战役首战落地（12-21）——lclblk 绿——utest 24/57
+- 新 crate mrtk-rtcm：crc24q 表生成/位打包/input_rtcm3 帧同步+奇偶校验/gen_rtcm3 上游语义成帧（nbit 追踪+padding+长度回填+nbyte=len+3）/rtcm_t（lclblk 惰性分配语义完整——init 保留/free 幂等）
+- mrtk_rtcm3_local_corr.c 对流层网格 2001 全链移植：initblkinf 掩码选点/decode+encode_lclhead（TOW_LSB=30 历元）/decode+encode_lcltrop（zhd 加减量化链）/block2stat 站点合并（<0.1m）——**往返测试一次通过**（量化/std 指数截断/历元精确往返全部鉴别性断言绿）
+- iono（2002-2016）v1 空守卫——消费方落地时移植
+- 接续：MSM 族编解码（mrtk_rtcm3.c）——half_lli/unselected_band/bds_b2b 三测试

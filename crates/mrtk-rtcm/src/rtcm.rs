@@ -1,0 +1,126 @@
+//! fidelity: mrtk_rtcm.c rtcm_t control struct — large allocations are boxed
+//! (upstream rtcm_t is ~7.5 MB: never place on the stack)
+
+use crate::frame::crc24q;
+use crate::frame::{getbitu, setbitu};
+use crate::lclcorr::LclBlock;
+use mrtk_core::time::Gtime;
+
+pub const RTCM3PREAMB: u8 = 0xD3;
+
+pub struct Rtcm {
+    pub buff: [u8; 1200],
+    pub nbyte: usize,
+    pub len: usize,
+    pub time: Gtime,
+    pub nbit: usize,
+    /// iono/trop corrections; lazily allocated on the first 2001-2016 message
+    pub lclblk: Option<Box<LclBlock>>,
+}
+
+impl Default for Rtcm {
+    fn default() -> Self {
+        Rtcm {
+            buff: [0; 1200],
+            nbyte: 0,
+            len: 0,
+            time: Gtime::default(),
+            nbit: 0,
+            lclblk: None,
+        }
+    }
+}
+
+/// fidelity: init_rtcm — an existing lclblk allocation is preserved across re-init
+pub fn init_rtcm(rtcm: &mut Rtcm) -> bool {
+    let keep = rtcm.lclblk.take();
+    *rtcm = Rtcm::default();
+    rtcm.lclblk = keep;
+    true
+}
+
+/// fidelity: free_rtcm — frees + clears lclblk; a second call is safe
+pub fn free_rtcm(rtcm: &mut Rtcm) {
+    rtcm.lclblk = None;
+}
+
+/// fidelity: rtcm_lclblk — allocates on first use
+pub fn rtcm_lclblk(rtcm: &mut Rtcm) -> &mut LclBlock {
+    if rtcm.lclblk.is_none() {
+        rtcm.lclblk = Some(Box::new(LclBlock::new()));
+    }
+    rtcm.lclblk.as_deref_mut().unwrap()
+}
+
+/// fidelity: input_rtcm3 — byte-by-byte frame synchronization and CRC check;
+/// returns the decode status of completed messages (0: no message)
+pub fn input_rtcm3(rtcm: &mut Rtcm, data: u8) -> i32 {
+    if rtcm.nbyte == 0 {
+        if data != RTCM3PREAMB {
+            return 0;
+        }
+        rtcm.buff[rtcm.nbyte] = data;
+        rtcm.nbyte += 1;
+        return 0;
+    }
+    rtcm.buff[rtcm.nbyte] = data;
+    rtcm.nbyte += 1;
+    if rtcm.nbyte == 3 {
+        rtcm.len = getbitu(&rtcm.buff, 14, 10) as usize + 3; // length without parity
+    }
+    if rtcm.nbyte < 3 || rtcm.nbyte < rtcm.len + 3 {
+        return 0;
+    }
+    rtcm.nbyte = 0;
+    if crc24q(&rtcm.buff[..rtcm.len]) != getbitu(&rtcm.buff, rtcm.len * 8, 24) as u32 {
+        return 0; // parity error
+    }
+    decode_rtcm3(rtcm)
+}
+
+/// fidelity: decode_rtcm3 message-type dispatch — v1: local correction family
+fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
+    let type_ = getbitu(&rtcm.buff, 24, 12) as i32;
+    match type_ {
+        2001 | 2011 => crate::lclcorr::decode_lcltrop(rtcm, type_),
+        2002..=2006 | 2012..=2016 => crate::lclcorr::decode_lcliono(rtcm, type_),
+        _ => 0,
+    }
+}
+
+/// fidelity: gen_rtcm3 — frame the encoded payload in-place: preamble+length
+/// header, 8-bit padding, crc24q; nbyte = len + 3 total bytes
+pub fn gen_rtcm3(rtcm: &mut Rtcm, type_: i32) -> i32 {
+    rtcm.nbit = 0;
+    rtcm.len = 0;
+    rtcm.nbyte = 0;
+    setbitu(&mut rtcm.buff, 0, 8, RTCM3PREAMB as u64);
+    setbitu(&mut rtcm.buff, 8, 6, 0);
+    setbitu(&mut rtcm.buff, 14, 10, 0);
+
+    let ok = match type_ {
+        2001 | 2011 => crate::lclcorr::encode_lcltrop(rtcm, type_),
+        2002..=2006 | 2012..=2016 => crate::lclcorr::encode_lcliono(rtcm, type_),
+        _ => 0,
+    };
+    if ok == 0 {
+        return 0;
+    }
+    // padding to the 8-bit boundary
+    let mut i = rtcm.nbit;
+    while i % 8 != 0 {
+        setbitu(&mut rtcm.buff, i, 1, 0);
+        i += 1;
+    }
+    rtcm.len = i / 8; // header + data
+    if rtcm.len >= 3 + 1024 {
+        rtcm.nbit = 0;
+        rtcm.len = 0;
+        return 0;
+    }
+    setbitu(&mut rtcm.buff, 14, 10, (rtcm.len - 3) as u64);
+    let crc = crc24q(&rtcm.buff[..rtcm.len]);
+    setbitu(&mut rtcm.buff, i, 24, crc as u64);
+    rtcm.nbyte = rtcm.len + 3;
+    1
+}

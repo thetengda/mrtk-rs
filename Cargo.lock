@@ -99,6 +99,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mrtk-rtcm"
+version = "0.1.0"
+dependencies = [
+ "mrtk-core",
+ "mrtk-models",
+]
+
+[[package]]
 name = "mrtk-rtk"
 version = "0.1.0"
 dependencies = [

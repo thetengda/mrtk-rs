@@ -1,0 +1,11 @@
+[package]
+name = "mrtk-rtcm"
+version = "0.1.0"
+description = "RTCM 2/3 wire protocol for mrtk-rs"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mrtk-core = { path = "../mrtk-core" }
+mrtk-models = { path = "../mrtk-models" }
