@@ -19,3 +19,6 @@ upstream_replay/work/*.tbl
 upstream_replay/work/*.def
 upstream_replay/work/*.blq
 upstream_replay/work/*.atx
+upstream_replay/._*
+upstream_replay/*.erp
+upstream_replay/*.nmea
