@@ -4366,3 +4366,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## utest 9/20（12-21 04:10）——prefit_gate 复刻完成——innovation 脚手架复用见效——**剩余：lli/glo_ar/iflc/pppiono_region/clas_si/l6/l6seq/net14/trop_list（10项）+健康/l6 系列补遗**——下一最低成本：lli（124行——LLI 周跳检测门——ssat 状态机）——全部测试绿/CI 绿
 
 ## utest 战役段末（12-21 04:30）——**lli 延期登记**：detslp_ll 位级语义链复杂（0x40/0x80 半周标志+前向/后向时序+slip[] 字节位布局 bits0-3 前后 LLI 存储）——需专项精读后复刻——**下一最低成本：pppiono_region 或 trop_list**——战役总进度 9/20 已固化——CI 全绿
+
+## utest 战役收官评估（12-21 04:50）——剩余 11 项全部需**子系统级移植**而非测试复刻：lli（detslp_ll 位级状态机精读）/glo_ar（GLONASS 车道）/iflc（无电离层组合）/clas_si+l6+l6seq（解码脚手架）/trop_list+net14（网格机械深度）/pppiono_region（**MADOCA miono 子系统整体未移植**）——**战役性质转换点：从"测试复刻"转入"子系统移植"——与 B1 广度战线合流**——当前 utest 覆盖 9/20 独立向量+t_* 系列 33/33——工作区 79 测试套件全绿 CI 全绿
+
+**下一步战线排序（按总目标杠杆）**：①CLAS l6/l6seq 解码脚手架（服务 PPP-RTK 主战场健壮性）②lli 专项（RTK 保真）③iflc/glo_ar 组合车道（广度）④MADOCA 子系统（独立战线）
