@@ -4740,3 +4740,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 修复链：code2freq GLO 分支编辑静默未生效（replace 无断言——再犯已三次，纪律：凡 python replace 必断言）——GLO 频率曾回退 GPS 表致 1.98e6 周误差——实证定位法：期望值反推频率识别误诊表
 - glo_fcn 通道存储/恢复链（fcn+8 存储/字段 fcn+7）——set_obsdef 任意计划编排移植
 - **cres bin76 段挂起**：依赖 Crescent 接收机协议解码器（rcv 族）——utest 计数待该族落地后补齐（行级规格：utest_legacy_l2_slot.c run_cres+cres_decode 测试内嵌帧）
+
+### ntrip_server_response 落地（12-21）——utest 28/57
+- NTRIP 响应分类器移植：rspntrip_s（v1 OK\r\n/ICY 识别+HTTP 优先http parser/http_header_end 不全继续等待/200 按 req_v2 协商 chunked/401 断开/ERROR/溢出）+http_header_end/http_status_code——7 向量一次通过
+- legacy_l2_slot 计部分复现（RTCM 段绿，cres bin76 段挂 rcv 族）——utest 计数纪律：仅全量复现计数
