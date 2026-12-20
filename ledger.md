@@ -4677,3 +4677,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### utest 全量盘点修正（12-21）
 - 上游 utest 总盘 **57 项**——已复现 21——余 36 项六族细分入 TASKS.md——stream 族为依赖基座先行
 - 早先"17/20"为子集口径——全量口径重锚 21/57
+
+### stream 族开工（12-21）——stream_bytes+stream_ftp_path 落地
+- mrtk-stream 核心骨架：stream_t 计数器（u64 #368 语义）/strinit/strsum/decodeftppath（无密码 user@host 不再解引用空）/stropen FTP+HTTP 解析层——网络线程机械随消费方移植
+- utest 22/57
