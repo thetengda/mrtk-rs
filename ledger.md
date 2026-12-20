@@ -4251,3 +4251,11 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## 段末最终取证（12-20 21:20）——**rt.chisq 在引擎使用的 residual_test 调用点恒为精确 0.0**——chi0 探针的非零值来自其他 pass/调用——逐 pass 保留修复无效——根因收敛于：最终验证 pass 载波行 cnt<=np（剔除后行稀疏）——上游 cnt2 语义（TRD pass postfit 载波计数）与我方管道结构性错位——**正解唯一：TRD-pass 正典实现**（xa 重算+filter2 validation stage2）——规范考古已完备在案——此为本战役下一段落的开门任务，预期解锁 hold→固定持久化→fixed 644→1500+
 
 **段末基线稳固**：239Q 644 fixed/0.229m/0.162 fxdmed/首固定 83s——全部入库 CI 绿——182 测试绿
+
+## ★★★★ xa 重建修复连锁突破（12-20 12:00）——fixed 644→1997/median 0.102m/fxdmed 0.08m——连段 max 951 avg 285
+
+**根因**：resamb xa 仅 nr（缩减态）长——验证迭代 nx 时每个偏差态读 0.0——全值浮点模糊度错减入相位行——修复后 xa 全长重建（member=ref-b，上游 restamb 语义）
+
+**HOLDDXY 实验**：固定-浮点位置一致性门控 hold（chi 代理）——2061 fixed/两段 1027+1005 超长连段——但 fxdmed 0.08→0.12 精度小幅退化（边缘固定被钉）——opt-in 保留未默认——上游 chi 鉴别力仍为正解
+
+**残余差距**：①固定精度 8-12cm vs 上游 cm（系统偏移——成因开放）②中段一次大断裂（gap 恢复）③157U 连段仍短（avg 7——数据集特性——统一病态待解）④首固定 83s vs 65s

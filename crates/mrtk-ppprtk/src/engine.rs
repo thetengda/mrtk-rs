@@ -747,6 +747,14 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                 big.iter().take(3).collect::<Vec<_>>()
                             );
                         }
+                        if std::env::var("XALEN_DEBUG").is_ok() && row == 0 {
+                            eprintln!(
+                                "xalen xa={} nx={} post_sample={:.4}",
+                                res.xa.len(),
+                                nx,
+                                res.xa.get(400).copied().unwrap_or(-1.0)
+                            );
+                        }
                         for c in 0..nx {
                             let d = res.xa.get(c).copied().unwrap_or(0.0) - eng.x[c];
                             if d != 0.0 {
@@ -918,8 +926,26 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // fidelity: holdamb — pin fixed ambiguities as pseudo-
                     // measurements when the post-fix chi-square passes the
                     // stricter hold threshold (0.5)
+                    // fidelity-candidate: HOLDDXY gates on fixed-float position
+                    // consistency — a correct integer fix leaves the position
+                    // nearly unchanged; wrong integers shift it (chi proxy pending
+                    // the TRD-pass recompute)
+                    let dxy = {
+                        let dx = res_final.xa.first().copied().unwrap_or(0.0)
+                            - eng.x.first().copied().unwrap_or(0.0);
+                        let dy = res_final.xa.get(1).copied().unwrap_or(0.0)
+                            - eng.x.get(1).copied().unwrap_or(0.0);
+                        let dz = res_final.xa.get(2).copied().unwrap_or(0.0)
+                            - eng.x.get(2).copied().unwrap_or(0.0);
+                        (dx * dx + dy * dy + dz * dz).sqrt()
+                    };
                     if postfix_chi < 0.5
                         || std::env::var("HOLD_ALWAYS").is_ok()
+                        || dxy
+                            < std::env::var("HOLDDXY")
+                                .ok()
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .unwrap_or(-1.0)
                         || res_final.ratio
                             >= std::env::var("HOLD_RATIO")
                                 .ok()
