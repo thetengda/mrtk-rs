@@ -104,7 +104,7 @@ impl DgsInput {
 
     /// fidelity: input_dgs — byte-fed frame assembly; returns the routing code
     /// of decode_qzss_l6frame for complete frames (0 otherwise/-1 RS failure)
-    pub fn input(&mut self, data: u8, l6e_decode: Option<&dyn Fn(&[u8]) -> i32>) -> i32 {
+    pub fn input(&mut self, data: u8, l6e_decode: Option<&crate::l6route::L6eHook<'_>>) -> i32 {
         self.buff.push(data);
         self.align(0);
         if self.buff.len() < DGS_FRAME_LEN {
