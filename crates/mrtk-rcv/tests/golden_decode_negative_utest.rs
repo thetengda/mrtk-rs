@@ -115,7 +115,16 @@ fn feed(f: &Fmt, d: &[u8]) -> i32 {
                 }
             }
         }
-        "oem4" | "oem3" => {
+        "oem3" => {
+            let mut raw = fresh_raw();
+            for &b in d {
+                let r = mrtk_rcv::novatel::input_oem3(&mut raw, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
+        "oem4" => {
             let mut raw = fresh_raw();
             for &b in d {
                 let r = mrtk_rcv::novatel::input_oem4(&mut raw, b);

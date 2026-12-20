@@ -117,8 +117,7 @@ pub fn input_oem3(raw: &mut Raw, data: u8) -> i32 {
         return 0;
     }
     raw.nbyte = 0;
-    /* oem3 decode lanes land with the corpus seeds */
-    0
+    decode_oem3(raw)
 }
 
 const CLIGHT: f64 = 299792458.0;
@@ -432,4 +431,108 @@ pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
         }
     }
     1
+}
+
+pub const OEM3HLEN: usize = 12;
+
+fn r8l(p: &[u8]) -> f64 {
+    f64::from_le_bytes(p[..8].try_into().unwrap())
+}
+fn r4l(p: &[u8]) -> f32 {
+    f32::from_le_bytes(p[..4].try_into().unwrap())
+}
+
+/// fidelity: oem3 chksum — XOR over the whole frame; nonzero is an error
+fn xorsum(buff: &[u8], len: usize) -> u8 {
+    let mut sum = 0u8;
+    for b in buff.iter().take(len) {
+        sum ^= b;
+    }
+    sum
+}
+
+/// fidelity: decode_rgeb — oem3 range measurement (id 32)
+pub fn decode_rgeb(raw: &mut Raw) -> i32 {
+    let base = OEM3HLEN;
+    if raw.len < base + 20 {
+        return -1;
+    }
+    let week = u4l(&raw.buff[base..]) as i32;
+    let tow = r8l(&raw.buff[base + 4..]);
+    let nobs = u4l(&raw.buff[base + 12..]) as usize;
+    raw.time = mrtk_core::time::Gtime::gpst(week, tow);
+    if raw.len != base + 20 + nobs * 44 {
+        return -1;
+    }
+    for i in 0..nobs {
+        let p = base + 20 + i * 44;
+        if p + 44 > raw.buff.len() {
+            break;
+        }
+        let b = raw.buff[p..p + 44].to_vec();
+        let prn = u4l(&b) as i32;
+        let psr = r8l(&b[4..]);
+        let adr = r8l(&b[16..]);
+        let dop = r4l(&b[28..]) as f64;
+        let snr = r4l(&b[32..]) as f64;
+        let lockt = r4l(&b[36..]) as f64;
+        let stat = u4l(&b[40..]) as i32;
+        let freq = ((stat >> 20) & 1) as usize;
+        let sysn = (stat >> 15) & 7;
+        let parity = (stat >> 10) & 1;
+        let sys = if sysn == 1 {
+            SYS_GLO
+        } else if sysn == 2 {
+            SYS_SBS
+        } else {
+            SYS_GPS
+        };
+        let sat = satno_nov(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let mut lli = 0u8;
+        if parity == 0 {
+            lli |= 2;
+        }
+        if raw.obs.data[0].time.sec != 0 && raw.obs.data[0].time.timediff(&raw.time).abs() > 1e-9 {
+            raw.obs.n = 0;
+        }
+        let code = if freq == 0 { CODE_L1C } else { CODE_L2P };
+        let mut index = raw.obs.data[..raw.obs.n].iter().position(|e| e.sat == sat);
+        if index.is_none() && raw.obs.n < raw.obs.data.len() {
+            let e = &mut raw.obs.data[raw.obs.n];
+            e.time = raw.time;
+            e.sat = sat;
+            index = Some(raw.obs.n);
+            raw.obs.n += 1;
+        }
+        if let Some(ix) = index {
+            let e = &mut raw.obs.data[ix];
+            e.l[freq] = -adr;
+            e.p[freq] = psr;
+            e.d[freq] = dop;
+            e.snr[freq] = if (0.0..255.0).contains(&snr) {
+                (snr / SNR_UNIT / 1000.0 + 0.5) as u16
+            } else {
+                0
+            };
+            e.lli[freq] = lli;
+            e.code[freq] = code;
+            let _ = lockt;
+        }
+    }
+    1
+}
+
+/// fidelity: decode_oem3 — xor checksum gate then dispatch
+pub fn decode_oem3(raw: &mut Raw) -> i32 {
+    let type_ = u32::from_le_bytes(raw.buff[4..8].try_into().unwrap());
+    if xorsum(&raw.buff, raw.len) != 0 {
+        return -1;
+    }
+    match type_ {
+        32 => decode_rgeb(raw),
+        _ => 0,
+    }
 }
