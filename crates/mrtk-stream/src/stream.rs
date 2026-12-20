@@ -1,9 +1,23 @@
 //! fidelity: src/stream/mrtk_stream.c core — stream_t counters and FTP/HTTP
 //! path decoding. Network thread machinery lands with the consumers that need it.
 
+pub const STR_SERIAL: i32 = 1;
 pub const STR_FTP: i32 = 11;
 pub const STR_HTTP: i32 = 12;
 pub const STR_MODE_R: i32 = 1;
+pub const STR_MODE_W: i32 = 2;
+pub const STR_MODE_RW: i32 = 3;
+
+/// fidelity: TINTACT — active-state expiry window (ms)
+pub const TINTACT: u64 = 2000;
+
+/// fidelity: tickget — milliseconds since process start (monotonic)
+pub fn tickget() -> u64 {
+    use std::sync::OnceLock;
+    static T0: OnceLock<std::time::Instant> = OnceLock::new();
+    let t0 = T0.get_or_init(std::time::Instant::now);
+    t0.elapsed().as_millis() as u64
+}
 
 /// fidelity: ftp_t — FTP/HTTP download control state
 pub struct Ftp {
@@ -29,6 +43,12 @@ pub struct Stream {
     pub path: String,
     pub msg: String,
     pub ftp: Option<Box<Ftp>>,
+    pub serial: Option<Box<crate::serial::Serial>>,
+    pub tact: u64,
+    pub tick_i: u64,
+    pub tick_o: u64,
+    pub inbt: u64,
+    pub outbt: u64,
 }
 
 /// fidelity: strinit
@@ -96,6 +116,18 @@ pub fn stropen(s: &mut Stream, type_: i32, mode: i32, path: &str) -> bool {
     s.outr = 0;
     s.msg.clear();
     match type_ {
+        STR_SERIAL => match crate::serial::openserial(path, mode, &mut s.msg) {
+            Some(ser) => {
+                s.serial = Some(ser);
+                s.state = 1;
+                s.tact = 0;
+                true
+            }
+            None => {
+                s.state = -1;
+                false
+            }
+        },
         STR_FTP | STR_HTTP => {
             let (addr, file, user, passwd, topts) = decodeftppath(path);
             if addr.is_empty() {
@@ -122,6 +154,82 @@ pub fn stropen(s: &mut Stream, type_: i32, mode: i32, path: &str) -> bool {
 
 /// fidelity: strclose
 pub fn strclose(s: &mut Stream) {
+    if let Some(ser) = s.serial.take() {
+        crate::serial::closeserial(ser);
+    }
     s.ftp = None;
     s.state = 0;
+}
+
+/// fidelity: strwrite — counters beyond 2^32 exact; rate averaged over 1 s
+pub fn strwrite(s: &mut Stream, buff: &[u8]) -> i32 {
+    if s.mode & STR_MODE_W == 0 {
+        return 0;
+    }
+    let tick = tickget();
+    let ns = match s.type_ {
+        STR_SERIAL => match s.serial.as_mut() {
+            Some(ser) => crate::serial::writeserial(ser, buff),
+            None => return 0,
+        },
+        _ => return 0,
+    };
+    if ns > 0 {
+        s.outb += ns as u64;
+        s.tact = tick;
+    }
+    let tt = tick - s.tick_o;
+    if tt > 1000 {
+        s.outr = (((s.outb - s.outbt) * 8) as f64 / (tt as f64 * 0.001)) as i32;
+        s.tick_o = tick;
+        s.outbt = s.outb;
+    }
+    ns
+}
+
+/// fidelity: strread
+pub fn strread(s: &mut Stream, buff: &mut [u8]) -> i32 {
+    if s.mode & STR_MODE_R == 0 {
+        return 0;
+    }
+    let tick = tickget();
+    let nr = match s.type_ {
+        STR_SERIAL => match s.serial.as_ref() {
+            Some(ser) => crate::serial::readserial(ser, buff),
+            None => return 0,
+        },
+        _ => return 0,
+    };
+    if nr > 0 {
+        s.inb += nr as u64;
+        s.tact = tick;
+    }
+    let tt = tick - s.tick_i;
+    if tt >= 1000 {
+        s.inr = (((s.inb - s.inbt) * 8) as f64 / (tt as f64 * 0.001)) as i32;
+        s.tick_i = tick;
+        s.inbt = s.inb;
+    }
+    nr
+}
+
+/// fidelity: strstat — 3 = connected and active within TINTACT
+pub fn strstat(s: &Stream, msg: Option<&mut String>) -> i32 {
+    if let Some(m) = msg {
+        *m = s.msg.clone();
+    }
+    if s.type_ == 0 {
+        return s.state;
+    }
+    let mut state = match s.type_ {
+        STR_SERIAL => match s.serial.as_ref() {
+            Some(ser) => crate::serial::stateserial(ser),
+            None => return s.state,
+        },
+        _ => 0,
+    };
+    if state == 2 && tickget() - s.tact <= TINTACT {
+        state = 3;
+    }
+    state
 }

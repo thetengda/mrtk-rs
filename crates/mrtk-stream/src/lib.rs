@@ -3,3 +3,5 @@ pub mod chunk;
 pub mod ntrip;
 pub mod ntripc;
 pub mod stream;
+
+pub mod serial;
