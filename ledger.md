@@ -4303,3 +4303,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## ★ 157U Galileo 签名确认（12-20 18:00）——prefit yL 历元跳动：Galileo 0.35-0.45m vs GPS 0.24-0.28m——**Galileo 测量链噪声 1.5-2×于 GPS（链路内相对比较有效）**——绝对值与上游不可直比（prefit/postfit 口径）——剩余嫌疑排序：①Galileo 专用天线 PCV（comp=0 实证缺失——上游非零）②E1X 信号偏差应用目标差异③isbcorr 接收机侧系统间偏差——基础设施：zdyseries/corrseries 探针+上游 yprobe 双数据集入库持久化
 
 **段落最终基线**：239Q 2685(98%)/0.057m——157U 530/0.199m——CI 绿——TASKS/ledger 同步
+
+## comp_l Galileo 平反（12-20 18:10）——上游同样跳过 E5a 车道 compL（fi=0 语义注释在案）——非差异点。cbias 应用差异（上游 yprobe 全零 vs 我方非零）待鉴别——或探针口径假象——157U Galileo 毒害战役证据链完备——续作候选收敛：E1X 偏差应用目标/测量权重
+
+**段落终态（全部入库 CI 绿）**：239Q 2685(98%)/median 0.057/fxdmed 0.056——157U 530/0.199——本段三连修复：QZSS 车道+REHOLD+xa 重建——探针基础设施双数据集入库
