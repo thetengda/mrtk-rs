@@ -4769,3 +4769,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 新 crate mrtk-rcv：SBF 帧同步（0x24 0x40/crc16 CCITT poly1021 seed0——初版位移校验位写错已修）+decode_measepoch 全链（type1 主块 P/L/D/SNR/LLI+type2 子块相对量+svid2sat 全表+sig_tbl+sig2idx 信号计划仲裁含逐系统优先级链与扩展槽）
 - 测试本体语义：type2 多普勒=d1×freq2/freq1+d2——**真频率比值与槽位布局无关**——GPS L2+L5（无 L1）计划下逐比特复现默认计划多普勒——实接收机数据 sbfqzs_g5.sbf 端到端绿
 - 简化在案：antenna 选择/-EPHALL/_measextra/eph 块未移植（随消费方）；getbits_le 子块位序按上游 getbits MSB-first
+
+### ⚠️satno 编号分歧挂账（12-21 发现未修——下一窗口第一刀）
+- 上游 QZS satno = NSATGPS+NSATGLO+NSATGAL+prn−MINPRNQZS+1 = 32+24+36+prn−192 = **prn−100**（199→99）；我方 msm.rs satno_of 作 96+(prn−193)=prn−97——**偏 3**
+- 内部全链一致故现有 golden 不受影响；但跨系统互操作（解算输出卫星号/上游数据对照）需上游正典——修复涉及：msm.rs satno_of+to_satid 逆映射+nav crate qzs_health 测试内联公式+sbf.rs sys_of_sat/satno 带边界——联动面广，单独开刀勿带病突击
+- sbf_qzss_svid 规格已读：svids 187/188/190→PRN 199/200/202（svid−180+192 映射我方已正确）——measepoch 段便宜但全测试需 QZSRawL1CA+星历 decode_frame+QZSNav 车道（eph 子系统——大块）——数据文件 sbfqzs_g5.sbf（已入库）+sbfqzs_malib.sbf（未入库——下一窗口复制）
+- ** glo_l2_pri 剩余依赖**：mrtk_raw_selglol2/mrtk_raw_glol2code/mrtk_obs_selcode（rcvraw 槽位内容选择链——行号已采收：mrtk_rcvraw.c:1725）
