@@ -4328,3 +4328,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## 段末交接（12-20 21:00）——sat31 取证：G31 观测在场 1694/2526 历元——corrmeas 795——**可见历元内仍有半数改正失败**——pbias 链失败为主（chain-fail 实证）——续作方向：sat31 专用 mask/network 归属或 iode 不匹配考古——AR 池 nb 18-20 大池本身非病——ratio 收敛差距在浮点质量——**基础设施工整**：postfit_chi_sq/AR_T0/chi 门全部入库 CI 绿
 
 **会战累计（12-20 全天）**：median 0.097→0.057（239Q）/fixed 2630→2685——157U 0.249→0.196/fixed 494→560——修复链：QZSS 车道/f0 cbias/chi 验证正典化/postfit 基础设施
+
+## ★ A4 首固定延迟收官（12-20 21:20）——t+59s vs 上游 t+65——超前达成——收敛窗 ratio 400-1287 强整数分离
