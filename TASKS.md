@@ -24,7 +24,7 @@
 - [x] **A4 首固定 latency**——收官：t+59s 已优于上游 t+65（QZSS 车道修复连带收益）
 - [ ] **A5+ 157U/239Q 收官手术：zdres 迭代重算环**（唯一未移植上游系统级机制——统一理论终解——规格在 ledger）——改正值已平反（与上游逐星一致）——嫌疑：天线PCV(comp=0)/偏差应用目标/ISB ← **进行中**
 - [x] **A6 chi 验证**——收官：postfix chi 二态健康实证（固定历元 0.1 正常鉴别）+postfit 基础设施入库——上游 min_fix=0 附加门默认禁用——TRD 重算环简化为线性恒等式等价
-- [x] B0a utest 向量复刻战役第一阶段——**9/20 完成**（health/refid/wavelength/dynamic_state/varerr/holdamb/exc_sat/innovation/prefit_gate）
+- [x] B0a utest 向量复刻战役第一阶段——**11/20 完成**（+l6header/trop_list ST12+ST9）
 - [ ] B0b utest 第二阶段——子系统移植解锁型（lli/glo_ar/iflc/clas l6 系列/pppiono 等——与 B1 合流）
 - [ ] **B0c CLAS l6 解码脚手架**（l6/l6seq/l6seq+net14——主战场健壮性服务）← **进行中**
 - [ ] B1 VRS 模式/GLONASS/多系统 PPP-AR（广度——A 战役收官后）
