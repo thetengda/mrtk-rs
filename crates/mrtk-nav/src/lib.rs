@@ -8,3 +8,5 @@ pub mod peph;
 pub mod pppiono;
 pub mod satpos;
 pub use eph::{Eph, Geph, Nav, MAXDTOE, MAXDTOE_CMP, MAXDTOE_GAL, MAXDTOE_GLO, MAXDTOE_QZS};
+
+pub mod bias_sinex;

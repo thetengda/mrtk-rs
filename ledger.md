@@ -4788,3 +4788,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### navic_l5_tgd 落地（12-21）——utest 33/57
 - **prange 正典移植**（mrtk_spp.c——SPP 核心函数入 mrtk-spp/prange.rs）：iflc_freq2_idx 数据驱动二频选择+全系统单/双频分支——NavIC L5 关键语义：非 IFLC 时 gamma 恒为 S/L5 标称比（FREQ9/FREQ5）²与实际跟踪波段无关（L9 在测不变）；GLO 固定 9/7 比即便 G2 未跟踪
 - 简化在案：cbias DCB/GAL seleph/CMP B1C 分支细节/sigplan_resolve 恒等语义（上游本身即恒等——非简化）
+
+### SINEX bias 阅读器落地——sta_limit 绿（12-21）——utest 34/57
+- mrtk-nav/bias_sinex.rs：readbsnx 全量移植——定宽字段校验（field_yds/field_number）/ns→m 单位/斜率扩展字段/6 类 skip 计数+首行号汇总上报/MAXSTA=255 唯一站名丢弃计数/结构错误五态（缺头/缺块/未闭合/缺尾/零记录）返回 -1 并清库——**OBSCODES 72 项权威表移植**（各 crate 编码常量以此为正典基准）
+- satid2no 正典带布局入库；存储用 Vec 动态替代 realloc 簿记（计数与顺序逐比特一致——指纹锁定语义保持）
+- bias_incoherent 挂账：读道已具备（healthy 指纹/受损拒绝/长行/未知星/非有限/汇总）但测试含 mrtk post/bias CLI 车道（-tec 生成——应用子系统级）——CLI 完备后收官
