@@ -210,8 +210,6 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
     1
 }
 
-/// fidelity: decode_cres — checksum + type dispatch (bin 76 lane only)
-
 /// fidelity: decode_cresraw — bin 96 single-frequency raw phase and code
 fn decode_cresraw(raw: &mut Raw) -> i32 {
     if raw.len != 312 {
@@ -286,6 +284,7 @@ fn decode_cresraw(raw: &mut Raw) -> i32 {
     1
 }
 
+/// fidelity: decode_cres — checksum + type dispatch
 fn decode_cres(raw: &mut Raw) -> i32 {
     let len = raw.len;
     if !chksum(&raw.buff[..len], len) {
