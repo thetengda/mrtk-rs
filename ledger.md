@@ -4370,3 +4370,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## utest 战役收官评估（12-21 04:50）——剩余 11 项全部需**子系统级移植**而非测试复刻：lli（detslp_ll 位级状态机精读）/glo_ar（GLONASS 车道）/iflc（无电离层组合）/clas_si+l6+l6seq（解码脚手架）/trop_list+net14（网格机械深度）/pppiono_region（**MADOCA miono 子系统整体未移植**）——**战役性质转换点：从"测试复刻"转入"子系统移植"——与 B1 广度战线合流**——当前 utest 覆盖 9/20 独立向量+t_* 系列 33/33——工作区 79 测试套件全绿 CI 全绿
 
 **下一步战线排序（按总目标杠杆）**：①CLAS l6/l6seq 解码脚手架（服务 PPP-RTK 主战场健壮性）②lli 专项（RTK 保真）③iflc/glo_ar 组合车道（广度）④MADOCA 子系统（独立战线）
+
+## 补充战果（12-21 05:10）——**golden_l6header_utest 全向量一次通过**（256msgid×2alert 字段提取+服务分类+NULL 分类全绿）——l6_parse_header 移植保真度实证——utest 复现总数 **10 项**（+t_* 33/33）——trop_list 评估：ST9 位打包解码链重型——归子系统移植战线
+
+**会战总状态锚定**：PPP-RTK 239Q 2688 fixed(98%)/median 0.053m——157U 560+/0.196m——utest 10 项+t 系列全覆盖——工作区 79+ 测试套件绿 CI 绿——全部取证/简化/差距在案
