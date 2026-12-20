@@ -4,4 +4,5 @@
 //! are a C-layout property, documented exception; every value-level assertion
 //! of utest_rtksvr_init is reproduced)
 
+pub mod lifecycle;
 pub mod svr;

@@ -105,6 +105,9 @@ pub struct RtkSvr {
     pub cmds_periodic: [String; 3],
     pub cmd_reset: String,
     pub bl_reset: f64,
+    /// lifecycle runtime — shared authoritative state + server thread
+    pub state_shared: Option<std::sync::Arc<std::sync::atomic::AtomicI32>>,
+    pub thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl RtkSvr {
@@ -160,6 +163,8 @@ impl RtkSvr {
             cmds_periodic: std::array::from_fn(|_| String::new()),
             cmd_reset: String::new(),
             bl_reset: 0.0,
+            state_shared: None,
+            thread: None,
         })
     }
 
@@ -216,6 +221,8 @@ impl Default for RtkSvr {
             cmds_periodic: std::array::from_fn(|_| String::new()),
             cmd_reset: String::new(),
             bl_reset: 0.0,
+            state_shared: None,
+            thread: None,
         }
     }
 }

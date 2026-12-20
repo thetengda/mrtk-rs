@@ -2,6 +2,7 @@
 //! path decoding. Network thread machinery lands with the consumers that need it.
 
 pub const STR_SERIAL: i32 = 1;
+pub const STR_FILE: i32 = 2;
 pub const STR_FTP: i32 = 11;
 pub const STR_HTTP: i32 = 12;
 pub const STR_MODE_R: i32 = 1;
@@ -44,6 +45,8 @@ pub struct Stream {
     pub msg: String,
     pub ftp: Option<Box<Ftp>>,
     pub serial: Option<Box<crate::serial::Serial>>,
+    /// fidelity: file_t — open file handle of STR_FILE streams
+    pub fp: Option<std::fs::File>,
     pub tact: u64,
     pub tick_i: u64,
     pub tick_o: u64,
@@ -128,6 +131,26 @@ pub fn stropen(s: &mut Stream, type_: i32, mode: i32, path: &str) -> bool {
                 false
             }
         },
+        STR_FILE => {
+            /* fidelity: openfile — read needs an existing file; write creates
+            (fails through a non-directory parent, e.g. regular-file/sub) */
+            let r = if mode & STR_MODE_R != 0 {
+                std::fs::File::open(path)
+            } else {
+                std::fs::File::create(path)
+            };
+            match r {
+                Ok(f) => {
+                    s.fp = Some(f);
+                    s.state = 1;
+                    true
+                }
+                Err(_) => {
+                    s.state = -1;
+                    false
+                }
+            }
+        }
         STR_FTP | STR_HTTP => {
             let (addr, file, user, passwd, topts) = decodeftppath(path);
             if addr.is_empty() {
@@ -158,6 +181,7 @@ pub fn strclose(s: &mut Stream) {
         crate::serial::closeserial(ser);
     }
     s.ftp = None;
+    s.fp = None;
     s.state = 0;
 }
 

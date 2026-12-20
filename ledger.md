@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr_lifecycle 复现（55/57）
+
+- rtksvrstart/rtksvrstop/rtksvrcleanup 生命周期语义移植：nf 前置校验/"server already started" 精确拒绝/buffsize 4096 下限/流按序打开失败 unwind（str%d open error path=%s 精确格式+state -1 仅失败流+全分配释放）/stop 幂等 join
+- 六案例全绿（start_state/stop_after_start 各 200 迭代/start_failure_cleanup/stop_without_start/double_stop/small_buffer）
+- **记录在案延期**：服务器线程处理循环内部（rtksvrthread 输入解码/procpos）随 rcvcmd_events 车道——生命周期契约层已完整；malloc_usable_size 分配尺寸车道为 glibc 内部——类别 1 例外，有效尺寸语义已复现
+- STR_FILE 流打开语义补齐 mrtk-stream（读需存在/写创建——穿常规文件路径失败）
+
 ## rtksvr_init 语义复现（54/57，本窗口）
 
 - mrtk-rtksvr crate 新建：RtkSvr 结构（rtksvr_t 全字段语义——state/cycle/format/solopt/rtk/nb/缓冲/obs 3×128 环/nav/sbsmsg/stream×8/命令）+rtksvrinit/rtksvrnew 语义
