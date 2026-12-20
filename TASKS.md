@@ -2,6 +2,13 @@
 > 治理准则（用户 2026-12-19 确立）：与 mrtklib 基线测试/benchmark 对比须在**可显示精度内完全一致**；
 > 例外仅限三类（语言特性使然 / 基线 bug / 其他可推敲情况）且必须附证据记录在案（ledger.md 例外注册表）。
 
+## oem 移植侦察发现（接续要点）
+
+- oem4 帧机已读：sync aa 44 12/hdrlen byte3/msgid U2@4/len=U2@8+OEM4HLEN/crc32 末 4 字节/stat@13==20 或 week==0 拒/week=adjgpsweek(U2@14)/tow=U4@16*0.001/msg=(U1@6>>4)&3 须 0
+- 种子 oem4/140=RANGECMP（id 140）→需 decode_rangecmpb（压缩位打包——核心难度点）；oem3 帧 sync aa 44 11 len 4 字节字段
+- 上游 2193 行全分发 switch 已读——按语料驱动移植：rangeb/rangecmpb/rawephemb 优先
+- novatel 其余 id 分发结构在原文 1912-2050 行
+
 ## decode_negative 收官战役路线图（56/57 之后的最终项）
 
 **测试构成**（utest_decode_negative.c 445 行）：
