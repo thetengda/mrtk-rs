@@ -15,6 +15,20 @@
 | **M8 全量子系统（当前主线）** | CLAS 引擎本体、实时流、VRS/PPP-RTK、GLONASS 入 RTK/PPP、多系统多频 PPP-AR | 🔨 **进行中**——CLAS 引擎本体优先 |
 | M9 postpos 加固 | soltype 双向/combined、真 DGPS、snrmask 表应用、输出格式补全 | ⬜ 排队 |
 
+## 〇、当前作战计划（2026-12-20 15:10——每完成一项即更新）
+
+**PPP-RTK 精度一致性战役**（密度已达标 96%，转精度）：
+- [ ] **A1 GPS/Galileo 改正链直比**——biasval/corrprobe 探针 vs 上游捕获逐星对照，定位 cm 级改正误差源 ← **进行中**
+- [ ] A2 电离层残差精化（我方 1-5cm vs 上游 1.4mm——A1 产物驱动）
+- [ ] A3 垂直时变漂移消除（q1+1.9→q4-13.5cm——A1/A2 收官验收）
+- [ ] A4 首固定 latency 83s→65s 对齐
+- [ ] A5 157U 精度追赶（0.249m——同根因验证）
+- [ ] A6 chi 验证正典化（TRD-pass）+nfix/pdop 门——正确性债
+- [ ] B1 VRS 模式/GLONASS/多系统 PPP-AR（广度——A 战役收官后）
+
+**已完成（三连突破日）**：POS_RESEED 协方差通胀/xa 全长重建/REHOLD 强化循环——239Q 96% fixed median 0.097m
+
+---
 ## 二、当前进度（2026-12-20 12:30 快照）
 
 **PPP-RTK 战役突破日**——双根因修复连锁：
