@@ -70,7 +70,7 @@ fn main() {
     // antenna is the TRM55971 family; antr corrects the elevation-dependent
     // phase center variation that otherwise maps into the vertical position
     let antx_path = std::env::var("ATX_PATH")
-        .unwrap_or_else(|_| "/tmp/upstream_run/igs14_L5copy.atx".to_string());
+        .unwrap_or_else(|_| "upstream_replay/igs14_L5copy.atx".to_string());
     let pcvs =
         mrtk_models::antenna::read_antex(std::path::Path::new(&antx_path)).unwrap_or_default();
     let rcv_pcv = pcvs
@@ -990,7 +990,14 @@ fn main() {
                                 0x08 => mrtk_nav::satpos::NavSys::Gal,
                                 _ => mrtk_nav::satpos::NavSys::Gps,
                             };
-                            let ai = mrtk_models::antenna::freq_num2ant_idx(sys_enum, fnum);
+                            let mut ai = mrtk_models::antenna::freq_num2ant_idx(sys_enum, fnum);
+                            // fidelity: claslib_pcv_slot — the L2 slot falls
+                            // back to the compact slot-4 entry when present
+                            // (upstream reader ignores constellation prefixes;
+                            // multi-GNSS ANTEX entries compact L2 there)
+                            if ai == 1 && !pcv.var[4].iter().all(|&v| v == 0.0) {
+                                ai = 4;
+                            }
                             if std::env::var("ANT_DEBUG").is_ok() && n_epochs == 30 && f == 0 {
                                 eprintln!(
                                     "antdbg sat{} ai={} off={:?}",
