@@ -142,6 +142,27 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
             continue;
         }
         if lower.ends_with(".bia") {
+            /* fidelity: damaged-input diagnostics — the strict lane emits the
+            upstream "warning : bias sinex" skip/reject summary on stderr
+            while processing continues with the accepted records */
+            let strict = mrtk_io::bias_sinex::readbsnx(p);
+            for &(k, c, l) in &strict.skips {
+                eprintln!(
+                    "warning : bias sinex {}: {} record{} skipped ({}), first at line {}",
+                    p.display(),
+                    c,
+                    if c == 1 { "" } else { "s" },
+                    mrtk_io::bias_sinex::SKIP_WHY[k],
+                    l
+                );
+            }
+            if strict.n == -1 {
+                eprintln!(
+                    "warning : bias sinex {}: {}",
+                    p.display(),
+                    strict.reject_why
+                );
+            }
             if let Ok(mut v) = mrtk_io::bias_sinex::read_bias_sinex(p) {
                 bia.append(&mut v);
             }

@@ -4875,3 +4875,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 
 ### ★gzip/nf_reject（12-21）——utest 52/57
 - nf_reject：postpos nf 域校验修正 1..=5（NFREQ 正典）+CLI 报文 "outside 1.."——CLI 车道全绿；rtksvrstart 库车道挂账 rtksvr 子系统（延期在案）
+
+### ★bias_incoherent（12-21）——utest 53/57
+- strict readbsnx 全移植：定宽字段验证（field_yds/field_number 含指数）/六类 skip 计数报文/结构拒绝 -1/卫星-站存储布局——**健康指纹 1624952912822739602 bit 级精确匹配**（n=667）——7/7 读取器车道+CLI post 警告续行车道绿
+- 附带修正：MAXSAT 正典 221（非 231——数组尺寸语义）；syscb 系统偏差计数 bug
+- 延期在案：mrtk bias 子命令车道（偏差估计 CLI 未建）+reload 车道（postpos 偏差应用链验证）
