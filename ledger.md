@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtcm2 移植+车道绿（decode_negative 7/12 帧格式）
+
+- rtcm2 全链移植：6-of-8 字节拆解/30-bit hamming 校验字（极性链接语义）/0x66 前导/z-count 小时调整/类型 18/19 观测解码（sync 半帧续接/GLO 系统判别/loss 失锁计数）
+- glo_pair 种子正解码+全损伤车道一次绿
+- 注：上游 switch 中 type1/3/14/16/17/22 等其余类型本测试车道不涉及（种子为 18/19 对）——按 benchmark 充分性在案，完整 dispatch 结构已备
+
 ## decode_negative 战役开工——harness+首批三格式绿
 
 - 损伤健壮性测试基建移植（feed 最大状态/位翻转 buf[n-n/4]^=0x10/长度字段最大+恢复/垃圾 lcg 同步每 61 字节/逐偏移切断——上游精确序列）

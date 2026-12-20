@@ -13,6 +13,10 @@ pub const RTCM3PREAMB: u8 = 0xD3;
 pub struct Rtcm {
     pub buff: [u8; 1200],
     pub nbyte: usize,
+    /// fidelity: rtcm->word — the 30-bit assembly register of the rtcm2 lane
+    pub word: u32,
+    /// fidelity: rtcm->loss — loss-of-lock counters indexed (sat-1)*10+band
+    pub loss: [u16; 256 * 10],
     pub len: usize,
     pub time: Gtime,
     pub nbit: usize,
@@ -53,6 +57,8 @@ impl Default for Rtcm {
         Rtcm {
             buff: [0; 1200],
             nbyte: 0,
+            word: 0,
+            loss: [0; 256 * 10],
             len: 0,
             time: Gtime::default(),
             nbit: 0,

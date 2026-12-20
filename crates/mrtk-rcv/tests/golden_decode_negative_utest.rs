@@ -115,6 +115,16 @@ fn feed(f: &Fmt, d: &[u8]) -> i32 {
                 }
             }
         }
+        "rtcm2" => {
+            let mut rtcm = mrtk_rtcm::rtcm::Rtcm::default();
+            rtcm.time = t0();
+            for &b in d {
+                let r = mrtk_rtcm::rtcm2::input_rtcm2(&mut rtcm, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
         _ => unreachable!(),
     }
     max
