@@ -663,10 +663,21 @@ fn main() {
             // "Galileo slot 1 unused" note is the ANTEX pcv slot layer, see
             // freq_num2ant_idx). obs slots follow the same freq indexing via
             // code2freq_idx, so one map serves both
-            let SLOT_MAP: [usize; 2] = if std::env::var("L5_LANE").is_ok() {
+            // fidelity: upstream gps_frequency=l1+l2 covers gps AND qzs — QZSS
+            // must pair L1+L2 (obsdef_qzs default layout has L5 at index1, L2
+            // at index2); Galileo pairs E1+E5a which is already index1 there
+            let base_map: [usize; 2] = if std::env::var("L5_LANE").is_ok() {
                 [0, 2]
             } else {
                 [0, 1]
+            };
+            let SLOT_MAP: [usize; 2] = if sys == NavSys::Qzs
+                && std::env::var("L5_LANE").is_err()
+                && std::env::var("NO_QZSL2").is_err()
+            {
+                [0, 2] // QZSS L1+L2 (L2 at obsdef index2)
+            } else {
+                base_map
             };
             for f in 0..2usize {
                 let slot = SLOT_MAP[f];
@@ -688,7 +699,9 @@ fn main() {
                 if l == 0.0 || p == 0.0 {
                     continue;
                 }
-                let lam = sat_lambda(sysc as u32, f, '1', 0, Some(&plan));
+                // wavelength follows the OBS SLOT's frequency, not the filter
+                // index — per-system lane maps (QZSS slot2=L2) decouple them
+                let lam = sat_lambda(sysc as u32, slot, '1', 0, Some(&plan));
                 if lam == 0.0 {
                     continue;
                 }
