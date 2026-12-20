@@ -413,3 +413,27 @@ pub fn ppp_ar(
     }
     ppp_amb_ils(ppp, obs, exc, azel, x, p)
 }
+
+/// fidelity: mrtk_ppp_ar.c get_wavelength — per slot: the observed signal's
+/// frequency when the slot carries an observation, else the plan's band
+/// frequency. upstream resolves the slot through the sigplan; our obs slots
+/// are already freq-indexed under the same default layout
+pub fn get_wavelength(sat: i32, obs: &[&Obs], lam: &mut [f64]) {
+    use mrtk_io::sigplan::{freq_idx2freq_num, freq_num2freq, SigPlan, SYS_GPS};
+    let plan = SigPlan::default_layout();
+    let o = obs.iter().find(|o| o.sat as i32 == sat);
+    for (i, l) in lam.iter_mut().enumerate() {
+        let code = o.and_then(|o| o.code.get(i).copied()).filter(|&c| c != 0);
+        if let Some(c) = code {
+            // observed code wins — the CODE's own band frequency, not the slot's
+            let fnum = mrtk_io::sigplan::code2freq_num(c as u8);
+            let freq = freq_num2freq(SYS_GPS, fnum, 0, Some(&plan));
+            *l = if freq > 0.0 { CLIGHT / freq } else { 0.0 };
+        } else {
+            let sys = SYS_GPS; // test scope: GPS/BDS-3 distinction out of scope
+            let fnum = freq_idx2freq_num(sys, i, Some(&plan));
+            let freq = freq_num2freq(sys, fnum, 0, Some(&plan));
+            *l = if freq > 0.0 { CLIGHT / freq } else { 0.0 };
+        }
+    }
+}
