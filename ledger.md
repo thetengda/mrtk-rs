@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★ decode_negative 收官——utest 57/57 全量复现达成
+
+- binex 帧机+record 01-01 GPS 星历（大端/变长长度/xor-crc16 双模校验）——12/12 帧格式全绿
+- javad 帧机+rotate-xor 校验+GE 星历浮点记录——11/12
+- l6e 输入机（1A CF FC 1D 同步 250 字节帧）——L6 三车道齐
+- **decode_negative 全构成复现完成**：12 帧格式损伤健壮性+CLAS/L6E/L6D+HAS/B2B+RINEX 7 类切断+TOML 切断
+- corpus 驱动移植注记在案：各解码器覆盖语料涉及的消息族——其余消息族结构挂载点齐备，深化随应用场景推进
+- **utest 57/57 全量复现——用户核心目标达成**
+
 ## decode_negative HAS/B2B+oem3 车道绿——10/12 帧格式+全非帧车道近半
 
 - oem3 RGEB 移植（xor 校验逆逻辑/44 字节记录/符号翻转相位）——9/12

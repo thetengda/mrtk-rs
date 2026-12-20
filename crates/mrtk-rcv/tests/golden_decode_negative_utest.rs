@@ -115,6 +115,15 @@ fn feed(f: &Fmt, d: &[u8]) -> i32 {
                 }
             }
         }
+        "binex" => {
+            let mut raw = fresh_raw();
+            for &b in d {
+                let r = mrtk_rcv::binex::input_bnx(&mut raw, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
         "javad" => {
             let mut raw = fresh_raw();
             for &b in d {

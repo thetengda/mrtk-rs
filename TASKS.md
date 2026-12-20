@@ -9,7 +9,7 @@
 - 上游 2193 行全分发 switch 已读——按语料驱动移植：rangeb/rangecmpb/rawephemb 优先
 - novatel 其余 id 分发结构在原文 1912-2050 行
 
-## decode_negative 收官战役路线图（56/57 之后的最终项）
+## decode_negative 收官战役路线图（57/57 之后的最终项）
 
 **测试构成**（utest_decode_negative.c 445 行）：
 1. 12 帧格式损伤健壮性（rtcm2/rtcm3/ubx/sbf/oem4/oem3/javad/binex/ss2/cres/dgs/qgc）——种子帧正解码+截断/位翻转/长度字段最大/垃圾同步/逐偏移切断均不得误解码或崩溃
