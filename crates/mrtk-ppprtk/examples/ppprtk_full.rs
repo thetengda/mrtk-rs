@@ -942,6 +942,12 @@ fn main() {
                 if n_epochs == 0 && f == 0 {
                     println!("corrprobe sat{}: iono={:.2} trop={:.2} cbias={:.2} pbias={:.2} comp={:.2} wup={:.2}", o.sat, osr.iono, trop_corr, osr.cbias[f], osr.pbias[f], osr.comp_l[f], 0.0);
                 }
+                if std::env::var("CORR_SERIES").is_ok() {
+                    println!(
+                        "corrseries tow={:.0} sat{} f{} iono={:.4} trop={:.4} cbias={:.4} pbias={:.4} comp={:.4}",
+                        sec, o.sat, f, osr.iono, trop_corr, osr.cbias[f], osr.pbias[f], osr.comp_l[f]
+                    );
+                }
                 if n_epochs == 0 && f == 0 {
                     println!(
                         "sat{} probe: r={r:.1} dts={:.3e} cdts={:.2}",
@@ -1003,6 +1009,11 @@ fn main() {
                         trop_corr
                     );
                 }
+                let cb_use = if std::env::var("NO_CBIAS").is_ok() {
+                    0.0
+                } else {
+                    osr.cbias[f]
+                };
                 let cm = if zero_mode {
                     assemble_corrections(0.0, 0.0, 0.0, 0.0, fi, 0.0, 0.0, 0.0, 0.0)
                 } else {
@@ -1012,7 +1023,7 @@ fn main() {
                         antr_f,
                         iono_c,
                         fi,
-                        osr.cbias[f],
+                        cb_use,
                         osr.pbias[f],
                         wup_l,
                         osr.comp_l[f],
