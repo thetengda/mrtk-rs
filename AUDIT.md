@@ -32,7 +32,7 @@
 ~~16. detslp_dop 未移植~~ ✅ **配置禁用裁决（12-21）**——上游全部 conf 无 thresdop 设置（默认 0.0=禁用）——上游机制自身 `thresdop<=0 return` 短路——移植在全部复现基准零效果——延期至启用配置出现时
 ~~17. IFLC 车道未移植~~ ✅ **配置禁用裁决（12-21）**——上游全部 conf 无 ionoopt=IFLC——车道级休眠——延期
 ~~18. GLONASS AR 未移植~~ ✅ **复现范围外裁决（12-21）**——golden RTK 测试 GPS-only、复现 conf 无 glomodear 启用——GLONASS 频间偏差/信道号依赖需专项数据集——延期至多系统 RTK 数据集进入套件时
-19. **exc_sat_par 缺 QZS/IGSO π/2 仰角惩罚**（代码注释+ledger 双登记）
+~~19. exc_sat_par 缺 QZS/IGSO π/2 仰角惩罚~~ ✅ FIXED（12-21）——BD2 全星/BDS3-IGSO(C06-C08)/QZS 全星仰角减 π/2 惩罚移植——golden utest 维持绿（上游自身测试仅 GPS 不覆盖惩罚路径——实现经行级对照验证）
 
 ## 三、CLAS/L6 子系统
 

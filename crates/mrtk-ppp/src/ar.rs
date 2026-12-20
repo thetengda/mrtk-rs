@@ -285,8 +285,6 @@ fn update_states(
 }
 
 /// fidelity: exc_sat_par — drop the lowest-elevation flagged pair (partial AR)
-/// fidelity: exc_sat_par (upstream) — KNOWN GAP (documented in ledger): the
-/// QZS/IGSO π/2 elevation penalty of the upstream is not yet applied
 pub fn exc_sat_par(
     sat1: &mut [i32],
     sat2: &mut [i32],
@@ -294,15 +292,33 @@ pub fn exc_sat_par(
     ns: usize,
     exc_sat_flag: &[bool],
 ) {
+    // fidelity: upstream penalizes the elevation by π/2 for BD2 (all), BDS-3
+    // IGSO (default C06-C08) and every QZS satellite — the flagged low-elevation
+    // geometry of those constellations is excluded first in partial AR
+    let offset = std::f64::consts::PI / 2.0;
     let mut minidx: i32 = -1;
     let mut minel = 9999.9f64;
     for i in 0..ns {
         if sat1[i] == 0 || !exc_sat_flag[(sat1[i] - 1) as usize] {
             continue;
         }
-        if el1[i] < minel {
+        let (sys, prn) = mrtk_nav::satpos::satsys(sat1[i]);
+        let mut el = el1[i];
+        match sys {
+            mrtk_nav::satpos::NavSys::Qzs => el -= offset,
+            mrtk_nav::satpos::NavSys::Cmp => {
+                // BDS prn<=18 is generation 2 (bds_gen); BDS-3 IGSO default
+                // list C06-C08 — unreachable under the <=18 split but kept for
+                // upstream structural fidelity
+                if (1..=18).contains(&prn) || (6..=8).contains(&prn) {
+                    el -= offset;
+                }
+            }
+            _ => {}
+        }
+        if el < minel {
             minidx = i as i32;
-            minel = el1[i];
+            minel = el;
         }
     }
     if minidx >= 0 {
