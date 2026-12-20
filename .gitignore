@@ -22,3 +22,14 @@ upstream_replay/work/*.atx
 upstream_replay/._*
 upstream_replay/*.erp
 upstream_replay/*.nmea
+upstream_replay/work157/*.bnx*
+upstream_replay/work157/*.l6*
+upstream_replay/work157/*.tag
+upstream_replay/work157/*.tbl
+upstream_replay/work157/*.def
+upstream_replay/work157/*.blq
+upstream_replay/work157/*.atx
+upstream_replay/work157/*.stat
+upstream_replay/work157/*.log
+upstream_replay/work157/out/
+!upstream_replay/golden_157U.stat
