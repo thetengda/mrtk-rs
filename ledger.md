@@ -4437,3 +4437,8 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 上游机制考古完备：MAXREF=2/niter=1——chi 失败→恢复状态→排除已用参考星→次高仰角重选重试——连败则 SOLQ_NONE
 - 休眠实证：PFCHI 探针 30 采样 max 0.899<1.0——失败路径双数据集从未激活——实现零基准影响
 - 附带发现在案：归一化 chi p50 0.064 系统性偏低（零假设应偶发超阈）——R 高估/残差欠分散嫌疑——与精度战役噪声权重链呼应
+
+## 2026-12-21 detslp_ll 移植（AUDIT 第 15 项+utest_rtk_lli 复现）
+- 位级状态机行级移植：slip 字节三段 packing（0x03 历元标志/0xC0 rover 前 LLI/0x30 base 前 LLI）、forward/backward 语义（forward 当前 LLI/backward 前 LLI）、半周跳变 XOR 检测、pt 同历元守卫（DTTOL）、#160 上位位泄漏防护（lli&0x3 截断入位）
+- 主链接线：udbias 简化版替换为 rover/base 双 pass——Ssat 增 pt[[f64;NFREQ];2]——half[f] base 覆写上游怪癖忠实保留
+- utest 12 组向量全绿一次通过；RTK golden 主链无回归

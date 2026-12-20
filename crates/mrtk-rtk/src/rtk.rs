@@ -78,6 +78,9 @@ pub struct Ssat {
     pub rejc: [u8; NFREQ],
     pub fix: [u8; NFREQ],
     pub vsat: [u8; NFREQ],
+    /// previous phase time per receiver/frequency (seconds-of-week-scale f64,
+    /// 0=unset) — fidelity: ssat_t.pt for the detslp_ll same-epoch guard
+    pub pt: [[f64; NFREQ]; 2],
 }
 
 pub struct Rtk {
@@ -416,14 +419,41 @@ fn udbias(
             rtk.ssat[sat[i] as usize - 1].slip[k] &= 0xFC;
         }
     }
-    // LLI slip detection
+    // LLI slip detection — fidelity: detslp_ll bit-level state machine.
+    // rover pass (rcv=1) then base pass (rcv=2); the base overwrites half[f]
+    // as upstream does. pt saved after both passes (upstream relpos epoch end)
     for i in 0..ns {
+        let si = sat[i] as usize - 1;
         for k in 0..NFREQ {
-            if rover[iu[i]].lli[k] & 1 != 0 {
-                rtk.ssat[sat[i] as usize - 1].slip[k] |= 1;
+            if rover[iu[i]].l[k] != 0.0 {
+                let tsec = rover[iu[i]].time.sec as f64 + rover[iu[i]].time.frac;
+                let (byte, half) = crate::detslp_ll::detslp_ll(
+                    rtk.ssat[si].slip[k],
+                    rtk.ssat[si].half[k],
+                    rtk.ssat[si].pt[0][k],
+                    rover[iu[i]].lli[k],
+                    tsec,
+                    tt,
+                    1,
+                );
+                rtk.ssat[si].slip[k] = byte;
+                rtk.ssat[si].half[k] = half;
+                rtk.ssat[si].pt[0][k] = tsec;
             }
-            if base[ir[i]].lli[k] & 1 != 0 {
-                rtk.ssat[sat[i] as usize - 1].slip[k] |= 1;
+            if base[ir[i]].l[k] != 0.0 {
+                let tsec = base[ir[i]].time.sec as f64 + base[ir[i]].time.frac;
+                let (byte, half) = crate::detslp_ll::detslp_ll(
+                    rtk.ssat[si].slip[k],
+                    rtk.ssat[si].half[k],
+                    rtk.ssat[si].pt[1][k],
+                    base[ir[i]].lli[k],
+                    tsec,
+                    tt,
+                    2,
+                );
+                rtk.ssat[si].slip[k] = byte;
+                rtk.ssat[si].half[k] = half;
+                rtk.ssat[si].pt[1][k] = tsec;
             }
         }
     }

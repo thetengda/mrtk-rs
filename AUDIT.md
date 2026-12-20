@@ -28,7 +28,7 @@
 
 ### 🟡
 ~~14. detslp_gf L1/L2 only~~ ✅ **同第 12 项裁决（12-21）**——全频率对组合仅在 3+ 频率数据有意义——现役数据双频——与 NFREQ 扩建同步延期
-15. **detslp_ll 未移植**——位级状态机（0x40/0x80 半周标志）——utest 延期在案
+~~15. detslp_ll 未移植~~ ✅ FIXED（12-21）——位级状态机行级移植+主链接线（udbias rover/base 双 pass+pt 守卫+half 覆写语义）——utest_rtk_lli 12 组位级向量全量复现一次通过（含 #160 上位位泄漏回归系列）——RTK 主链 golden 无 regression
 16. **detslp_dop 多普勒滑移检测未移植**
 17. **IFLC 无电离层组合未移植**——上游 IONOOPT_IFLC 车道整体缺失
 18. **GLONASS AR 未移植**（glo_ar）
