@@ -18,8 +18,8 @@ macro_rules! serial {
 const B2B_MSG_BYTES: usize = 61;
 const GEO_PRN: i32 = 1;
 const SYS_GPS: i32 = 1;
-const SYS_GLO: i32 = 2;
-const SYS_GAL: i32 = 4;
+const SYS_GLO: i32 = 4;
+const SYS_GAL: i32 = 8;
 const SYS_CMP: i32 = 32;
 
 fn setbitu(buff: &mut [u8], pos: usize, len: usize, data: u32) {

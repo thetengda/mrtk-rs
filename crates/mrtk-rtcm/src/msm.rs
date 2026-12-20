@@ -23,8 +23,8 @@ pub const LLI_HALFC: u8 = 0x02;
 
 pub const SYS_GPS: i32 = 1;
 pub const SYS_GLO: i32 = 4;
-pub const SYS_CMP: i32 = 16;
-pub const SYS_QZS: i32 = 32;
+pub const SYS_CMP: i32 = 32;
+pub const SYS_QZS: i32 = 16;
 
 // observation codes (subset — upstream mrtk_const.h values)
 pub const CODE_NONE: u8 = 0;
@@ -109,21 +109,27 @@ pub fn freq_num2freq_idx(sys: i32, freq_num: i32, plan: &SigPlan) -> i32 {
 }
 
 /// fidelity: code2freq_num — frequency number of an obs code (v1 subset)
+/// fidelity: mrtk_obs.c code2freq_num — the frequency number is the first
+/// character of the obs code string (obscodes layout canonical with mrtk-io)
+pub const OBSCODES: [&str; 71] = [
+    "", "1C", "1P", "1W", "1Y", "1M", "1N", "1S", "1L", "1E", "1A", "1B", "1X", "1Z", "2C", "2D",
+    "2S", "2L", "2X", "2P", "2W", "2Y", "2M", "2N", "5I", "5Q", "5X", "7I", "7Q", "7X", "6A", "6B",
+    "6C", "6X", "6Z", "6S", "6L", "8I", "8Q", "8X", "2I", "2Q", "6I", "6Q", "3I", "3Q", "3X", "1I",
+    "1Q", "5A", "5B", "5C", "9A", "9B", "9C", "9X", "1D", "5D", "5P", "5Z", "6E", "7D", "7P", "7Z",
+    "8D", "8P", "4A", "4B", "4X", "6D", "6P",
+];
 pub fn code2freq_num(_sys: i32, code: u8) -> i32 {
-    match code {
-        CODE_L1C => 1,
-        CODE_L2W => 2,
-        CODE_L5Q => 5,
-        CODE_L2I => 2,
-        CODE_L7I | CODE_L7D | CODE_L7P | CODE_L7Z => 7,
-        2 => 1,       /* L1P */
-        14 | 19 => 2, /* L2C/L2P */
-        18 | 15 => 2, /* L2X/L2D */
-        _ => 0,
+    let idx = code as usize;
+    if idx >= OBSCODES.len() {
+        return 0;
     }
+    let obs = OBSCODES[idx];
+    if obs.len() < 2 {
+        return 0;
+    }
+    obs[..1].parse::<i32>().unwrap_or(0)
 }
 
-/// fidelity: code2freq_idx with the signal plan — band slot of the code
 pub fn code2freq_idx_plan(sys: i32, code: u8, plan: &SigPlan) -> i32 {
     freq_num2freq_idx(sys, code2freq_num(sys, code), plan)
 }
@@ -536,11 +542,16 @@ pub fn save_msm_obs(
 
 /// canonical upstream satno band layout (subset)
 pub fn satno_of(sys: i32, prn: i32) -> i32 {
+    /* fidelity: canonical satellite band layout — GLO 33-59/GAL 60-95/
+    QZS 96-105/CMP 106-168/IRN 169-182/SBS 183-221 (MAXSAT=231) */
     match sys {
         SYS_GPS if (1..=32).contains(&prn) => prn,
         SYS_GLO if (1..=27).contains(&prn) => 32 + prn,
+        x if x == 8 && (1..=36).contains(&prn) => 59 + prn, /* SYS_GAL */
         SYS_QZS if (193..=202).contains(&prn) => 96 + (prn - 193), /* fidelity: prn-97 — NSATGLO=27 band layout */
         SYS_CMP if (1..=63).contains(&prn) => 105 + prn,
+        x if x == 64 && (1..=14).contains(&prn) => 168 + prn, /* SYS_IRN */
+        x if x == 2 && (120..=158).contains(&prn) => prn + 63, /* SYS_SBS */
         _ => 0,
     }
 }

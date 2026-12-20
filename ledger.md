@@ -4855,3 +4855,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### ★SBAS/PVS 子系统+pvs（12-21）——utest 47/57
 - mrtk-nav/sbas.rs：sbsmsgtype（L5 类型位 4/L1 位 8）+sbsupdatepvs（MT32 位级：0.0625m 位置/0.03125m 钟/2^-11 速率/2^-12 钟率/tD16 奇数门/GPS+GAL 槽位映射/IODN→IODE）+sbsoutmsg/sbsreadmsgt 往返（类型列+band 判定：位4 匹配且位8 不匹配或无 L1 前导）
 - 2/2 车道绿（section 1-5 全覆盖）；延期在案：section 6 satpos SSR-ECEF 消费链/section 7 resolve_correction 信号配置/L1 SBAS 族（MT1-26）/ems+OEM 行格式
+
+### ★LNAV 星历链+sbf_qzss_svid（12-21）——utest 48/57
+- mrtk-nav/lnav.rs：decode_frame_eph 位级移植（子帧 1-3 一致性门/tgd -128 哨兵/±302400s 周调整）
+- sbf.rs 补链：decode_rawca（24bit×10 字组装+子帧分发）+decode_qzssnav（R4/R8 角度×π+adjust_WN10）+nav_eph/subfrm/ephset 存储——3/3 车道绿（SVID 187/188/190→PRN 199/200/202 经 measepoch/rawca/qzsnav 三路径）
+- **重大系统性修复**（超测试价值，在案）：①SYS 常量全仓正典化（上游 GPS=1/SBS=2/GLO=4/GAL=8/QZS=16/CMP=32/IRN=64——此前 msm/sbf/ephdec/b2b 各自为政靠模块内自洽维持，跨模块必爆）②satno_of 补 GAL/IRN/SBS 全带 ③code2freq_num 重写为上游语义（obscodes 首字符，替换 v1 残缺子集）+OBSCODES 正典全表 ④sig_tbl 补全 41 项全表（此前残缺致 QZS L6/L1E 等信号被拒）

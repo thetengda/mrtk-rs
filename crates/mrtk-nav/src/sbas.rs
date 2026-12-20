@@ -19,7 +19,7 @@ pub const WEEKOFFSET: i32 = 1024;
 const P2_11: f64 = 4.882812500000000E-04;
 const P2_12: f64 = 2.441406250000000E-04;
 const SYS_GPS: i32 = 1;
-const SYS_GAL: i32 = 4;
+const SYS_GAL: i32 = 8;
 const _: () = {
     let _ = SSR_VENDOR_B2B; /* re-export anchor */
 };

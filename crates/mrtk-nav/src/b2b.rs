@@ -24,8 +24,8 @@ pub const SSR_VENDOR_B2B: i32 = 2;
 pub const MAXSAT: usize = 231;
 
 const SYS_GPS: i32 = 1;
-const SYS_GLO: i32 = 2;
-const SYS_GAL: i32 = 4;
+const SYS_GLO: i32 = 4;
+const SYS_GAL: i32 = 8;
 const SYS_CMP: i32 = 32;
 const SYS_NONE: i32 = 0;
 

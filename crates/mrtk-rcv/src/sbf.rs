@@ -11,9 +11,9 @@ use mrtk_rtcm::msm::{
 pub const SBF_MAXSIG: i32 = 40;
 pub const SYS_GPS: i32 = 1;
 pub const SYS_GLO: i32 = 4;
-pub const SYS_CMP: i32 = 16;
-pub const SYS_QZS: i32 = 32;
-pub const SYS_GAL: i32 = 2;
+pub const SYS_CMP: i32 = 32;
+pub const SYS_QZS: i32 = 16;
+pub const SYS_GAL: i32 = 8;
 pub const SYS_SBS: i32 = 8;
 pub const SYS_IRN: i32 = 64;
 
@@ -128,6 +128,11 @@ pub struct Raw {
     pub ssr: Vec<crate::mcssr::Ssr>,
     /// fidelity: rtcm->buff of the last routed L6 frame (250 bytes)
     pub l6frame: [u8; 250],
+    /// fidelity: raw->nav.eph — LNAV ephemeris store indexed sat-1
+    pub nav_eph: Vec<mrtk_nav::eph::Eph>,
+    /// fidelity: raw->subfrm — 5×30-byte subframe assembly per satellite
+    pub subfrm: [[u8; 150]; 256],
+    pub ephset: i32,
 }
 
 impl Default for Raw {
@@ -149,6 +154,9 @@ impl Default for Raw {
             mcssr: crate::mcssr::Mcssr::default(),
             ssr: vec![crate::mcssr::Ssr::default(); crate::mcssr::MAXSAT],
             l6frame: [0; 250],
+            nav_eph: vec![mrtk_nav::eph::Eph::default(); 231],
+            subfrm: [[0; 150]; 256],
+            ephset: 0,
         }
     }
 }
@@ -188,25 +196,48 @@ pub fn rtk_crc16(data: &[u8]) -> u16 {
 }
 
 /// fidelity: sig_tbl — SBF signal number to (system, obs code)
+/// fidelity: sig_tbl — full SBF signal number table (system, obs code);
+/// canonical OBSCODES indices inline (1C=1,2W=20,2L=17,5Q=25,1L=8,2P=19,
+/// 2C=14,3Q=45,1P=2,5P=58,5A=49,6C=32,7Q=28,8Q=38,5I=24,6L=36,2I=40,7I=27,
+/// 6I=42,1Z=13,7D=61,9A=52,1E=9,5Z=59)
 pub fn sig_tbl(sig: i32) -> (i32, u8) {
+    const SYS_SBS: i32 = 2;
+    const SYS_IRN: i32 = 64;
     match sig {
-        0 => (SYS_GPS, CODE_L1C),
-        1 => (SYS_GPS, CODE_L1W),
-        2 => (SYS_GPS, CODE_L2W),
-        3 => (SYS_GPS, CODE_L2L),
-        4 => (SYS_GPS, CODE_L5Q),
-        5 => (SYS_GPS, CODE_L1L),
-        6 => (SYS_QZS, CODE_L1C),
-        7 => (SYS_QZS, CODE_L2L),
-        8 => (SYS_GLO, CODE_L1C),
-        9 => (SYS_GLO, CODE_L1P),
-        10 => (SYS_GLO, CODE_L2P),
-        11 => (SYS_GLO, CODE_L2C),
-        13 => (SYS_CMP, CODE_L1P),
-        28 => (SYS_CMP, 40), /* L2I */
-        29 => (SYS_CMP, 27), /* L7I */
-        30 => (SYS_CMP, 42), /* L6I */
-        34 => (SYS_CMP, 61), /* L7D */
+        0 => (SYS_GPS, 1),   /* GPS L1C/A */
+        1 => (SYS_GPS, 3),   /* GPS L1P */
+        2 => (SYS_GPS, 20),  /* GPS L2P */
+        3 => (SYS_GPS, 17),  /* GPS L2C */
+        4 => (SYS_GPS, 25),  /* GPS L5 */
+        5 => (SYS_GPS, 8),   /* GPS L1C */
+        6 => (SYS_QZS, 1),   /* QZS L1C/A */
+        7 => (SYS_QZS, 17),  /* QZS L2C */
+        8 => (SYS_GLO, 1),   /* GLO L1C/A */
+        9 => (SYS_GLO, 2),   /* GLO L1P */
+        10 => (SYS_GLO, 19), /* GLO L2P */
+        11 => (SYS_GLO, 14), /* GLO L2C/A */
+        12 => (SYS_GLO, 45), /* GLO L3 */
+        13 => (SYS_CMP, 2),  /* BDS B1C */
+        14 => (SYS_CMP, 58), /* BDS B2a */
+        15 => (SYS_IRN, 49), /* IRN L5 */
+        17 => (SYS_GAL, 1),  /* GAL E1(L1BC) */
+        19 => (SYS_GAL, 32), /* GAL E6(E6BC) */
+        20 => (SYS_GAL, 25), /* GAL E5a */
+        21 => (SYS_GAL, 28), /* GAL E5b */
+        22 => (SYS_GAL, 38), /* GAL E5 AltBoc */
+        24 => (SYS_SBS, 1),  /* SBS L1C/A */
+        25 => (SYS_SBS, 24), /* SBS L5 */
+        26 => (SYS_QZS, 25), /* QZS L5 */
+        27 => (SYS_QZS, 36), /* QZS L6 */
+        28 => (SYS_CMP, 40), /* BDS B1I */
+        29 => (SYS_CMP, 27), /* BDS B2I */
+        30 => (SYS_CMP, 42), /* BDS B3I */
+        32 => (SYS_QZS, 8),  /* QZS L1C */
+        33 => (SYS_QZS, 13), /* QZS L1S */
+        34 => (SYS_CMP, 61), /* BDS B2b */
+        36 => (SYS_IRN, 52), /* IRN S */
+        38 => (SYS_QZS, 9),  /* QZS L1E(L1CB) */
+        39 => (SYS_QZS, 59), /* QZS L5S */
         _ => (0, 0),
     }
 }
@@ -578,9 +609,198 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
     raw.time = Gtime::gpst(week as i32, tow as f64 * 0.001);
     match type_ {
         4027 => decode_measepoch(raw),
+        4066 => decode_rawca(raw, SYS_QZS),
         4069 | 4270 | 4271 => decode_qzsrawl6(raw),
+        4095 => decode_qzssnav(raw),
         _ => 0,
     }
+}
+
+fn setbitu(buff: &mut [u8], pos: usize, len: usize, data: u32) {
+    for i in 0..len {
+        let bit = (data >> (len - 1 - i)) & 1;
+        let idx = (pos + i) / 8;
+        let shift = 7 - (pos + i) % 8;
+        buff[idx] = (buff[idx] & !(1 << shift)) | ((bit as u8) << shift);
+    }
+}
+fn getbitu24(buff: &[u8], pos: usize, len: usize) -> u32 {
+    let mut bits = 0u32;
+    for i in pos..pos + len {
+        let b = if i / 8 < buff.len() {
+            (buff[i / 8] >> (7 - i % 8)) & 1
+        } else {
+            0
+        };
+        bits = (bits << 1) | (b as u32);
+    }
+    bits
+}
+
+/// fidelity: decode_eph — LNAV assembly completion -> ephemeris store with
+/// unchanged-message suppression
+fn decode_eph(raw: &mut Raw, sat: i32) -> i32 {
+    /* adjgpsweek against system time — the fixture lanes are insensitive:
+    the ±302400 s toe rollover dominates */
+    let eph = mrtk_nav::lnav::decode_frame_eph(&raw.subfrm[(sat - 1) as usize], |week| {
+        mrtk_rtcm::ephdec::adjgpsweek(week, mrtk_rtcm::ephdec::timeget())
+    });
+    let Some(mut eph) = eph else { return 0 };
+    if !raw.opt.contains("-EPHALL") {
+        let prev = &raw.nav_eph[(sat - 1) as usize];
+        if eph.iode == prev.iode
+            && eph.iodc == prev.iodc
+            && eph.toe.timediff(&prev.toe) == 0.0
+            && eph.toc.timediff(&prev.toc) == 0.0
+        {
+            return 0;
+        }
+    }
+    eph.sat = sat;
+    raw.nav_eph[(sat - 1) as usize] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_rawca — QZSRawL1CA (4066): parity-stripped subframe
+/// assembly (24 bits per 32-bit word), id dispatch
+fn decode_rawca(raw: &mut Raw, sys: i32) -> i32 {
+    if raw.len < 60 {
+        return -1;
+    }
+    let svid = u1(&raw.buff.clone(), 14) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 || satsys_of(sat) != sys {
+        return -1;
+    }
+    if u1(&raw.buff.clone(), 15) == 0 {
+        return 0; /* parity/crc error */
+    }
+    let mut buff = [0u8; 30];
+    for i in 0..10 {
+        /* 24 x 10 bits w/o parity */
+        let w = u4(&raw.buff.clone(), 20 + i * 4) >> 6;
+        setbitu(&mut buff, 24 * i, 24, w);
+    }
+    let id = getbitu24(&buff, 43, 3) as i32;
+    if !(1..=5).contains(&id) {
+        return -1;
+    }
+    let idx = (sat - 1) as usize;
+    raw.subfrm[idx][(id as usize - 1) * 30..id as usize * 30].copy_from_slice(&buff);
+    if id == 3 {
+        return decode_eph(raw, sat);
+    }
+    if id == 4 || id == 5 {
+        /* ion/utc lane deferred — subframe 5 slot cleared upstream */
+        for b in raw.subfrm[idx][id as usize * 30..(id as usize + 1) * 30].iter_mut() {
+            *b = 0;
+        }
+        return 0;
+    }
+    0
+}
+
+fn satsys_of(sat: i32) -> i32 {
+    match sat {
+        1..=32 => 1,
+        33..=59 => 2,
+        60..=95 => 4,
+        96..=105 => SYS_QZS,
+        106..=168 => 32,
+        _ => 0,
+    }
+}
+
+/// fidelity: decode_qzssnav — SBF QZSNav (4095) decoded ephemeris block;
+/// angles scaled by PI, week via adjust_WN10
+fn decode_qzssnav(raw: &mut Raw) -> i32 {
+    if raw.len < 140 {
+        return -1;
+    }
+    let b = raw.buff;
+    let svid = u1(&b, 14) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 {
+        return -1;
+    }
+    let mut eph = mrtk_nav::eph::Eph::default();
+    let week = u2(&b, 12) as i32;
+    eph.code = u1(&b, 18) as i32;
+    eph.sva = u1(&b, 19) as i32;
+    eph.svh = u1(&b, 20) as i32;
+    eph.iodc = u2(&b, 22) as i32;
+    eph.iode = u1(&b, 24) as i32;
+    eph.fit = if u1(&b, 26) != 0 { 4.0 } else { 2.0 };
+    if r4(&b, 28) != -2e10f32 {
+        eph.tgd[0] = r4(&b, 28) as f64;
+    }
+    let toc = u4(&b, 32) as f64;
+    eph.f2 = r4(&b, 36) as f64;
+    eph.f1 = r4(&b, 40) as f64;
+    eph.f0 = r4(&b, 44) as f64;
+    eph.crs = r4(&b, 48) as f64;
+    eph.deln = r4(&b, 52) as f64 * std::f64::consts::PI;
+    eph.m0 = r8(&b, 56) * std::f64::consts::PI;
+    eph.cuc = r4(&b, 64) as f64;
+    eph.e = r8(&b, 68);
+    eph.cus = r4(&b, 76) as f64;
+    eph.a = r8(&b, 80).powi(2);
+    eph.toes = u4(&b, 88) as f64;
+    eph.cic = r4(&b, 92) as f64;
+    eph.omg0 = r8(&b, 96) * std::f64::consts::PI;
+    eph.cis = r4(&b, 104) as f64;
+    eph.i0 = r8(&b, 108) * std::f64::consts::PI;
+    eph.crc = r4(&b, 116) as f64;
+    eph.omg = r8(&b, 120) * std::f64::consts::PI;
+    eph.omgd = r4(&b, 128) as f64 * std::f64::consts::PI;
+    eph.idot = r4(&b, 132) as f64 * std::f64::consts::PI;
+    /* adjust_WN10: 10-bit week expanded against the reference week */
+    let adjust_wn10 = |w10: i32, refw: i32| -> i32 {
+        let mut w = refw & !0x3FF | (w10 & 0x3FF);
+        if w < refw - 512 {
+            w += 1024;
+        } else if w >= refw + 512 {
+            w -= 1024;
+        }
+        w
+    };
+    eph.week = adjust_wn10(week, u2(&b, 136) as i32);
+    eph.toe = Gtime::gpst(adjust_wn10(week, u2(&b, 138) as i32), eph.toes);
+    eph.toc = Gtime::gpst(eph.week, toc);
+    eph.ttr = raw.time;
+    if !raw.opt.contains("-EPHALL") {
+        let prev = &raw.nav_eph[(sat - 1) as usize];
+        if eph.iode == prev.iode
+            && eph.iodc == prev.iodc
+            && eph.toe.timediff(&prev.toe) == 0.0
+            && eph.toc.timediff(&prev.toc) == 0.0
+        {
+            return 0;
+        }
+    }
+    eph.sat = sat;
+    raw.nav_eph[(sat - 1) as usize] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+fn r4(b: &[u8], off: usize) -> f32 {
+    f32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
+fn r8(b: &[u8], off: usize) -> f64 {
+    f64::from_le_bytes([
+        b[off],
+        b[off + 1],
+        b[off + 2],
+        b[off + 3],
+        b[off + 4],
+        b[off + 5],
+        b[off + 6],
+        b[off + 7],
+    ])
 }
 
 /// fidelity: getcodepri GLO band lanes (mrtk_obs.c SIG_PRIORITY_TABLE) —

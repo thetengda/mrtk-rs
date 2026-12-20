@@ -23,3 +23,5 @@ pub mod bds;
 pub mod b2b;
 
 pub mod sbas;
+
+pub mod lnav;

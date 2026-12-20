@@ -9,7 +9,7 @@ use mrtk_nav::sbas::*;
 const WEEK: i32 = 2380;
 const TOW: i32 = 370845;
 const SYS_GPS: i32 = 1;
-const SYS_GAL: i32 = 4;
+const SYS_GAL: i32 = 8;
 
 fn satno(sys: i32, prn: i32) -> i32 {
     mrtk_nav::b2b::satno(sys, prn)

@@ -33,8 +33,8 @@ fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
 }
 
 pub const SYS_GPS: i32 = 1;
-pub const SYS_SBS: i32 = 8;
-pub const SYS_GLO: i32 = 2;
+pub const SYS_SBS: i32 = 2;
+pub const SYS_GLO: i32 = 4;
 
 /// fidelity: getbitg — GLONASS sign-magnitude bits
 pub fn getbitg(buff: &[u8], pos: usize, len: usize) -> f64 {
