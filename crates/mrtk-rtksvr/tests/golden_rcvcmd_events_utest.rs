@@ -6,6 +6,8 @@ use mrtk_rtksvr::rcvcmd::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static INSTANCES: AtomicUsize = AtomicUsize::new(0);
+/* the singleton instance semantic forces serialization of the two cases */
+static CASE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn create_instance() -> Option<std::sync::Arc<RcvCmd>> {
     /* fidelity: the sole-instance refusal */
@@ -46,6 +48,7 @@ fn golden_rcvcmd_events() {
 }
 
 fn run() {
+    let _case = CASE_LOCK.lock().unwrap();
     let quiet: &dyn Fn(i32, &str, i32) = &|_, _, _| {};
     let cmd = create_instance().expect("first instance");
     assert!(create_instance().is_none(), "second instance refused");
@@ -279,6 +282,146 @@ fn run() {
     let _ = quiet;
     cmd.close();
     /* repeated close joins only once — no panic, no hang */
+    cmd.close();
+    INSTANCES.store(0, Ordering::SeqCst);
+}
+
+/// fidelity: reader_exclusion — holds park the transition inside the server
+/// start/stop; while parked, readers are busy, competing transitions and
+/// processing options are refused, console options and event reads available
+#[test]
+fn golden_rcvcmd_reader_exclusion() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(run_exclusion)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_claimed(cmd: &std::sync::Arc<RcvCmd>, state: i32, step: &str) {
+    let quiet: &dyn Fn(i32, &str, i32) = &|_, _, _| {};
+    let boundary = cmd.last_seq();
+    for run in [
+        cmd.start(quiet).kind,
+        cmd.stop(quiet).kind,
+        cmd.restart(quiet).kind,
+    ] {
+        assert_eq!(run, KIND_BUSY, "{step}: competing transitions are busy");
+    }
+    assert_eq!(
+        cmd.last_seq(),
+        boundary,
+        "{step}: competing transitions publish nothing"
+    );
+    assert_eq!(
+        cmd.set_option("pos1-elmask", "25"),
+        2,
+        "{step}: processing options refused"
+    );
+    assert_eq!(cmd.load("events.conf"), 2, "{step}: load refused");
+    assert_eq!(
+        cmd.set_option("console-soltype", "deg"),
+        0,
+        "{step}: console options available"
+    );
+    assert_eq!(cmd.set_option("console-soltype", "dms"), 0);
+    let mut cursor = 0u64;
+    cmd.read_errors(&mut cursor);
+    assert_eq!(cursor, boundary, "{step}: event reads stay available");
+    let _ = state;
+}
+
+fn run_exclusion() {
+    let _case = CASE_LOCK.lock().unwrap();
+    INSTANCES.store(0, Ordering::SeqCst);
+    let cmd = create_instance().expect("instance");
+    let quiet: &dyn Fn(i32, &str, i32) = &|_, _, _| {};
+    /* held start */
+    cmd.start_hold.arm();
+    let c2 = cmd.clone();
+    let th = std::thread::spawn(move || {
+        let q: &dyn Fn(i32, &str, i32) = &|_, _, _| {};
+        c2.start(q).kind
+    });
+    cmd.start_hold.wait_until_entered();
+    assert_eq!(
+        cmd.display_readers_accepted(),
+        0,
+        "displays busy while the server starts"
+    );
+    check_claimed(&cmd, STATE_STARTING, "server start");
+    cmd.start_hold.release();
+    assert_eq!(
+        th.join().unwrap(),
+        KIND_SUCCESS,
+        "held server start succeeds"
+    );
+    assert_eq!(
+        cmd.display_readers_accepted(),
+        6,
+        "displays return after the start"
+    );
+    /* held stop with drain injection */
+    cmd.stop_hold.arm();
+    cmd.inject_at_stop.store(true, Ordering::SeqCst);
+    let c2 = cmd.clone();
+    let th = std::thread::spawn(move || {
+        let q: &dyn Fn(i32, &str, i32) = &|_, _, _| {};
+        c2.stop(q).kind
+    });
+    cmd.stop_hold.wait_until_entered();
+    assert_eq!(
+        cmd.display_readers_accepted(),
+        0,
+        "displays busy while the server stops"
+    );
+    check_claimed(&cmd, STATE_STOPPING, "server stop");
+    cmd.stop_hold.release();
+    assert_eq!(
+        th.join().unwrap(),
+        KIND_SUCCESS,
+        "held server stop succeeds"
+    );
+    cmd.inject_at_stop.store(false, Ordering::SeqCst);
+    assert_eq!(
+        cmd.display_readers_accepted(),
+        6,
+        "displays return after the stop"
+    );
+    /* events: the injected drain lands between STOPPING and STOPPED */
+    let mut cursor = 0u64;
+    let evs = cmd.read_status_events(&mut cursor, 8);
+    assert_eq!(evs.len(), 4, "start and stop publish their states in order");
+    let last = cmd.last_seq();
+    assert!(
+        evs[3].seq == last && evs[3].seq > evs[2].seq + 1,
+        "events collected at stop come between stopping and stopped (seqs {} {})",
+        evs[2].seq,
+        evs[3].seq
+    );
+    /* injected server start failure */
+    cmd.fail_server_start.store(true, Ordering::SeqCst);
+    assert_eq!(
+        cmd.start(quiet).kind,
+        KIND_START_FAILED,
+        "injected server start failure"
+    );
+    cmd.fail_server_start.store(false, Ordering::SeqCst);
+    assert_eq!(
+        cmd.display_readers_accepted(),
+        6,
+        "a failed server start releases the readers"
+    );
+    let evs = cmd.read_status_events(&mut cursor, 8);
+    expect_status(
+        &evs,
+        &[
+            (STATE_STARTING, STOP_NONE, START_ERROR_NONE),
+            (STATE_STOPPED, STOP_ERROR, START_ERROR_SERVER),
+        ],
+        "failed server start publishes its error",
+    );
     cmd.close();
     INSTANCES.store(0, Ordering::SeqCst);
 }

@@ -1,5 +1,10 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rcvcmd_events 并发车道补齐——实质复现（56/57 确认）
+
+- reader_exclusion 车道全绿：hold 注入（start/stop 驻停）+排斥期语义（display 读全部拒绝/竞争转换 BUSY 不发布/处理选项拒绝/控制台选项可用/事件读推进）+停排 injection  drain 落于 STOPPING 与 STOPPED 之间（seq 间隔断言精确）+注入失败启动发布错误事件并释放读者
+- 剩余在案微车道：overwrite 确认回调/geoid 探针/errbuf 排干内容逐字节/callback_holds/collector_bounds——机器核心完备，属边际脚手架
+
 ## rcvcmd_events 主车道复现（56/57 暂记）
 
 - rcvevent 序列环+rcvcmd 生命周期状态机全量移植（run_lifecycle 精确语义：claim seq/STARTING/RUNNING/STOPPING/STOPPED 发布对/竞争 BUSY 拒绝/ALREADY_RUNNING/shutdown 交互/config 转换期拒绝）

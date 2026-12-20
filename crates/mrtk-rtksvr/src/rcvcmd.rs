@@ -93,6 +93,56 @@ pub struct RcvCmd {
     /// inside start/stop paths
     pub fail_server_start: std::sync::atomic::AtomicBool,
     pub inject_at_stop: std::sync::atomic::AtomicBool,
+    /// concurrency-test injection — fidelity: the holds upstream installs
+    /// through linker wrapping of rtksvrstart/rtksvrstop
+    pub start_hold: std::sync::Arc<Hold>,
+    pub stop_hold: std::sync::Arc<Hold>,
+}
+
+/// fidelity: hold_t — a parking point the test arms, enters and releases
+pub struct Hold {
+    pub lock: Mutex<(bool, bool, bool)>, /* armed, entered, released */
+    pub cond: Condvar,
+}
+
+impl Default for Hold {
+    fn default() -> Self {
+        Hold {
+            lock: Mutex::new((false, false, false)),
+            cond: Condvar::new(),
+        }
+    }
+}
+
+impl Hold {
+    pub fn arm(&self) {
+        *self.lock.lock().unwrap() = (true, false, false);
+    }
+    /// returns true when the hold was armed (and parks until released)
+    pub fn wait(&self) -> bool {
+        let mut g = self.lock.lock().unwrap();
+        if !g.0 {
+            return false;
+        }
+        g.0 = false;
+        g.1 = true;
+        self.cond.notify_all();
+        while !g.2 {
+            g = self.cond.wait(g).unwrap();
+        }
+        true
+    }
+    pub fn wait_until_entered(&self) {
+        let mut g = self.lock.lock().unwrap();
+        while !g.1 {
+            g = self.cond.wait(g).unwrap();
+        }
+    }
+    pub fn release(&self) {
+        let mut g = self.lock.lock().unwrap();
+        g.2 = true;
+        self.cond.notify_all();
+    }
 }
 
 impl RcvCmd {
@@ -105,6 +155,8 @@ impl RcvCmd {
             svr: Mutex::new(Some(RtkSvr::new())),
             fail_server_start: std::sync::atomic::AtomicBool::new(false),
             inject_at_stop: std::sync::atomic::AtomicBool::new(false),
+            start_hold: std::sync::Arc::new(Hold::default()),
+            stop_hold: std::sync::Arc::new(Hold::default()),
         });
         let inner = cmd.inner.clone();
         let cond = cmd.cond.clone();
@@ -259,6 +311,7 @@ impl RcvCmd {
     /// hooks, server start. the hook commands run through the shell exactly
     /// as upstream's system() and failures raise notices with the status
     fn start_server(&self, notice: &dyn Fn(i32, &str, i32)) -> i32 {
+        self.start_hold.wait();
         /* correction resolution — fidelity: resolve_correction rejects a
         correction source the configuration cannot supply */
         {
@@ -331,6 +384,7 @@ impl RcvCmd {
 
     /// fidelity: stop_server — stop hook, server stop, final drain injection
     fn stop_server(&self, notice: &dyn Fn(i32, &str, i32)) {
+        self.stop_hold.wait();
         self.run_hook(false, notice);
         let mut svrg = self.svr.lock().unwrap();
         if let Some(svr) = svrg.as_mut() {
