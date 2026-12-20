@@ -4793,3 +4793,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - mrtk-nav/bias_sinex.rs：readbsnx 全量移植——定宽字段校验（field_yds/field_number）/ns→m 单位/斜率扩展字段/6 类 skip 计数+首行号汇总上报/MAXSTA=255 唯一站名丢弃计数/结构错误五态（缺头/缺块/未闭合/缺尾/零记录）返回 -1 并清库——**OBSCODES 72 项权威表移植**（各 crate 编码常量以此为正典基准）
 - satid2no 正典带布局入库；存储用 Vec 动态替代 realloc 簿记（计数与顺序逐比特一致——指纹锁定语义保持）
 - bias_incoherent 挂账：读道已具备（healthy 指纹/受损拒绝/长行/未知星/非有限/汇总）但测试含 mrtk post/bias CLI 车道（-tec 生成——应用子系统级）——CLI 完备后收官
+
+### ★HAS MT1 解码器落地——has_mt1 全场景绿（12-21）——utest 35/57
+- mrtk-nav/has.rs：页收集器（MID/MT 键控+MS 变更重启+超时+重复 PID 拒绝）+MT1 全块解码（mask/orbit/clock-full/clock-subset/codebias/phasebias）+TOH/延迟似然门+NA 语义（偏差清零非 INVALID——discnt 保留）+HASS=3 flush+has_sel_bias/biascode 信号选择全链
+- **RS 擦除解码暂为顺序完备直通**（记录在案——has_rs 战役时移植正典 RS(255,32)）
+- 符号约定在案：deph 取负（satpos_ssr rs += -R*deph vs HAS x~=x+R*dR）；pbias 周→米乘波长
