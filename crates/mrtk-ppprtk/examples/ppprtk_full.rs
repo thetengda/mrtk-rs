@@ -1129,7 +1129,7 @@ fn main() {
                     .collect();
                 println!("slotprobe sat{}: {:?}", o.sat, codes_unpacked);
             }
-            for d in ddobs.iter().take(4) {
+            for d in ddobs.iter() {
                 println!(
                     "ddobs sat={} sys={} y={:?} lam={:?}",
                     d.sat, d.sys, d.y, d.lam
