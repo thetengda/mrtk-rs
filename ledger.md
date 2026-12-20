@@ -4662,3 +4662,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 场景 9 实capture（live 帧数组程序化提取上游）/10 密集 cellmask frame-1 提前解码/11 钟银行 PRN 记录+handover/14 ST5+ST6 中断指示入银行——全部一次通过
 - **utest_clas_l6 实质复现完成度 13/16**——余 12/13/15/16 多通道 week_ref 跨通道借用——归 l6mrg ctx 层车道（anchor_week_ref 跨通道语义在案）
 - 仅剩 clas_l6seq（多文件序列器子系统）为 utest 战役最后项
+
+### clas_l6seq 开门规格（utest 战役收官项——fresh-context 开工）
+- 上游模块 src/clas/mrtk_clas_l6seq.c 371 行+头文件结构 mrtk_clas.h:806-822——段列表语义：文件扫描 ST1 块边界/反序时间合并/PRN 回归切换/重叠 gap 填充/l6mrg 通道分配（先到先得 tie 早文件）/周翻转内外——12 场景清单在 upstream tests/utest/utest_clas_l6seq.c 头部注释（行级在案可读）
+- 基建就位：l6 frame 解析/route.rs 通道语义/bytestream——序列器为纯文件层（无解码交互）可独立移植+input 馈送桥
+- 建议次序：结构体+扫描器先绿场景 1/7/9，合并逻辑 2-4/6，l6mrg 5，翻转 8，input 10，边界 11/12
