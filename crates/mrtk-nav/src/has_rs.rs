@@ -30,6 +30,7 @@ fn gf_inv_t(t: &RsTables, a: u8) -> u8 {
     t.gf_exp[RS_N - t.gf_log[a as usize] as usize]
 }
 
+#[allow(clippy::needless_range_loop)] // polynomial degree walk mirrors the upstream arithmetic
 fn build() -> RsTables {
     let mut gf_exp = [0u8; 2 * RS_N];
     let mut gf_log = [0u8; 256];
@@ -158,7 +159,7 @@ pub fn has_rs_decode(pages: &[[u8; PAGE_OCT]], pids: &[u8], out: &mut Vec<u8>) -
     let mut seen = [false; 256];
     for i in 0..k {
         let p = pids[i] as usize;
-        if p < 1 || p > RS_N {
+        if !(1..=RS_N).contains(&p) {
             return -1;
         }
         if seen[p] {

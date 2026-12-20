@@ -378,9 +378,7 @@ fn decode_has_mask(has: &mut Has, msg: &[u8], mut i: usize, nbit: usize, mid: us
         i += 1; /* CMAF */
         for k in (s - nsat)..s {
             m.nsig[k] = nsig;
-            for c in 0..nsig {
-                m.code[k][c] = codes[c];
-            }
+            m.code[k][..nsig].copy_from_slice(&codes[..nsig]);
             let cell = if cmaf != 0 {
                 if !has_bits_ok(i, nsig, nbit) {
                     return -1;
