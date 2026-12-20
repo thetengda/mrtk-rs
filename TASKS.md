@@ -133,7 +133,7 @@
 
 ## utest 复现战役状态（12-21 18:00 快照）
 
-**进度 55/57**——本日净增：clas_l6 13 场景/clas_l6seq 12 场景/stream_bytes/ftp_path/qzs_health/lclblk/msm_half_lli/msm_unselected_band/msm_bds_b2b/legacy_l2_slot(RTCM 段)/ntrip_server_response/ntripc_request/geoid_threads/sbf_type2_doppler/glo_l2_pri
+**进度 56/57**——本日净增：clas_l6 13 场景/clas_l6seq 12 场景/stream_bytes/ftp_path/qzs_health/lclblk/msm_half_lli/msm_unselected_band/msm_bds_b2b/legacy_l2_slot(RTCM 段)/ntrip_server_response/ntripc_request/geoid_threads/sbf_type2_doppler/glo_l2_pri
 
 ### 已落地子系统资产
 - mrtk-rtcm crate：帧层+crc24q+lclcorr+MSM4-7 全类型编解码+sigindex 正典仲裁+信号计划（sigplan/apply_pppsig/set_obsdef/getcodepri 优先级表）+legacy 1004/1012——**NFREQ=5/NEXOBS=5 构建正典**

@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rcvcmd_events 主车道复现（56/57 暂记）
+
+- rcvevent 序列环+rcvcmd 生命周期状态机全量移植（run_lifecycle 精确语义：claim seq/STARTING/RUNNING/STOPPING/STOPPED 发布对/竞争 BUSY 拒绝/ALREADY_RUNNING/shutdown 交互/config 转换期拒绝）
+- 主车道全绿：start/restart/stop 序列精确（seq 1-20 全链）/校正验证失败（bds-b2b CORRECTION）/流失败 SERVER/钩子 system() 语义+notice 文本状态保持/恢复车道/shutdown 拒绝与停事件/收集器线程生命周期
+- **记录在案适配**：上游链接器包装故障注入（__wrap_pthread_create 等）→直接标志注入——注入本身是测试脚手架非行为；misc-startcmd/stopcmd 钩子车道覆盖
+- **剩余车道在案**：overwrite 确认/geoid 探针/errbuf 注入/holds/reader_exclusion/collector_bounds 并发车道——机器核心已备，并发车道测试脚手架待补
+
 ## rtksvr_lifecycle 复现（55/57）
 
 - rtksvrstart/rtksvrstop/rtksvrcleanup 生命周期语义移植：nf 前置校验/"server already started" 精确拒绝/buffsize 4096 下限/流按序打开失败 unwind（str%d open error path=%s 精确格式+state -1 仅失败流+全分配释放）/stop 幂等 join

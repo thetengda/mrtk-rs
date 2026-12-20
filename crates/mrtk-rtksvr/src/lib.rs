@@ -5,4 +5,6 @@
 //! of utest_rtksvr_init is reproduced)
 
 pub mod lifecycle;
+pub mod rcvcmd;
+pub mod rcvevent;
 pub mod svr;
