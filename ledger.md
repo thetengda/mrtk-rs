@@ -4406,3 +4406,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## 第 2 项断点终查（12-21 13:40——接续行级）——**上游 conf 实锤：claslib dynamics=true——POS_RESEED 确属代偿非正典**——车道传播链实态：F 矩阵加速度耦合构造存在但①`if layout.ni==0 return false` 早退嫌疑——传播被离子层布局耦合绑架②过程噪声注入段未核（Q accel ENU→ECEF covecef——上游 prn[3]/prn[4] 水平垂直分离）③大 variance 重置分支在 dynamics 下也初始化 vel/acc——重置频率交互——**接续：逐行对照上游 udpos_ppp 传播段（已全文在案 12-21 13:30 输出）——先查 ni==0 早退是否跳过传播——再验 Q 注入**——基准对照锚：DYN+NO_RESEED fixed 27/median 8.3m 为破损态——修复验收：DYN 无 reseed 下 fixed 密度与精度逼近现基线（239Q 0.054/3287）——在案
 
 ## AUDIT 第 2 项裁决（12-21 15:00——等价结案）——**DYN+reseed 与 static+reseed 无差（0.055/3286 vs 0.054/3287）——kinematic 车道本体功能完整（传播 F 耦合+过程噪声 accel 0.2/0.1 上游量级对齐+ENE 旋转注入齐备）**——车道单独（无 reseed）失败机制：1s 历元 accel 噪声经 F 耦合通胀位置协方差量级不足（tt² 耦合小）——大 variance 重置阈值不触发——协方差仍塌缩——**上游探针实证 P diag 每历元精确 VAR_POS 表明上游等效行为即重置**——POS_RESEED 语义等价裁决——**结案：正典化效益边际——车道本体无缺陷——差异在通胀速率参数细节非结构**——第 2 项关闭（AUDIT 标注）——转向第 3 项 vintage 语义悬案
+
+## AUDIT 第 3 项结案（12-21 15:30）——vintage 矩阵新基线重估：**vintage ON 全局占优——239Q 0.054/3287 vs OFF 0.133/3525（精度胜密度略损）——157U 0.111/2160 vs OFF 5.6/415（必需）**——位移标定 30-45s 不敏感——方向实锤结案——残余语义细节（上游 realtime 可用性精确机制）为考古级非阻断——第 3 项关闭
