@@ -133,6 +133,8 @@ pub struct Raw {
     /// fidelity: raw->subfrm — 5×30-byte subframe assembly per satellite
     pub subfrm: [[u8; 150]; 256],
     pub ephset: i32,
+    /// crescent $BIN sync shift window (input_cres lane)
+    pub cres_win: [u8; 4],
 }
 
 impl Default for Raw {
@@ -157,6 +159,7 @@ impl Default for Raw {
             nav_eph: vec![mrtk_nav::eph::Eph::default(); 231],
             subfrm: [[0; 150]; 256],
             ephset: 0,
+            cres_win: [0; 4],
         }
     }
 }
@@ -299,6 +302,10 @@ pub fn sig2idx(sat: i32, sig: i32, opt: &str, plan: &SigPlan, code_out: &mut u8)
     } else {
         -1
     }
+}
+
+pub fn sys_of_sat_pub(sat: i32) -> i32 {
+    sys_of_sat(sat)
 }
 
 fn sys_of_sat(sat: i32) -> i32 {

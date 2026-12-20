@@ -4860,3 +4860,6 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - mrtk-nav/lnav.rs：decode_frame_eph 位级移植（子帧 1-3 一致性门/tgd -128 哨兵/±302400s 周调整）
 - sbf.rs 补链：decode_rawca（24bit×10 字组装+子帧分发）+decode_qzssnav（R4/R8 角度×π+adjust_WN10）+nav_eph/subfrm/ephset 存储——3/3 车道绿（SVID 187/188/190→PRN 199/200/202 经 measepoch/rawca/qzsnav 三路径）
 - **重大系统性修复**（超测试价值，在案）：①SYS 常量全仓正典化（上游 GPS=1/SBS=2/GLO=4/GAL=8/QZS=16/CMP=32/IRN=64——此前 msm/sbf/ephdec/b2b 各自为政靠模块内自洽维持，跨模块必爆）②satno_of 补 GAL/IRN/SBS 全带 ③code2freq_num 重写为上游语义（obscodes 首字符，替换 v1 残缺子集）+OBSCODES 正典全表 ④sig_tbl 补全 41 项全表（此前残缺致 QZS L6/L1E 等信号被拒）
+
+### ★Crescent bin76+legacy_l2_slot 收官（12-21）——utest 49/57
+- mrtk-rcv/cres.rs：$BIN 同步机/校验和/decode_cresraw2 全位级（L1CA+L2P 双频/相位-伪距模糊度解算 8192 周窗/多普勒符号位/SNR 对数恢复/计划槽位分配 P-20 语义）——default/moved/dropped 三计划槽移动逐槽精确一致
