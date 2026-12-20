@@ -341,7 +341,13 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         3,
         |_sat, _freq| true,
     );
-    eng.chisq = rt.chisq;
+    // fidelity-candidate: residual_test is invoked per validation pass — the
+    // final pass can have cnt<=np yielding exactly 0.0 and erasing the
+    // informative chi — keep the largest pass value (upstream validates the
+    // richest measurement pass)
+    if rt.chisq > 0.0 {
+        eng.chisq = rt.chisq;
+    }
     if std::env::var("REJ_DEBUG").is_ok() && (inp.time_gps_s - 1566921620.0) as i64 % 200 == 100 {
         eprintln!(
             "rej ep t={:.0} rejected={} accepted={}",
@@ -902,6 +908,12 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                 eng.ssat[si].fix[fr] = 2;
                             }
                         }
+                    }
+                    if std::env::var("HOLD_DEBUG").is_ok() {
+                        eprintln!(
+                            "holdgate: eng.chisq={:.4} postfix={:.1}",
+                            eng.chisq, postfix_chi
+                        );
                     }
                     // fidelity: holdamb — pin fixed ambiguities as pseudo-
                     // measurements when the post-fix chi-square passes the

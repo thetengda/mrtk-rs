@@ -4247,3 +4247,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 3. nfix 连续计数+pdop 门补齐——holdamb 激活——验收：连段 131→数百、fixed 644→1500+
 
 ## hold 链最终取证（12-20 21:00）——**holdamb 从未被调用实锤**：HOLDCHI=2.0+HOLD_DEBUG 全程零探针输出——门控 `postfix_chi<0.5 || eng.chisq<2.0` 在固定时刻永不满足——但 residual_test 直测 chisq=0.006-0.06 常态——**矛盾点=eng.chisq 在 hold 门控时刻的取值与 residual_test 输出脱节**（时序/覆盖/赋值路径嫌疑——下一开门实验：门控处直打 eng.chisq 原值）——余下链条已全数待命：上游语义考古完备、holdamb 本体结构在位、nfix/pdop 门待补
+
+## 段末最终取证（12-20 21:20）——**rt.chisq 在引擎使用的 residual_test 调用点恒为精确 0.0**——chi0 探针的非零值来自其他 pass/调用——逐 pass 保留修复无效——根因收敛于：最终验证 pass 载波行 cnt<=np（剔除后行稀疏）——上游 cnt2 语义（TRD pass postfit 载波计数）与我方管道结构性错位——**正解唯一：TRD-pass 正典实现**（xa 重算+filter2 validation stage2）——规范考古已完备在案——此为本战役下一段落的开门任务，预期解锁 hold→固定持久化→fixed 644→1500+
+
+**段末基线稳固**：239Q 644 fixed/0.229m/0.162 fxdmed/首固定 83s——全部入库 CI 绿——182 测试绿
