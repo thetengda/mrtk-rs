@@ -419,8 +419,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     // AFTER the message's own head decode — the correction epoch
                     // is the message tow, not the prior (mask) tow. pre-capturing
                     // collapsed distinct correction epochs into one bank slot
-                    let msg_time =
-                        315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
+                    let msg_time = 315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
                     let mut nx = ch.bank.next_trop;
                     crate::bank::set_bank_trop(
                         &mut ch.bank.trop,
@@ -498,8 +497,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     &ch.grid_pos.pos,
                     start,
                 ) {
-                    let msg_time =
-                        315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
+                    let msg_time = 315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
                     let mut nx = ch.bank.next_trop;
                     crate::bank::set_bank_trop(
                         &mut ch.bank.trop,

@@ -193,6 +193,20 @@ fn main() {
         / 604800.0)
         .floor() as i32;
     for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
+        if idx == 3 && std::env::var("TROPIME_DEBUG").is_ok() {
+            for (si, e) in ch.bank.trop.iter().take(4).enumerate() {
+                if e.in_use {
+                    println!(
+                        "tropslot{} time={:.0} mod30={:.1} gridnum0={}",
+                        si,
+                        e.time_gps_s,
+                        e.time_gps_s % 30.0,
+                        e.gridnum[0]
+                    );
+                }
+            }
+            println!("obssec={:.0} mod30={:.1}", sec, (sec as f64) % 30.0);
+        }
         if idx > 3599 {
             break;
         }
