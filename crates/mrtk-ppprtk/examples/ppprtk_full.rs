@@ -1666,6 +1666,20 @@ fn main() {
                 "{} {:.4} {:.4} {:.4} {} {:.2}\n",
                 sec, ox, oy, oz, eng.sol.stat, eng.sol.ratio
             ));
+            if std::env::var("IONO_DUMP").is_ok() {
+                // iono state trajectory per satellite — unified-theory test:
+                // upstream residuals stay within ±0.01m all run
+                for sat in [2usize, 4, 8, 16, 27] {
+                    let ii = eng.layout.ii(sat);
+                    if ii < eng.x.len() && eng.x[ii] != 0.0 {
+                        let var = eng.p[ii + ii * eng.x.len()];
+                        eprintln!(
+                            "ionst t={} sat{} iono={:+.4} std={:.4}",
+                            sec, sat, eng.x[ii], var.sqrt()
+                        );
+                    }
+                }
+            }
         }
     }
     println!("epochs run: {n_epochs} fixed: {n_fixed} float: {n_float} resets: {n_resets}");
