@@ -4299,3 +4299,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## 157U Galileo 战役终审证据链（12-20 17:30）——①改正值与上游**逐星完全一致**（pbias 全星小数点后两位对齐——检索链无罪）②上游 cbias 全零（f0——值得注意的应用差异）③上游 Galileo 固定态残差 5.8-8.4mm 正常——**Galileo 在上游工作正常**④我方 prefit 残差混合系统偏大（GAL 0.42-0.72 主导但 GPS sat31 最坏 1.58）——**嫌疑收敛于：测量装配链的系统间细节（ISB 接收机侧/天线 PCV Galileo 频率/配对结构）而非改正本身**——基础设施：上游 157U yprobe 全量在 /tmp/yprobe157.log（312k 行——重启易失需入库——TODO）
 
 **里程碑基线（全部入库 CI 绿）**：239Q 2685 fixed(98% 持平上游)/median **0.057m**/fxdmed 0.056——157U 530/0.199——QZSS 车道修复双共振
+
+## ★ 157U Galileo 签名确认（12-20 18:00）——prefit yL 历元跳动：Galileo 0.35-0.45m vs GPS 0.24-0.28m——**Galileo 测量链噪声 1.5-2×于 GPS（链路内相对比较有效）**——绝对值与上游不可直比（prefit/postfit 口径）——剩余嫌疑排序：①Galileo 专用天线 PCV（comp=0 实证缺失——上游非零）②E1X 信号偏差应用目标差异③isbcorr 接收机侧系统间偏差——基础设施：zdyseries/corrseries 探针+上游 yprobe 双数据集入库持久化
+
+**段落最终基线**：239Q 2685(98%)/0.057m——157U 530/0.199m——CI 绿——TASKS/ledger 同步
