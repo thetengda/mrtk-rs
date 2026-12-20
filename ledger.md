@@ -4442,3 +4442,13 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 位级状态机行级移植：slip 字节三段 packing（0x03 历元标志/0xC0 rover 前 LLI/0x30 base 前 LLI）、forward/backward 语义（forward 当前 LLI/backward 前 LLI）、半周跳变 XOR 检测、pt 同历元守卫（DTTOL）、#160 上位位泄漏防护（lli&0x3 截断入位）
 - 主链接线：udbias 简化版替换为 rover/base 双 pass——Ssat 增 pt[[f64;NFREQ];2]——half[f] base 覆写上游怪癖忠实保留
 - utest 12 组向量全绿一次通过；RTK golden 主链无回归
+
+## 2026-12-21 PPP 精度战役（AUDIT 27/28）开门取证——天线/潮汐改正链整体缺失定位
+
+**定量**（pppseries vs ppp_osb_reference_c.pos，119 对齐历元）：vertical mean -1.7cm med -2.2cm（前半 -0.8→后半 -2.6cm 缓漂）、north +1.8cm、east -0.4cm——N/U 系统性 cm 级偏移，mean3d 0.034m 未达显示精度平价
+
+**关键考古**：上游 malib/rnx2rtkp.toml corrections 全开——satellite_antenna=true/receiver_antenna=true/phase_windup=on/tidal_correction=on/exclude_eclipse=true——而我方 ppp.rs 残差链**无卫星 PCO/PCV（antmodel_s）、无接收机 antmodel、无固体潮改正**——仅 phase windup 已移植
+
+**矛盾待解（下一战役开门题）**：固体潮 dm 级时变若上游应用而我方未应用，差分应 dm 级而非实测 cm 级——两种可能：(a) golden 参考生成conf非 malib/rnx2rtkp.toml 或生成时关闭 (b) 我方链某处隐含潮汐改正——**接续第一步：确认 ppp_osb_reference_c.pos 的生成 conf 与 posopt 实态（utest_t_ppp 或 tests 内生成脚本）**——然后按差补缺：antmodel_s（卫星 nadir-PCV）/卫星 PCO/接收机 antmodel/tidedisp——每项落地消融验证 mean3d 收敛
+
+**uraratio 裁决在案**：madoca-only 配置项，malib 复现 conf 默认 0——项乘零省略无差异
