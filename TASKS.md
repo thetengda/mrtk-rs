@@ -113,3 +113,18 @@
 **PPP-RTK 引擎**：端到端贯通——median 0.848m / 38 fixed / fxdmed 0.417m（vintage 保真+ST12 修复后）；157U median 1.07m 稳定（ST12 治愈 87.7m→1.07m）
 **遗留深水区**：逐星3-8cm系统性偏差——距整数舍入边界一步——全部单机制证否——唯一路径=完整 zdres 重算迭代环重构（规格 ledger.md）
 **广度队列**：VRS/GLONASS/多系统 PPP-AR/实时流/双通道 l6mrg/960627 双 golden
+
+## utest 全量盘点修正（12-21）——上游总盘 57 项（非早先 20 项子集）
+
+已复现 21 项（clas 系列 9 + l6_header + ppp 系 3 + rtk 系 8）。剩余 36 项分族：
+
+| 族 | 项 | 依赖子系统 |
+| --- | --- | --- |
+| 流/网络层 ~8 | stream_bytes/stream_ftp_path/stream_serial/ntrip_server_response/ntripc_request/gzip_zlib/trace_sink/sta_limit | stream 子系统未移植 |
+| rtksvr/rcv 层 ~6 | rtksvr_init/rtksvr_lifecycle/rcvcmd_events/rcvevent/qgc/dgs | rtksvr+接收机指令子系统 |
+| 接收机协议解析 ~3 | sbf_qzss_svid/sbf_type2_doppler/pvs | rcv 解析器族 |
+| RTCM/MSM 转换 ~6 | cssr2rtcm3_sched/msm_bds_b2b/msm_half_lli/msm_unselected_band/b2b/mcssr_bd3 | cssr2rtcm3 子系统 |
+| MADOCA/BDS/NavIC/信号 ~6 | madoca_l6gap/navic_l5_tgd/bias_incoherent/glo_l2_pri/legacy_l2_slot/nf_reject | 各专用链 |
+| misc ~7 | decode_negative/geoid_threads/has_mt1/has_rs/lclblk/l6_route/qzs_health | 零散——部分基建已在 |
+
+依赖序：stream 层为 rtksvr/rcv 前置——先 stream 族。
