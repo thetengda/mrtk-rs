@@ -163,3 +163,155 @@ pub fn tide_pole(tut: Gtime, pos: &[f64; 2], erpv: &[f64; 3]) -> [f64; 3] {
         -33e-3 * (2.0 * pos[0]).sin() * (m1 * cosl + m2 * sinl),
     ]
 }
+
+// ---------------------------------------------------------------------------
+// fidelity: tide_oload — ocean tide loading displacement from BLQ amplitudes.
+/// angular-argument harmonic synthesis over the 11 standard constituents.
+/// odisp layout: [11 constituents × 6] per site — (amp radial/west/south,
+/// phase radial/west/south) exactly as BLQ columns M2 S2 N2 K2 K1 O1 P1 Q1 MF MM SSA
+pub fn tide_oload(tutc: Gtime, odisp: &[f64]) -> [f64; 3] {
+    const D2R: f64 = std::f64::consts::PI / 180.0;
+    const ARGS: [[f64; 5]; 11] = [
+        [1.40519e-4, 2.0, -2.0, 0.0, 0.00],
+        [1.45444e-4, 0.0, 0.0, 0.0, 0.00],
+        [1.37880e-4, 2.0, -3.0, 1.0, 0.00],
+        [1.45842e-4, 2.0, 0.0, 0.0, 0.00],
+        [0.72921e-4, 1.0, 0.0, 0.0, 0.25],
+        [0.67598e-4, 1.0, -2.0, 0.0, -0.25],
+        [0.72523e-4, -1.0, 0.0, 0.0, -0.25],
+        [0.64959e-4, 1.0, -3.0, 1.0, -0.25],
+        [0.53234e-5, 0.0, 2.0, 0.0, 0.00],
+        [0.26392e-5, 0.0, 1.0, -1.0, 0.00],
+        [0.03982e-5, 2.0, 0.0, 0.0, 0.00],
+    ];
+    let ep = mrtk_core::time::time2epoch(tutc);
+    let fday = ep[3] * 3600.0 + ep[4] * 60.0 + ep[5];
+    // days since 1975-01-01 (epoch2time difference in days + 1)
+    let y0 = mrtk_core::time::epoch2time(&[1975.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    let yd = mrtk_core::time::epoch2time(&[ep[0], ep[1], ep[2], 0.0, 0.0, 0.0]);
+    let days = (yd.sec - y0.sec) as f64 / 86400.0 + 1.0;
+    let t = (27392.500528 + 1.000000035 * days) / 36525.0;
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let a = [
+        fday,
+        (279.69668 + 36000.768930485 * t + 3.03e-4 * t2) * D2R,
+        (270.434358 + 481267.88314137 * t - 0.001133 * t2 + 1.9e-6 * t3) * D2R,
+        (334.329653 + 4069.0340329577 * t - 0.010325 * t2 - 1.2e-5 * t3) * D2R,
+        2.0 * std::f64::consts::PI,
+    ];
+    let mut dp = [0.0f64; 3];
+    for i in 0..11 {
+        let mut ang = 0.0;
+        for j in 0..5 {
+            ang += a[j] * ARGS[i][j];
+        }
+        for j in 0..3 {
+            let idx = j + i * 6;
+            let iph = j + 3 + i * 6;
+            if idx < odisp.len() && iph < odisp.len() {
+                dp[j] += odisp[idx] * (ang - odisp[iph] * D2R).cos();
+            }
+        }
+    }
+    // fidelity: upstream output ordering — denu = (-dp1, -dp2, +dp0)
+    [-dp[1], -dp[2], dp[0]]
+}
+
+/// BLQ ocean-loading table — per grid-position harmonic amplitudes.
+/// clas_grid.blq layout: site lines with lat/lon then 11 constituent rows
+/// (amplitude+phase triplets). positions keyed by (lat, lon) degrees.
+pub struct Blq {
+    pub entries: Vec<BlqEntry>,
+}
+
+pub struct BlqEntry {
+    pub lat: f64,
+    pub lon: f64,
+    /// 11 constituents × 6 values (amp/phase per radial/west/south)
+    pub odisp: [f64; 66],
+}
+
+pub fn read_blq(path: &std::path::Path) -> Option<Blq> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    let mut entries = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let ln = lines[i];
+        // site blocks start with a short site-name line (e.g. "  1-1")
+        let trimmed = ln.trim();
+        let is_site = !trimmed.is_empty()
+            && !trimmed.starts_with("$$")
+            && trimmed.len() <= 12
+            && trimmed.chars().any(|c| c.is_ascii_digit())
+            && trimmed.parse::<f64>().is_err();
+        if is_site {
+            // scan forward: find the lon/lat comment then read 3 amplitude rows
+            // and 3 phase rows (11 values each)
+            let mut coord: Option<(f64, f64)> = None;
+            let mut rows: Vec<Vec<f64>> = Vec::new();
+            let mut j = i + 1;
+            while j < lines.len() && j < i + 12 {
+                let l2 = lines[j];
+                if l2.contains("lon/lat:") {
+                    let nums: Vec<f64> = l2
+                        .split_whitespace()
+                        .filter_map(|t| t.parse().ok())
+                        .collect();
+                    if nums.len() >= 2 {
+                        // format: lon lat height
+                        coord = Some((
+                            nums[nums.len() - 2 - 1.min(nums.len() - 2)],
+                            nums[nums.len() - 2],
+                        ));
+                        // simpler: lon=first numeric after lon/lat:, lat=next
+                        let tail: Vec<f64> = l2[l2.find("lon/lat:").unwrap()..]
+                            .split_whitespace()
+                            .filter_map(|t| t.parse().ok())
+                            .collect();
+                        if tail.len() >= 2 {
+                            coord = Some((tail[0], tail[1]));
+                        }
+                    }
+                } else if !l2.trim_start().starts_with("$$") {
+                    let nums: Vec<f64> = l2
+                        .split_whitespace()
+                        .filter_map(|t| t.parse().ok())
+                        .collect();
+                    if nums.len() == 11 {
+                        rows.push(nums);
+                    }
+                }
+                if rows.len() == 6 && coord.is_some() {
+                    break;
+                }
+                j += 1;
+            }
+            if let (Some((lon, lat)), true) = (coord, rows.len() == 6) {
+                // rows 0-2 amplitudes (radial, EW, NS), rows 3-5 phases —
+                // upstream odisp layout: constituent-major (comp + c*6) with
+                // comp order radial/west/south — BLQ EW positive west, NS
+                // positive south per the header (up/south/west positive)
+                let mut odisp = [0.0f64; 66];
+                for c in 0..11 {
+                    odisp[0 + c * 6] = rows[0][c]; // amp radial
+                    odisp[1 + c * 6] = rows[1][c]; // amp west
+                    odisp[2 + c * 6] = rows[2][c]; // amp south
+                    odisp[3 + c * 6] = rows[3][c]; // phase radial
+                    odisp[4 + c * 6] = rows[4][c]; // phase west
+                    odisp[5 + c * 6] = rows[5][c]; // phase south
+                }
+                entries.push(BlqEntry { lat, lon, odisp });
+            }
+            i = (j + 1).max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    if entries.is_empty() {
+        None
+    } else {
+        Some(Blq { entries })
+    }
+}

@@ -14,7 +14,7 @@
 
 ### 🟡 结构缺失/简化
 6. ~~天线接收机改正默认关闭~~ ✅ **终解（12-21）**——atx 无接收机条目——上游等效零——默认关闭即对齐——pcv_slot 语义已移植（ANT_ON opt-in）——as-is 符号回归 0.41vs0.34——槽位映射语义未解在案——上游应用 antmodel
-7. **OTL 海洋潮汐负载未实现**——上游 tidedisp bitmask 含 otl——cm 级时变效应缺失
+~~7. OTL 海洋潮汐负载未实现~~ ✅ FIXED —— tide_oload+read_blq 移植，clas_grid.blq 231 站点逆距离加权插值入 zdres 几何链（上游 weighted-average 回退路径语义）；239Q median 0.054→0.053/fixed-median 0.052→0.051，157U 0.111→0.11/0.109——小幅正向，上游忠实默认启用。极潮此前已随 opt=5 接线（erpv 零值走 IERS 平均极）
 8. **comp E5a 跳过**（上游同款——对齐非分歧⚪）
 9. **kinematic 车道过程噪声链不完整**——accel ENU→ECEF 旋转注入已修但全车道未端到端验证
 10. **电离层状态估计链**——上游 EST/EST_ADPT 层级与网格改正叠加语义与我方单层存在细节差

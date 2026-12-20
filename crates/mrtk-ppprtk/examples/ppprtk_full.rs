@@ -73,6 +73,21 @@ fn main() {
         .unwrap_or_else(|_| "upstream_replay/igs14_L5copy.atx".to_string());
     let pcvs =
         mrtk_models::antenna::read_antex(std::path::Path::new(&antx_path)).unwrap_or_default();
+    // fidelity: upstream tidal_correction solid+otl-clasgrid+pole — the OTL
+    // grid amplitudes load once; displacement interpolated per epoch and added
+    // to the receiver position before all geometric computation
+    let blq = std::env::var("OTL_PATH")
+        .map(std::path::PathBuf::from)
+        .ok()
+        .or_else(|| {
+            let p = std::path::PathBuf::from("upstream_replay/clas_grid.blq");
+            if p.exists() {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .and_then(|p| mrtk_models::tides::read_blq(&p));
     let rcv_pcv = pcvs
         .iter()
         .find(|p| p.atype.starts_with("TRM55971"))
@@ -334,7 +349,7 @@ fn main() {
         };
         // fidelity: mrtk_clas_osr.c zdres — earth tides correction: the
         // receiver position used for the geometric model is displaced by the
-        // solid earth tide (+pole tide upstream bitmask 5; pole term pending)
+        // solid earth + pole tide (upstream bitmask 5; erpv zero → IERS mean pole)
         // before any elevation/range computation — missing this leaves cm-level
         // per-satellite line-of-sight errors in every residual
         let rr_geo: [f64; 3] = if std::env::var("NO_TIDE").is_ok() {
@@ -346,7 +361,57 @@ fn main() {
             };
             let tutc = gt.gpst2utc();
             let erpv = [0.0f64; 3];
-            let disp = mrtk_models::tides::tidedisp_solid(tutc, &rr_cur, 5, &erpv);
+            let mut disp = mrtk_models::tides::tidedisp_solid(tutc, &rr_cur, 5, &erpv);
+            // fidelity: otl-clasgrid — inverse-distance weighted average over
+            // the nearest 4 grid entries (upstream weighted-average fallback
+            // path), ENU displacement rotated to ECEF
+            if std::env::var("NO_OTL").is_err() {
+                if let Some(blq) = &blq {
+                    let pos_llh0 = ecef2pos(&rr_cur);
+                    let mut nearest: Vec<(f64, usize)> = blq
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .map(|(k, e)| {
+                            let dlat = (e.lat - pos_llh0[0].to_degrees()).to_radians();
+                            let dlon =
+                                (e.lon - pos_llh0[1].to_degrees()).to_radians() * pos_llh0[0].cos();
+                            (dlat * dlat + dlon * dlon, k)
+                        })
+                        .collect();
+                    nearest.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                    let mut denu = [0.0f64; 3];
+                    let mut wsum = 0.0;
+                    for (d2, k) in nearest.iter().take(4) {
+                        let w = 1.0 / d2.max(1e-12).sqrt().max(1e-6);
+                        let dg = mrtk_models::tides::tide_oload(tutc, &blq.entries[*k].odisp);
+                        for c in 0..3 {
+                            denu[c] += dg[c] * w;
+                        }
+                        wsum += w;
+                    }
+                    if wsum > 0.0 {
+                        for c in 0..3 {
+                            denu[c] /= wsum;
+                        }
+                        // ENU → ECEF rotation
+                        let slat = pos_llh0[0].sin();
+                        let clat = pos_llh0[0].cos();
+                        let slon = pos_llh0[1].sin();
+                        let clon = pos_llh0[1].cos();
+                        let e_mat = [
+                            [-slon, -slat * clon, clat * clon],
+                            [clon, -slat * slon, clat * slon],
+                            [0.0, clat, slat],
+                        ];
+                        for c in 0..3 {
+                            disp[c] += e_mat[c][0] * denu[0]
+                                + e_mat[c][1] * denu[1]
+                                + e_mat[c][2] * denu[2];
+                        }
+                    }
+                }
+            }
             [
                 rr_cur[0] + disp[0],
                 rr_cur[1] + disp[1],

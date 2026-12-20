@@ -4412,3 +4412,10 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## AUDIT 第 4 项落地（12-21 16:00）——postfit chi 正典化：重装配残差直接计算（上游 TRD 语义结构）替代线性恒等式——指标无变（0.054/3287 一致——两路径实践等值验证）——结构上游对齐完成——第 4 项关闭
 
 ## AUDIT 第 6 项裁决（12-21 17:00——天线符号回归终解）——**igs14_L5copy.atx 全文件无任何接收机天线条目（793 天线全卫星）——上游 receiver_antenna=true 实际无数据可应用——上游等效 antr=0——我方 ANT_OFF 默认即上游真实语义对齐**——回归机制：解析器对幻象/空条目产生非零垃圾值——**结案：默认关闭正确——落地修复①ATX 路径 /tmp→upstream_replay 持久化（/tmp 重启丢失隐患）②claslib_pcv_slot 紧凑槽位语义移植（L2→slot4）**——第 6 项关闭——符号实验残余（flip 0.078 vs off 0.054）为空数据噪声非真效应——在案
+
+## 2026-12-21 OTL 海洋潮汐负载移植（AUDIT 第 7 项收官）
+
+- tide_oload（11 分潮调和合成 M2/S2/N2/K2/K1/O1/P1/Q1/Mf/Mm/Ssa，H0/S0/P0 角幅角，denu 输出序 -dp1/-dp2/+dp0）+ read_blq 解析器移植入 mrtk-models/tides.rs——clas_grid.blq 231 站点解析验证（首站 lat=24.75 lon=125.37 M2 径向振幅 0.02230 与文件一致）
+- 检索：逆距离加权平均最近 4 网格点——上游 ocean_tide_clasgrid 的 weighted-average 回退路径语义（Gmat/Emat 双线性和加权平均两路并存，回退路径为忠实实现）——ENU→ECEF 旋转后累加进 zdres 几何链位移
+- 极潮考古：tidedisp_solid opt=5 调用已隐含极潮（opt&4 分支，erpv 零值走 IERS 平均极——上游同语义）——审计时误标 pending，注释已修正
+- 验证（双数据集，NO_OTL 消融对照）：239Q median 0.054→0.053 / fixed-median 0.052→0.051 / fixed 3287 不变；157U median 0.111→0.11 / fixed-median 0.109→0.108 / fixed 2160 不变——cm 级时变效应小幅正向，无回归，上游忠实默认启用（NO_OTL 门控保留）
