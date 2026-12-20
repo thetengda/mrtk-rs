@@ -52,7 +52,7 @@
 26. **多系统 PPP-AR 未实现**——上游 nx=674 布局（per-system clock states）——GPS+GLO EST 结构限制在案
 27. **冷启动 epoch0 与上游 4× 误差差**——收敛细节残余
 28. **6cm 垂直系统差**——PCO/trop 细节嫌疑未收官
-29. **uraratio 星历方差项省略**（注释 mm 级未验证）
+~~29. uraratio 星历方差项省略~~ ✅ **配置禁用裁决（12-21）**——uraratio 仅 madoca 系 conf 设 0.1——malib PPP 复现 conf 全部未设（默认 0——RTKLIB 遗产兼容）——`uraratio·var_rs` 项在全部复现配置字面乘零——省略无差异实证级裁决——madoca 子系统移植时随配启用
 
 ## 五、SPP/IO/模型层（基本全对齐⚪）
 
