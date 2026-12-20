@@ -19,3 +19,4 @@ pub mod ubx;
 pub mod qgc;
 
 pub mod cres;
+pub mod ss2;

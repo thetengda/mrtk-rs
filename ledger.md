@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## decode_negative 战役开工——harness+首批三格式绿
+
+- 损伤健壮性测试基建移植（feed 最大状态/位翻转 buf[n-n/4]^=0x10/长度字段最大+恢复/垃圾 lcg 同步每 61 字节/逐偏移切断——上游精确序列）
+- ss2 解码器全量移植（mrtk_rcv_ss2.c 443 行——SOH 补码同步/字节和校验/id20-23+67——测量块 icpc 相位解缠状态链）+crescent bin96 补齐
+- ss2/cres/sbf 三格式损伤车道全绿（种子正解码+全部损伤不得误解码）
+- 剩余格式车道在案排序：ubx/dgs/qgc（解码器已在——接入 harness）→rtcm2/oem4/oem3/javad/binex/has 待移植+L6 三车道+RINEX/TOML 切断车道
+
 ## rcvcmd_events 并发车道补齐——实质复现（56/57 确认）
 
 - reader_exclusion 车道全绿：hold 注入（start/stop 驻停）+排斥期语义（display 读全部拒绝/竞争转换 BUSY 不发布/处理选项拒绝/控制台选项可用/事件读推进）+停排 injection  drain 落于 STOPPING 与 STOPPED 之间（seq 间隔断言精确）+注入失败启动发布错误事件并释放读者

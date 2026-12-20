@@ -211,6 +211,81 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
 }
 
 /// fidelity: decode_cres — checksum + type dispatch (bin 76 lane only)
+
+/// fidelity: decode_cresraw — bin 96 single-frequency raw phase and code
+fn decode_cresraw(raw: &mut Raw) -> i32 {
+    if raw.len != 312 {
+        return -1;
+    }
+    const CLIGHT: f64 = 299792458.0;
+    const FREQ1: f64 = 1.57542e9;
+    const SNR_UNIT: f64 = 0.001;
+    const SNR2CN0_L1: f64 = 30.0;
+    let b = raw.buff;
+    let week = u16::from_le_bytes([b[8 + 2], b[8 + 3]]) as i32;
+    let tow = f64::from_le_bytes(b[8 + 4..8 + 12].try_into().unwrap());
+    let tows = (tow * 1000.0 + 0.5).floor() / 1000.0;
+    let time = mrtk_core::time::Gtime::gpst(week, tows);
+    let mut toff = 0.0;
+    if raw.opt.contains("-TTCORR") {
+        toff = CLIGHT * (tows - tow);
+    }
+    let mut n = 0usize;
+    for i in 0..12 {
+        let p = 8 + 12 + i * 24;
+        if p + 24 > b.len() {
+            break;
+        }
+        let word1 = u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
+        let word2 = i32::from_le_bytes(b[p + 4..p + 8].try_into().unwrap());
+        let prn = (word1 & 0xFF) as i32;
+        if prn == 0 {
+            continue;
+        }
+        /* GPS 1-32, SBAS beyond — canonical SBS band 183+ */
+        let sat = if prn <= 32 {
+            prn
+        } else if (120..=158).contains(&prn) {
+            prn - 120 + 183
+        } else {
+            continue;
+        };
+        let pr = f64::from_le_bytes(b[p + 8..p + 16].try_into().unwrap()) - toff;
+        let mut cp = f64::from_le_bytes(b[p + 16..p + 24].try_into().unwrap()) - toff;
+        if word2 & 1 == 0 {
+            cp = 0.0;
+        }
+        let sn = ((word1 >> 8) & 0xFF) as f64;
+        let snr = if sn == 0.0 {
+            0.0
+        } else {
+            10.0 * (0.8192 * sn).log10() + SNR2CN0_L1
+        };
+        let sc = (word1 >> 24) as u8;
+        let mut lli = 0u8;
+        if raw.time.sec != 0 {
+            lli = ((sc.wrapping_sub(raw.lockt[(sat - 1) as usize][0] as u8)) as i8 > 0) as u8;
+        }
+        raw.lockt[(sat - 1) as usize][0] = sc as u16;
+        let dop = word2 as f64 / 16.0 / 4096.0;
+        if n < raw.obs.data.len() {
+            let e = &mut raw.obs.data[n];
+            e.time = time;
+            e.sat = sat;
+            e.p[0] = pr;
+            e.l[0] = cp * FREQ1 / CLIGHT;
+            e.d[0] = (-(dop * FREQ1 / CLIGHT)) as f32 as f64;
+            e.snr[0] = (snr / SNR_UNIT / 1000.0 + 0.5) as u16;
+            e.lli[0] = lli;
+            e.code[0] = 1;
+            n += 1;
+        }
+    }
+    raw.time = time;
+    raw.obs.n = n;
+    1
+}
+
 fn decode_cres(raw: &mut Raw) -> i32 {
     let len = raw.len;
     if !chksum(&raw.buff[..len], len) {
@@ -219,6 +294,7 @@ fn decode_cres(raw: &mut Raw) -> i32 {
     let type_ = u2(&raw.buff, 4);
     match type_ {
         76 => decode_cresraw2(raw),
+        96 => decode_cresraw(raw),
         _ => 0,
     }
 }

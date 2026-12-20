@@ -2,6 +2,25 @@
 > 治理准则（用户 2026-12-19 确立）：与 mrtklib 基线测试/benchmark 对比须在**可显示精度内完全一致**；
 > 例外仅限三类（语言特性使然 / 基线 bug / 其他可推敲情况）且必须附证据记录在案（ledger.md 例外注册表）。
 
+## decode_negative 收官战役路线图（56/57 之后的最终项）
+
+**测试构成**（utest_decode_negative.c 445 行）：
+1. 12 帧格式损伤健壮性（rtcm2/rtcm3/ubx/sbf/oem4/oem3/javad/binex/ss2/cres/dgs/qgc）——种子帧正解码+截断/位翻转/长度字段最大/垃圾同步/逐偏移切断均不得误解码或崩溃
+2. L6 三车道（clas/l6e/l6d）+HAS+B2B 损伤
+3. RINEX 7 类每 211 字节切断+TOML 每 37 字节切断——不得崩溃
+
+**已有资产**：rtcm3✓ ubx✓ sbf✓ cres✓ dgs✓ qgc✓ clas✓ l6e(mcssr)✓ l6d(miono)✓ b2b✓ rinex✓
+**待移植**（依体积排序=建议次序）：
+- ss2 src/data/rcv/mrtk_rcv_ss2.c 443 行——corpus ss2/{20,22,23,126}，种子 23
+- rtcm2 src/rtcm/mrtk_rtcm2.c 552 行——corpus rtcm2/glo_pair（两消息——首消息供奇偶位）
+- toml src/core/mrtk_toml.c 854 行——loadopts_toml+getsysopts 链（截断存活即可）
+- has src/has/mrtk_has.c 996 行——corpus has/g5p3_296u_{40p,200p}
+- binex src/data/rcv/mrtk_rcv_binex.c 1973 行——corpus binex，种子 01_01
+- novatel src/data/rcv/mrtk_rcv_novatel.c 2193 行——oem4 种子 140/oem3 种子 32
+- javad src/data/rcv/mrtk_rcv_javad.c 2426 行——种子 4745
+
+**测试基建规格**：feed() 每字节输入最大状态值；损伤序列严格按上游（cksum 车道 buf[n-n/4]^=0x10；长度车道 memset 0xFF（javad 为 'F'）；垃圾车道 lcg_state=12345+format 同步每 61 字节；切断车道 k+n 组合）。corpus 路径 tests/fuzz/corpus（上游绝对路径引用或复制到仓库）。帧参数表 lenoff/lensize/sync 在 fmts[] 原文。
+
 ## 一、整体计划（阶段地图）
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |

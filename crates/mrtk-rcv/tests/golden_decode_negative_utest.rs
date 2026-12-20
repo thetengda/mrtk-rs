@@ -1,0 +1,195 @@
+//! fidelity: utest_decode_negative.c — fuzz-corpus damage robustness. for
+//! every framed format: the valid seed decodes positive; truncated, bit-flipped,
+//! length-maximized, garbage-synced and cut-at-every-offset variants never
+//! produce a false positive nor crash. formats land as their decoders are
+//! ported — the table mirrors upstream fmts[] and coverage is ledger-tracked
+
+use mrtk_rcv::sbf::Raw;
+
+const CORPUS: &str = "/home/ubuntu/repos/mrtklib/tests/fuzz/corpus";
+
+struct Fmt {
+    name: &'static str,
+    seed: &'static str,
+    lenoff: usize,
+    lensize: usize,
+    cksum: bool,
+    sync: &'static [u8],
+    javad_lenfill: bool,
+}
+
+const FMTS: &[Fmt] = &[
+    Fmt {
+        name: "ss2",
+        seed: "23",
+        lenoff: 3,
+        lensize: 1,
+        cksum: true,
+        sync: &[0x01, 0x17, 0xE8],
+        javad_lenfill: false,
+    },
+    Fmt {
+        name: "cres",
+        seed: "96",
+        lenoff: 6,
+        lensize: 2,
+        cksum: true,
+        sync: &[b'$', b'B', b'I', b'N'],
+        javad_lenfill: false,
+    },
+    Fmt {
+        name: "sbf",
+        seed: "g5_4027",
+        lenoff: 6,
+        lensize: 2,
+        cksum: true,
+        sync: &[0x24, 0x40],
+        javad_lenfill: false,
+    },
+];
+
+fn lcg(state: &mut u32) -> u8 {
+    *state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+    (*state >> 24) as u8
+}
+
+fn t0() -> mrtk_core::time::Gtime {
+    mrtk_core::time::Gtime::from_epoch(&[2026.0, 1.0, 1.0, 0.0, 0.0, 0.0]).unwrap()
+}
+
+/// per-format byte feed — the largest status any byte returned
+fn feed(f: &Fmt, d: &[u8]) -> i32 {
+    let mut max = -1;
+    match f.name {
+        "ss2" => {
+            let mut raw = fresh_raw();
+            for &b in d {
+                let r = mrtk_rcv::ss2::input_ss2(&mut raw, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
+        "cres" => {
+            let mut raw = fresh_raw();
+            for &b in d {
+                let r = mrtk_rcv::cres::input_cres(&mut raw, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
+        "sbf" => {
+            let mut raw = fresh_raw();
+            for &b in d {
+                let r = mrtk_rcv::sbf::input_sbf(&mut raw, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
+        _ => unreachable!(),
+    }
+    max
+}
+
+fn fresh_raw() -> Raw {
+    let mut raw = Raw::default();
+    raw.time = t0();
+    raw
+}
+
+fn test_framed(f: &Fmt) {
+    let seed = std::fs::read(format!("{}/{}/{}", CORPUS, f.name, f.seed))
+        .unwrap_or_else(|e| panic!("corpus {}/{} — {e}", f.name, f.seed));
+    let n = seed.len();
+    let valid = feed(f, &seed);
+    assert!(
+        valid > 0,
+        "{} valid frame decodes (status {}, {} bytes)",
+        f.name,
+        valid,
+        n
+    );
+    assert!(
+        feed(f, &seed[..n - 1]) <= 0,
+        "{} truncated frame: no message",
+        f.name
+    );
+    if f.cksum {
+        let mut buf = seed.clone();
+        buf[n - n / 4] ^= 0x10;
+        assert!(
+            feed(f, &buf) <= 0,
+            "{} payload bit flipped: no message",
+            f.name
+        );
+        let mut buf2 = buf.clone();
+        for _ in 0..3 {
+            buf2.extend_from_slice(&seed);
+        }
+        assert_eq!(
+            feed(f, &buf2),
+            valid,
+            "{} valid frame after a damaged one decodes",
+            f.name
+        );
+    }
+    if f.lensize > 0 {
+        let mut buf = seed.clone();
+        let fill = if f.javad_lenfill { b'F' } else { 0xFF };
+        for i in 0..f.lensize {
+            buf[f.lenoff + i] = fill;
+        }
+        assert!(
+            feed(f, &buf) <= 0,
+            "{} length field at maximum: no message",
+            f.name
+        );
+        let mut buf2 = buf.clone();
+        while buf2.len() + n <= n * 42 + 70000 && buf2.len() < 70000 {
+            buf2.extend_from_slice(&seed);
+        }
+        assert_eq!(
+            feed(f, &buf2),
+            valid,
+            "{} valid frame after an over-long one decodes",
+            f.name
+        );
+    }
+    /* garbage with the sync pattern every 61 bytes — must not crash */
+    let mut state = 12345u32 + 42;
+    let mut buf = vec![0u8; 65536];
+    for b in buf.iter_mut() {
+        *b = lcg(&mut state);
+    }
+    let mut i = 0;
+    while i + 8 < 65536 {
+        buf[i..i + f.sync.len()].copy_from_slice(f.sync);
+        i += 61;
+    }
+    feed(f, &buf);
+    /* every prefix of the frame followed by a full frame */
+    let step = if n > 400 { n / 200 } else { 1 };
+    let mut k = 1;
+    while k < n {
+        let mut buf = seed[..k].to_vec();
+        buf.extend_from_slice(&seed);
+        feed(f, &buf);
+        k += step.max(1);
+    }
+}
+
+#[test]
+fn golden_decode_negative_framed() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            for f in FMTS {
+                test_framed(f);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

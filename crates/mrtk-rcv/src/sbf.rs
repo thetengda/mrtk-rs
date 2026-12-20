@@ -135,6 +135,15 @@ pub struct Raw {
     pub ephset: i32,
     /// crescent $BIN sync shift window (input_cres lane)
     pub cres_win: [u8; 4],
+    /// fidelity: raw->icpc/icpp/off — integrated carrier-phase unwrap state
+    pub icpc: f64,
+    pub icpp: [f64; 256],
+    pub off: [f64; 256],
+    /// fidelity: raw->sbsmsg — last SBAS message
+    pub sbs_week: i32,
+    pub sbs_tow: i32,
+    pub sbs_prn: i32,
+    pub sbs_msg: [u8; 29],
 }
 
 impl Default for Raw {
@@ -160,6 +169,13 @@ impl Default for Raw {
             subfrm: [[0; 150]; 256],
             ephset: 0,
             cres_win: [0; 4],
+            icpc: 0.0,
+            icpp: [0.0; 256],
+            off: [0.0; 256],
+            sbs_week: 0,
+            sbs_tow: 0,
+            sbs_prn: 0,
+            sbs_msg: [0; 29],
         }
     }
 }
