@@ -363,8 +363,12 @@ fn main() {
                 None => (spp.rr, spp.dtr),
             },
         };
+        let mut dtr = dtr;
         if std::env::var("PPP_TRUTHSEED").is_ok() {
             rr0 = [-3961912.6242, 3349002.1820, 3698221.9955];
+        }
+        if std::env::var("PPP_TRUTHCLK").is_ok() {
+            dtr = [0.0; 7];
         }
         let time = used[0].time;
         if let Some(lt) = last_time {

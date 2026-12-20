@@ -1506,6 +1506,16 @@ fn ppp_res(
             msat.push(i);
             // variance
             let (sat_sys, _) = mrtk_nav::satpos::satsys(sat);
+            if std::env::var("PPP_RESDUMP").is_ok() && prefit {
+                eprintln!(
+                    "res ep{} sat{} {} res={:.4} el={:.1}",
+                    EPOCH_NO.with(|e| e.get()),
+                    sat,
+                    if is_phase { format!("L{}", f + 1) } else { format!("C{}", f + 1) },
+                    yv,
+                    el.to_degrees()
+                );
+            }
             let code_attr = (obs[i].code[f] & 0xFF) as u8;
             let mut var = ppp_varerr(sat_sys, el, f, is_phase, code_attr, &ppp.opt);
             // fidelity: mrtk_ppp.c:1783 — variance adds trop model error SQR(0.01) (vart) plus
