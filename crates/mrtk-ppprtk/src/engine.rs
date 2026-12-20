@@ -131,7 +131,7 @@ pub struct EpochInput<'a> {
     pub slip_obs: Vec<crate::detslp::SlipObs>,
     pub tropmapf_base: Vec<f64>,
     pub ddopt: DdresOpt,
-    pub varerr: &'a dyn Fn(i32, f64, i32) -> f64,
+    pub varerr: &'a dyn Fn(i32, f64, i32, i32) -> f64,
     pub udion_params: UdionParams,
     pub udbias_params: UdbiasParams,
     pub std2_trop: f64,
@@ -548,7 +548,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     }
                 }
                 let vp = vr - corr;
-                let q = r_acc.get(row + row * kacc).copied().unwrap_or(1.0).max(1e-6);
+                let q = r_acc
+                    .get(row + row * kacc)
+                    .copied()
+                    .unwrap_or(1.0)
+                    .max(1e-6);
                 let norm = vp * vp / q;
                 if worst.map_or(true, |w| norm > w.1) {
                     worst = Some((row, norm));
@@ -584,7 +588,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             let mut vv = 0.0;
             let mut cnt = 0usize;
             for (row, vr) in v_a2.iter().enumerate().take(iv2.len()) {
-                let fl = if iv2[row] < out.vflg.len() { out.vflg[iv2[row]] } else { 0 };
+                let fl = if iv2[row] < out.vflg.len() {
+                    out.vflg[iv2[row]]
+                } else {
+                    0
+                };
                 if ((fl >> 4) & 0xF) != 0 {
                     continue;
                 }
@@ -596,7 +604,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     }
                 }
                 let vp = vr - corr;
-                let q = r_a2.get(row + row * iv2.len()).copied().unwrap_or(1.0).max(1e-6);
+                let q = r_a2
+                    .get(row + row * iv2.len())
+                    .copied()
+                    .unwrap_or(1.0)
+                    .max(1e-6);
                 vv += vp * vp / q;
                 cnt += 1;
             }

@@ -143,13 +143,22 @@ fn main() {
     // fidelity: upstream varerr — a=fact*err[1] b=fact*err[2] with err phase
     // 0.01/0.005 elev-dependent, code/phase ratio 50 (eratio L1), plus the
     // iono/trop state-error terms c²/d² when estimating (stats_erriono/errtrop)
-    let varerr = |sys: i32, el: f64, ty: i32| -> f64 {
-        let _ = sys;
+    let varerr = |sys: i32, el: f64, ty: i32, fidx: i32| -> f64 {
         let sinel = el.sin().max(0.1);
         let fact = if ty == 1 { 50.0 } else { 1.0 };
         let a = fact * 0.01;
         let b = fact * 0.005;
-        a * a + b * b / (sinel * sinel)
+        let mut v = a * a + b * b / (sinel * sinel);
+        // fidelity: upstream L2 downweighting — f>0 carrying the L2 band
+        // (freq_num 2) scales phase variance by (2.55/1.55)²; the E5a/L5 lane
+        // is NOT scaled. sys here is the SYS bitmask code
+        if ty == 0 && fidx > 0 {
+            let fnum = freq_idx2freq_num(sys as u32, fidx as usize, Some(&plan));
+            if fnum == 2 {
+                v *= (2.55f64 / 1.55).powi(2);
+            }
+        }
+        v
     };
 
     let mut out = String::new();

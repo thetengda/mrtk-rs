@@ -76,7 +76,7 @@ pub fn ddres_single_channel(
     opt: &DdresOpt,
     nx: usize,
     tropmapf_base: &[f64],
-    varerr_fn: impl Fn(i32, f64, i32) -> f64, // (sys, el, type) -> variance; type 0 phase 1 code
+    varerr_fn: impl Fn(i32, f64, i32, i32) -> f64, // (sys, el, type, freq_num) -> variance; type 0 phase 1 code
 ) -> DdresOut {
     let nf = opt.nf;
     let mut out = DdresOut {
@@ -177,12 +177,19 @@ pub fn ddres_single_channel(
                         hi[layout.ib(satj as usize, f)] = -lamj;
                     }
                     out.resc.push((satj, f, v));
-                    out.ri.push(varerr_fn(obs[ii].sys, obs[ii].azel[1], 0));
-                    out.rj.push(varerr_fn(o.sys, o.azel[1], 0));
+                    out.ri
+                        .push(varerr_fn(obs[ii].sys, obs[ii].azel[1], 0, f as i32));
+                    out.rj.push(varerr_fn(o.sys, o.azel[1], 0, f as i32));
                 } else {
                     out.resp.push((satj, f - nf, v));
-                    out.ri.push(varerr_fn(obs[ii].sys, obs[ii].azel[1], 1));
-                    out.rj.push(varerr_fn(o.sys, o.azel[1], 1));
+                    out.ri.push(varerr_fn(
+                        obs[ii].sys,
+                        obs[ii].azel[1],
+                        1,
+                        f as i32 - nf as i32,
+                    ));
+                    out.rj
+                        .push(varerr_fn(o.sys, o.azel[1], 1, f as i32 - nf as i32));
                 }
                 out.v.push(v);
                 out.h.push(hi);
