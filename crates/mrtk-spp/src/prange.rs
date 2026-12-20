@@ -112,7 +112,8 @@ pub fn prange(
         if obs.sys == SYS_CMP {
             let b1 = if code1 == 40 {
                 tgd[0]
-            } else if code1 == 58 + 0 {
+            } else if code1 == 2 {
+                /* CODE_L1P — TGD_B1Cp */
                 tgd[2]
             } else {
                 tgd[2] + tgd[4]
