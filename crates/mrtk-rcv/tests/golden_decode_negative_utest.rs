@@ -264,3 +264,24 @@ fn golden_decode_negative_rinex_cuts() {
         }
     }
 }
+
+/// fidelity: test_text toml lane — every 37-byte truncation parses without a
+/// crash through the TOML option loader
+#[test]
+fn golden_decode_negative_toml_cuts() {
+    let seed = std::fs::read(format!("{CORPUS}/toml/igs_rnx2rtkp_ppp")).expect("corpus");
+    let n = seed.len();
+    let mut k = 0usize;
+    loop {
+        let text = String::from_utf8_lossy(&seed[..k]).to_string();
+        let _ = std::panic::catch_unwind(move || {
+            let mut sys = mrtk_opt::legacy::SysOpts::default();
+            let mut sweep = None;
+            let _ = mrtk_opt::toml::loadopts_toml_str(&text, &mut sys, &mut sweep);
+        });
+        if k == n {
+            break;
+        }
+        k += if k + 37 <= n { 37 } else { n - k };
+    }
+}

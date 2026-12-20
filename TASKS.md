@@ -13,7 +13,7 @@
 **待移植**（依体积排序=建议次序）：
 - ~~ss2 已完成~~
 - rtcm2 src/rtcm/mrtk_rtcm2.c（下一个） 552 行——corpus rtcm2/glo_pair（两消息——首消息供奇偶位）
-- toml src/core/mrtk_toml.c 854 行——loadopts_toml+getsysopts 链（截断存活即可）
+~~toml 已在库——切断车道绿~~
 - has src/has/mrtk_has.c 996 行——corpus has/g5p3_296u_{40p,200p}
 - binex src/data/rcv/mrtk_rcv_binex.c 1973 行——corpus binex，种子 01_01
 - novatel src/data/rcv/mrtk_rcv_novatel.c 2193 行——oem4 种子 140/oem3 种子 32

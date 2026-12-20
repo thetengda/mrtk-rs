@@ -155,6 +155,7 @@ dependencies = [
  "mrtk-core",
  "mrtk-io",
  "mrtk-nav",
+ "mrtk-opt",
  "mrtk-rtcm",
 ]
 
