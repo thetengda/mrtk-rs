@@ -293,6 +293,25 @@ pub fn resamb_validate(
             out.pa[i + j * na] -= s2;
         }
     }
+    // fidelity-fix: xa must span the FULL state vector — the reduced adjustment
+    // covers only nr states; downstream validation iterates nx and previously
+    // read 0.0 for every bias state, subtracting the entire float ambiguity
+    // from each phase row (postfix chi garbage, holdamb never gated correctly).
+    // extend with the float copy and reconstruct fixed DD biases member=ref-b
+    // (upstream restamb semantics)
+    let nx_full = x.len();
+    let mut xa_full = x.to_vec();
+    for i in 0..na.min(nx_full) {
+        xa_full[i] = out.xa[i];
+    }
+    for k in 0..nb {
+        let ri = pairs.ind_i[k] + na;
+        let oi = pairs.ind_j[k] + na;
+        if ri < nx_full && oi < nx_full {
+            xa_full[oi] = xa_full[ri] - b[k];
+        }
+    }
+    out.xa = xa_full;
     out.fixed = true;
     out.bias_fixed = b[..nb].to_vec();
     out
