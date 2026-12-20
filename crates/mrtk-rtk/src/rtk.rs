@@ -113,8 +113,13 @@ impl Rtk {
 }
 
 /// measurement error variance. fidelity: varerr rtkpos.c:448-509 (non-IFLC, snr term off)
-fn varerr(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions) -> f64 {
-    let nf = NFREQ;
+pub fn varerr(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions) -> f64 {
+    varerr_nf(el, bl, dt, f, opt, NFREQ)
+}
+
+/// nf-parametrized variant — the upstream compile-time NFREQ is 3 in mrtklib
+/// while this crate default-builds the 2-frequency lane
+pub fn varerr_nf(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions, nf: usize) -> f64 {
     let frq = f % nf;
     let code = f >= nf;
     let a = opt.err[1];
