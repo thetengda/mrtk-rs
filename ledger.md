@@ -4846,3 +4846,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - ephdec.rs：type 1019 GPS LNAV/1020 GLONASS（getbitg 符号量值位/tk-of-frame 与 tb-of-ephemeris 分离/莫斯科时-10800 转换/日翻滚）/1033 站描述符+test_staid/adjgpsweek——rtcm.nav_eph/nav_geph 索引存储
 - qgc 测试 **7/7 全绿**（rtcm3+real 车道收官——此前延期标注撤销）：真实 capture 48 B2b/30 RS 错误/6 QZNMA/标签整秒递增全部一致
 - decode_navtime 同时设 rtcm.time（MSM 周锚——上游语义）
+
+### ★PPP-B2b 解码器+b2b 测试（12-21）——utest 46/57
+- mrtk-nav/b2b.rs 全量移植：MT1-7 位级解码/CRC-24Q(462bit)/GEO 源流锁定（10s 静默切换）/IOD-SSR 一致性清空/哨兵撤回语义/b2b_sel_biascode 四系统映射——Ssr 结构补 ura/vendor 字段，Gtime 补 timadd+BDT 转换
+- 7/7 车道绿（happy/errors/sentinels/signs+sel/slot+geo/iodssr_clear/source_lock）——section 12（CNAV1 星历——SBF 车道）+16（seleph 多星历选择）按规则延期在案
+- 纪律点：上游单进程串行 vs Rust 测试并行——GEO 全局态需串行锁隔离

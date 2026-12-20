@@ -119,6 +119,18 @@ impl Gtime {
         }
     }
 
+    /// fidelity: mrtk_time.c timeadd — shift by seconds with frac normalization
+    pub fn timadd(&self, secs: f64) -> Gtime {
+        let mut g = Gtime {
+            sec: self.sec,
+            frac: self.frac + secs,
+        };
+        let extra = g.frac.floor() as i64;
+        g.sec += extra;
+        g.frac -= extra as f64;
+        g
+    }
+
     /// fidelity: mrtk_time.c timediff (t1 - t2 in seconds)
     pub fn timediff(&self, other: &Gtime) -> f64 {
         (self.sec - other.sec) as f64 + self.frac - other.frac
@@ -211,4 +223,22 @@ pub fn time2sec(time: Gtime) -> (f64, Gtime) {
     let ep = time2epoch(time);
     let sec = ep[3] * 3600.0 + ep[4] * 60.0 + ep[5];
     (sec, epoch2time(&[ep[0], ep[1], ep[2], 0.0, 0.0, 0.0]))
+}
+
+/// fidelity: mrtk_time.c gpst2bdt/bdt2gpst — BDT is GPST - 14 s
+impl Gtime {
+    pub fn gpst2bdt(&self) -> Gtime {
+        self.timadd(-14.0)
+    }
+    pub fn bdt2gpst(&self) -> Gtime {
+        self.timadd(14.0)
+    }
+    /// fidelity: time2bdt — (week, tow) in the BDT frame (same week count)
+    pub fn time2bdt(&self) -> (i32, f64) {
+        self.time2gpst()
+    }
+    /// fidelity: bdt2time
+    pub fn bdt(week: i32, tow: f64) -> Gtime {
+        Gtime::gpst(week, tow)
+    }
 }

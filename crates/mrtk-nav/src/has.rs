@@ -191,6 +191,8 @@ pub struct Ssr {
     pub vpbias: [u8; MAXCODE],
     pub discnt: [i32; MAXCODE],
     pub update: u8,
+    pub ura: i32,
+    pub vendor: i32,
 }
 
 impl Default for Ssr {
@@ -210,6 +212,8 @@ impl Default for Ssr {
             vpbias: [0; MAXCODE],
             discnt: [0; MAXCODE],
             update: 0,
+            ura: 0,
+            vendor: 0,
         }
     }
 }
