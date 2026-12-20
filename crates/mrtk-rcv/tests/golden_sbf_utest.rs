@@ -110,3 +110,339 @@ fn golden_sbf_type2_doppler() {
         "their Doppler equals the default-plan Doppler ({nok}/{n})"
     );
 }
+
+/// fidelity: utest_glo_l2_pri.c — GLONASS L2 code priority: default L2C/A in
+/// slot 1 else L2P; -RL2P/-RL2C receiver options and sigcfg override
+mod glo_l2_pri {
+    use mrtk_rcv::sbf::{
+        input_sbf, obs_selcode, raw_glol2code, raw_selglol2, Raw, CODE_L1C, CODE_L2C, CODE_L2P,
+        SYS_GLO,
+    };
+    use mrtk_rtcm::msm::{sigplan_default, NEXOBS, NFREQ};
+
+    const NSLOT: usize = NFREQ + NEXOBS;
+    const LLI_SLIP: u8 = 1;
+
+    fn blk_id(blk: &[u8]) -> u16 {
+        ((blk[4] as u16) | ((blk[5] as u16) << 8)) & 0x1FFF
+    }
+    fn blk_len(blk: &[u8]) -> usize {
+        (blk[6] as usize) | ((blk[7] as usize) << 8)
+    }
+    fn decode(blk: &[u8], opt: &str) -> Raw {
+        let mut raw = Raw::default();
+        raw.opt = opt.to_string();
+        let mut ret = 0;
+        for i in 0..blk_len(blk) {
+            ret = input_sbf(&mut raw, blk[i]);
+        }
+        assert_eq!(ret, 1, "decode ret opt={opt}");
+        raw
+    }
+    fn slot_of(d: &mrtk_rtcm::msm::Obsd, code: u8) -> i32 {
+        for k in 0..NSLOT {
+            if d.code[k] == code {
+                return k as i32;
+            }
+        }
+        -1
+    }
+    fn pr<'a>(raw: &'a Raw, sat: i32, code: u8) -> f64 {
+        for i in 0..raw.obs.n {
+            if raw.obs.data[i].sat != sat {
+                continue;
+            }
+            let k = slot_of(&raw.obs.data[i], code);
+            if k >= 0 {
+                return raw.obs.data[i].p[k as usize];
+            }
+        }
+        0.0
+    }
+    fn glo_sat(prn: i32) -> i32 {
+        32 + prn
+    }
+    fn is_glo(sat: i32) -> bool {
+        (33..=59).contains(&sat)
+    }
+
+    #[test]
+    fn golden_glo_l2_pri() {
+        /* part1 — real capture: default L2C/A in slot 1, options force choice */
+        let buf = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/sbfqzs_g5.sbf"
+        ))
+        .unwrap();
+        let mut blk: Option<&[u8]> = None;
+        let mut j = 0usize;
+        while j + 8 <= buf.len() && blk.is_none() {
+            let l = blk_len(&buf[j..]);
+            if l < 8 {
+                break;
+            }
+            if blk_id(&buf[j..]) == 4027 {
+                blk = Some(&buf[j..j + l]);
+            }
+            j += l;
+        }
+        let blk = blk.expect("read the MeasEpoch");
+        let def = decode(blk, "");
+        let legacy = decode(blk, "-RL2P");
+        let conly = decode(blk, "-RL2C");
+        let mut nglo = 0;
+        let mut ok_def = 0;
+        let mut ok_val = 0;
+        let mut ok_p = 0;
+        let mut ok_c = 0;
+        for i in 0..def.obs.n {
+            let d = &def.obs.data[i];
+            let sat = d.sat;
+            if !is_glo(sat) {
+                continue;
+            }
+            nglo += 1;
+            if slot_of(d, CODE_L2C) == 1 || (slot_of(d, CODE_L2C) < 0 && slot_of(d, CODE_L2P) == 1)
+            {
+                ok_def += 1;
+            }
+            if pr(&def, sat, CODE_L2C) == pr(&legacy, sat, CODE_L2C)
+                && pr(&def, sat, CODE_L2P) == pr(&legacy, sat, CODE_L2P)
+            {
+                ok_val += 1;
+            }
+            for j2 in 0..legacy.obs.n {
+                if legacy.obs.data[j2].sat != sat {
+                    continue;
+                }
+                if slot_of(&legacy.obs.data[j2], CODE_L2P) == 1
+                    || slot_of(&legacy.obs.data[j2], CODE_L2P) < 0
+                {
+                    ok_p += 1;
+                }
+            }
+            let mut has_p = false;
+            for j2 in 0..conly.obs.n {
+                if conly.obs.data[j2].sat != sat {
+                    continue;
+                }
+                if slot_of(&conly.obs.data[j2], CODE_L2P) >= 0 {
+                    has_p = true;
+                }
+            }
+            if !has_p {
+                ok_c += 1;
+            }
+        }
+        assert!(nglo > 0, "GLONASS satellites present");
+        assert_eq!(
+            ok_def, nglo,
+            "default: slot 1 holds L2C/A, or L2P without L2C/A"
+        );
+        assert_eq!(
+            ok_val, nglo,
+            "default: P of 2C/2P equal to the -RL2P decode"
+        );
+        assert_eq!(ok_p, nglo, "-RL2P: slot 1 holds L2P where tracked");
+        assert_eq!(ok_c, nglo, "-RL2C: no L2P stored");
+
+        /* part1b — mosaic-CLAS capture: L2C/A only, legacy slot stays empty */
+        let blk2 = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/sbfglo_mcla.sbf"
+        ))
+        .unwrap();
+        assert!(
+            blk2.len() > 8 && blk_id(&blk2) == 4027,
+            "mcla is one MeasEpoch"
+        );
+        let def2 = decode(&blk2, "");
+        let legacy2 = decode(&blk2, "-RL2P");
+        let mut nglo2 = 0;
+        let mut ok_def2 = 0;
+        let mut ok_p2 = 0;
+        for i in 0..def2.obs.n {
+            let d = &def2.obs.data[i];
+            if !is_glo(d.sat) || slot_of(d, CODE_L2C) < 0 {
+                continue;
+            }
+            nglo2 += 1;
+            if slot_of(d, CODE_L2C) == 1 && slot_of(d, CODE_L2P) < 0 {
+                ok_def2 += 1;
+            }
+        }
+        for i in 0..legacy2.obs.n {
+            let d = &legacy2.obs.data[i];
+            if !is_glo(d.sat) || slot_of(d, CODE_L2C) < 0 {
+                continue;
+            }
+            if d.code[1] == 0 {
+                ok_p2 += 1;
+            }
+        }
+        assert!(nglo2 > 0, "mcla GLONASS with L2C/A: {nglo2}");
+        assert_eq!(ok_def2, nglo2, "mcla default: L2C/A in slot 1");
+        assert_eq!(ok_p2, nglo2, "mcla -RL2P: slot 1 empty, single-frequency");
+
+        /* part2/3/4 — synthetic obs_selcode / selglol2 unit semantics */
+        part23();
+        part4();
+    }
+
+    fn legacy_rec(d: &mut mrtk_rtcm::msm::Obsd, sat: i32, has_c: bool, has_p: bool) {
+        *d = mrtk_rtcm::msm::Obsd::default();
+        d.sat = sat;
+        d.code[0] = CODE_L1C;
+        d.p[0] = 1.0;
+        if has_p {
+            d.code[1] = CODE_L2P;
+            d.p[1] = 10.0;
+        }
+        if has_c {
+            d.code[NFREQ + 1] = CODE_L2C;
+            d.p[NFREQ + 1] = 20.0;
+        }
+    }
+
+    fn part23() {
+        let glo = glo_sat(5);
+        let gps = 5i32;
+        let plan = sigplan_default();
+        let mut prev: Option<[[u8; NSLOT]; 256]> = None;
+        /* part2 — selcode arbitration moves values with their codes */
+        let mut d: Vec<mrtk_rtcm::msm::Obsd> = vec![mrtk_rtcm::msm::Obsd::default(); 3];
+        d[0].sat = glo;
+        d[0].code[0] = CODE_L1C;
+        d[0].p[0] = 1.0;
+        d[0].code[NFREQ + 2] = CODE_L2P;
+        d[0].p[NFREQ + 2] = 2.0;
+        d[0].l[NFREQ + 2] = 3.0;
+        d[0].d[NFREQ + 2] = 4.0;
+        d[0].snr[NFREQ + 2] = 5;
+        d[0].lli[NFREQ + 2] = 1;
+        d[1].sat = glo;
+        d[1].code[1] = CODE_L2P;
+        d[1].p[1] = 10.0;
+        d[1].code[NFREQ + 1] = CODE_L2C;
+        d[1].p[NFREQ + 1] = 20.0;
+        d[1].lli[NFREQ + 1] = 2;
+        d[2].sat = gps;
+        d[2].code[1] = mrtk_rtcm::msm::CODE_L2W;
+        d[2].p[1] = 30.0;
+        d[2].code[NFREQ + 1] = mrtk_rtcm::msm::CODE_L2W - 3; /* L2L=17 */
+        d[2].p[NFREQ + 1] = 40.0;
+        obs_selcode(&mut d, 3, 1, "", &plan, &mut prev);
+        assert!(
+            d[0].code[1] == CODE_L2P && d[0].code[NFREQ + 2] == 0,
+            "L2P alone moves into the empty slot 1"
+        );
+        assert!(
+            d[0].p[1] == 2.0 && d[0].l[1] == 3.0 && d[0].snr[1] == 5 && d[0].lli[1] == 1,
+            "values move with it"
+        );
+        assert!(
+            d[0].code[0] == CODE_L1C && d[0].p[0] == 1.0,
+            "slot 0 untouched"
+        );
+        assert!(
+            d[1].code[1] == CODE_L2C && d[1].p[1] == 20.0 && d[1].lli[1] == 2,
+            "L2C/A swapped into slot 1"
+        );
+        assert!(
+            d[1].code[NFREQ + 1] == CODE_L2P && d[1].p[NFREQ + 1] == 10.0,
+            "L2P swapped into the extended slot"
+        );
+        assert!(
+            d[2].code[1] == mrtk_rtcm::msm::CODE_L2W && d[2].p[1] == 30.0,
+            "GPS untouched"
+        );
+        obs_selcode(&mut d, 3, 1, "-RL2P", &plan, &mut prev);
+        assert!(
+            d[1].code[1] == CODE_L2P && d[1].p[1] == 10.0,
+            "-RL2P: L2P back in slot 1"
+        );
+        assert!(d[0].code[1] == CODE_L2P, "-RL2P: lone L2P stays");
+
+        /* part3 — code changes epoch LLI slips through the prev tracking */
+        let sat = glo_sat(7);
+        let mut prev = Some([[0u8; NSLOT]; 256]);
+        let mut d = mrtk_rtcm::msm::Obsd::default();
+        let mut one = |d: &mut mrtk_rtcm::msm::Obsd, prev: &mut Option<[[u8; NSLOT]; 256]>| {
+            let mut arr = vec![*d];
+            obs_selcode(&mut arr, 1, 1, "", &plan, prev);
+            *d = arr[0];
+        };
+        legacy_rec(&mut d, sat, true, true);
+        one(&mut d, &mut prev);
+        assert!(
+            d.code[1] == CODE_L2C && (d.lli[1] & LLI_SLIP) == 0,
+            "epoch 1: L2C/A in slot 1, no slip"
+        );
+        legacy_rec(&mut d, sat, true, true);
+        one(&mut d, &mut prev);
+        assert!(
+            (d.lli[1] & LLI_SLIP) == 0 && (d.lli[NFREQ + 1] & LLI_SLIP) == 0,
+            "epoch 2: same codes, no slip"
+        );
+        legacy_rec(&mut d, sat, false, true);
+        one(&mut d, &mut prev);
+        assert!(
+            d.code[1] == CODE_L2P && (d.lli[1] & LLI_SLIP) != 0,
+            "epoch 3: L2P takes slot 1 with LLI_SLIP"
+        );
+        assert!((d.lli[0] & LLI_SLIP) == 0, "epoch 3: slot 0 not flagged");
+        legacy_rec(&mut d, sat, false, true);
+        one(&mut d, &mut prev);
+        assert!(
+            d.code[1] == CODE_L2P && (d.lli[1] & LLI_SLIP) == 0,
+            "epoch 4: L2P stays, no slip"
+        );
+        legacy_rec(&mut d, sat, true, true);
+        one(&mut d, &mut prev);
+        assert!(
+            d.code[1] == CODE_L2C && (d.lli[1] & LLI_SLIP) != 0,
+            "epoch 5: L2C/A back with LLI_SLIP"
+        );
+        assert!(
+            d.code[NFREQ + 1] == CODE_L2P && (d.lli[NFREQ + 1] & LLI_SLIP) == 0,
+            "epoch 5: L2P back in extended slot, no slip"
+        );
+    }
+
+    fn part4() {
+        let sat = glo_sat(9);
+        let mut raw = Raw::default();
+        raw.obs.n = 1;
+        legacy_rec(&mut raw.obs.data[0], sat, true, true);
+        raw_selglol2(&mut raw);
+        assert_eq!(
+            raw.obs.data[0].code[1], CODE_L2C,
+            "no signals: L2C/A in slot 1"
+        );
+        raw.sigcfg_set = true;
+        raw.sigcfg_glo_g2_pref = CODE_L2P;
+        legacy_rec(&mut raw.obs.data[0], sat, true, true);
+        raw.obs.n = 1;
+        raw_selglol2(&mut raw);
+        assert_eq!(
+            raw.obs.data[0].code[1], CODE_L2P,
+            "signals R2P: L2P stays in slot 1"
+        );
+        assert_eq!(raw_glol2code(&raw), CODE_L2P, "glol2code R2P");
+        raw.opt = "-RL2C".into();
+        legacy_rec(&mut raw.obs.data[0], sat, true, true);
+        raw_selglol2(&mut raw);
+        assert_eq!(
+            raw.obs.data[0].code[1], CODE_L2P,
+            "signals R2P over -RL2C: L2P stays"
+        );
+        raw.sigcfg_glo_g2_pref = CODE_L2C;
+        raw.opt = "-RL2P".into();
+        legacy_rec(&mut raw.obs.data[0], sat, true, true);
+        raw_selglol2(&mut raw);
+        assert_eq!(
+            raw.obs.data[0].code[1], CODE_L2C,
+            "signals R2C over -RL2P: L2C/A in slot 1"
+        );
+    }
+}

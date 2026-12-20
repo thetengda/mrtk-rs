@@ -110,6 +110,10 @@ pub struct Raw {
     pub time: Gtime,
     pub obs: Obs,
     pub lockt: [[u16; NFREQ + NEXOBS]; 256],
+    pub selcode: [[u8; NFREQ + NEXOBS]; 256],
+    /// fidelity: sigcfg[SYS row] minimal lane — GLONASS preferred codes by band
+    pub sigcfg_glo_g2_pref: u8,
+    pub sigcfg_set: bool,
     pub opt: String,
     pub sigplan: SigPlan,
     pub nbyte: usize,
@@ -123,6 +127,9 @@ impl Default for Raw {
             time: Gtime::default(),
             obs: Obs::default(),
             lockt: [[0; NFREQ + NEXOBS]; 256],
+            selcode: [[0; NFREQ + NEXOBS]; 256],
+            sigcfg_glo_g2_pref: 0,
+            sigcfg_set: false,
             opt: String::new(),
             sigplan: sigplan_default(),
             nbyte: 0,
@@ -452,6 +459,7 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
     }
     obs.n = n;
     std::mem::swap(&mut obs, &mut raw.obs);
+    raw_selglol2(raw); /* GLONASS L2C/A, else L2P (#665) */
     1
 }
 
@@ -506,5 +514,143 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
     match type_ {
         4027 => decode_measepoch(raw),
         _ => 0,
+    }
+}
+
+/// fidelity: getcodepri GLO band lanes (mrtk_obs.c SIG_PRIORITY_TABLE) —
+/// G1: 1C>1P, G2: 2C>2P; opt override exact match = 15, mismatch = 0
+fn getcodepri_glo(code: u8, opt: &str) -> i32 {
+    /* fidelity: getcodepri opt override — the FIRST -RLxx in the option
+    string wins (sigcfg prepends its override so it outranks user options);
+    exact match = 15, mismatch = 0 */
+    let mut best_pos = usize::MAX;
+    let mut best_code = "";
+    for optcode in ["2C", "2P", "1C", "1P"] {
+        if let Some(pos) = opt.find(&format!("-RL{optcode}")) {
+            if pos < best_pos {
+                best_pos = pos;
+                best_code = optcode;
+            }
+        }
+    }
+    if best_pos < usize::MAX {
+        let obs = match code {
+            CODE_L2C => "2C",
+            CODE_L2P => "2P",
+            CODE_L1C => "1C",
+            CODE_L1P => "1P",
+            _ => "",
+        };
+        return if obs == best_code { 15 } else { 0 };
+    }
+    match code {
+        CODE_L1C => 14, /* G1: 1C first */
+        CODE_L1P => 13,
+        CODE_L2C => 14, /* G2: 2C first */
+        CODE_L2P => 13,
+        _ => 0,
+    }
+}
+
+fn swap_slot(d: &mut mrtk_rtcm::msm::Obsd, i: usize, j: usize) {
+    d.l.swap(i, j);
+    d.p.swap(i, j);
+    d.d.swap(i, j);
+    d.snr.swap(i, j);
+    d.lli.swap(i, j);
+    d.code.swap(i, j);
+}
+
+/// fidelity: mrtk_obs_selcode — the highest-priority code of the band among
+/// the primary and extended slots moves into the primary slot; a code change
+/// epochs an LLI slip through the prev tracking array
+pub fn obs_selcode(
+    data: &mut [mrtk_rtcm::msm::Obsd],
+    n: usize,
+    slot: i32,
+    opt: &str,
+    plan: &SigPlan,
+    prev: &mut Option<[[u8; NFREQ + NEXOBS]; 256]>,
+) {
+    if slot < 0 || slot >= NFREQ as i32 {
+        return;
+    }
+    let slot = slot as usize;
+    for i in 0..n {
+        let d = &mut data[i];
+        if sys_of_sat(d.sat) != SYS_GLO {
+            continue;
+        }
+        let mut best = slot;
+        let mut pri_best = if d.code[slot] != 0 {
+            getcodepri_glo(d.code[slot], opt)
+        } else {
+            0
+        };
+        for k in NFREQ..NFREQ + NEXOBS {
+            if d.code[k] == 0 || code2freq_idx_plan(SYS_GLO, d.code[k], plan) != slot as i32 {
+                continue;
+            }
+            let pri = getcodepri_glo(d.code[k], opt);
+            if pri > pri_best {
+                best = k;
+                pri_best = pri;
+            }
+        }
+        if best != slot {
+            swap_slot(d, slot, best);
+        }
+        let sat = d.sat;
+        if prev.is_none() || sat <= 0 || sat > 255 {
+            continue;
+        }
+        let prev = prev.as_mut().unwrap();
+        for k in 0..NFREQ + NEXOBS {
+            if d.code[k] == 0
+                || (k != slot
+                    && (k < NFREQ || code2freq_idx_plan(SYS_GLO, d.code[k], plan) != slot as i32))
+            {
+                continue;
+            }
+            if prev[(sat - 1) as usize][k] != 0 && prev[(sat - 1) as usize][k] != d.code[k] {
+                d.lli[k] |= 1; /* LLI_SLIP */
+            }
+            prev[(sat - 1) as usize][k] = d.code[k];
+        }
+    }
+}
+
+/// fidelity: mrtk_raw_glol2code — the configured preferred GLONASS G2 code
+/// (0 when sigcfg unset or no G2 band entry)
+pub fn raw_glol2code(raw: &Raw) -> u8 {
+    if !raw.sigcfg_set {
+        return 0;
+    }
+    raw.sigcfg_glo_g2_pref
+}
+
+/// fidelity: mrtk_raw_selglol2 — the sigcfg preferred code prepends its
+/// "-RLxx" override to the receiver options, then band arbitration runs
+pub fn raw_selglol2(raw: &mut Raw) {
+    let slot = code2freq_idx_plan(SYS_GLO, CODE_L2C, &raw.sigplan);
+    let mut opt = String::new();
+    let code = raw_glol2code(raw);
+    if code != 0 {
+        let obs = match code {
+            CODE_L2C => "2C",
+            CODE_L2P => "2P",
+            _ => "",
+        };
+        if !obs.is_empty() {
+            opt = format!("-RL{obs} ");
+        }
+    }
+    opt.push_str(&raw.opt);
+    let plan = raw.sigplan.clone();
+    let n = raw.obs.n;
+    let mut prev = Some(raw.selcode);
+    obs_selcode(&mut raw.obs.data, n, slot, &opt, &plan, &mut prev);
+    if let Some(p) = prev {
+        raw.selcode = p;
     }
 }

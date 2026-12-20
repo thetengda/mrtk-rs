@@ -4775,3 +4775,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 内部全链一致故现有 golden 不受影响；但跨系统互操作（解算输出卫星号/上游数据对照）需上游正典——修复涉及：msm.rs satno_of+to_satid 逆映射+nav crate qzs_health 测试内联公式+sbf.rs sys_of_sat/satno 带边界——联动面广，单独开刀勿带病突击
 - sbf_qzss_svid 规格已读：svids 187/188/190→PRN 199/200/202（svid−180+192 映射我方已正确）——measepoch 段便宜但全测试需 QZSRawL1CA+星历 decode_frame+QZSNav 车道（eph 子系统——大块）——数据文件 sbfqzs_g5.sbf（已入库）+sbfqzs_malib.sbf（未入库——下一窗口复制）
 - ** glo_l2_pri 剩余依赖**：mrtk_raw_selglol2/mrtk_raw_glol2code/mrtk_obs_selcode（rcvraw 槽位内容选择链——行号已采收：mrtk_rcvraw.c:1725）
+
+### ★glo_l2_pri 全 5 段落地（12-21）——utest 32/57
+- obs_selcode/selglol2/glol2code/sigcfg 迷你链全移植：扩展槽优先级仲裁（高优先级码入主槽、值随码动）+LLI 滑位 prev 追踪（码变即滑）+sigcfg 首选码覆盖（前插 -RLxx 压过用户选项——首个 -RL 位置优先语义）
+- part1/1b 真实捕获（sbfqzs_g5/sbfglo_mcla——mcla 数据 L2C/A-only 时 -RL2P 槽位 1 全空即单频）+part2/3 合成单元+part4 sigcfg——全绿
+- 移植调试记录在案：part2 上游 prev=NULL 语义（合成同星记录不得共享追踪）——obs_selcode prev 可选化
