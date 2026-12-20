@@ -4189,3 +4189,9 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## ★★★ 滤波链战役首发现（12-20 17:30）——三重错位：①位置块零过程噪声（accel 噪声移植入库——上游 prn[3]=0.2/prn[4]=0.1 ENU→ECEF 旋转）②引擎以 static 布局运行但上游 kinematic——**kinematic 车道从未端到端验证过**（memory 记录的"已移植"是未验证代码）③kinematic 开启即崩（35.8m）——velocity 传播/reset 链有实现缺陷——新战线：kinematic 车道修复——上游快收敛的结构差异所在
 
 **当前最优保持 static 车道**：median 0.848/38 fixed——DYN=1 门控保留实验通道
+
+## ★★★★★★ 战役级突破（12-20 18:00）——POS_RESEED=1 端到端：239Q 644 fixed/0.229m/首固定 83s/连段 131——157U 100 fixed/0.447m/fxdmed 0.12m——收敛速度病治愈
+
+**机制终解**：上游 kinematic 车道的加速度噪声通胀使位置协方差每历元重置级膨胀——滤波器永远保持可校正——我方 static 车道协方差单调塌缩→增益消失→永不能校正初始误差——这就是冷启动 184s vs 65s 与全部收敛失败的最终机制。POS_RESEED 直接复制通胀效应。**测量一致性病灶的大部分表象其实源出于此**——分数偏差残余重新评估必要
+
+**上游保真语义**：探针实证上游 P0/P1/P2 每历元 pre-update 精确等于 VAR_POS——不是显式机制而是 kinematic 通胀的后果——正典实现应修复 kinematic 车道本体（传播/重置链缺陷在案）——POS_RESEED 为效应等效实现
