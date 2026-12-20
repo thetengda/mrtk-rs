@@ -1052,12 +1052,22 @@ fn main() {
                 } else {
                     osr.cbias[f]
                 };
+                // fidelity: shapiro relativistic correction (upstream posopt[7]
+                // relativity gate — the clas conf enables it)
+                let relatv = if std::env::var("NO_RELATV").is_ok() {
+                    0.0
+                } else {
+                    mrtk_clas::zdres::shapiro(
+                        &[sp.rs[0], sp.rs[1], sp.rs[2], 0.0, 0.0, 0.0],
+                        &rr_cur,
+                    )
+                };
                 let cm = if zero_mode {
                     assemble_corrections(0.0, 0.0, 0.0, 0.0, fi, 0.0, 0.0, 0.0, 0.0)
                 } else {
                     assemble_corrections(
                         trop_corr,
-                        0.0,
+                        relatv,
                         antr_f,
                         iono_c,
                         fi,
