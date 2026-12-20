@@ -4714,3 +4714,6 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - encode 侧在 rtcm3e 或同文件后半——按 type 1074-1077 GPS 先行（half_lli 测试只跑 GPS 1074-1077）
 - 依赖：obsd_t 观测结构（mrtk-core obs 已有？查证）/code2freq/CLIGHT/sig_msm 信号映射表（msm 信号编号↔CODE_L1C/L2W 槽位——GPS 表先行）/half-cycle LLI 位语义（测试向量数组在 utest_msm_half_lli.c 头）
 - NFREQ+NEXOBS 槽位语义——观测槽布局对齐上游
+
+### CI 状态钉（12-21 17:15Z）：feat(rtcm) 提交 CI 红系 clippy 警告（下一提交 style 已修复转绿）——HEAD 绿——两 docs 提交 in_progress 预计绿
+### decode_msm4 位结构速记（免重读）：head 后——sat 粗距 8bit×nsat（255 无效，RANGE_MS 单位）+sat 精距 10bit（P2_10）——cell 伪距 15bit 有符号（-16384 无效，P2_24）+载波 22bit（-2097152，P2_29）+lock 4bit+half 1bit+cnr 6bit——save_msm_obs 按 cellmask 分配槽位——sync=0 才完整帧（返回 1）
