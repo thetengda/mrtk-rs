@@ -904,3 +904,50 @@ pub fn decode_qzss_l6emsg(mc: &mut Mcssr, frame: &[u8], ssr: &mut [Ssr]) -> i32 
     mc.maxframe = 0;
     ret
 }
+
+/// fidelity: input_qzssl6e — L6 frame byte machine (1A CF FC 1D sync, 250
+/// bytes) driving decode_qzss_l6emsg. the Reed-Solomon correction lane of
+/// upstream lands with the RS campaign — the frame content here is
+/// already-corrected bytes exactly as the corpus provides them
+pub struct L6eInput {
+    pub mc: Mcssr,
+    pub ssr: Vec<Ssr>,
+    pub nbyte: usize,
+    pub frame: [u8; 250],
+}
+
+impl Default for L6eInput {
+    fn default() -> Self {
+        let mut mc = Mcssr::default();
+        /* fidelity: init_mcssr(t0) of the upstream feed harness */
+        init_mcssr(&mut mc, mrtk_core::time::Gtime::gpst(2400, 0.0));
+        L6eInput {
+            mc,
+            ssr: vec![Ssr::default(); 256],
+            nbyte: 0,
+            frame: [0; 250],
+        }
+    }
+}
+
+pub fn input_qzssl6e(inp: &mut L6eInput, data: u8) -> i32 {
+    if inp.nbyte == 0 && data != 0x1A {
+        return 0;
+    }
+    if (inp.nbyte == 1 && data != 0xCF)
+        || (inp.nbyte == 2 && data != 0xFC)
+        || (inp.nbyte == 3 && data != 0x1D)
+    {
+        inp.nbyte = 0;
+        if data != 0x1A {
+            return 0;
+        }
+    }
+    inp.frame[inp.nbyte] = data;
+    inp.nbyte += 1;
+    if inp.nbyte < 250 {
+        return 0;
+    }
+    inp.nbyte = 0;
+    decode_qzss_l6emsg(&mut inp.mc, &inp.frame, &mut inp.ssr)
+}

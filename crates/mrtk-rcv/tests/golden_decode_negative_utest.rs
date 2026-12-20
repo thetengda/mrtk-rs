@@ -346,6 +346,17 @@ fn feed_clas(d: &[u8]) -> i32 {
     ndec
 }
 
+fn feed_l6e(d: &[u8]) -> i32 {
+    let mut inp = mrtk_rcv::mcssr::L6eInput::default();
+    let mut ndec = 0;
+    for &b in d {
+        if mrtk_rcv::mcssr::input_qzssl6e(&mut inp, b) == 10 {
+            ndec += 1;
+        }
+    }
+    ndec
+}
+
 fn feed_l6d(d: &[u8]) -> i32 {
     let mut md = mrtk_rcv::miono::MdcL6d::default();
     let mut ndec = 0;
@@ -363,6 +374,7 @@ fn golden_decode_negative_l6() {
         .stack_size(256 * 1024 * 1024)
         .spawn(|| {
             test_l6("clas", "clas", "2025_157_ch1_30f", 1, &feed_clas);
+            test_l6("l6e", "l6e", "2025_157_204_a", 0, &feed_l6e);
             test_l6("l6d", "l6d", "2025_157_200_b", 0, &feed_l6d);
         })
         .unwrap()
