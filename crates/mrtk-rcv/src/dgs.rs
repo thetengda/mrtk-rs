@@ -73,6 +73,11 @@ pub struct DgsInput {
     pub time_week: i32,
     pub time_tow: f64,
     pub cur_prn: u8,
+    /// fidelity: rtcm->buff — data part of the last routed L6 frame (218 bytes)
+    pub l6frame: [u8; 250],
+    /// fidelity: raw->ephsat — satellite of the last routed frame header PRN
+    pub ephsat: i32,
+    pub last_flag: u8,
 }
 
 impl Default for DgsInput {
@@ -83,6 +88,9 @@ impl Default for DgsInput {
             time_week: 0,
             time_tow: 0.0,
             cur_prn: 0,
+            l6frame: [0; 250],
+            ephsat: 0,
+            last_flag: 0,
         }
     }
 }
@@ -120,6 +128,7 @@ impl DgsInput {
         };
         self.buff.clear();
         /* decode_dgs_l6 routing */
+        self.last_flag = dgs.flag;
         if dgs.flag & DGS_FLAG_RS != 0 {
             return -1;
         }
@@ -131,6 +140,8 @@ impl DgsInput {
         self.l6tag = dgs.week as f64 * 604800.0 + dgs.tow;
         let (_ok, hdr) = l6_parse_header(dgs.l6);
         self.cur_prn = hdr.prn;
+        self.l6frame.copy_from_slice(dgs.l6);
+        self.ephsat = crate::mcssr::satno(crate::mcssr::SYS_QZS, hdr.prn as i32);
         let is_l6d = hdr.prn <= 202;
         decode_qzss_l6frame(dgs.l6, is_l6d, self.l6tag, l6e_decode)
     }

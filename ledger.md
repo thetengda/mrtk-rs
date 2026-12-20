@@ -4826,3 +4826,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - ubx.rs：UBX 流同步/校验和/RXM-QZSSL6 解码+路由（err-free stat==1 门/头部服务路由非消息位）——观测车道未移植在案
 - l6_route 测试 10 场景全绿（7 路由+3 null）——CLAS 10/MADOCA 15/iono 16/QZNMA 17 计数与上游一致、ephsat 一致性检查移植
 - 延期在案：clas_input_cssr reject/null 车道（CLAS 内部态）与 rtksvr_ssr_applicable 车道（rtksvr 子系统）——部分复现计数规则适用
+
+### ★dgs rewrapped 车道攻克——上游静态态共享语义实锤（12-21）
+- 实证（上游二进制探针）：mcssr 为静态全局——UBX 车道先跑吃掉首帧识别错误（mid-message mn!=4073 → -1 合法），遗留装配中间态；DGS 车道继承态续拼——nerr=0 是跨车道态残留伪影而非逐车道独立性质
+- 上游 init_mcssr 不重置 maxframe/buff——跨流态泄漏为上游设计现实，在案
+- dgs 测试 5/5 全绿——此前"MADOCA-lane deferred"标注撤销，dgs 全量复现

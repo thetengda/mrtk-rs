@@ -231,3 +231,117 @@ fn golden_dgs_input_real() {
         "complete frame after truncated: n10={n10} nerr={nerr}"
     );
 }
+
+/* ---- test_input_rewrapped lane (fidelity: same stream through input_dgs
+and input_ubx must deliver identical MADOCA/QZNMA routing) ---- */
+
+use mrtk_core::time::Gtime;
+use mrtk_rcv::mcssr::{init_mcssr, satno, Mcssr, Ssr, MAXSAT, SYS_QZS};
+use mrtk_rcv::ubx::{input_ubx, UbxInput};
+
+#[derive(Default)]
+struct Feed {
+    n: [i32; 18],
+    nerr: i32,
+    nframe: i32,
+    nsat: i32,
+}
+
+fn feed_dgs(buf: &[u8], mc: &mut Mcssr, ssr: &mut Vec<Ssr>) -> Feed {
+    let mut r = Feed::default();
+    let mut inp = mrtk_rcv::dgs::DgsInput::default();
+    let mut tag = 0.0f64;
+    let mut prn = 0u8;
+    for (bi, &b) in buf.iter().enumerate() {
+        let _ = bi;
+        let ret = {
+            let mut l6e = |fr: &[u8]| -> i32 {
+                mrtk_rcv::mcssr::decode_qzss_l6emsg(mc, fr, ssr.as_mut_slice())
+            };
+            let mut hook: Option<&mut mrtk_rcv::l6route::L6eHook> = Some(&mut l6e);
+            inp.input(b, hook.as_deref_mut())
+        };
+        if (10..=17).contains(&ret) {
+            r.n[ret as usize] += 1;
+        }
+        if ret == -1 {
+            r.nerr += 1;
+        }
+        if (ret == 10 || ret == 16) && satno(SYS_QZS, inp.l6frame[4] as i32) == inp.ephsat {
+            r.nsat += 1;
+        }
+        if inp.l6tag != tag || inp.l6frame[4] != prn {
+            tag = inp.l6tag;
+            prn = inp.l6frame[4];
+            r.nframe += 1;
+        }
+    }
+    r
+}
+
+fn feed_ubx(buf: &[u8], mc: &mut Mcssr, ssr: &mut Vec<Ssr>) -> Feed {
+    let mut r = Feed::default();
+    let mut inp = UbxInput::default();
+    std::mem::swap(&mut inp.mcssr, mc);
+    std::mem::swap(&mut inp.ssr, ssr);
+    let mut tag = 0.0f64;
+    let mut prn = 0u8;
+    for &b in buf {
+        let ret = input_ubx(&mut inp, b);
+        if (10..=17).contains(&ret) {
+            r.n[ret as usize] += 1;
+        }
+        if ret == -1 {
+            r.nerr += 1;
+        }
+        if inp.l6tag != tag || inp.l6frame[4] != prn {
+            tag = inp.l6tag;
+            prn = inp.l6frame[4];
+            r.nframe += 1;
+        }
+    }
+    std::mem::swap(&mut inp.mcssr, mc);
+    std::mem::swap(&mut inp.ssr, ssr);
+    r
+}
+
+#[test]
+fn golden_dgs_input_rewrapped() {
+    let ubx = data("l6route_ubx_l6e.ubx");
+    let dgs = data("l6route_dgs_l6e.dgs");
+    /* fidelity: upstream decoder state is a static shared across both feeds —
+    the UBX feed runs first, so the DGS feed inherits its assembly state */
+    let mut mc = Mcssr::default();
+    let mut ssr = vec![Ssr::default(); MAXSAT];
+    init_mcssr(&mut mc, Gtime::gpst(2446, 0.0));
+    let ru = feed_ubx(&ubx, &mut mc, &mut ssr);
+    init_mcssr(&mut mc, Gtime::gpst(2446, 0.0));
+    let rd = feed_dgs(&dgs, &mut mc, &mut ssr);
+    assert!(
+        rd.nframe == 30 && ru.nframe == 30 && rd.nerr == 0,
+        "30 frames delivered: rd.nframe={} ru.nframe={} rd.nerr={}",
+        rd.nframe,
+        ru.nframe,
+        rd.nerr
+    );
+    assert!(
+        rd.n[15] > 0 && rd.n[15] == ru.n[15],
+        "MADOCA-PPP SSR decoded as through input_ubx: {} vs {}",
+        rd.n[15],
+        ru.n[15]
+    );
+    assert!(
+        rd.n[17] > 0 && rd.n[17] == ru.n[17],
+        "QZNMA frames as through input_ubx: {} vs {}",
+        rd.n[17],
+        ru.n[17]
+    );
+    assert!(
+        rd.n[10] == 0 && rd.n[16] == 0,
+        "no L6E frame routed as CLAS or iono"
+    );
+    println!(
+        "rewrapped: 15={} 17={} nframe={}",
+        rd.n[15], rd.n[17], rd.nframe
+    );
+}
