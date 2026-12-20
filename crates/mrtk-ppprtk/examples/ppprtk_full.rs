@@ -1470,7 +1470,10 @@ fn main() {
             std2_trop: 0.3,
             prn2_trop: 1e-4,
             trop_estg: false,
-            stats_tconstiono: 1800.0,
+            stats_tconstiono: std::env::var("TCONST")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1800.0),
             thresslip: if std::env::var("NO_SLIP").is_ok() {
                 1e9
             } else {

@@ -1,5 +1,10 @@
 # mrtk-rs M0+M1 execution ledger
 
+## iono_time_const 实验证伪（12-21 06:05）
+
+- 发现 stats_tconstiono=1800 vs 上游 conf 10（180 倍差）——TCONST=10 消融：fixed 3496 但 median 0.45 **剧化**——单参数忠诚反有害——交互机械陷阱（上游 10s 正确性依赖配套耦合链）——默认保持 1800，TCONST env 门控入库
+- 教训强化：PPP-RTK 引擎参数不可孤立对齐——漂移病根不在此
+
 ## ★ 漂移悬案浮出——PAR 退化根因翻案（12-21 06:00——归因二级反转）
 
 - **PAR-chi 语义修复落地**：hold 门改用获胜 PAR 试验自身 chi（上游 xa 实解验证语义）——fixed 3528/resets 1 进一步提升——**但精度未愈⇒假整数理论证伪**
