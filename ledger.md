@@ -4657,3 +4657,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - **ssr.t0 历元 bug 修复**：decode 链此前用帧级预捕获 time_gps_s（含前一消息 tow_last）——改正历元塌缩——重构为 week-base 传递+解码器自加 h.tow——上游"各消息自身 tow"语义贯通 ssr.t0 层（银行层早前已修，本次补齐状态层）
 - **week_ref 逐 subtype 接通**：time = base + h.tow + week_ref[idx]×604800——周翻滚改正链保真（长流场景实质修复）
 - 场景 5-8 全绿（小时内/整点 ST1 丢失 7205/下一 ST1 一致/周末翻滚 week+1）——13 套 clas 测试+全工作区 89 套无回归
+
+### clas_l6 第三批落地（12-21）——13/16 场景绿——单通道战役收官
+- 场景 9 实capture（live 帧数组程序化提取上游）/10 密集 cellmask frame-1 提前解码/11 钟银行 PRN 记录+handover/14 ST5+ST6 中断指示入银行——全部一次通过
+- **utest_clas_l6 实质复现完成度 13/16**——余 12/13/15/16 多通道 week_ref 跨通道借用——归 l6mrg ctx 层车道（anchor_week_ref 跨通道语义在案）
+- 仅剩 clas_l6seq（多文件序列器子系统）为 utest 战役最后项
