@@ -924,7 +924,7 @@ pub fn set_latest_trop(lt: &mut LatestTrop, time: f64, ssrn: &crate::atmos::SsrN
         for j in 0..ssrn.nsat[i].min(CSSR_MAX_LOCAL_SV) {
             if (ssrn.stec[i][j] as f64) != CSSR_TROP_INVALID_AS_F64 {
                 let sat = ssrn.sat[i][j] as usize;
-                if sat >= 1 && sat <= MAXSAT {
+                if (1..=MAXSAT).contains(&sat) {
                     lt.stec0[lt3(ni, i, sat - 1)] = ssrn.stec0[i][j] as f64;
                     lt.stec[lt3(ni, i, sat - 1)] = ssrn.stec[i][j] as f64;
                     lt.stectime[lt3(ni, i, sat - 1)] = time;
