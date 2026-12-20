@@ -4489,3 +4489,18 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 历史 ledger "GPS-only 0.076m" 记录系对早期错误参考/修复前状态——当前实证为准
 - 旁证：上游参考历元 nsat 仅 7（vs 我方 multi 12-33）——上游解算的非 GPS 卫星参与度本身存疑——参考生成 conf 的 sys 选择/排除行为待考古
 - **下一轮开门实验精确规格**：multi 车道逐系统消融（+GLO only/+GAL only/+BDS only 逐项加入 GPS 基线）——每系统单独定罪/平反——预计直接产出 item 28 收官修复点。随后 item 26（多系统 PPP-AR）与同链合流
+
+## 2026-12-21 ★★逐系统消融定罪——GLONASS 链唯一携带者
+
+| 消融 | 稳态 bias | mean3d |
+| --- | --- | --- |
+| G only | <0.1mm | 0.0003 |
+| G+R | n+1.85cm v-2.60cm | **0.0342 = multi 全量** |
+| G+E | <0.1mm | 0.0003 |
+| G+C | <0.1mm | 0.0003 |
+| G+J | <0.1mm | 0.0003 |
+
+- **GLO 链单独复现全部残余——GAL/BDS/QZS 车道已处亚毫米平价**——item 28 收敛为 GLO 单链修复
+- 探针资产：PPP_SYSMASK 环境门（pppseries 驱动，字母掩码）已入库
+- **GLO 嫌疑排序**（下轮开门）：(a) FDMA 逐星频率通道——satantoff 注释已自承 "GLO per-satellite FDMA frequencies not yet threaded (v1: base frequencies)"——IF 组合系数/载波波长错位是恒定系统误差的天然载体 (b) GLO 钟差/ifb 码相位偏差 (c) GLO 信号槽位/观测码映射——逐项上游对照
+- 修复后预期：multi PPP 整体进亚毫米——item 28 收官——并直接服务 item 26 多系统 PPP-AR

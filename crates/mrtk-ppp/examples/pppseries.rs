@@ -175,7 +175,18 @@ fn main() {
         let gps: Vec<_> = ep
             .iter()
             .filter(|o| {
-                if std::env::var("PPP_GPSONLY").is_ok() {
+                if let Ok(mask) = std::env::var("PPP_SYSMASK") {
+                    // ablation probe: system letters e.g. "G" "GR" "GE" — keeps GPS
+                    // plus the listed non-GPS systems
+                    let s = mrtk_nav::satpos::satsys(o.sat).0;
+                    use mrtk_nav::satpos::NavSys;
+                    let keep = (matches!(s, NavSys::Gps) && mask.contains('G'))
+                        || (matches!(s, NavSys::Glo) && mask.contains('R'))
+                        || (matches!(s, NavSys::Gal) && mask.contains('E'))
+                        || (matches!(s, NavSys::Cmp) && mask.contains('C'))
+                        || (matches!(s, NavSys::Qzs) && mask.contains('J'));
+                    keep
+                } else if std::env::var("PPP_GPSONLY").is_ok() {
                     (1..=32).contains(&o.sat)
                 } else {
                     o.sat >= 1 && o.sat as usize <= mrtk_ppp::ppp::MAXSAT
