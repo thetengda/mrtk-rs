@@ -162,6 +162,7 @@ fn field_sub(buff: &[u8], pos: usize, width: usize) -> String {
     String::from_utf8_lossy(&buff[pos..end]).to_string()
 }
 
+#[allow(clippy::collapsible_if)] // band-range guards kept explicit for layout readability
 /// fidelity: satid2no — canonical band layout (GLO 33-59/GAL 60-95/QZS 96-105/CMP 106-168)
 pub fn satid2no(id: &str) -> i32 {
     let b = id.as_bytes();
