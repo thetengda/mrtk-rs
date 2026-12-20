@@ -26,7 +26,6 @@ const VAR_ZTD: f64 = 0.12 * 0.12;
 const VAR_ION: f64 = 60.0 * 60.0;
 const VAR_BIAS: f64 = 60.0 * 60.0;
 const FREQ1: f64 = 1.57542e9;
-const FREQ2: f64 = 1.2276e9;
 const MAX_ITER: usize = 8;
 const MAXINNO: f64 = 30.0;
 const THRES_REJECT: f64 = 4.0;
