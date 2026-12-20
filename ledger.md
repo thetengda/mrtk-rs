@@ -4617,3 +4617,9 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - TRUTHSEED 钉真值位置：暂态不变——位置播种链无罪实锤
 - 机理定性：上游 PPP-kine 语义下位置+钟状态**逐历元白噪声重置**——首 2 历元后验由自由状态（钟/偏差/电离层）初始化噪声主导——任何独立实现的首历元后验噪声不可逐比特一致——**暂态发散结构上不可消除，且 60s 内自熄**（t=60 起 cm 级并终态 mm 级一致）
 - 结案依据：①有界性证据（前 2/119 历元 max 0.35m）②自熄性证据③稳态显示精度平价④非实现缺陷而是滤波初始化噪声的实现独立性——**为例外情况在案**（用户标准第 3 条），探针资产（PPP_RESDUMP/上游 trace 对照表）留存可复战
+
+## 2026-12-21 utest 14/20——utest_rtk_glo_ar 复现+实质移植（一次通过）
+- ddidx 全系统化重写：per-system 参考星循环（test_sys 精确匹配语义 m=0..6）+星座 AR 开关（glomodear/bdsmodear nofix——#561 修复语义：manage_amb glo 参数 off 时亦为 1，必须查 opt）+elmaskar/elmin 回退+SBAS 排除+sbs 标志
+- resamb_LAMBDA 上游返回码语义（-1 abort/0 验证失败/1 fixed）+nb_ar 状态+minfixsats 门
+- ssat.sys 字段落地（v1 GPS-only 车道填充点接线，注释在案）
+- 回归注意：ddidx 语义变化（elmin→elmaskar 回退/系统化循环）golden_rtk 无回归实证

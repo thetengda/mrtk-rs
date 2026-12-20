@@ -46,6 +46,16 @@ pub struct RtkOptions {
     pub maxinno_code: f64,
     pub minlock: i32,
     pub sclkstab: f64,
+    /// fidelity: prcopt elmaskar — elevation mask for AR pair eligibility (rad);
+    /// defaults to elmin when zero (upstream elmaskar_ fallback semantics)
+    pub elmaskar: f64,
+    /// fidelity: prcopt glomodear — GLO_ARMODE_OFF(0)/ON(1): GLONASS phase biases
+    /// only form DD pairs when ON (FDMA channel-dependent biases otherwise)
+    pub glomodear: i32,
+    /// fidelity: prcopt bdsmodear — BDS AR switch
+    pub bdsmodear: i32,
+    /// fidelity: prcopt minfixsats — minimum satellites of the DD search
+    pub minfixsats: i32,
 }
 
 impl Default for RtkOptions {
@@ -63,6 +73,10 @@ impl Default for RtkOptions {
             maxinno_code: -1.0,
             minlock: 0,
             sclkstab: 5e-12,
+            elmaskar: 0.0,
+            glomodear: 0,
+            bdsmodear: 0,
+            minfixsats: 0,
         }
     }
 }
@@ -70,6 +84,9 @@ impl Default for RtkOptions {
 /// per-satellite filter bookkeeping (subset of upstream ssat_t)
 #[derive(Clone, Copy, Default)]
 pub struct Ssat {
+    /// fidelity: ssat_t.sys — system id for test_sys constellation grouping in ddidx
+    /// (1=GPS 2=SBS 4=GLO 8=GAL 16=CMP 32=QZS per upstream bit assignments, exact-match semantics)
+    pub sys: u8,
     pub azel: [f64; 2],
     pub slip: [u8; NFREQ],
     pub half: [bool; NFREQ],
@@ -94,6 +111,8 @@ pub struct Rtk {
     pub ssat: Vec<Ssat>,
     pub ratio: f64,
     pub nfix: usize,
+    /// fidelity: rtk_t.nb_ar — DD pair count of the last search (0 when aborted)
+    pub nb_ar: usize,
 }
 
 fn initx(x: &mut [f64], p: &mut [f64], xi: f64, var: f64, i: usize) {
@@ -117,6 +136,7 @@ impl Rtk {
             ssat: vec![Ssat::default(); MAXSAT],
             ratio: 0.0,
             nfix: 0,
+            nb_ar: 0,
         }
     }
 }
@@ -648,6 +668,10 @@ pub fn ddres_x(
             if f >= nf {
                 rtk.ssat[sat[i] as usize - 1].vsat[f % nf] = 1;
                 rtk.ssat[sat[j] as usize - 1].vsat[f % nf] = 1;
+                // v1 lane is GPS-only: sys=1 (SYS_GPS) — multi-GNSS lanes populate
+                // per-constellation when the satellite numbering expands past MAXSAT=32
+                rtk.ssat[sat[i] as usize - 1].sys = 1;
+                rtk.ssat[sat[j] as usize - 1].sys = 1;
             }
             v.push(vv);
             h.extend_from_slice(&row);
@@ -721,8 +745,25 @@ fn restamb(rtk: &Rtk, bias: &[f64], xa: &mut [f64]) {
     }
 }
 
-/// fidelity: ddidx — build SD→DD pair index, set fix flags (GPS-only v1)
-fn ddidx(rtk: &mut Rtk) -> (Vec<(usize, usize)>, usize) {
+/// fidelity: test_sys — constellation group membership, exact-match semantics
+/// (m=0 GPS/SBS, 1 GLO, 2 GAL, 3 BDS, 4 QZS, 5 IRN)
+fn test_sys(sys: u8, m: usize) -> bool {
+    match sys {
+        1 | 2 => m == 0,  // SYS_GPS / SYS_SBS
+        4 => m == 1,      // SYS_GLO
+        8 => m == 2,      // SYS_GAL
+        16 => m == 3,     // SYS_CMP
+        32 => m == 4,     // SYS_QZS
+        64 => m == 5,     // SYS_IRN
+        _ => false,
+    }
+}
+
+const SYS_SBS: i32 = 2;
+
+/// fidelity: ddidx — build SD→DD pair index, set fix flags, per-system reference
+/// satellites with constellation AR switches (glomodear/bdsmodear) and elmaskar
+fn ddidx(rtk: &mut Rtk, gps: i32, glo: i32, sbs: i32) -> (Vec<(usize, usize)>, usize) {
     let na = NR;
     let mut ix = Vec::new();
     for i in 0..MAXSAT {
@@ -730,69 +771,107 @@ fn ddidx(rtk: &mut Rtk) -> (Vec<(usize, usize)>, usize) {
             rtk.ssat[i].fix[f] = 0;
         }
     }
-    // system loop m=0 (GPS) only
-    for f in 0..NFREQ {
-        let k = na + MAXSAT * f;
-        // find reference satellite
-        let mut iref: i32 = -1;
-        for i in k..k + MAXSAT {
-            let si = i - k;
-            if rtk.x[i] == 0.0 || rtk.ssat[si].vsat[f] == 0 {
+    // fidelity: upstream falls back to elmin when pos2-arelmask is unset
+    let elmaskar = if rtk.opt.elmaskar > 0.0 {
+        rtk.opt.elmaskar
+    } else {
+        rtk.opt.elmin
+    };
+    for m in 0..6usize {
+        // fidelity: AR-off constellations never form pairs — glomodear checked here
+        // as in RTKLIB/MALIB (the manage_amb glo argument alone is 1 for off)
+        let nofix = (m == 0 && gps == 0)
+            || (m == 1 && (glo == 0 || rtk.opt.glomodear == 0))
+            || (m == 3 && rtk.opt.bdsmodear == 0);
+        for f in 0..NFREQ {
+            let k = na + MAXSAT * f;
+            // find reference satellite
+            let mut iref: i32 = -1;
+            for i in k..k + MAXSAT {
+                let si = i - k;
+                if rtk.x[i] == 0.0 || !test_sys(rtk.ssat[si].sys, m) || rtk.ssat[si].vsat[f] == 0 {
+                    continue;
+                }
+                if rtk.ssat[si].lock[f] >= 0
+                    && (rtk.ssat[si].slip[f] & 2) == 0
+                    && rtk.ssat[si].azel[1] >= elmaskar
+                    && !nofix
+                {
+                    rtk.ssat[si].fix[f] = 2;
+                    iref = i as i32;
+                    break;
+                } else {
+                    rtk.ssat[si].fix[f] = 1;
+                }
+            }
+            if iref < 0 {
                 continue;
             }
-            if rtk.ssat[si].lock[f] >= 0
-                && (rtk.ssat[si].slip[f] & 2) == 0
-                && rtk.ssat[si].azel[1] >= rtk.opt.elmin
-            {
-                rtk.ssat[si].fix[f] = 2;
-                iref = i as i32;
-                break;
-            } else {
-                rtk.ssat[si].fix[f] = 1;
+            let ii = iref as usize;
+            let mut n = 0;
+            for j in k..k + MAXSAT {
+                if j == ii {
+                    continue;
+                }
+                let sj = j - k;
+                if rtk.x[j] == 0.0 || !test_sys(rtk.ssat[sj].sys, m) || rtk.ssat[sj].vsat[f] == 0 {
+                    continue;
+                }
+                // fidelity: SBAS excluded unless the sbs flag is set
+                if sbs == 0 && rtk.ssat[sj].sys as i32 == SYS_SBS {
+                    continue;
+                }
+                if rtk.ssat[sj].lock[f] >= 0
+                    && (rtk.ssat[sj].slip[f] & 2) == 0
+                    && rtk.ssat[sj].azel[1] >= elmaskar
+                    && !nofix
+                {
+                    ix.push((ii, j));
+                    rtk.ssat[sj].fix[f] = 2;
+                    n += 1;
+                } else {
+                    rtk.ssat[sj].fix[f] = 1;
+                }
             }
-        }
-        if iref < 0 {
-            continue;
-        }
-        let ii = iref as usize;
-        let mut n = 0;
-        for j in k..k + MAXSAT {
-            if j == ii {
-                continue;
+            if n == 0 {
+                rtk.ssat[ii - k].fix[f] = 1;
             }
-            let sj = j - k;
-            if rtk.x[j] == 0.0 || rtk.ssat[sj].vsat[f] == 0 {
-                continue;
-            }
-            if rtk.ssat[sj].lock[f] >= 0
-                && (rtk.ssat[sj].slip[f] & 2) == 0
-                && rtk.ssat[sj].azel[1] >= rtk.opt.elmin
-            {
-                ix.push((ii, j));
-                rtk.ssat[sj].fix[f] = 2;
-                n += 1;
-            } else {
-                rtk.ssat[sj].fix[f] = 1;
-            }
-        }
-        if n == 0 {
-            rtk.ssat[ii - k].fix[f] = 1;
         }
     }
     let nb = ix.len();
     (ix, nb)
 }
 
+/// test-visible entry — fidelity: upstream resamb_LAMBDA(rtk,bias,xa,gps,glo,sbs)
+/// return codes: -1 abort (insufficient DD pairs), 0 validation failed, 1 fixed
+pub fn resamb_lambda_entry(rtk: &mut Rtk, gps: i32, glo: i32, sbs: i32) -> i32 {
+    rtk.ratio = 0.0;
+    rtk.nb_ar = 0;
+    let (_ix, nb) = ddidx(rtk, gps, glo, sbs);
+    if nb == 0 || (nb as i32) < rtk.opt.minfixsats - 1 {
+        return -1;
+    }
+    resamb_lambda(rtk)
+}
+
+/// test-visible entry — fidelity: ddidx pair selection under constellation AR switches
+pub fn ddidx_entry(rtk: &mut Rtk, gps: i32, glo: i32, sbs: i32) -> Vec<(usize, usize)> {
+    ddidx(rtk, gps, glo, sbs).0
+}
+
 /// fidelity: resamb_LAMBDA — DD transformation, LAMBDA, ratio test, fixed-solution transform
-/// returns nb>0 if fixed (xa/xpa filled), 0 if validation failed
-fn resamb_lambda(rtk: &mut Rtk) -> usize {
+/// upstream return codes: -1 abort (insufficient DD pairs), 0 validation failed, 1 fixed
+fn resamb_lambda(rtk: &mut Rtk) -> i32 {
     let na = NR;
     let nx = NX;
     rtk.ratio = 0.0;
-    let (ix, nb) = ddidx(rtk);
-    if nb == 0 {
-        return 0;
+    rtk.nb_ar = 0;
+    let (ix, nb) = ddidx(rtk, 1, 1, 0);
+    // fidelity: nb==0 or below minfixsats aborts the search before lambda()
+    if nb == 0 || (nb as i32) < rtk.opt.minfixsats - 1 {
+        return -1;
     }
+    rtk.nb_ar = nb;
     // y = D x
     let mut y = vec![0.0; nb];
     for i in 0..nb {
@@ -920,7 +999,7 @@ fn resamb_lambda(rtk: &mut Rtk) -> usize {
     }
     // restamb: restore SD ambiguities into xa beyond na
     restamb_full(rtk, &bias);
-    nb
+    1
 }
 
 /// fidelity: restamb — fill xa with fixed SD ambiguities reconstructed from DD biases
