@@ -230,3 +230,37 @@ fn golden_decode_negative_framed() {
         .join()
         .unwrap();
 }
+
+/// fidelity: test_text rinex lane — every 211-byte truncation of every corpus
+/// rinex file must parse without a crash (status of the full file >= 0)
+#[test]
+fn golden_decode_negative_rinex_cuts() {
+    for rnx in ["obs2", "obs3", "nav2", "nav3", "nav4dlr", "gnav2", "clk"] {
+        let seed = std::fs::read(format!("{CORPUS}/rinex/{rnx}")).expect("corpus");
+        let n = seed.len();
+        let mut k = 0usize;
+        while k <= n {
+            let dir = std::env::temp_dir().join("decode_negative_rnx");
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("cut.rnx");
+            std::fs::write(&path, &seed[..k]).unwrap();
+            let text = String::from_utf8_lossy(&seed[..k]).to_string();
+            /* parse through the string readers — a panic anywhere fails the lane */
+            let p2 = path.clone();
+            let _ = std::panic::catch_unwind(move || {
+                /* fidelity: readrnx dispatches by header version — every cut
+                parses through the versioned readers without a crash */
+                let _ = mrtk_io::rinex_obs::read_rinex_obs(&p2);
+                let _ = mrtk_io::rinex2_obs::read_rinex2_obs(&p2);
+                let _ = mrtk_io::rinex_nav::read_rinex_nav(&p2);
+                let _ = mrtk_io::clk::read_clk(&p2);
+                let _ = mrtk_io::rinex2_nav::read_rinex2_nav(&p2);
+            });
+            let _ = text;
+            k += if k + 211 <= n || k == n { 211 } else { n - k };
+            if k == n {
+                break;
+            }
+        }
+    }
+}

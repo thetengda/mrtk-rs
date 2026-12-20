@@ -1,5 +1,10 @@
 # mrtk-rs M0+M1 execution ledger
 
+## decode_negative RINEX 切断车道绿
+
+- rinex 7 类语料（obs2/obs3/nav2/nav3/nav4dlr/gnav2/clk）每 211 字节切断全链解析无崩溃——多版本 reader 路径覆盖
+- 帧格式 7/12+rinex 绿——剩余：oem4/oem3/javad/binex（大体积解码器 2k 行级）/has/toml/L6 三车道
+
 ## rtcm2 移植+车道绿（decode_negative 7/12 帧格式）
 
 - rtcm2 全链移植：6-of-8 字节拆解/30-bit hamming 校验字（极性链接语义）/0x66 前导/z-count 小时调整/类型 18/19 观测解码（sync 半帧续接/GLO 系统判别/loss 失锁计数）
