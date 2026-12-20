@@ -4681,3 +4681,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### stream 族开工（12-21）——stream_bytes+stream_ftp_path 落地
 - mrtk-stream 核心骨架：stream_t 计数器（u64 #368 语义）/strinit/strsum/decodeftppath（无密码 user@host 不再解引用空）/stropen FTP+HTTP 解析层——网络线程机械随消费方移植
 - utest 22/57
+
+### qzs_health 落地+GLO 健康分歧修复（12-21）——utest 23/57
+- satexclude 独立移植入 mrtk-nav/exclude（QZS L1 双位互斥清零 #512/BDS 保留位掩码/GLO ICD 三位语义/exsat 强制出入）
+- **主战场附带修复**：spp 内联版缺 GLO 宽容分支——svh=0x02 等良性位曾被误排除——已对齐上游

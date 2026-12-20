@@ -241,6 +241,14 @@ fn rescode(
                     }
                 }
                 NavSys::Cmp => svh &= !0x1D,
+                NavSys::Glo => {
+                    // fidelity: GLONASS ICD health — only bit0/bit3/bits1-2=01
+                    // exclude; other bits benign (upstream satexclude)
+                    if (svh & 9) != 0 || (svh & 6) == 4 {
+                        continue;
+                    }
+                    svh = 0;
+                }
                 _ => {}
             }
             if svh != 0 {
