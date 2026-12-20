@@ -169,6 +169,7 @@ pub fn tide_pole(tut: Gtime, pos: &[f64; 2], erpv: &[f64; 3]) -> [f64; 3] {
 /// angular-argument harmonic synthesis over the 11 standard constituents.
 /// odisp layout: [11 constituents × 6] per site — (amp radial/west/south,
 /// phase radial/west/south) exactly as BLQ columns M2 S2 N2 K2 K1 O1 P1 Q1 MF MM SSA
+#[allow(clippy::needless_range_loop)]
 pub fn tide_oload(tutc: Gtime, odisp: &[f64]) -> [f64; 3] {
     const D2R: f64 = std::f64::consts::PI / 180.0;
     const ARGS: [[f64; 5]; 11] = [
@@ -295,7 +296,7 @@ pub fn read_blq(path: &std::path::Path) -> Option<Blq> {
                 // positive south per the header (up/south/west positive)
                 let mut odisp = [0.0f64; 66];
                 for c in 0..11 {
-                    odisp[0 + c * 6] = rows[0][c]; // amp radial
+                    odisp[c * 6] = rows[0][c]; // amp radial
                     odisp[1 + c * 6] = rows[1][c]; // amp west
                     odisp[2 + c * 6] = rows[2][c]; // amp south
                     odisp[3 + c * 6] = rows[3][c]; // phase radial
