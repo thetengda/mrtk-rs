@@ -1022,7 +1022,12 @@ fn main() {
                         trop_corr
                     );
                 }
-                let cb_use = if std::env::var("NO_CBIAS").is_ok() {
+                // fidelity: upstream applies ZERO code bias on the L1 lane
+                // (f0) — L1 is the bias reference signal; probing shows
+                // upstream cb=0.000 on f0 across all sats/epochs while nonzero
+                // on f1. our smode resolution previously returned metre-level
+                // garbage for f0 on the 2025 stream
+                let cb_use = if std::env::var("NO_CBIAS").is_ok() || (f == 0 && std::env::var("NO_CB0").is_err()) {
                     0.0
                 } else {
                     osr.cbias[f]

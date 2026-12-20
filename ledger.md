@@ -4307,3 +4307,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## comp_l Galileo 平反（12-20 18:10）——上游同样跳过 E5a 车道 compL（fi=0 语义注释在案）——非差异点。cbias 应用差异（上游 yprobe 全零 vs 我方非零）待鉴别——或探针口径假象——157U Galileo 毒害战役证据链完备——续作候选收敛：E1X 偏差应用目标/测量权重
 
 **段落终态（全部入库 CI 绿）**：239Q 2685(98%)/median 0.057/fxdmed 0.056——157U 530/0.199——本段三连修复：QZSS 车道+REHOLD+xa 重建——探针基础设施双数据集入库
+
+## ★ f0 cbias 修正（12-20 18:40）——上游对齐差分实锤：iono/pbias 已 mm-cm 级一致，**cbias-diff std 2.5-3.0m**——上游 f0（L1 参考信号）恒零 vs 我方米级跳变垃圾——修正后 157U fixed 530→576/median 0.196——239Q 无回归（2685/0.057）——NO_CBIAS 恶化之谜解开：f1 cbias（0.94m）为必需真实改正，f0 才是垃圾
