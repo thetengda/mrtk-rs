@@ -116,7 +116,7 @@
 
 ## utest 全量盘点修正（12-21）——上游总盘 57 项（非早先 20 项子集）
 
-已复现 21 项（clas 系列 9 + l6_header + ppp 系 3 + rtk 系 8）。剩余 36 项分族：
+已复现 42 项。剩余 15 项分族：
 
 | 族 | 项 | 依赖子系统 |
 | --- | --- | --- |
@@ -133,7 +133,7 @@
 
 ## utest 复现战役状态（12-21 18:00 快照）
 
-**进度 32/57**——本日净增：clas_l6 13 场景/clas_l6seq 12 场景/stream_bytes/ftp_path/qzs_health/lclblk/msm_half_lli/msm_unselected_band/msm_bds_b2b/legacy_l2_slot(RTCM 段)/ntrip_server_response/ntripc_request/geoid_threads/sbf_type2_doppler/glo_l2_pri
+**进度 42/57**——本日净增：clas_l6 13 场景/clas_l6seq 12 场景/stream_bytes/ftp_path/qzs_health/lclblk/msm_half_lli/msm_unselected_band/msm_bds_b2b/legacy_l2_slot(RTCM 段)/ntrip_server_response/ntripc_request/geoid_threads/sbf_type2_doppler/glo_l2_pri
 
 ### 已落地子系统资产
 - mrtk-rtcm crate：帧层+crc24q+lclcorr+MSM4-7 全类型编解码+sigindex 正典仲裁+信号计划（sigplan/apply_pppsig/set_obsdef/getcodepri 优先级表）+legacy 1004/1012——**NFREQ=5/NEXOBS=5 构建正典**
@@ -144,7 +144,7 @@
 ### 正典编号钉死（全部在案 ledger）
 satno 带布局：GLO 33-59/GAL 60-95/QZS 96-105(prn-97)/CMP 106-168(105+prn)——NSATGLO=27
 
-### 剩余 25 项分族（依赖序）
+### 剩余 15 项分族（依赖序）——42/57 已复现（+mcssr_bd3/cssr2rtcm3_sched/stream_serial/rcvevent/dgs/has_rs/has_mt1/sta_limit/madoca_l6gap 已收）
 1. **SBF 余项 2**：sbf_qzss_svid（需 QZSRawL1CA+decode_frame 星历链+QZSNav——LNAV 子帧解码子系统未移植——规格已采收 ledger）+cres bin76（legacy_l2_slot 补齐——Crescent 协议）
 2. **rtksvr/rcv 6**：rtksvr_init/lifecycle/rcvcmd_events/rcvevent/qgc/dgs——rtksvr 子系统
 3. **stream 余项 4-5**：stream_serial（pty+termios）/gzip_zlib（CLI 集成——应用层）/trace_sink（trace 子系统）/has_mt1/has_rs（Galileo HAS 解码+RS——自包含中型）
