@@ -326,6 +326,10 @@ fn procpos_rtk(
         maxout: pop.maxout as u32,
         minlock: pop.minlock,
         sclkstab: pop.sclkstab,
+        elmaskar: pop.elmaskar,
+        glomodear: pop.glomodear,
+        bdsmodear: pop.bdsmodear,
+        minfixsats: pop.minfixsats,
     };
     let mut rtk = Rtk::new(base_pos, ropt);
     let opt = SppOptions::default();
