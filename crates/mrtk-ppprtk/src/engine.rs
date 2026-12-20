@@ -906,7 +906,14 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // fidelity: holdamb — pin fixed ambiguities as pseudo-
                     // measurements when the post-fix chi-square passes the
                     // stricter hold threshold (0.5)
-                    if postfix_chi < 0.5 || std::env::var("HOLD_ALWAYS").is_ok() {
+                    if postfix_chi < 0.5
+                        || std::env::var("HOLD_ALWAYS").is_ok()
+                        || res_final.ratio
+                            >= std::env::var("HOLD_RATIO")
+                                .ok()
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .unwrap_or(1e9)
+                    {
                         let xa_copy = eng.xa.clone();
                         let layout_ref = &eng.layout;
                         let nx_copy = eng.x.len();
