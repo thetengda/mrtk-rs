@@ -163,6 +163,7 @@ impl RcvCmd {
     /// fidelity: run_lifecycle — the exact claim/transition/publish machine
     pub fn run_lifecycle(&self, op: i32, notice: &dyn Fn(i32, &str, i32)) -> Result3 {
         const OP_START: i32 = 0;
+        #[allow(dead_code)]
         const OP_STOP: i32 = 1;
         const OP_RESTART: i32 = 2;
         const OP_SHUTDOWN: i32 = 3;
