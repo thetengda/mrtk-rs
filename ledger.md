@@ -4851,3 +4851,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - mrtk-nav/b2b.rs 全量移植：MT1-7 位级解码/CRC-24Q(462bit)/GEO 源流锁定（10s 静默切换）/IOD-SSR 一致性清空/哨兵撤回语义/b2b_sel_biascode 四系统映射——Ssr 结构补 ura/vendor 字段，Gtime 补 timadd+BDT 转换
 - 7/7 车道绿（happy/errors/sentinels/signs+sel/slot+geo/iodssr_clear/source_lock）——section 12（CNAV1 星历——SBF 车道）+16（seleph 多星历选择）按规则延期在案
 - 纪律点：上游单进程串行 vs Rust 测试并行——GEO 全局态需串行锁隔离
+
+### ★SBAS/PVS 子系统+pvs（12-21）——utest 47/57
+- mrtk-nav/sbas.rs：sbsmsgtype（L5 类型位 4/L1 位 8）+sbsupdatepvs（MT32 位级：0.0625m 位置/0.03125m 钟/2^-11 速率/2^-12 钟率/tD16 奇数门/GPS+GAL 槽位映射/IODN→IODE）+sbsoutmsg/sbsreadmsgt 往返（类型列+band 判定：位4 匹配且位8 不匹配或无 L1 前导）
+- 2/2 车道绿（section 1-5 全覆盖）；延期在案：section 6 satpos SSR-ECEF 消费链/section 7 resolve_correction 信号配置/L1 SBAS 族（MT1-26）/ems+OEM 行格式
