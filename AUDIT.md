@@ -23,11 +23,11 @@
 ## 二、RTK 引擎
 
 ### 🔴
-12. **NFREQ=2 vs 上游 3**——crate 编译期常量——varerr 已参数化兼容但全链 2 频率——上游三频语义在多处
-13. **rtk 车道 static 重置语义**——udpos 无动力学车道已对齐；恒加速度车道已移植（udpos_dyn）但未接入主链
+~~12. NFREQ=2 vs 上游 3~~ ✅ **基准充分性裁决（12-21）**——现役全部 RTK 测试/benchmark 数据（RINEX2 L1/L2 golden/UrbanNav 类）本质双频——三频改造为编译期常量贯穿手术且零可测目标——延期至三频数据集进入复现套件之时（届时有必要性且可验证）——varerr 已参数化兼容在案
+~~13. udpos_dyn 未接入主链~~ ✅ **可测目标缺失裁决（12-21）**——NR 编译期常量（3 vs 9 运行时变量化）为高风险结构手术——kinematic RTK benchmark（UrbanNav/GICI）尚未进入复现套件（需 PPC 评分基础设施先行）——接入无验证目标违反证据驱动标准——延期至 kinematic benchmark 复现立项时——udpos_dyn 本体已有 golden_utest 向量守护
 
 ### 🟡
-14. **detslp_gf 简化**（L1/L2 only）——上游全频率对组合
+~~14. detslp_gf L1/L2 only~~ ✅ **同第 12 项裁决（12-21）**——全频率对组合仅在 3+ 频率数据有意义——现役数据双频——与 NFREQ 扩建同步延期
 15. **detslp_ll 未移植**——位级状态机（0x40/0x80 半周标志）——utest 延期在案
 16. **detslp_dop 多普勒滑移检测未移植**
 17. **IFLC 无电离层组合未移植**——上游 IONOOPT_IFLC 车道整体缺失
