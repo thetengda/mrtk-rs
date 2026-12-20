@@ -4623,3 +4623,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - resamb_LAMBDA 上游返回码语义（-1 abort/0 验证失败/1 fixed）+nb_ar 状态+minfixsats 门
 - ssat.sys 字段落地（v1 GPS-only 车道填充点接线，注释在案）
 - 回归注意：ddidx 语义变化（elmin→elmaskar 回退/系统化循环）golden_rtk 无回归实证
+
+## utest 15-16/20——clas_si+rtk_iflc 复现（均一次通过）
+- clas_si：ST10 服务信息块计数（sz+1 块 40bit——上游游标修复语义已内建）+si_cnt/si_sz 状态补齐——ST3 钟解码不受 ST10 截断影响逐 sz=0-3 验证
+- rtk_iflc：seliflc+#676 关键语义（opt->nf 非 NF(opt)）+zdres_sat IFLC 组合算术比特级移植——**范围声明：IFLC 引擎车道整体仍属配置禁用延期（AUDIT 17）——本测试移植组合算术与槽位选择逻辑，zdres 全链集成随车道激活**

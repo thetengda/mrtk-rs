@@ -193,6 +193,45 @@ fn zdres_sat(r: f64, obs: &Obs, y: &mut [f64], freq: &mut [f64]) {
     }
 }
 
+
+/// fidelity: seliflc — IFLC second frequency slot: L5 (slot 2) for Galileo when
+/// opt.nf >= 3, L2 (slot 1) otherwise. NOTE upstream #676: the choice keys on
+/// opt->nf, NOT NF(opt) which collapses to 1 under IONOOPT_IFLC.
+pub fn seliflc(optnf: usize, sys: u8) -> usize {
+    if optnf == 2 || sys != 8 { 1 } else { 2 }  // 8 = SYS_GAL
+}
+
+/// fidelity: zdres_sat IFLC branch — iono-free linear combination residuals.
+/// y[0] phase / y[1] code in metres; the ionosphere cancels in the combination.
+/// lane scaffolding: full zdres integration arrives with the IFLC engine lane
+/// (config-disabled deferral, AUDIT item 17) — this ports the combination
+/// arithmetic bit-exactly for the upstream utest vectors.
+#[allow(clippy::too_many_arguments)]
+pub fn zdres_sat_iflc(
+    r: f64,
+    l1: f64,
+    l2: f64,
+    p1: f64,
+    p2: f64,
+    freq1: f64,
+    freq2: f64,
+    dant_if: f64,
+) -> [f64; 2] {
+    let mut y = [0.0f64; 2];
+    if freq1 == 0.0 || freq2 == 0.0 {
+        return y;
+    }
+    let c1 = freq1 * freq1 / (freq1 * freq1 - freq2 * freq2);
+    let c2 = -freq2 * freq2 / (freq1 * freq1 - freq2 * freq2);
+    if l1 != 0.0 && l2 != 0.0 {
+        y[0] = c1 * l1 * CLIGHT / freq1 + c2 * l2 * CLIGHT / freq2 - r - dant_if;
+    }
+    if p1 != 0.0 && p2 != 0.0 {
+        y[1] = c1 * p1 + c2 * p2 - r - dant_if;
+    }
+    y
+}
+
 /// UD residuals for one receiver. fidelity: zdres — geodist + clock + tropmapf always applied
 #[allow(clippy::too_many_arguments)]
 fn zdres(
