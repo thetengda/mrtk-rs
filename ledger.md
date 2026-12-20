@@ -4354,3 +4354,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 **在案制汇总（本战役全部简化/不一致点）**：iterations=1 语义/线性恒等式 postfit 近似/zdres 无重装（经评估非病）/ANT_ON 符号回归未解/OTL 未实现/comp E5a 上游同跳过/f0 cbias 上游语义已对齐——全部在案
 
 ## utest 战役进展+保真差距登记（12-21 02:30）——**7/20**：clas_health/clas_refid/ppp_ar_wavelength/rtk_dynamic_state/rtk_varerr/rtk_holdamb/ppp_ar_exc_sat——**在案差距①：exc_sat_par 缺上游 QZS/IGSO π/2 仰角惩罚**（GPS-only 测试向量不触发——已在代码注释+ledger 双登记）②rtk crate NFREQ=2 vs 上游 3——varerr 已参数化兼容——基础设施收获：covecef/kalman_update/udpos_dyn/health 模块——多项一次通过验证移植保真成熟度
+
+## utest 战役段末状态（12-21 03:00）——**7/20 完成**——剩余按复杂度分级：①轻量可续：rtk_innovation/prefit_gate/lli（需 ddres 完整脚手架——rover/base 双观测装配——预估每个 30-60min）②中等：pppiono_region/trop_list/net14③重型：clas_l6/l6seq/iflc/glo_ar——**测试基础设施模式成熟**：模块移植+向量逐条复刻+一次通过率极高——在案差距持续登记制——CI/clippy/fmt 全绿维持
+
+**12-20/21 会战总计**：PPP-RTK median 0.848→0.053m/98% fixed——utest 7/20——修复链 POS_RESEED/xa/REHOLD/QZSS车道/cbias/chi/L2降权/relatv——全部入库
