@@ -193,12 +193,15 @@ fn zdres_sat(r: f64, obs: &Obs, y: &mut [f64], freq: &mut [f64]) {
     }
 }
 
-
 /// fidelity: seliflc — IFLC second frequency slot: L5 (slot 2) for Galileo when
 /// opt.nf >= 3, L2 (slot 1) otherwise. NOTE upstream #676: the choice keys on
 /// opt->nf, NOT NF(opt) which collapses to 1 under IONOOPT_IFLC.
 pub fn seliflc(optnf: usize, sys: u8) -> usize {
-    if optnf == 2 || sys != 8 { 1 } else { 2 }  // 8 = SYS_GAL
+    if optnf == 2 || sys != 8 {
+        1
+    } else {
+        2
+    } // 8 = SYS_GAL
 }
 
 /// fidelity: zdres_sat IFLC branch — iono-free linear combination residuals.
@@ -788,12 +791,12 @@ fn restamb(rtk: &Rtk, bias: &[f64], xa: &mut [f64]) {
 /// (m=0 GPS/SBS, 1 GLO, 2 GAL, 3 BDS, 4 QZS, 5 IRN)
 fn test_sys(sys: u8, m: usize) -> bool {
     match sys {
-        1 | 2 => m == 0,  // SYS_GPS / SYS_SBS
-        4 => m == 1,      // SYS_GLO
-        8 => m == 2,      // SYS_GAL
-        16 => m == 3,     // SYS_CMP
-        32 => m == 4,     // SYS_QZS
-        64 => m == 5,     // SYS_IRN
+        1 | 2 => m == 0, // SYS_GPS / SYS_SBS
+        4 => m == 1,     // SYS_GLO
+        8 => m == 2,     // SYS_GAL
+        16 => m == 3,    // SYS_CMP
+        32 => m == 4,    // SYS_QZS
+        64 => m == 5,    // SYS_IRN
         _ => false,
     }
 }

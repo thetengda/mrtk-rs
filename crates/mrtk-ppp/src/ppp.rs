@@ -1511,7 +1511,11 @@ fn ppp_res(
                     "res ep{} sat{} {} res={:.4} el={:.1}",
                     EPOCH_NO.with(|e| e.get()),
                     sat,
-                    if is_phase { format!("L{}", f + 1) } else { format!("C{}", f + 1) },
+                    if is_phase {
+                        format!("L{}", f + 1)
+                    } else {
+                        format!("C{}", f + 1)
+                    },
                     yv,
                     el.to_degrees()
                 );

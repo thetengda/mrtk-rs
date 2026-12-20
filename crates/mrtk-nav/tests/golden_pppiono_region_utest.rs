@@ -4,7 +4,7 @@
 //! search picks the containing area with STEC delay fact*coef.
 use mrtk_core::coord::pos2ecef;
 use mrtk_nav::pppiono::{
-    miono_get_corr, pppiono_set_region, MionoRegion, MionoArea, PppIono, MIONO_MAX_ANUM,
+    miono_get_corr, pppiono_set_region, MionoArea, MionoRegion, PppIono, MIONO_MAX_ANUM,
     MIONO_MAX_RID,
 };
 
@@ -38,7 +38,11 @@ fn golden_pppiono_region_utest() {
     let mut p = PppIono::default();
 
     // no region received: nothing to search, nothing allocated
-    assert_eq!(miono_get_corr(&rr, &mut p), 0, "no correction without a region");
+    assert_eq!(
+        miono_get_corr(&rr, &mut p),
+        0,
+        "no correction without a region"
+    );
     assert_eq!(count_regions(&p), 0, "search allocates nothing");
 
     // region id out of range

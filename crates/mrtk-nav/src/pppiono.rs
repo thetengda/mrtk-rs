@@ -26,8 +26,8 @@ pub struct MionoArea {
     pub avalid: bool,
     pub sid: i32, // shape id {0 rectangle, else circle}
     pub type_: i32,
-    pub ref_: [f64; 2],  // reference point lat/lon deg
-    pub span: [f64; 2],  // rect lat/lon span or circle radius km
+    pub ref_: [f64; 2], // reference point lat/lon deg
+    pub span: [f64; 2], // rect lat/lon span or circle radius km
     pub sat: Vec<MionoSat>,
 }
 
@@ -87,7 +87,9 @@ impl Default for PppIono {
                 dly: vec![0.0; MIONO_MAXSAT],
                 std: vec![0.0; MIONO_MAXSAT],
             },
-            re: std::iter::repeat_with(|| None).take(MIONO_MAX_RID).collect(),
+            re: std::iter::repeat_with(|| None)
+                .take(MIONO_MAX_RID)
+                .collect(),
             rid: 0,
             anum: 0,
             valid: false,
@@ -153,7 +155,11 @@ fn miono_sel_area(p: &mut PppIono, rr: &[f64; 3], ll: [f64; 2]) -> Option<usize>
             }
             let ref_llh = [area.ref_[0] * D2R, area.ref_[1] * D2R, 0.0];
             let ref_ecef = pos2ecef(&ref_llh);
-            let diff = [rr[0] - ref_ecef[0], rr[1] - ref_ecef[1], rr[2] - ref_ecef[2]];
+            let diff = [
+                rr[0] - ref_ecef[0],
+                rr[1] - ref_ecef[1],
+                rr[2] - ref_ecef[2],
+            ];
             let dist = (diff[0].powi(2) + diff[1].powi(2) + diff[2].powi(2)).sqrt() / 1e3;
             if dist > min_dist {
                 continue;
