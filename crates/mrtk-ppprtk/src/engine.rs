@@ -554,7 +554,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     .unwrap_or(1.0)
                     .max(1e-6);
                 let norm = vp * vp / q;
-                if worst.map_or(true, |w| norm > w.1) {
+                if worst.is_none_or(|w| norm > w.1) {
                     worst = Some((row, norm));
                 }
             }

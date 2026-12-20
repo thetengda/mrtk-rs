@@ -8,7 +8,9 @@ mrtk-core = { path = "../mrtk-core" }
 mrtk-io = { path = "../mrtk-io" }
 mrtk-models = { path = "../mrtk-models" }
 mrtk-nav = { path = "../mrtk-nav" }
-mrtk-clas = { path = "../mrtk-clas" }
 mrtk-rtk = { path = "../mrtk-rtk" }
+
+[dev-dependencies]
+mrtk-clas = { path = "../mrtk-clas" }
 mrtk-ppp = { path = "../mrtk-ppp" }
 mrtk-spp = { path = "../mrtk-spp" }
