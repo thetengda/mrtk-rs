@@ -9,6 +9,7 @@
 // index-loop style is deliberate: 1:1 line correspondence with the C source for audit
 //! RTK relative positioning engine — fidelity port of MRTKLIB rtkpos/lambda.
 
+pub mod holdamb;
 pub mod lambda;
 pub mod rtk;
 pub mod udpos_dyn;
