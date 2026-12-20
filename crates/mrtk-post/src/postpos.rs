@@ -654,7 +654,8 @@ pub fn postpos(
     base: &str,
 ) -> i32 {
     // validate nf — fidelity: reject outside 1..NFREQ before any processing
-    if !(1..=3).contains(&popt.nf) {
+    // (upstream build NFREQ=5; utest_nf_reject probes 0/-1/NFREQ+1)
+    if !(1..=5).contains(&popt.nf) {
         return -1;
     }
     // tu-unit period loop — fidelity: gpst-week-aligned unit splitting; a unit with

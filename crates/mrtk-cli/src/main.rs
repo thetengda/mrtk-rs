@@ -163,8 +163,10 @@ fn post(args: &[String]) -> i32 {
         popt.mode = m;
     }
     if let Some(f) = nf {
-        if !(1..=3).contains(&f) {
-            eprintln!("error : number of frequencies {} is outside 1..3", f);
+        // fidelity: nf outside 1..NFREQ is a usage error — the message text is
+        // part of the CLI contract (utest_nf_reject matches "outside 1..")
+        if !(1..=5).contains(&f) {
+            eprintln!("error : number of frequencies {} is outside 1..{}", f, 5);
             return -1;
         }
         popt.nf = f;

@@ -4872,3 +4872,6 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### ★gzip_zlib（12-21）——utest 51/57
 - mrtk-io read_file_maybe_gz（magic 1f8b 进程内 inflate，flate2/miniz 纯 Rust——无外部 gzip 依赖，损坏 gz 原地失败不触碰同名文件）——rinex v2/v3 obs/nav+postpos detect/version/approx 全链接线
 - CLI post 端到端实证：.gz 与明文解逐行一致（body_equal）
+
+### ★gzip/nf_reject（12-21）——utest 52/57
+- nf_reject：postpos nf 域校验修正 1..=5（NFREQ 正典）+CLI 报文 "outside 1.."——CLI 车道全绿；rtksvrstart 库车道挂账 rtksvr 子系统（延期在案）
