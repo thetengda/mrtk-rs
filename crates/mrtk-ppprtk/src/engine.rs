@@ -480,6 +480,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 let qq = eng.q[j + j * nx];
                 eng.q[j + j * nx] =
                     inp.forgetion * qq + (1.0 - inp.forgetion) * inp.afgainion * inp.afgainion * qp;
+                if std::env::var("ADPT_DEBUG").is_ok() && inp.time_gps_s % 500.0 < 1.0 {
+                    eprintln!(
+                        "ADPTDBG t={:.0} sat={} vd={:.5} q={:.6}",
+                        inp.time_gps_s,
+                        o.sat,
+                        vd,
+                        eng.q[j + j * nx]
+                    );
+                }
             }
         }
     }

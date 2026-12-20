@@ -4426,3 +4426,9 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 修复2：static 车道位置过程噪声 else 分支移植（covecef 旋转，stats_prnposith/v）——上游 claslib conf position_h/v=0.0，零默认即忠实，env PRNPOS_H/V 可配
 - 实证：NO_RESEED 消融下 accel 噪声通胀链自发形成通胀-重置循环（VAR_DEBUG 探针：重置后 var 塌缩至 0.04-0.15，~500-600s 通胀回 900+ 触发大协方差重置，全 run 123 次）——链结构运转
 - 悬案在案：上游探针逐历元 P==VAR_POS（重置逐历元）vs 我方 ~10min 周期——Joseph 形式我方已具备非成因——测量削减/噪声通胀平衡差异（权重量级或隐蔽通胀源）未解——NO_RESEED 崩溃主因是两重置间 var 过小滤波器过自信——POS_RESEED 复刻上游观测终态保留默认
+
+## 2026-12-21 电离层自适应链取证（AUDIT 第 10 项）
+- EST_ADPT 全链行级对齐：udion 仰角噪声/adaptive clamp/Qp 新息反馈环/forgetion 平滑——无移植缺口
+- ADPT=1 消融：median 0.107/fixed 2962 vs 基线 0.053/3287——确认 as-ported 有害
+- ADPT_DEBUG 探针：vd p50 0.01mm/p90 0.6mm 健康——Q p90 8e-6 远未饱和（max 2.5e-3）——失控假设证否
+- 伤害机制：自适应 Q 底 prn1²(1e-6) 结构性高于非自适应 (prn1·cos el)²(~0.1-0.4e-6)——良性条件噪声反而更大——上游同结构无害因其电离层残差 mm 级——ADPT 伤害=电离层 cm 级残差缺口症状——链级忠实，残余归 precision-campaign 在案
