@@ -4701,3 +4701,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - mrtk_rtcm3_local_corr.c 对流层网格 2001 全链移植：initblkinf 掩码选点/decode+encode_lclhead（TOW_LSB=30 历元）/decode+encode_lcltrop（zhd 加减量化链）/block2stat 站点合并（<0.1m）——**往返测试一次通过**（量化/std 指数截断/历元精确往返全部鉴别性断言绿）
 - iono（2002-2016）v1 空守卫——消费方落地时移植
 - 接续：MSM 族编解码（mrtk_rtcm3.c）——half_lli/unselected_band/bds_b2b 三测试
+
+### MSM 战役开门规格细化（12-21——下一 fresh-context 首件）
+- msm_half_lli（114 行，最简先行）：9 历元 L1/L2 LLI 序列——half-cycle 位语义——编解码往返向量在测试文件头部数组
+- msm_unselected_band（153）：信号选择优先级——某频点多信号时按内部优先级选——输入选项指定
+- msm_bds_b2b（333）：BDS B2b 组合链
+- 移植对象 mrtk_rtcm3.c 3887 行中 MSM4-7 编解码段（decode_msm4-7/encode_msm4-7+msm 头部+信号映射表 sig_msm）——非 MSM 类型按消费驱动后续
+- 帧层/gen/input 基建已就绪（lclblk 战役）——MSM 直接挂 type 分派
