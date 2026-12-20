@@ -19,5 +19,6 @@ pub mod ubx;
 pub mod qgc;
 
 pub mod cres;
+pub mod javad;
 pub mod novatel;
 pub mod ss2;

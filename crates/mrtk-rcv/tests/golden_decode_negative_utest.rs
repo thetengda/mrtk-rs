@@ -115,6 +115,15 @@ fn feed(f: &Fmt, d: &[u8]) -> i32 {
                 }
             }
         }
+        "javad" => {
+            let mut raw = fresh_raw();
+            for &b in d {
+                let r = mrtk_rcv::javad::input_javad(&mut raw, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
         "oem3" => {
             let mut raw = fresh_raw();
             for &b in d {
