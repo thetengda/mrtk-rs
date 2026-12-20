@@ -196,6 +196,7 @@ pub fn decode_cssr_cc(
     let mut i = h.next;
     check_week_ref(l6, h.tow, 2); // CSSR_REF_CLOCK
                                   // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    l6.time = crate::decode::l6_epoch(l6, h.tow, 2);
     let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[2] as f64 * 604800.0;
     if !facility_match || iod_mask != h.iod {
         return None;

@@ -30,6 +30,11 @@ pub struct L6Buf {
     pub tow_last: i32,
     pub week_ref: [i32; CSSR_REF_MAX],
     pub tow_ref: [i32; CSSR_REF_MAX],
+    /// fidelity: l6->time — epoch of the last decoded message, unix seconds
+    /// (week_base + week_ref delta). week_base is the feed-time week stashed
+    /// by feed_byte; week_ref is the per-subtype rollover delta
+    pub time: f64,
+    pub week_base: i32,
 }
 
 impl Default for L6Buf {
@@ -54,6 +59,8 @@ impl Default for L6Buf {
             tow_last: 0,
             week_ref: [0; CSSR_REF_MAX],
             tow_ref: [-1; CSSR_REF_MAX],
+            time: 0.0,
+            week_base: 0,
         }
     }
 }

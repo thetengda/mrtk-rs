@@ -583,6 +583,7 @@ pub fn set_l6tag(ch: &mut ChannelState, tag: f64) {
 
 /// feed one byte — returns messages decoded when a frame completes
 pub fn feed_byte(ch: &mut ChannelState, data: u8, week: i32) -> usize {
+    ch.l6.week_base = week;
     let had_frame = input_cssr(&mut ch.l6, &mut ch.delivery, data);
     if had_frame {
         decode_available(ch, week)

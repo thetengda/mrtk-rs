@@ -1,7 +1,7 @@
 //! CSSR subtype decode layer — fidelity port of decode_cssr_* (mrtk_clas.c).
 //! bit-exact integer work: MSB-first bitfield extraction per IS-QZSS-L6.
 
-use crate::bytestream::{getbitu, L6Buf};
+use crate::bytestream::{getbitu, L6Buf, CSSR_REF_MAX};
 
 pub const CSSR_MAX_GNSS: usize = 16;
 pub const CSSR_MAX_SV_GNSS: usize = 40;
@@ -158,6 +158,29 @@ pub fn decode_cssr_head(l6: &mut L6Buf, subtype: i32, i0: usize) -> HeadOut {
     }
 }
 
+/// fidelity: anchor_week_ref — a channel first received after a week rollover
+/// borrows the week of a sibling channel, half-week-adjusted. Our week_ref is
+/// a rollover DELTA from the shared feed week rather than upstream's absolute
+/// week, but both channels share the same feed week so the delta copies 1:1
+pub fn anchor_week_ref(l6: &mut L6Buf, tow: i32, sib_week: i32, sib_tow: i32) {
+    let mut week = sib_week;
+    let d = tow - sib_tow;
+    if d < -86400 * 7 / 2 {
+        week += 1;
+    } else if d > 86400 * 7 / 2 {
+        week -= 1;
+    }
+    for i in 0..CSSR_REF_MAX {
+        l6.week_ref[i] = week;
+    }
+}
+
+/// fidelity: gpst2time(week_ref[idx], tow) — decoded message epoch helper;
+/// week_base+week_ref[idx] is the absolute week, unix time base 315964800
+pub fn l6_epoch(l6: &L6Buf, tow: i32, idx: usize) -> f64 {
+    315964800.0 + (l6.week_base + l6.week_ref[idx]) as f64 * 604800.0 + tow as f64
+}
+
 /// fidelity: check_week_ref — week rollover detection per subtype
 pub fn check_week_ref(l6: &mut L6Buf, tow: i32, idx: usize) {
     if l6.tow0 != -1 {
@@ -185,6 +208,7 @@ pub fn decode_cssr_mask(
         // multi-channel borrowing lands with the ctx layer (TODO in integration)
     }
     check_week_ref(l6, h.tow, CSSR_REF_MASK);
+    l6.time = l6_epoch(l6, h.tow, CSSR_REF_MASK);
     clear_cssr_mask(cssr);
     let mut ncell = 0usize;
     let mut seen = 0u32;
