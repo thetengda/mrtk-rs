@@ -6,6 +6,7 @@ use crate::frame::{getbitu, setbitu};
 use crate::lclcorr::LclBlock;
 use crate::msm::{sigplan_default, Obs, SigPlan};
 use mrtk_core::time::Gtime;
+use mrtk_nav::eph::{Eph, Geph};
 
 pub const RTCM3PREAMB: u8 = 0xD3;
 
@@ -30,6 +31,21 @@ pub struct Rtcm {
     pub lock: [u16; 256 * 10],
     /// last loss-of-lock reset times, indexed (sat-1)*8+slot
     pub lltime: [Gtime; 256 * 10],
+    /// ephemeris store (upstream rtcm->nav indexed arrays) + decode indices
+    pub nav_eph: Vec<Eph>,
+    pub nav_geph: Vec<Geph>,
+    pub ephsat: i32,
+    pub ephset: i32,
+    /// decode-time option string (-EPHALL/-STA=)
+    pub opt: String,
+    /// station descriptor fields of type 1005-1008/1033
+    pub sta_name: String,
+    pub sta_antdes: String,
+    pub sta_antsetup: i32,
+    pub sta_antsno: String,
+    pub sta_rectype: String,
+    pub sta_recver: String,
+    pub sta_recsno: String,
 }
 
 impl Default for Rtcm {
@@ -51,6 +67,18 @@ impl Default for Rtcm {
             lock: [0; 256 * 10],
             lltime: [Gtime::default(); 256 * 10],
             lclblk: None,
+            nav_eph: vec![Eph::default(); 231],
+            nav_geph: vec![Geph::default(); 27],
+            ephsat: 0,
+            ephset: 0,
+            opt: String::new(),
+            sta_name: String::new(),
+            sta_antdes: String::new(),
+            sta_antsetup: 0,
+            sta_antsno: String::new(),
+            sta_rectype: String::new(),
+            sta_recver: String::new(),
+            sta_recsno: String::new(),
         }
     }
 }
@@ -111,6 +139,9 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
         2002..=2006 | 2012..=2016 => crate::lclcorr::decode_lcliono(rtcm, type_),
         1004 => crate::legacy::decode_type1004(rtcm),
         1012 => crate::legacy::decode_type1012(rtcm),
+        1019 => crate::ephdec::decode_type1019(rtcm),
+        1020 => crate::ephdec::decode_type1020(rtcm),
+        1033 => crate::ephdec::decode_type1033(rtcm),
         1074 => decode_msm4(rtcm, SYS_GPS),
         1075 => decode_msm5(rtcm, SYS_GPS),
         1076 => decode_msm6(rtcm, SYS_GPS),

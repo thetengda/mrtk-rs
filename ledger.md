@@ -4841,3 +4841,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - mrtk-core/trace.rs 全量移植：文件汇（级别门/互斥序列化写/tracet `%d %9.3f: ` 前缀）+回调汇（原子级别/MSGLEN-1 截断/NUL 字节透传/全局回退上下文）
 - 10/10 车道绿：levels×2/level_change/register_rules/tracet_no_prefix/truncation/long_with_file/nul/file_threads/threads（8 线程×20000 调用并发完整性）
 - 简化在案：截断按字符而非字节（ASCII 等效）；FTP/execcmd 车道挂应用层延期
+
+### ★RTCM3 星历解码链+qgc 全量（12-21）
+- ephdec.rs：type 1019 GPS LNAV/1020 GLONASS（getbitg 符号量值位/tk-of-frame 与 tb-of-ephemeris 分离/莫斯科时-10800 转换/日翻滚）/1033 站描述符+test_staid/adjgpsweek——rtcm.nav_eph/nav_geph 索引存储
+- qgc 测试 **7/7 全绿**（rtcm3+real 车道收官——此前延期标注撤销）：真实 capture 48 B2b/30 RS 错误/6 QZNMA/标签整秒递增全部一致
+- decode_navtime 同时设 rtcm.time（MSM 周锚——上游语义）

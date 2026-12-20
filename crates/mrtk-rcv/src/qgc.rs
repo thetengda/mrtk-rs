@@ -210,7 +210,7 @@ fn decode_navtime(inp: &mut QgcInput, p: &[u8]) -> i32 {
     inp.time = time;
     inp.q.time = time;
     inp.q.time_ok = true;
-    /* upstream also sets rtcm->time — the MSM week anchor; kept in q.time */
+    inp.rtcm.time = time; /* week of the RTCM3 MSM time of week */
     0
 }
 
@@ -292,12 +292,14 @@ pub fn decode_qgc(inp: &mut QgcInput) -> i32 {
 fn rtcm_to_raw(inp: &mut QgcInput, ret: i32) -> i32 {
     match ret {
         1 => {
+            /* fidelity: obs/time copy — the rtcm obs store is the single store
+            in this port, so copying is identity; time mirrors upstream */
             inp.time = inp.rtcm.time;
             1
         }
         2 => {
-            inp.ephsat = inp.rtcm_ephsat;
-            inp.ephset = inp.rtcm_ephset;
+            inp.ephsat = inp.rtcm.ephsat;
+            inp.ephset = inp.rtcm.ephset;
             2
         }
         5 => 5,

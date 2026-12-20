@@ -359,3 +359,117 @@ fn golden_qgc_false_sync() {
     buff3.extend_from_slice(&EX_PPPB2B);
     assert_eq!(feed(&mut inp, &buff3), 14, "frame after a lone 'Q' decoded");
 }
+
+/* ---- rtcm3/real lanes — with the ephemeris decode chain ported these are
+no longer deferred ---- */
+
+#[test]
+fn golden_qgc_rtcm3() {
+    let data = data_file("GMSD7_20121014.rtcm3");
+    let mut inp = QgcInput::default();
+    let mut nav = EX_NAVTIME;
+    make_navtime(&mut nav, 1710, 3600000, 2); /* 2012-10-14 in GPS week 1710 */
+    feed(&mut inp, &nav);
+    let mut nobs = 0;
+    let mut neph = 0;
+    let mut nsta = 0;
+    let mut week = 0;
+    let mut ephok = true;
+    let mut tow_ms = 3600000u32;
+    let mut i = 0usize;
+    while i + 3 <= data.len() {
+        let len = (((data[i + 1] & 3) as usize) << 8 | data[i + 2] as usize) + 6;
+        if data[i] != 0xD3 || i + len > data.len() {
+            break;
+        }
+        let r = feed(&mut inp, &data[i..i + len]);
+        if r == 1 {
+            nobs += 1;
+            assert!(inp.rtcm.obs.n > 0, "observations present");
+            let (w, _) = inp.rtcm.obs.data[0].time.time2gpst();
+            week = w;
+            /* frames tagged by NAV-TIME, not by the observation epoch */
+            feed(&mut inp, &EX_QZSSL6);
+            assert!(
+                inp.l6tag == 1710.0 * 604800.0 + tow_ms as f64 * 1e-3,
+                "L6 tag from NAV-TIME after an RTCM3 epoch: {}",
+                inp.l6tag
+            );
+        } else if r == 2 {
+            neph += 1;
+            let sat = inp.ephsat;
+            if sat >= 33 && sat <= 59 {
+                ephok &=
+                    inp.rtcm.nav_geph[0].sat != 0 || inp.rtcm.nav_geph.iter().any(|g| g.sat == sat);
+            } else {
+                ephok &= inp.rtcm.nav_eph[(sat - 1) as usize].sat == sat;
+            }
+        } else if r == 5 {
+            nsta += 1;
+        }
+        /* QGC and NMEA between the RTCM3 frames */
+        feed(&mut inp, GQGSV);
+        tow_ms += 1000;
+        make_navtime(&mut nav, 1710, tow_ms, 2);
+        feed(&mut inp, &nav);
+        i += len;
+    }
+    assert!(nobs >= 1, "RTCM3 observation epoch");
+    assert_eq!(week, 1710, "MSM week from NAV-TIME");
+    assert!(
+        neph >= 2 && ephok,
+        "RTCM3 ephemerides at the rtcm index: neph={neph} ephok={ephok}"
+    );
+    assert!(nsta >= 1, "RTCM3 1033 station data");
+}
+
+fn data_file(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+#[test]
+fn golden_qgc_real() {
+    let buf = data_file("qgc_lg290p.bin");
+    let mut inp = QgcInput::default();
+    let (mut n14, mut n15, mut nerr, mut n17, mut nl6) = (0, 0, 0, 0, 0);
+    let (mut tagok, mut other, mut timeok) = (true, true, true);
+    let mut last = 0.0f64;
+    for &c in &buf {
+        let r = input_qgc(&mut inp, c);
+        if r == 14 {
+            n14 += 1;
+        } else if r == 15 {
+            /* raw->time is the latest NAV-TIME here (no RTCM3 in the file) */
+            n15 += 1;
+            timeok &= inp.rtcm.time.timediff(&inp.time) == 0.0;
+        } else if r == -1 {
+            /* the other -1s are the MADOCA decoder's PRN lock rejecting frames
+            of a satellite it is not locked to */
+            if inp.len == 6 + 274 + 2 && (inp.buff[6 + 6] & 3) != 1 && (inp.buff[6 + 6] & 3) != 2 {
+                nerr += 1;
+            } else {
+                other &= inp.len == 6 + 274 + 2 && (inp.buff[6 + 6] & 0x80) == 0;
+            }
+        } else if r == 17 {
+            n17 += 1;
+        }
+        if inp.nbyte == 0 && inp.len == 6 + 274 + 2 && r != -1 && inp.l6tag != last {
+            nl6 += 1;
+            tagok &= inp.l6tag > last && inp.l6tag == inp.l6tag.floor();
+            last = inp.l6tag;
+        }
+    }
+    assert_eq!(n14, 48, "48 PPP-B2b messages");
+    assert_eq!(nerr, 30, "30 RS-failed L6 frames");
+    assert!(other, "other -1 only from L6E frames");
+    assert_eq!(n17, 6, "6 QZNMA frames");
+    assert!(
+        n15 > 0 && timeok,
+        "MADOCA decode keeps rtcm time at NAV-TIME"
+    );
+    assert!(
+        nl6 > 0 && tagok,
+        "L6 tags increase on whole NAV-TIME seconds"
+    );
+    println!("real: n14={n14} n15={n15} nerr={nerr} n17={n17} nl6={nl6}");
+}

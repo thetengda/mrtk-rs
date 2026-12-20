@@ -52,7 +52,11 @@ pub fn set_global_ctx(ctx: std::sync::Arc<TraceCtx>) {
 }
 
 fn global_ctx() -> Option<std::sync::Arc<TraceCtx>> {
-    GLOBAL_PTR.get_or_init(|| Mutex::new(None)).lock().unwrap().clone()
+    GLOBAL_PTR
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap()
+        .clone()
 }
 
 /// fidelity: CTX(ctx) — NULL resolves to the global fallback
@@ -148,7 +152,10 @@ pub fn vtrace(c: &TraceCtx, level: i32, timed: bool, text: &str) {
     /* sink truncation — the file gets the full text */
     let truncated;
     let sink_text: &str = if text.len() >= MRTK_TRACE_SINK_MSGLEN {
-        truncated = text.chars().take(MRTK_TRACE_SINK_MSGLEN - 1).collect::<String>();
+        truncated = text
+            .chars()
+            .take(MRTK_TRACE_SINK_MSGLEN - 1)
+            .collect::<String>();
         &truncated
     } else {
         text
