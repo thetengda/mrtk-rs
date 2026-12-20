@@ -1131,109 +1131,138 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // fidelity: upstream caps the permanent-exclusion rounds at
                     // armaxdelsat (4 in the claslib config) — unlimited trials
                     // over-fix on noise
-                    let mut rounds = 0usize;
-                    'trials: for si in order {
-                        if rounds >= 4 {
+                    // fidelity: upstream partial AR — armaxdelsat (4) rounds of
+                    // compounding permanent exclusion: each round trials every
+                    // candidate temporarily; when no trial validates the
+                    // best-ratio candidate is permanently excluded and the round
+                    // repeats (mrtk_ppp_rtk.c:3192-3256). excluded satellites
+                    // self-skip through the missing-lock count so the elevation
+                    // order computed once stays valid across rounds
+                    // ledger-documented compromise: the compounding
+                    // permanent-exclusion rounds triple fix coverage (157U
+                    // 2160→3218) but cascade into the hold pinning chain and
+                    // double fixed-epoch deviation — gated behind PARPERM until
+                    // the hold-chi semantics align with upstream
+                    let par_rounds = if std::env::var("PARPERM").is_ok() {
+                        4
+                    } else {
+                        1
+                    };
+                    for _round in 0..par_rounds {
+                        if fixed_final {
                             break;
                         }
-                        if eng.ssat[si].el <= inp.elmaskar {
-                            continue;
-                        }
-                        // skip satellites with >1 frequency missing lock
-                        let mut missing = 0;
-                        for f in 0..nf {
-                            if !eng.ssat[si].vsat[f] || eng.ssat[si].lock[f] <= 0 {
-                                missing += 1;
+                        let mut exsat: i32 = 0;
+                        let mut best_ratio = 0.0f64;
+                        'trials: for &si in &order {
+                            if eng.ssat[si].el <= inp.elmaskar {
+                                continue;
                             }
-                        }
-                        if missing > 1 {
-                            continue;
-                        }
-                        rounds += 1;
-                        let saved: Vec<bool> = eng.ssat[si].vsat.clone();
-                        for f in 0..eng.ssat[si].vsat.len() {
-                            eng.ssat[si].vsat[f] = false;
-                        }
-                        let pairs2 = ddmat(
-                            &eng.x,
-                            &eng.layout,
-                            &eng.ssat,
-                            nf,
-                            inp.elmaskar,
-                            inp.glomodear,
-                            inp.qzsmodear,
-                        );
-                        if pairs2.nb >= inp.minamb.max(2) {
-                            let (y2, mut qb2, _qab2) =
-                                resamb_assemble(&eng.x, &eng.p, &eng.layout, &pairs2, nx);
-                            let mut f2 = vec![0.0f64; pairs2.nb * 2];
-                            let mut s2 = vec![0.0f64; 2];
-                            if lambda_search(pairs2.nb, &y2, &mut qb2, &mut f2, &mut s2) == 0 {
-                                let b2: Vec<f64> = f2[..pairs2.nb].to_vec();
-                                let thres2 = if pairs2.nb >= 2 && pairs2.nb - 1 < 60 {
-                                    crate::resamb::QF[4][pairs2.nb - 1]
-                                } else {
-                                    inp.thresar
-                                };
-                                let res2 = resamb_validate(
-                                    &eng.x,
-                                    &eng.p,
-                                    &eng.layout,
-                                    &pairs2,
-                                    nx,
-                                    &b2,
-                                    &s2,
-                                    thres2,
-                                );
-                                // fidelity-fix: the chi gate was dead (eng.chisq
-                                // always 0.0 in this era) — wrong integers at
-                                // lenient alpha=10% ratios flowed through.
-                                // upstream validates the fixed solution; gate
-                                // on the postfit chi (TRD-pass approximation)
-                                let chi2 = postfix_chi_sq(
-                                    &v_acc,
-                                    &h_acc,
-                                    &r_acc,
-                                    &out.vflg,
-                                    &rt.iv,
-                                    &res2.xa,
-                                    &eng.x,
-                                    &x_pre_update,
-                                    nx,
-                                    kacc,
-                                );
-                                if std::env::var("AR_DEBUG").is_ok() {
-                                    eprintln!("par chi2={:.2} ratio={:.2}", chi2, res2.ratio);
+                            // skip satellites with >1 frequency missing lock
+                            let mut missing = 0;
+                            for f in 0..nf {
+                                if !eng.ssat[si].vsat[f] || eng.ssat[si].lock[f] <= 0 {
+                                    missing += 1;
                                 }
-                                if res2.fixed
-                                    && (chi2 < inp.thres_fix.max(1.0)
-                                        || std::env::var("CHI_OFF").is_ok()
-                                        || std::env::var("NO_PFCHI_GATE").is_ok())
-                                {
-                                    if std::env::var("AR_DEBUG").is_ok() {
-                                        eprintln!(
-                                            "par ok: excluded sat{} ratio={:.2}",
-                                            si + 1,
-                                            res2.ratio
-                                        );
+                            }
+                            if missing > 1 {
+                                continue;
+                            }
+                            let saved: Vec<bool> = eng.ssat[si].vsat.clone();
+                            for f in 0..eng.ssat[si].vsat.len() {
+                                eng.ssat[si].vsat[f] = false;
+                            }
+                            let pairs2 = ddmat(
+                                &eng.x,
+                                &eng.layout,
+                                &eng.ssat,
+                                nf,
+                                inp.elmaskar,
+                                inp.glomodear,
+                                inp.qzsmodear,
+                            );
+                            // fidelity: upstream arminamb=6 for partial AR
+                            // (pos2-arminamb) — smaller reduced sets validate
+                            // on noise and produce false fixes
+                            if pairs2.nb >= 6 {
+                                let (y2, mut qb2, _qab2) =
+                                    resamb_assemble(&eng.x, &eng.p, &eng.layout, &pairs2, nx);
+                                let mut f2 = vec![0.0f64; pairs2.nb * 2];
+                                let mut s2 = vec![0.0f64; 2];
+                                if lambda_search(pairs2.nb, &y2, &mut qb2, &mut f2, &mut s2) == 0 {
+                                    let b2: Vec<f64> = f2[..pairs2.nb].to_vec();
+                                    let thres2 = if pairs2.nb >= 2 && pairs2.nb - 1 < 60 {
+                                        crate::resamb::QF[4][pairs2.nb - 1]
+                                    } else {
+                                        inp.thresar
+                                    };
+                                    let res2 = resamb_validate(
+                                        &eng.x,
+                                        &eng.p,
+                                        &eng.layout,
+                                        &pairs2,
+                                        nx,
+                                        &b2,
+                                        &s2,
+                                        thres2,
+                                    );
+                                    // fidelity-fix: the chi gate was dead (eng.chisq
+                                    // always 0.0 in this era) — wrong integers at
+                                    // lenient alpha=10% ratios flowed through.
+                                    // upstream validates the fixed solution; gate
+                                    // on the postfit chi (TRD-pass approximation)
+                                    // fidelity: best-ratio trial candidate tracked for permanent exclusion
+                                    if res2.ratio > best_ratio {
+                                        best_ratio = res2.ratio;
+                                        exsat = si as i32 + 1;
                                     }
-                                    eng.sol.ratio = res2.ratio;
-                                    res_final = res2;
-                                    fixed_final = true;
-                                    break 'trials;
+                                    let chi2 = postfix_chi_sq(
+                                        &v_acc,
+                                        &h_acc,
+                                        &r_acc,
+                                        &out.vflg,
+                                        &rt.iv,
+                                        &res2.xa,
+                                        &eng.x,
+                                        &x_pre_update,
+                                        nx,
+                                        kacc,
+                                    );
+                                    if std::env::var("AR_DEBUG").is_ok() {
+                                        eprintln!("par chi2={:.2} ratio={:.2}", chi2, res2.ratio);
+                                    }
+                                    if res2.fixed
+                                        && (chi2 < inp.thres_fix.max(1.0)
+                                            || std::env::var("CHI_OFF").is_ok()
+                                            || std::env::var("NO_PFCHI_GATE").is_ok())
+                                    {
+                                        if std::env::var("AR_DEBUG").is_ok() {
+                                            eprintln!(
+                                                "par ok: excluded sat{} ratio={:.2}",
+                                                si + 1,
+                                                res2.ratio
+                                            );
+                                        }
+                                        eng.sol.ratio = res2.ratio;
+                                        res_final = res2;
+                                        fixed_final = true;
+                                        break 'trials;
+                                    }
                                 }
                             }
+                            for (f, &v) in saved.iter().enumerate() {
+                                eng.ssat[si].vsat[f] = v;
+                            }
                         }
-                        for (f, &v) in saved.iter().enumerate() {
-                            eng.ssat[si].vsat[f] = v;
+                        if fixed_final {
+                            break;
                         }
-                    }
-                    if !fixed_final {
-                        // restore all (the loop restores per-trial on failure;
-                        // successful exclusion intentionally keeps vsat off)
-                        for si2 in 0..eng.ssat.len() {
-                            // no-op — restorations already handled per trial
-                            let _ = si2;
+                        if exsat > 0 {
+                            for f in 0..eng.ssat[(exsat - 1) as usize].vsat.len() {
+                                eng.ssat[(exsat - 1) as usize].vsat[f] = false;
+                            }
+                        } else {
+                            break;
                         }
                     }
                 }
