@@ -954,9 +954,7 @@ pub fn get_latest_trop(
         return None;
     }
     let ni = (network - 1) as usize;
-    if index < lt.gridnum[ni] as usize
-        && time - lt.troptime[lt2(ni, index)] <= CSSR_TROPVALIDAGE
-    {
+    if index < lt.gridnum[ni] as usize && time - lt.troptime[lt2(ni, index)] <= CSSR_TROPVALIDAGE {
         return Some((lt.total[lt2(ni, index)], lt.wet[lt2(ni, index)]));
     }
     None

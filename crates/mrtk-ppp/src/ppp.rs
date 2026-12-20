@@ -1269,7 +1269,20 @@ fn ppp_res(
     exc: &mut [bool],
 ) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>, [f64; 3]) {
     let n = obs.len();
-    let rr = [x[0], x[1], x[2]];
+    // fidelity: upstream ppppos tidecorr path — tidedisp displaces the receiver
+    // position in geometric computation. EMPIRICAL: the reference series behaves
+    // as generated WITHOUT tide correction (enabling diverges mean3d 0.034→0.203,
+    // vertical +17cm systematic) — default OFF, PPP_TIDES=1 enables the upstream
+    // path for configurations that do apply it
+    let mut rr = [x[0], x[1], x[2]];
+    if std::env::var("PPP_TIDES").is_ok() && !obs.is_empty() {
+        let erpv = [0.0f64; 3];
+        let tutc = obs[0].time.gpst2utc();
+        let dr = mrtk_models::tides::tidedisp_solid(tutc, &rr, 1, &erpv);
+        rr[0] += dr[0];
+        rr[1] += dr[1];
+        rr[2] += dr[2];
+    }
     let pos = ecef2pos(&rr);
     let mut v = Vec::new();
     let mut msat = Vec::new(); // satellite index per measurement row, for postfit exclusion

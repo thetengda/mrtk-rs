@@ -4452,3 +4452,11 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 **矛盾待解（下一战役开门题）**：固体潮 dm 级时变若上游应用而我方未应用，差分应 dm 级而非实测 cm 级——两种可能：(a) golden 参考生成conf非 malib/rnx2rtkp.toml 或生成时关闭 (b) 我方链某处隐含潮汐改正——**接续第一步：确认 ppp_osb_reference_c.pos 的生成 conf 与 posopt 实态（utest_t_ppp 或 tests 内生成脚本）**——然后按差补缺：antmodel_s（卫星 nadir-PCV）/卫星 PCO/接收机 antmodel/tidedisp——每项落地消融验证 mean3d 收敛
 
 **uraratio 裁决在案**：madoca-only 配置项，malib 复现 conf 默认 0——项乘零省略无差异
+
+## 2026-12-21 PPP 固体潮决定性实验（item 28 战役第一轮）
+
+- tidedisp 移植正确性验证：上游 utest3 向量 0.2mm 内一致（TSKB 测站 dr 三分量）
+- PPP 链接线实验（rr=x+dr 上游 ppppos 语义行级一致）：**剧烈劣化 mean3d 0.034→0.203/vertical -19cm 系统偏移**——结论：参考序列生成时未应用潮汐改正（或 conf 非 malib 默认）——潮汐假设对 -2cm 偏移**证否死亡**
+- 实现保留为 PPP_TIDES=1 opt-in（默认关——行为对齐参考）
+- **下一战役精确目标**：卫星天线链——上游 satantpco（PCO 视线投影 per-频率）+satantpcv（nadir-PCV）+接收机 antmodel 全部入 corr_meas——我方三样全缺而基础设施（antmodel_s/satant.rs/atx 解析）已齐备——cm 级残余与 north+1.8/vert-2.2cm 偏移量级吻合——落地后逐项消融验证 mean3d 收敛路径
+- 注意：exclude_eclipse 上游亦开——食期排除语义未查（次级嫌疑）
