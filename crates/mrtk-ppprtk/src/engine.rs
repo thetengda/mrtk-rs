@@ -148,6 +148,11 @@ pub struct EpochInput<'a> {
     pub posvar_ar_gate: f64,
     pub maxinno: f64,
     pub minamb: usize,
+    /// upstream SND-pass reassembly: rebuild measurement residuals with the
+    /// post-update receiver position (fidelity: zdres recompute on xp). The
+    /// callback captures the harness correction context; geometric terms
+    /// (range/los/azel) are recomputed exactly
+    pub reassemble: Option<&'a dyn Fn(&[f64; 3]) -> Vec<DdresObs>>,
 }
 
 /// one epoch of the PPP-RTK filter — time update, measurement update, AR.
@@ -470,8 +475,51 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     }
     let pre_x = eng.x.clone();
     let pre_p = eng.p.clone();
+    let moved = ((upd.xp[0] - pre_x[0]).powi(2)
+        + (upd.xp[1] - pre_x[1]).powi(2)
+        + (upd.xp[2] - pre_x[2]).powi(2))
+    .sqrt();
     eng.x = upd.xp;
     eng.p = upd.pp;
+    // fidelity: upstream SND pass — reassemble measurements with the updated
+    // position and apply the corrective second update (re-linearization at the
+    // improved linearization point). upstream iterates this per niter×MAXREF
+    // re-linearization benefit scales with the position correction magnitude —
+    // for a static receiver the converged-epoch movement is mm-scale and the
+    // second pass is wasted compute; gate on a 1cm movement threshold
+    if let Some(re) = inp.reassemble {
+        if moved < 0.01 {
+            // converged — skip the redundant reassembly
+        } else {
+            let rr_now = [eng.x[0], eng.x[1], eng.x[2]];
+            let obs2 = re(&rr_now);
+            if obs2.len() >= inp.minamb {
+                let out2 = ddres_single_channel(
+                    &eng.layout,
+                    &eng.x,
+                    &obs2,
+                    &inp.ddopt,
+                    nx,
+                    &inp.tropmapf_base,
+                    inp.varerr,
+                );
+                let nv2 = out2.v.len();
+                if nv2 > 0 {
+                    let mut h2: Vec<f64> = vec![0.0; nx * nv2];
+                    for (col, row) in out2.h.iter().enumerate() {
+                        for (rr, &val) in row.iter().enumerate() {
+                            h2[rr + col * nx] = val;
+                        }
+                    }
+                    let r2 = crate::ddres::ddcov(&out2.nb, &out2.ri, &out2.rj, nv2);
+                    if let Some(u2) = filter2_update(&eng.x, &eng.p, &h2, &out2.v, &r2, nx, nv2) {
+                        eng.x = u2.xp;
+                        eng.p = u2.pp;
+                    }
+                }
+            }
+        }
+    }
     // fidelity: upstream validation chi comes from POSTFIT residuals (TRD-pass
     // zdres recompute). linear-model exact identity: v_post = v - H·dx over the
     // accepted rows; chi normalized by the chi-square table as residual_test

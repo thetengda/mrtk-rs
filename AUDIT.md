@@ -6,7 +6,7 @@
 ## 一、PPP-RTK 引擎（主战场）
 
 ### 🔴 数值行为分歧
-1. **测量装配单 pass**——上游 zdres FST/SND/TRD 三 pass 迭代重算（测量随更新位置重装配+chi² 失败剔除重试 niter×MAXREF）——我方单 pass 装配。评估在案：固定 regime 位置移动 5mm 级+上游 conf iterations=1，效益集中收敛期——**冷启动路径已用 POS_RESEED 代偿**——非精确等价
+1. ~~测量装配单 pass~~ ✅ **已修复（12-21）**——SND pass 重装配+二次更新落地（239Q 0.054/157U 0.111）——残余：完整重试环+TRD xa 验证
 2. **POS_RESEED 机制**（env 可关）——上游 kinematic 车道加速度过程噪声通胀位置协方差使我方 static 车道可校正——我方以每历元 P 重置 VAR_POS 复刻其效应——**非上游正典实现**（正典=kinematic 车道本体修复——构造器默认 static 从未真正端到端运行 kinematic）
 3. **vintage 改正老化**（TROP_SHIFT 默认 45s）——复刻上游实时解码完成延迟的人工老化——四格矩阵在案：239Q 受害/157U 依赖——**上游真实可用性语义未完全解明**——当前默认 ON 为全局较小恶
 4. **chi 验证线性恒等式近似**——postfit v−H·dx 线性精确但对非线性重线性化效益结构失明——上游为 TRD-pass 全量重算——逼近非等价

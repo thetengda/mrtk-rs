@@ -40,6 +40,21 @@ fn navsys_code(sys: NavSys) -> i32 {
     }
 }
 
+/// per-satellite geometric inputs captured at assembly time — the SND-pass
+/// reassembly recomputes range/los/azel with the updated receiver position and
+/// rebuilds residuals without re-running the correction chain (corrections are
+/// position-independent for a static receiver up to second-order azel effects)
+struct ReasmSat {
+    sat: i32,
+    sys: i32,
+    rs: [f64; 6],
+    dts: f64,
+    prc: [f64; 2],
+    cpc: [f64; 2],
+    cp_pr: [(f64, f64); 2],
+    lam: Vec<f64>,
+}
+
 fn main() {
     let dir = std::env::var("DATA_DIR")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests").to_string());
@@ -338,6 +353,15 @@ fn main() {
                 rr_cur[2] + disp[2],
             ]
         };
+        // tide displacement captured for the SND-pass reassembly — its
+        // dependence on the receiver position within one epoch is negligible
+        // (mm-scale), so the first-pass displacement is reused rather than
+        // recomputing tidedisp per satellite per pass
+        let tide_disp_epoch = [
+            rr_geo[0] - rr_cur[0],
+            rr_geo[1] - rr_cur[1],
+            rr_geo[2] - rr_cur[2],
+        ];
         let pos_llh = {
             let p = ecef2pos(&rr_geo);
             [p[0], p[1]]
@@ -487,6 +511,7 @@ fn main() {
         // per-satellite measurement construction
         let time = Gtime { sec, frac: 0.0 };
         let mut ddobs: Vec<DdresObs> = Vec::new();
+        let mut reasm: Vec<ReasmSat> = Vec::new();
         let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 2];
         let mut slip_obs: Vec<mrtk_ppprtk::detslp::SlipObs> = Vec::new();
         for o in epobs.iter() {
@@ -690,6 +715,8 @@ fn main() {
             let mut codes = [0i32; 5];
             let mut lams = vec![0.0f64; 2];
             let mut yv = vec![0.0f64; 4];
+            let mut cm_prc = [0.0f64; 2];
+            let mut cm_cpc = [0.0f64; 2];
             let mut cp_pr = [(0.0f64, 0.0f64); 2];
             // fidelity: the upstream golden lane runs GPS on L1+L2W (conf
             // signals G1C+G2W) — frequency index 1 maps to the L2 slot. the L5
@@ -1137,6 +1164,8 @@ fn main() {
                 // filter states carry the post-correction residual iono/trop/amb
                 yv[f] = cp_pr[f].0 * lams[f] - modl_ph;
                 yv[2 + f] = cp_pr[f].1 - modl_pr;
+                cm_prc[f] = cm.prc;
+                cm_cpc[f] = cm.cpc;
                 if std::env::var("ZDY_SERIES").is_ok() {
                     println!(
                         "zdyseries tow={:.0} sat{} f{} yL={:.4} yP={:.4}",
@@ -1177,6 +1206,25 @@ fn main() {
                 e,
                 azel: [azel[0], azel[1]],
                 lam: lams,
+            });
+            // reassembly capture: per-satellite geometric inputs for the
+            // upstream SND-pass re-linearization (reassemble with updated rr)
+            reasm.push(ReasmSat {
+                sat: o.sat,
+                sys: sysc,
+                rs: [
+                    rs_c[0],
+                    rs_c[1],
+                    rs_c[2],
+                    rs_c.get(3).copied().unwrap_or(0.0),
+                    rs_c.get(4).copied().unwrap_or(0.0),
+                    rs_c.get(5).copied().unwrap_or(0.0),
+                ],
+                dts: dts_c,
+                prc: cm_prc,
+                cpc: cm_cpc,
+                cp_pr,
+                lam: ddobs.last().unwrap().lam.clone(),
             });
         }
         if ddobs.len() < 5 {
@@ -1268,6 +1316,46 @@ fn main() {
                 bias_obs.get(1).map(|v| v.len()).unwrap_or(0)
             );
         }
+        // upstream SND-pass reassembly closure: rebuild residuals with the
+        // post-update position — geometric terms exact (geodist/satazel),
+        // corrections held at captured values (position-independent for a
+        // static receiver up to second-order azel effects)
+        let reasm_closure = |rr_new: &[f64; 3]| -> Vec<DdresObs> {
+            let mut out = Vec::new();
+            for rsat in reasm.iter() {
+                let rr_use = if std::env::var("NO_TIDE").is_ok() {
+                    *rr_new
+                } else {
+                    [
+                        rr_new[0] + tide_disp_epoch[0],
+                        rr_new[1] + tide_disp_epoch[1],
+                        rr_new[2] + tide_disp_epoch[2],
+                    ]
+                };
+                let rs3 = [rsat.rs[0], rsat.rs[1], rsat.rs[2]];
+                let (r2, e2) = geodist(&rs3, &rr_use);
+                let pos2 = ecef2pos(&rr_use);
+                let az2 = satazel(&pos2, &e2);
+                if az2.1[1] <= 0.0 {
+                    continue;
+                }
+                let mut yv2 = vec![0.0f64; 4];
+                for f in 0..2usize {
+                    let base = r2 - mrtk_clas::zdres::CLIGHT * rsat.dts;
+                    yv2[f] = rsat.cp_pr[f].0 * rsat.lam[f] - (base + rsat.cpc[f]);
+                    yv2[2 + f] = rsat.cp_pr[f].1 - (base + rsat.prc[f]);
+                }
+                out.push(DdresObs {
+                    sat: rsat.sat,
+                    sys: rsat.sys,
+                    y: yv2,
+                    e: e2,
+                    azel: [az2.1[0], az2.1[1]],
+                    lam: rsat.lam.clone(),
+                });
+            }
+            out
+        };
         let inp = EpochInput {
             // fidelity: upstream partial_ar=true — exclusion retry breaks the
             // first-fix deadlock in marginal windows
@@ -1331,6 +1419,11 @@ fn main() {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(4),
+            reassemble: if std::env::var("NO_SNDPASS").is_ok() {
+                None
+            } else {
+                Some(&reasm_closure)
+            },
         };
         let nx_dbg = eng.layout.nx();
         let pre_x0 = eng.x.first().copied().unwrap_or(0.0);
@@ -1400,6 +1493,7 @@ fn main() {
                         posvar_ar_gate: inp.posvar_ar_gate,
                         maxinno: inp.maxinno,
                         minamb: inp.minamb,
+                        reassemble: None,
                     };
                     ppp_rtk_epoch(&mut eng, &inp2);
                 }
