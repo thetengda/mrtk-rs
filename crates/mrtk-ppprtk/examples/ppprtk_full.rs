@@ -1045,9 +1045,13 @@ fn main() {
                 // fidelity: clas_osr receiver antenna correction — antmodel
                 // offset+pcv at the satellite azel, slot = frequency-compacted
                 // index (L1/L2/L5 -> 0/1/2 matching the claslib compact layout)
-                // antr default OFF — the as-is sign regresses the solution
-                // (0.41 vs 0.34 baseline); slot-mapping semantics unresolved
-                // (ledger). ANT_ON opts in, FLIP_ANT flips the sign.
+                // antenna correction OFF by default — 12-21 evidence matrix:
+                // ANT_ON+flip cures 157U vertical (−6.5cm→+0.1mm) but regresses
+                // 239Q horizontal-accuracy (0.052→0.127); both upstream configs
+                // enable receiver antenna uniformly, so the flip is compensating
+                // dataset-specific errors, not the root cause. suspect: L2
+                // compact-slot-4 fallback or PCV projection sign. investigation
+                // gates: ANT_ON enables, FLIP_ANT flips (ledger exception).
                 let antr_f = if std::env::var("ANT_ON").is_err() {
                     0.0
                 } else {
