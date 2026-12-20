@@ -20,3 +20,4 @@ pub mod qgc;
 
 pub mod cres;
 pub mod ss2;
+pub mod novatel;
