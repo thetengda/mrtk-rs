@@ -4545,3 +4545,14 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 逻辑闭环：GPS-only 已证亚毫米——G+R 偏离 0.27——上游 multi 实亦仅用 G+R——**问题精确定义：上游加入 GLO 使其解移动 +0.27m 量级而我方 GLO 影响力/符号不同**
 - 信号层考古发现：ECJ02 Galileo 二频为 E5b(C7Q) 非 E5a——QZS 无 L5 走 L2L 回退（上游 auto-signal 日志实证）——上游 E/J 零参与系信号准入链结果——我方宽松准入无害但非正典——严格化列入结构清单
 - **GLO 交互嫌疑终排**（下轮开门）：(a) per-system 接收机钟状态（clk_index(sat) 系统映射——GLO 独立钟差状态我方是否建模）(b) udbias GLO 码偏差处理 (c) GLO 残差上游 trace 逐星对照（资产就位）——(a) 为第一刀：若上游 GLO 有独立钟状态而我方共用，GLO 系统钟差将由位置/对流层吸收——直接产生恒定系统偏差
+
+## 2026-12-21 ★★★ item 28 实质收官——per-system 频率修复（战役级突破）
+
+### 根因与修复
+- **ppp_res 对全系统硬编码 GPS FREQ1/FREQ2**——GLONASS 载波相位→米换算尺度错 1.7-1.9%——误差随距离变化率比例放大且**不可被模糊度状态吸收**（时变）——GLO 测量以错误尺度污染滤波——上游 sat2freq 正典链（freq_of 含 FDMA 通道）早已存在仅未接线
+- 修复一行级：freq = freq_of(ppp, sat_sys, sat, f)——**multi 车道对 multi 参考 mean3d 0.271→0.019（14 倍），稳态偏差归零（n-1mm/e+4mm/v-1mm），steady3d 0.0105m**
+
+### 车道级保真铁证（方法论收官）
+- 上游自身两参考（multi vs gps-only）车道分离 mean3d 0.347/max 1.947——我方 multi 对 osb 参考分离 0.346/2.229——**实质等同**——金标重构：multi 参考为严格主门（mean3d<0.05/max<0.6），osb 比较转为车道分离保真窗 [0.25,0.5]——分离过小反而证明非真 multi
+- 残余：allmean 0.0194 中冷启动暂态主导（max 0.313 在收敛窗）——item 27 暂态战役为 PPP 区最后残余
+- 注意：freq_of 对 GLO 用 base 频率+通道——satantoff 的 PCO 路径 FDMA 未线程仍无碍（无 atx）

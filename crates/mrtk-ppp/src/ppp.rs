@@ -1364,10 +1364,17 @@ fn ppp_res(
         let zhd = tropmodel(&pos, &zazel0, 0.0);
         let ztd_state = x[it()];
         let dtrp = m_h * zhd + m_w * (ztd_state - zhd);
+        let (sat_sys0, _) = mrtk_nav::satpos::satsys(sat);
         for j in 0..NFREQ * 2 {
             let f = j / 2;
             let is_phase = j % 2 == 0;
-            let freq = if f == 0 { FREQ1 } else { FREQ2 };
+            // fidelity: sat2freq — per-system (and per-GLONASS-channel FDMA) frequency;
+            // hardcoded GPS FREQ1/FREQ2 scaled GLO carrier phases wrong by up to 1.9%
+            // (range-rate-proportional error, not absorbable by the ambiguity state)
+            let freq = freq_of(ppp, sat_sys0, sat, f);
+            if freq == 0.0 {
+                continue;
+            }
             // fidelity: corr_meas OSB application — satellite code bias to pseudorange,
             // satellite phase bias to carrier (stored negated at load; plain add here).
             // Removing the satellite phase bias makes the float ambiguity integer-recoverable
