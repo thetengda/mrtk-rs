@@ -429,7 +429,7 @@ pub fn ppp_ar(
 pub fn get_wavelength(sat: i32, obs: &[&Obs], lam: &mut [f64]) {
     use mrtk_io::sigplan::{freq_idx2freq_num, freq_num2freq, SigPlan, SYS_GPS};
     let plan = SigPlan::default_layout();
-    let o = obs.iter().find(|o| o.sat as i32 == sat);
+    let o = obs.iter().find(|o| o.sat == sat);
     for (i, l) in lam.iter_mut().enumerate() {
         let code = o.and_then(|o| o.code.get(i).copied()).filter(|&c| c != 0);
         if let Some(c) = code {
