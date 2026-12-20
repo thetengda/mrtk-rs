@@ -4755,3 +4755,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### geoid_threads 落地（12-21）——utest 30/57
 - geoid 文件模型层移植：opengeoid/closegeoid 模型轮换+egm96 15' 网格文件读取（fget2b 大端厘米/双线性——pos 度制语义修正）+互斥锁调度分发——并发查询/轮换竞争期返回值恒为文件或嵌入合法值（上游 NITER 20000/NCYCLE 2000 全参数）
 - 简化在案：egm2008/gsi 车道接受模型号但读取未实现（返回 0.0——其网格数据车道随用例落地）
+
+### SBF 战役脚手架（12-21 已采收语义——下一窗口开门即写码）
+- 目标解锁：glo_l2_pri+sbf_type2_doppler+sbf_qzss_svid（+cres 依赖 Crescent 另族）——上游 src/data/rcv/mrtk_rcv_septentrio.c 1928 行
+- **sig_tbl[41] 已全文采收**（msm.rs 同目录注释级）：0 GPS1C/1 GPS1W/2 GPS2W/3 GPS2L/4 GPS5Q/5 GPS1L/6 QZS1C/7 QZS2L/8 GLO1C/9 GLO1P/10 GLO2P/11 GLO2C/12 GLO3Q/13 CMP1P/14 CMP5P/15 IRN5A/17 GAL1C/19 GAL6C/20 GAL5Q/21 GAL7Q/22 GAL8Q/24 SBS1C/25 SBS5I/26 QZS5Q/27 QZS6L/28 CMP2I/29 CMP7I/30 CMP6I/32 QZS1L/33 QZS1Z/34 CMP7D/36 IRN9A/38 QZS1E/39 QZS5Z——SBF_MAXSIG=40
+- **svid2sat 全表**：≤37 GPS/38-61 GLO(svid-37)/63-68 GLO(svid-38)/71-106 GAL(svid-70)/120-140 SBS(svid)/141-180 CMP(svid-140)/181-190 QZS(svid-180+192)/191-197 IRN(svid-190)/198-215 SBS(svid-57)/216-222 IRN(svid-208)/223-245 CMP(svid-182)/250-251 废
+- **decode_measepoch 行级语义已读**（384-545）：帧体偏移 14——n1/len1/len2 头——type1 块 P1=(U1(p+3)&0x0f)*4294967.296+U4(p+4)*0.001、D1=I4(p+8)*0.0001、L1=I1(p+14)*65.536+U2(p+12)*0.001 加性 P1*freq1/c+L1、SNR=U1(p+15)*0.25+(sig 1/2 无 10 偏移)、LLI lock 回退+info bit2——type2 子块 P2/L2/D2 相对量——**sig2idx 信号计划仲裁**（#189 sigcfg 权威+code2freq_idx+逐系统优先级链 GPS/GLO/GAL/CMP/QZS/IRN 扩展槽 NFREQ+n）——末尾 mrtk_raw_selglol2（#665 GLO L2C/A 优先于 L2P——glo_l2_pri 测试本体）
+- 帧层：input_sbf 同步字 0x24 0x40（$@）+crc16+块 id/长度（blk[4|5]&0x1FFF id、[6|7] len）——decode 分发 4027 MeasEpoch
+- raw_t 基建：obs/lockt[MAXSAT][NSLOT]/opt/sigcfg——测试直读 raw.obs
+- 窗口预算致此——下一窗口：写 crates/mrtk-rtcm 或新 crate mrtk-rcv 的 sbf 模块（帧+measepoch+sig2idx 全链），测试数据 tests/utest 内 .sbf 文件（l6route 系列可用性待查—— glo_l2_pri 用专用 MeasEpoch 捕获文件 utest 内嵌或数据文件——开门先读测试头 60 行确认数据源）
