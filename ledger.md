@@ -4627,3 +4627,18 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## utest 15-16/20——clas_si+rtk_iflc 复现（均一次通过）
 - clas_si：ST10 服务信息块计数（sz+1 块 40bit——上游游标修复语义已内建）+si_cnt/si_sz 状态补齐——ST3 钟解码不受 ST10 截断影响逐 sz=0-3 验证
 - rtk_iflc：seliflc+#676 关键语义（opt->nf 非 NF(opt)）+zdres_sat IFLC 组合算术比特级移植——**范围声明：IFLC 引擎车道整体仍属配置禁用延期（AUDIT 17）——本测试移植组合算术与槽位选择逻辑，zdres 全链集成随车道激活**
+
+## 2026-12-21 utest 战役 17/20——接续规范（clas_l6/clas_l6seq 开门）
+
+### 本段战果（全部一次通过已推送）
+- glo_ar：ddidx 全系统化重写（test_sys 精确匹配/星座 AR 开关/elmaskar 回退/SBAS 排除）+resamb 上游返回码（-1/0/1）+nb_ar——ssat.sys 字段落地——**教训：ddidx 依赖 ssat.sys 填充，v1 车道需在 ddres vsat 设置点同步填 sys=1 否则 golden 全不固定**
+- iflc：seliflc+#676 opt->nf 语义+zdres_sat IFLC 组合算术——范围声明在案（引擎车道仍配置禁用延期）
+- clas_si：ST10 sz+1 块+si_cnt/si_sz 状态
+- pppiono_region：mrtk-nav/pppiono.rs 新模块——区域懒分配/覆盖写/无效留存不选/最近参考点面积选择+STEC 多项式延迟——MADOCA 改正检索机械落地（解码车道未激活）
+
+### 剩余 2 项复现规格
+**utest_clas_l6（576 行 16 场景）**——脚手架大部已在（bytestream tow0/week_ref 逐 subtype/ftag 缺口检测、bank discnt 中断指示）。场景清单：①连续tag 32钟全解码②帧2前缺口仅30钟③无tag全解码④tag倒退丢弃⑤整点 ST1 丢失后钟 tow0+小时正确（7170+5→7205 非 3605）⑥下一 ST1 一致 7230⑦周末 epoch5→week+1 TOW5⑧小时内不变⑨frame1 内完整 mask 提前解码⑩cellmask 同⑪钟银行记录投递 PRN 且handover保持⑫⑬⑮⑯ 双通道逐通道 week_ref⑭ST5/ST6 中断指示入银行——**API 差异：上游 clas_input_cssr(ctx,byte,ch)+clas_decode_msg+clas_set_l6tag——我方 feed_byte(ch,byte,week) 单通道结构，l6tag 注入点需查 bytestream ftag 链路是否暴露**——测试基建模式照 golden_net14_utest.rs（W 位写入器+input_subframe 帧装配）
+**utest_clas_l6seq（347 行 12 场景）**——多文件 L6 序列器子系统（clas_l6seq_build 段列表）——**子系统整体未移植**——12 场景覆盖：扫描/反序合并/PRN 回归/重叠切换/l6mrg 通道分配/整周翻转——工作量为两者中较大者
+
+### 战役总盘
+utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.053/3287·157U 0.11/2160·PPP multi 0.019——AUDIT 三区 25 项关闭
