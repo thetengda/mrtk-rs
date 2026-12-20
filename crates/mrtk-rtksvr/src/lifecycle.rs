@@ -5,7 +5,7 @@
 
 use crate::svr::*;
 use mrtk_opt::types::PrcOpt;
-use mrtk_stream::stream::{strclose, strinit, stropen, STR_FILE, STR_MODE_R, STR_MODE_W};
+use mrtk_stream::stream::{strclose, stropen, STR_FILE, STR_MODE_R, STR_MODE_W};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
@@ -105,8 +105,8 @@ impl RtkSvr {
     /// fidelity: rtksvrcleanup — close the first nstream streams, zero the
     /// counters, release every runtime allocation
     pub fn cleanup(&mut self, nstream: usize) {
-        for i in 0..nstream {
-            strclose(&mut self.stream[i]);
+        for st in self.stream.iter_mut().take(nstream) {
+            strclose(st);
         }
         self.nb = [0; 3];
         self.npb = [0; 3];
@@ -115,8 +115,8 @@ impl RtkSvr {
             self.buff[i] = Vec::new();
             self.pbuf[i] = Vec::new();
         }
-        for i in 0..2 {
-            self.sbuf[i] = Vec::new();
+        for sb in self.sbuf.iter_mut() {
+            *sb = Vec::new();
         }
         self.obsdata = Vec::new();
     }

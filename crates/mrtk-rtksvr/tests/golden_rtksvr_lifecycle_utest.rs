@@ -83,7 +83,6 @@ fn run() {
         let badpath = format!("{}/sub/out.pos", input.display());
         /* probe the file open semantics themselves */
         let mut probe = Stream::default();
-        strinit(&mut probe);
         assert!(
             stropen(&mut probe, STR_FILE, STR_MODE_R, &input.to_string_lossy()),
             "existing input opens"
