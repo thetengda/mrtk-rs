@@ -169,7 +169,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     // every epoch — positions re-seed variance-wise per epoch in the upstream
     // kinematic lane (mechanism under forensic review — ledger). replicate the
     // effect to test whether convergence behavior transforms
-    if std::env::var("POS_RESEED").is_ok() && !fresh {
+    // fidelity: upstream kinematic-lane covariance inflation keeps the position
+    // correctable every epoch (probe: pre-update P diag == VAR_POS) — default on;
+    // NO_RESEED disables for forensic comparison
+    if std::env::var("NO_RESEED").is_err() && !fresh {
         for i in 0..3usize {
             if i < nx {
                 eng.p[i + i * nx] = crate::udstate::VAR_POS;
