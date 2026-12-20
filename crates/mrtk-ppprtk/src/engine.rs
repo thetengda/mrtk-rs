@@ -930,6 +930,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                             inp.varholdamb,
                         );
                         let _ = nx_copy;
+                        if std::env::var("HOLD_DEBUG").is_ok() {
+                            eprintln!("hold nheld={} chisq={:.3}", nheld, eng.chisq);
+                        }
                         if nheld > 0 {
                             eng.x = x_vec;
                             eng.p = p_vec;

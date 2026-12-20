@@ -4245,3 +4245,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 1. 修复 rt.chisq 管道（filter validation 结果传播——可能廉价）
 2. 实现 TRD-pass 固定解验证：xa 代入重算残差 chi——替代编造 postfix_chi——proper thres_fix=5/thres_hold=0.5
 3. nfix 连续计数+pdop 门补齐——holdamb 激活——验收：连段 131→数百、fixed 644→1500+
+
+## hold 链最终取证（12-20 21:00）——**holdamb 从未被调用实锤**：HOLDCHI=2.0+HOLD_DEBUG 全程零探针输出——门控 `postfix_chi<0.5 || eng.chisq<2.0` 在固定时刻永不满足——但 residual_test 直测 chisq=0.006-0.06 常态——**矛盾点=eng.chisq 在 hold 门控时刻的取值与 residual_test 输出脱节**（时序/覆盖/赋值路径嫌疑——下一开门实验：门控处直打 eng.chisq 原值）——余下链条已全数待命：上游语义考古完备、holdamb 本体结构在位、nfix/pdop 门待补

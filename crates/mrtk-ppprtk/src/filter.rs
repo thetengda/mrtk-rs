@@ -303,6 +303,9 @@ pub fn residual_test(
     } else {
         0.0
     };
+    if std::env::var("CHI0_DEBUG").is_ok() {
+        eprintln!("chi0 cnt={} np={} vv={:.3} chisq={:.4}", cnt, np, vv, chisq);
+    }
     ResidTestOut {
         iv,
         chisq,
