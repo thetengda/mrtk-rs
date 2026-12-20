@@ -88,6 +88,33 @@ fn feed(f: &Fmt, d: &[u8]) -> i32 {
                 }
             }
         }
+        "ubx" => {
+            let mut inp = mrtk_rcv::ubx::UbxInput::default();
+            for &b in d {
+                let r = mrtk_rcv::ubx::input_ubx(&mut inp, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
+        "dgs" => {
+            let mut inp = mrtk_rcv::dgs::DgsInput::default();
+            for &b in d {
+                let r = inp.input(b, None);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
+        "qgc" => {
+            let mut inp = mrtk_rcv::qgc::QgcInput::default();
+            for &b in d {
+                let r = mrtk_rcv::qgc::input_qgc(&mut inp, b);
+                if r > max {
+                    max = r;
+                }
+            }
+        }
         _ => unreachable!(),
     }
     max
