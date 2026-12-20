@@ -4227,3 +4227,21 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## hold 战役实验矩阵终态（12-20 20:00）——HOLD_ALWAYS 灾难（错误整数钉死）/HOLD_RATIO=4 边际 +7（罕触发）——**chi 正确性不可代理**——chi 修复是唯一正解——vfix 巨行矛盾待解（row1 探针不一致——测量行身份打印为开门实验）
 
 **战役段落最终基线（全部入库 CI 绿）**：239Q 644+ fixed/0.229m/0.162 fxdmed/首固定 83s/连段 131——157U 100 fixed/0.447m——POS_RESEED 默认启用
+
+## ★★★ 验证链全解剖（12-20 20:30）——续作精确规范
+
+**上游正典语义（考古完成）**：
+1. 固定后 TRD pass：zdres 用 xa 重算残差 + filter2 validation pass → chisq=vv/chisqr[cnt-np-1]（载波 postfit 行）
+2. thres_hold=maxinno_ext[3] 缺省 **0.5**（holdamb 门）/ thres_fix=maxinno_ext[4] 缺省 **5.0**（fix 接受门）
+3. holdamb 还需：++nfix>=minfix && modear==FIXHOLD && pdop<=maxpdophold——**nfix 连续计数+PDOP 门我方全缺**
+4. holdamb 本体：伪测量 v=(xa[ref]-xa[i])-(x[ref]-x[i]) DD 差分约束——需核对语义
+
+**我方现状（逐层空虚化实锤）**：
+- eng.chisq 恒 0.0——filter.rs chisq 计算存在但 rt.chisq 管道断裂
+- fixed_final 主路径 postfix_chi<5 永不通过（chi 计算错位垃圾）——实际固定全部经 partial-AR 路径 `eng.chisq<5.0 || eng.chisq==0.0`——**恒零 chisq 使验证形同虚设**——当前正确性纯靠 ratio+整数对齐运气
+- 全部 644 fixed 无 chi 鉴别——HOLD_ALWAYS 灾难证明鉴别不可或缺
+
+**续作开门三件事（顺序）**：
+1. 修复 rt.chisq 管道（filter validation 结果传播——可能廉价）
+2. 实现 TRD-pass 固定解验证：xa 代入重算残差 chi——替代编造 postfix_chi——proper thres_fix=5/thres_hold=0.5
+3. nfix 连续计数+pdop 门补齐——holdamb 激活——验收：连段 131→数百、fixed 644→1500+
