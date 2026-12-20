@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/mrtk-rcv",
     "crates/mrtk-ppp",
     "crates/mrtk-ppprtk",
     "crates/*"]

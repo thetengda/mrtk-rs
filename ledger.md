@@ -4764,3 +4764,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 帧层：input_sbf 同步字 0x24 0x40（$@）+crc16+块 id/长度（blk[4|5]&0x1FFF id、[6|7] len）——decode 分发 4027 MeasEpoch
 - raw_t 基建：obs/lockt[MAXSAT][NSLOT]/opt/sigcfg——测试直读 raw.obs
 - 窗口预算致此——下一窗口：写 crates/mrtk-rtcm 或新 crate mrtk-rcv 的 sbf 模块（帧+measepoch+sig2idx 全链），测试数据 tests/utest 内 .sbf 文件（l6route 系列可用性待查—— glo_l2_pri 用专用 MeasEpoch 捕获文件 utest 内嵌或数据文件——开门先读测试头 60 行确认数据源）
+
+### ★SBF 解码器落地——sbf_type2_doppler 绿（12-21）——utest 31/57
+- 新 crate mrtk-rcv：SBF 帧同步（0x24 0x40/crc16 CCITT poly1021 seed0——初版位移校验位写错已修）+decode_measepoch 全链（type1 主块 P/L/D/SNR/LLI+type2 子块相对量+svid2sat 全表+sig_tbl+sig2idx 信号计划仲裁含逐系统优先级链与扩展槽）
+- 测试本体语义：type2 多普勒=d1×freq2/freq1+d2——**真频率比值与槽位布局无关**——GPS L2+L5（无 L1）计划下逐比特复现默认计划多普勒——实接收机数据 sbfqzs_g5.sbf 端到端绿
+- 简化在案：antenna 选择/-EPHALL/_measextra/eph 块未移植（随消费方）；getbits_le 子块位序按上游 getbits MSB-first
