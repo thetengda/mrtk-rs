@@ -3,7 +3,7 @@
 /// crc-24q (qualcomm) table, generated from the polynomial
 fn crc24q_table() -> [u32; 256] {
     let mut tbl = [0u32; 256];
-    for b in 0..256usize {
+    for (b, slot) in tbl.iter_mut().enumerate() {
         let mut crc = (b as u32) << 16;
         for _ in 0..8 {
             crc <<= 1;
@@ -11,7 +11,7 @@ fn crc24q_table() -> [u32; 256] {
                 crc ^= 0x1864CFB;
             }
         }
-        tbl[b] = crc & 0xFFFFFF;
+        *slot = crc & 0xFFFFFF;
     }
     tbl
 }

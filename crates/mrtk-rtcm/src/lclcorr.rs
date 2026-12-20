@@ -118,6 +118,12 @@ pub struct LclBlock {
     pub tstat: Vec<Vec<SiteTrp>>,
 }
 
+impl Default for LclBlock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl LclBlock {
     pub fn new() -> Self {
         LclBlock {
@@ -385,8 +391,8 @@ pub fn block2stat(rtcm: &Rtcm, stat: &mut StatT) -> i32 {
                 j
             };
             let mut k = stat.nst;
-            for kk in 0..stat.nst {
-                if posdist(&lb.tstat[i][gp].ecef, &stat.strp[kk].ecef) < 0.1 {
+            for (kk, exist) in stat.strp.iter().enumerate().take(stat.nst) {
+                if posdist(&lb.tstat[i][gp].ecef, &exist.ecef) < 0.1 {
                     k = kk;
                     break;
                 }
