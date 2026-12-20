@@ -4809,3 +4809,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - DGS 容器帧（dgs.rs）：sync/长度/fletcher 校验+大端 TOW+流式字节机组帧（sync 重对齐）——真实 capture 60 帧字段级+逐字节腐坏拒绝+截断恢复全绿
 - 挂账：test_input_rewrapped（DGS vs UBX 一致性）需 MADOCA L6E CSSR 解码器本体——归 MADOCA 战役
 - 纪律事件：L6/DGS 常数初版凭记忆伪造（preamble/VID/SVC/sync 全错）——规则：**协议常数必须先查上游头文件再写码**
+
+### ★MADOCA L6E CSSR 解码器+mcssr_bd3（12-21）——utest 41/57
+- mcssr.rs 全量移植：多帧组装（帧间隔检测/跳跃丢弃/子帧指示）+ST1 掩码/ST2 轨道/ST3 钟/ST4 码偏差/ST5 相位偏差/ST7 URA——位级忠实
+- bds.rs：BDS 代际表全语义——set_bds2prn 重置先于解析（拒绝亦重置为空）/parse_bdslist 精确拒绝（尾随文本/不完整范围/超长整体拒绝）/IGSO 默认 C06-C08 显式替换语义/GEO 默认 C01-C04
+- 上游不一致记录在案：①尾部扫描步进 12 位可越界读入相邻结构体内存（上游隐性 UB）——我方零扩展读取等效复现观测行为 ②sigcode BD2/BD3 判别初版反向已修正（satsys_bd2==SYS_CMP 即非 BD2 用 BD3 表——默认全 BD3）
+- OBSCODES 权威表再裁决：6E=60/2Q=41/4A=66/4B=67/4X=68/1D=56/6A=30/6B=31/6C=32——初版凭摘要编码多处错误已修正（规则复申：协议常数必须查上游源文件）

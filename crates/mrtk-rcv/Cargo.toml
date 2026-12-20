@@ -6,5 +6,6 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+mrtk-nav = { path = "../mrtk-nav" }
 mrtk-core = { path = "../mrtk-core" }
 mrtk-rtcm = { path = "../mrtk-rtcm" }
