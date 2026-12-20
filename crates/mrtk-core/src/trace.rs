@@ -45,20 +45,14 @@ impl Default for TraceCtx {
 }
 
 /* fidelity: the global fallback context — set by the application once */
-static GLOBAL_CTX: OnceLock<std::sync::Arc<TraceCtx>> = OnceLock::new();
-static mut GLOBAL_PTR: Option<std::sync::Arc<TraceCtx>> = None;
-static GLOBAL_LOCK: Mutex<()> = Mutex::new(());
+static GLOBAL_PTR: OnceLock<Mutex<Option<std::sync::Arc<TraceCtx>>>> = OnceLock::new();
 
 pub fn set_global_ctx(ctx: std::sync::Arc<TraceCtx>) {
-    let _g = GLOBAL_LOCK.lock().unwrap();
-    unsafe {
-        GLOBAL_PTR = Some(ctx);
-    }
+    *GLOBAL_PTR.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(ctx);
 }
 
 fn global_ctx() -> Option<std::sync::Arc<TraceCtx>> {
-    let _g = GLOBAL_LOCK.lock().unwrap();
-    unsafe { GLOBAL_PTR.clone() }
+    GLOBAL_PTR.get_or_init(|| Mutex::new(None)).lock().unwrap().clone()
 }
 
 /// fidelity: CTX(ctx) — NULL resolves to the global fallback
@@ -148,14 +142,14 @@ pub fn vtrace(c: &TraceCtx, level: i32, timed: bool, text: &str) {
             .is_some_and(|s| level <= s.level.load(Ordering::Relaxed))
     };
     let file_on = level <= c.trace_level.load(Ordering::Relaxed);
-    let mut truncated: Option<String> = None;
     if !file_on && !sink_on {
         return;
     }
     /* sink truncation — the file gets the full text */
+    let truncated;
     let sink_text: &str = if text.len() >= MRTK_TRACE_SINK_MSGLEN {
-        truncated = Some(text.chars().take(MRTK_TRACE_SINK_MSGLEN - 1).collect());
-        truncated.as_deref().unwrap()
+        truncated = text.chars().take(MRTK_TRACE_SINK_MSGLEN - 1).collect::<String>();
+        &truncated
     } else {
         text
     };
