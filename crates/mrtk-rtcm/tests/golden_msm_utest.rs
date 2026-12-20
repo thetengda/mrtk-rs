@@ -95,3 +95,80 @@ fn golden_msm_half_lli() {
         run(type_);
     }
 }
+
+/// fidelity: utest_msm_unselected_band.c — the decoder places cells by the
+/// signal plan of its own nav (#600); unselected bands are dropped
+mod unselected_band {
+    use mrtk_core::time::Gtime;
+    use mrtk_rtcm::msm::{
+        apply_pppsig, code2freq, code2freq_idx_plan, sigplan_default, CODE_L1C, CODE_L2W, CODE_L5Q,
+        SYS_GPS,
+    };
+    use mrtk_rtcm::rtcm::{gen_rtcm3, init_rtcm, input_rtcm3, Rtcm};
+
+    const TOL_P: f64 = 2E-3;
+    const CODES: [u8; 3] = [CODE_L1C, CODE_L2W, CODE_L5Q];
+    const P: [f64; 3] = [22000000.000, 22000004.250, 22000006.500];
+
+    fn decode_check(enc: &Rtcm, pppsig: &[i32; 5], want: &[i32; 3], label: &str) {
+        let mut dec = Rtcm::default();
+        assert!(init_rtcm(&mut dec));
+        apply_pppsig(&mut dec.sigplan, pppsig);
+        for i in 0..3 {
+            assert_eq!(
+                code2freq_idx_plan(SYS_GPS, CODES[i], &dec.sigplan),
+                want[i],
+                "{label}: selection {i}"
+            );
+        }
+        dec.time = enc.time;
+        let mut ret = 0;
+        for i in 0..enc.nbyte {
+            ret = input_rtcm3(&mut dec, enc.buff[i]);
+        }
+        assert_eq!(ret, 1, "{label}: obs message complete");
+        let d = &dec.obs.data[0];
+        assert_eq!(d.sat, enc.obs.data[0].sat, "{label}: G05 present");
+        for i in 0..3 {
+            let slot = (0..3)
+                .find(|&k| d.code[k] == CODES[i])
+                .map(|k| k as i32)
+                .unwrap_or(-1);
+            if want[i] < 0 {
+                assert!(slot < 0, "{label}: code {i} dropped (got slot {slot})");
+                continue;
+            }
+            assert_eq!(slot, want[i], "{label}: code {i} in slot");
+            assert!(
+                (d.p[slot as usize] - P[i]).abs() < TOL_P,
+                "{label}: code {i} P round-trips: {:?}",
+                d.p
+            );
+        }
+    }
+
+    #[test]
+    fn golden_msm_unselected_band() {
+        let t0 = Gtime::from_epoch(&[2026.0, 11.0, 18.0, 12.0, 0.0, 0.0]).unwrap();
+        let mut enc = Rtcm::default();
+        assert!(init_rtcm(&mut enc));
+        enc.time = t0;
+        enc.staid = 1;
+        enc.obs.n = 1;
+        {
+            let e = &mut enc.obs.data[0];
+            e.time = t0;
+            e.sat = 5;
+            for i in 0..3 {
+                e.code[i] = CODES[i];
+                e.p[i] = P[i];
+                e.l[i] = P[i] * code2freq(SYS_GPS, CODES[i], 0) / mrtk_rtcm::msm::CLIGHT - 3.0;
+                e.snr[i] = (40.0 / mrtk_rtcm::msm::SNR_UNIT + 0.5) as u16;
+            }
+        }
+        assert_eq!(gen_rtcm3(&mut enc, 1077), 1, "gen 1077");
+        let _ = sigplan_default;
+        decode_check(&enc, &[0, 0, 0, 0, 0], &[0, 1, -1], "L1/L2: L5Q dropped");
+        decode_check(&enc, &[1, 0, 0, 0, 0], &[0, -1, 1], "L1/L5: L2W dropped");
+    }
+}

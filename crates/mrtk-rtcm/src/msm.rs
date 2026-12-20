@@ -28,6 +28,93 @@ pub const SYS_QZS: i32 = 32;
 pub const CODE_NONE: u8 = 0;
 pub const CODE_L1C: u8 = 1;
 pub const CODE_L2W: u8 = 16;
+pub const CODE_L5Q: u8 = 25;
+
+pub const MAXFREQ: usize = 7;
+
+/// fidelity: mrtk_sigplan_t — frequency number of each band slot per system
+/// (rows: 0 GPS, 1 GLO, 2 GAL, 3 QZS, 4 SBS, 5 CMP, 6 IRN, 7 BD2)
+#[derive(Clone)]
+pub struct SigPlan {
+    pub freq_num: [[u8; MAXFREQ]; 8],
+    pub set: bool,
+}
+
+/// fidelity: obsdef default layout (freq_num per slot)
+pub fn sigplan_default() -> SigPlan {
+    let mut p = SigPlan {
+        freq_num: [[0; MAXFREQ]; 8],
+        set: true,
+    };
+    p.freq_num[0] = [1, 2, 5, 0, 0, 0, 0]; // GPS L1/L2/L5
+    p.freq_num[1] = [1, 2, 0, 0, 0, 0, 0]; // GLO G1/G2
+    p.freq_num[2] = [1, 5, 7, 6, 8, 0, 0]; // GAL E1/E5a/E5b/E6/E5ab
+    p.freq_num[3] = [1, 5, 2, 6, 0, 0, 0]; // QZS L1/L5/L2/L6
+    p.freq_num[4] = [1, 5, 0, 0, 0, 0, 0]; // SBS
+    p.freq_num[5] = [2, 6, 7, 5, 0, 0, 0]; // CMP B1/B3/B2i/B2a (v1 upstream order check pending)
+    p.freq_num[6] = [1, 5, 0, 0, 0, 0, 0]; // IRN
+    p.freq_num[7] = [2, 6, 7, 5, 0, 0, 0]; // BD2
+    p
+}
+
+fn sigplan_row(sys: i32) -> usize {
+    match sys {
+        SYS_GPS => 0,
+        SYS_GLO => 1,
+        SYS_QZS => 3,
+        SYS_CMP => 5,
+        _ => usize::MAX,
+    }
+}
+
+/// fidelity: apply_pppsig GPS selection — slot i gets freq_num of the selection
+/// (from the default table, so selections do not stack)
+pub fn apply_pppsig(plan: &mut SigPlan, pppsig: &[i32; 5]) {
+    if !plan.set {
+        *plan = sigplan_default();
+    }
+    let fn_l1l2 = [1, 2, 0, 0, 0, 0, 0];
+    let fn_l1l5 = [1, 5, 0, 0, 0, 0, 0];
+    let fn_l1l2l5 = [1, 2, 5, 0, 0, 0, 0];
+    let sel = match pppsig[0] {
+        1 => fn_l1l5,
+        2 => fn_l1l2l5,
+        _ => fn_l1l2,
+    };
+    plan.freq_num[0] = sel;
+}
+
+/// fidelity: freq_num2freq_idx — slot of the band or -1 when not in the plan
+pub fn freq_num2freq_idx(sys: i32, freq_num: i32, plan: &SigPlan) -> i32 {
+    if freq_num <= 0 {
+        return -1;
+    }
+    let row = sigplan_row(sys);
+    if row == usize::MAX {
+        return -1;
+    }
+    for i in 0..MAXFREQ {
+        if plan.freq_num[row][i] as i32 == freq_num {
+            return i as i32;
+        }
+    }
+    -1
+}
+
+/// fidelity: code2freq_num — frequency number of an obs code (v1 subset)
+pub fn code2freq_num(_sys: i32, code: u8) -> i32 {
+    match code {
+        CODE_L1C => 1,
+        CODE_L2W => 2,
+        CODE_L5Q => 5,
+        _ => 0,
+    }
+}
+
+/// fidelity: code2freq_idx with the signal plan — band slot of the code
+pub fn code2freq_idx_plan(sys: i32, code: u8, plan: &SigPlan) -> i32 {
+    freq_num2freq_idx(sys, code2freq_num(sys, code), plan)
+}
 
 /// fidelity: msm_sig_gps — ref table 3.5-91
 pub const MSM_SIG_GPS: [&str; 32] = [
@@ -40,6 +127,7 @@ pub fn code2obs(code: u8) -> &'static str {
     match code {
         CODE_L1C => "1C",
         CODE_L2W => "2W",
+        CODE_L5Q => "5Q",
         _ => "",
     }
 }
@@ -49,16 +137,8 @@ pub fn code2freq(_sys: i32, code: u8, _fcn: i32) -> f64 {
     match code {
         CODE_L1C => 1.57542e9,
         CODE_L2W => 1.22760e9,
+        CODE_L5Q => 1.17645e9,
         _ => 0.0,
-    }
-}
-
-/// frequency band slot of a code (v1 subset, faithful for GPS L1/L2)
-pub fn code2freq_idx(_sys: i32, code: u8) -> i32 {
-    match code {
-        CODE_L1C => 0,
-        CODE_L2W => 1,
-        _ => -1,
     }
 }
 
@@ -315,10 +395,11 @@ pub fn save_msm_obs(
         code[i] = match sig {
             "1C" => CODE_L1C,
             "2W" => CODE_L2W,
+            "5Q" => CODE_L5Q,
             _ => CODE_NONE,
         };
         idx[i] = if code[i] != CODE_NONE {
-            code2freq_idx(sys, code[i])
+            code2freq_idx_plan(sys, code[i], &rtcm.sigplan)
         } else {
             -1
         };

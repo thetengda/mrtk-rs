@@ -4,7 +4,7 @@
 use crate::frame::crc24q;
 use crate::frame::{getbitu, setbitu};
 use crate::lclcorr::LclBlock;
-use crate::msm::Obs;
+use crate::msm::{sigplan_default, Obs, SigPlan};
 use mrtk_core::time::Gtime;
 
 pub const RTCM3PREAMB: u8 = 0xD3;
@@ -18,6 +18,7 @@ pub struct Rtcm {
     /// iono/trop corrections; lazily allocated on the first 2001-2016 message
     pub lclblk: Option<Box<LclBlock>>,
     pub obs: Obs,
+    pub sigplan: SigPlan,
     pub staid: i32,
     pub staid_recv: i32,
     pub seqno: i32,
@@ -39,6 +40,7 @@ impl Default for Rtcm {
             time: Gtime::default(),
             nbit: 0,
             obs: Obs::default(),
+            sigplan: sigplan_default(),
             staid: 0,
             staid_recv: 0,
             seqno: 0,

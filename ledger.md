@@ -4722,3 +4722,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - mrtk_rtcm3/3e MSM 全链移植：decode_msm_head+msm4-7 位结构/encode head+index+sat/sig fields/save_msm_obs（sigindex 槽位仲裁/lossoflock 滑移侦测/cp 整周偏移扣减/locktime_d）——GPS 全通，GLO/CMP 挂分派（fcn 车道随消费方）
 - 4 类型×9 历元×2 信号 LLI 位语义全向量绿——half-cycle+slip 复合位精确往返
 - 简化在案：sigindex 碰撞仲裁为先见优先（getcodepri 全表随 unselected_band 测试移植——下一项即触发）；GLO fcn/obs2code 全表随消费方
+
+### msm_unselected_band 落地（12-21）——utest 26/57
+- **信号计划子系统移植**（sigplan——主战场共用资产）：obsdef 默认布局/apply_pppsig 频段选择（不叠加以默认表为准）/freq_num2freq_idx/code2freq_idx_plan——解码侧按自身 nav 计划落槽 #600 语义精确
+- 移植 bug 修正：code2obs L5Q 缺失致编码侧信号漏检（nsig 2 vs 3——调试钉子路径在案：分位掩码计数法）
+- 测试双向鉴别：L1/L2 计划 L5Q 丢弃、L1/L5 计划 L2W 丢弃+L5Q 入槽 1+P 量化往返
