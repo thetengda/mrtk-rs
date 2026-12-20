@@ -15,3 +15,5 @@ pub mod l6time;
 pub mod miono;
 
 pub mod ubx;
+
+pub mod qgc;

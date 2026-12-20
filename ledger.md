@@ -4831,3 +4831,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 实证（上游二进制探针）：mcssr 为静态全局——UBX 车道先跑吃掉首帧识别错误（mid-message mn!=4073 → -1 合法），遗留装配中间态；DGS 车道继承态续拼——nerr=0 是跨车道态残留伪影而非逐车道独立性质
 - 上游 init_mcssr 不重置 maxframe/buff——跨流态泄漏为上游设计现实，在案
 - dgs 测试 5/5 全绿——此前"MADOCA-lane deferred"标注撤销，dgs 全量复现
+
+### ★qgc 协议子系统+l6time 精度修复（12-21）——utest 44/57
+- qgc.rs 全量移植：QG 帧容器/校验、NAV-TIME 门控（1Hz 速率窗/每星每周期一次标记）、PPP-B2b/HAS/L6 分期语义、QGC+RTCM3 混合流 demux、伪同步恢复
+- 测试 5/5 车道绿（容器/示例/速率/HAS 链/伪同步）——rtcm3/real 车道挂 RTCM3 星历解码子系统延期在案（部分复现计数规则）
+- ★l6time::time2gpst 大数精度损失修复：原实现先转 f64 减大纪元整数（ulp 2.4e-7 损失）——改整数优先（上游语义）——**影响全部 L6 车道时间戳精度**
