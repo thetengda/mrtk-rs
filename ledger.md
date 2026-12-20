@@ -4530,3 +4530,11 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - "GLO 携带 3.4cm 残余"结论系对错误参考的伪影——但 GLO-IFB 修复本身是上游忠实移植无条件正确（对 osb 参考精度减半实证）
 - **item 28 重新定位**：multi 车道 vs multi 参考 0.27m 系统偏差—— Campaign 规模全面升级——首要开门刀：双参考互差分解（上游 multi 解为何移动 0.27m——GLO/GAL/QZS 哪个系统拉动——上游 trace 逐系统残差已在 ~/pppwork/ppp_trace.pos.trace 可直接统计）+我方 multi 车道同格式探针对照
 - 注意 navsys=31 含 QZS——上游日志 "auto signal: QZS iono-free 2nd freq = L2L (nominal band absent in data)"——QZS 信号自动回退语义亦是保真点
+
+## 2026-12-21 ★item 28 结构级突破——上游 multi 解实际系统组成定罪
+
+- 上游 trace 逐系统统计（post=1 全历元）：**仅 G+R 参与**（G 275/R 217 出现次）——Galileo/QZSS **零参与**——尽管 navsys=31 含 E/J
+- 剔除机制旁证：上游日志 "auto signal: QZS iono-free 2nd freq = L2L (nominal band absent in data)"——QZS 因双频信号缺失出局；Galileo 同理性信号/偏差准入失败
+- **由此 multi 参考相对 GPS-only 的 0.27m 移动全部由 GLO 驱动**——item 28 精确收敛为 G+R 车道平价问题（我方 G+R vs multi 参考 0.257）
+- ★**第一结构缺口锁定**：我方 multi 车道用 27-33 星（含 E/J）vs 上游 12-13 星（仅 G+R）——**卫星准入宽松度差异本身是保真 bug**——上游 pppsig/偏差准入失败剔除语义我方未复刻
+- **下轮双开门刀**：(a) 上游 GLO/E/J 准入剔除路径行级考古（corr_meas "bias does not exist" continue / pppsig 双频配对要求）——复刻严格准入 (b) 我方 G+R 残差与上游 trace 逐星对照——GLO 残余链消差
