@@ -285,7 +285,15 @@ fn update_states(
 }
 
 /// fidelity: exc_sat_par — drop the lowest-elevation flagged pair (partial AR)
-fn exc_sat_par(sat1: &mut [i32], sat2: &mut [i32], el1: &[f64], ns: usize, exc_sat_flag: &[bool]) {
+/// fidelity: exc_sat_par (upstream) — KNOWN GAP (documented in ledger): the
+/// QZS/IGSO π/2 elevation penalty of the upstream is not yet applied
+pub fn exc_sat_par(
+    sat1: &mut [i32],
+    sat2: &mut [i32],
+    el1: &[f64],
+    ns: usize,
+    exc_sat_flag: &[bool],
+) {
     let mut minidx: i32 = -1;
     let mut minel = 9999.9f64;
     for i in 0..ns {

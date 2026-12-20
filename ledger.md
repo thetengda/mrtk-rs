@@ -4352,3 +4352,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## 北向偏差战役收官取证（12-21 01:10）——①NO_QZS 消融 N 偏差 -0.025→-0.036 **恶化**——QZSS 是偏差抑制者非来源②地球自转平反——上游仅在 windupcorr 用 OMGE——几何经发射时刻星历隐式正确处理③恒常 -2.5cm N 偏差不随星座时间变化——**剩余嫌疑收敛：电离层/对流层改正的系统性微小偏差通过日本星座南北不对称几何投影为恒定北向偏移**——或上游自身改正链的微小差异——当前精度水平：median-abs 偏差已缩至 E1.4/N2.6/U3.2cm——**注意：该偏差是对"上游解"的偏差而非真值——若上游自身有系统偏差，显示精度平价标准下我方的"差异"是否算错需要口径裁决（例外条款候选）**
 
 **在案制汇总（本战役全部简化/不一致点）**：iterations=1 语义/线性恒等式 postfit 近似/zdres 无重装（经评估非病）/ANT_ON 符号回归未解/OTL 未实现/comp E5a 上游同跳过/f0 cbias 上游语义已对齐——全部在案
+
+## utest 战役进展+保真差距登记（12-21 02:30）——**7/20**：clas_health/clas_refid/ppp_ar_wavelength/rtk_dynamic_state/rtk_varerr/rtk_holdamb/ppp_ar_exc_sat——**在案差距①：exc_sat_par 缺上游 QZS/IGSO π/2 仰角惩罚**（GPS-only 测试向量不触发——已在代码注释+ledger 双登记）②rtk crate NFREQ=2 vs 上游 3——varerr 已参数化兼容——基础设施收获：covecef/kalman_update/udpos_dyn/health 模块——多项一次通过验证移植保真成熟度
