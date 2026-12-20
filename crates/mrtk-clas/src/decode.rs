@@ -170,8 +170,8 @@ pub fn anchor_week_ref(l6: &mut L6Buf, tow: i32, sib_week: i32, sib_tow: i32) {
     } else if d > 86400 * 7 / 2 {
         week -= 1;
     }
-    for i in 0..CSSR_REF_MAX {
-        l6.week_ref[i] = week;
+    for wr in l6.week_ref.iter_mut().take(CSSR_REF_MAX) {
+        *wr = week;
     }
 }
 
