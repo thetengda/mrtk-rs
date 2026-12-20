@@ -9,7 +9,7 @@ env "$@" timeout 270 ./target/release/examples/ppprtk_full 2>/dev/null | grep 'e
 python3 - <<'PYEOF'
 import statistics, os
 up={}
-stat='/tmp/upstream_run/work/rundir/rtkrcv_201908271600.stat'
+stat='$HOME/repos/mrtk-rs/upstream_replay/golden_239Q.stat'
 if not os.path.exists(stat):
     print('upstream golden missing — run upstream replay first'); raise SystemExit
 for l in open(stat):

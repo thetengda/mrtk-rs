@@ -338,7 +338,11 @@ fn main() {
             }
         }
         let mut corr = None;
-        for &tt in &[t, tf] {
+        let snap_age = std::env::var("SNAP_AGE")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        for &tt in &[t - snap_age, tf - snap_age] {
             if tt <= 0.0 {
                 continue;
             }
