@@ -254,13 +254,12 @@ pub fn decode_rtcm2(rtcm: &mut Rtcm) -> i32 {
     if rtcm.staid != 0 && staid != rtcm.staid {
         return -1;
     }
-    let ret = match type_ {
+    match type_ {
         18 => decode_type18(rtcm),
         19 => decode_type19(rtcm),
         /* types without decode lanes upstream return 0 through their stubs */
         _ => 0,
-    };
-    ret
+    }
 }
 
 /// fidelity: input_rtcm2 — 6-of-8 byte disassembly into 30-bit words
