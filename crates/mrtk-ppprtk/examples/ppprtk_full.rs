@@ -1277,7 +1277,7 @@ fn main() {
             thresar: 3.0,
             posvar_ar_gate: 0.0,
             maxinno: 30.0,
-            minamb: 4,
+            minamb: std::env::var("MINAMB").ok().and_then(|v| v.parse().ok()).unwrap_or(4),
         };
         let nx_dbg = eng.layout.nx();
         let pre_x0 = eng.x.first().copied().unwrap_or(0.0);

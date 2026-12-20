@@ -4309,3 +4309,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 **段落终态（全部入库 CI 绿）**：239Q 2685(98%)/median 0.057/fxdmed 0.056——157U 530/0.199——本段三连修复：QZSS 车道+REHOLD+xa 重建——探针基础设施双数据集入库
 
 ## ★ f0 cbias 修正（12-20 18:40）——上游对齐差分实锤：iono/pbias 已 mm-cm 级一致，**cbias-diff std 2.5-3.0m**——上游 f0（L1 参考信号）恒零 vs 我方米级跳变垃圾——修正后 157U fixed 530→576/median 0.196——239Q 无回归（2685/0.057）——NO_CBIAS 恶化之谜解开：f1 cbias（0.94m）为必需真实改正，f0 才是垃圾
+
+## 157U Galileo 战役收官取证（12-20 19:20）——ddobs 双频结构：**载波行双频一致（y0≈y1 差异 cm 级——载波链健康）**，码行频间发散 13-24m（色散电离层改正残差或码测量噪声——不直接毒害 AR 但通过滤波耦合）——NO_GAL 重测警示：2109 fixed 但 fxdmed 0.456——**大量错误整数**（chi 验证门 dead 已知债）——NO_GAL 密度提升部分假象——Galileo 真实毒害程度需折扣——minamb 6 中性——**战役重估：157U 主病或不在 Galileo 本身而在 chi 验证缺失+码测量噪声耦合**——开门任务：①TRD-pass chi 正典实现（A6——正确性债，影响全局）②Galileo 码测量噪声权重核查
