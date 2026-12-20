@@ -40,6 +40,10 @@ pub struct RtkOptions {
     /// exceeds this (default 0.9999 upstream); <=0 disables the gate
     pub thresar1: f64,
     pub maxout: u32,
+    /// fidelity: opt.maxinno — innovation pre-rejection threshold (phase, m)
+    pub maxinno: f64,
+    /// fidelity: opt.maxinno_code — code-specific threshold; <0 falls back to maxinno
+    pub maxinno_code: f64,
     pub minlock: i32,
     pub sclkstab: f64,
 }
@@ -55,6 +59,8 @@ impl Default for RtkOptions {
             arthres: 3.0,
             thresar1: 0.9999,
             maxout: 5,
+            maxinno: 30.0,
+            maxinno_code: -1.0,
             minlock: 0,
             sclkstab: 5e-12,
         }
@@ -519,6 +525,7 @@ fn ddres_x(
     _base: &[&Obs],
     dt: f64,
     xin: &[f64],
+    pmat: &[f64],
     y: &[f64],
     e: &[f64],
     azel: &[f64],
@@ -537,7 +544,6 @@ fn ddres_x(
     let mut ri = Vec::new();
     let mut rj = Vec::new();
     let mut nb = vec![0usize; nf * 2];
-    let maxinno = 1e9f64; // v1: no innovation pre-rejection at first pass; upstream uses opt.maxinno
 
     // system loop m=0 (GPS) only
     for f in 0..nf * 2 {
@@ -580,8 +586,30 @@ fn ddres_x(
                 row[ib(sat[i], f)] = CLIGHT / freqi;
                 row[ib(sat[j], f)] = -CLIGHT / freqj;
             }
-            if vv.abs() > maxinno {
-                continue;
+            // fidelity: upstream innovation gate — threshold per type with
+            // 10x relaxation when either phase bias is freshly initialized
+            let thresh0 = if f < nf {
+                rtk.opt.maxinno
+            } else if rtk.opt.maxinno_code >= 0.0 {
+                rtk.opt.maxinno_code
+            } else {
+                rtk.opt.maxinno
+            };
+            if thresh0 > 0.0 {
+                let mut threshadj = 1.0;
+                if f < nf {
+                    let ii = ib(sat[i], f);
+                    let jj = ib(sat[j], f);
+                    let s0 = rtk.opt.std[0] * rtk.opt.std[0];
+                    if (pmat[ii + ii * NX] - s0).abs() < 1e-12
+                        || (pmat[jj + jj * NX] - s0).abs() < 1e-12
+                    {
+                        threshadj = 10.0;
+                    }
+                }
+                if vv.abs() > threshadj * thresh0 {
+                    continue;
+                }
             }
             let eli = azel[1 + iu[i] * 2];
             let elj = azel[1 + iu[j] * 2];
@@ -1129,7 +1157,7 @@ pub fn process_epoch(
         // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
         let dte = rover[0].time.timediff(&base[0].time);
         let (v, h, r, nv) = ddres_x(
-            rtk, rover, base, dte, &xp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+            rtk, rover, base, dte, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
         );
         if nv < 4 {
             break;
@@ -1178,7 +1206,7 @@ pub fn process_epoch(
     }
     let dte2 = rover[0].time.timediff(&base[0].time);
     let (v, _h, r, nv) = ddres_x(
-        rtk, rover, base, dte2, &xp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+        rtk, rover, base, dte2, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
     if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
         return None;

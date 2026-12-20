@@ -4358,3 +4358,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## utest 战役段末状态（12-21 03:00）——**7/20 完成**——剩余按复杂度分级：①轻量可续：rtk_innovation/prefit_gate/lli（需 ddres 完整脚手架——rover/base 双观测装配——预估每个 30-60min）②中等：pppiono_region/trop_list/net14③重型：clas_l6/l6seq/iflc/glo_ar——**测试基础设施模式成熟**：模块移植+向量逐条复刻+一次通过率极高——在案差距持续登记制——CI/clippy/fmt 全绿维持
 
 **12-20/21 会战总计**：PPP-RTK median 0.848→0.053m/98% fixed——utest 7/20——修复链 POS_RESEED/xa/REHOLD/QZSS车道/cbias/chi/L2降权/relatv——全部入库
+
+## innovation 门移植（12-21 03:20）——ddres_x 保真化：maxinno/maxinno_code 门+新初始化偏差 10x 放宽（P 管线改造）——rtk 金标全绿无回归——**utest innovation/prefit_gate 复刻待续：ddres_x 私有+深耦合 Rtk 结构——需专用脚手架（暴露 API 或 pub(crate) 测试注入）——预估 40-60min 接续**
