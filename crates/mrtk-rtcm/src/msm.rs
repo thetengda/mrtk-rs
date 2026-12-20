@@ -12,8 +12,10 @@ const P2_10: f64 = 9.765625000000000E-04;
 const P2_24: f64 = 5.960464477539063E-08;
 const P2_29: f64 = 1.862645149230957E-09;
 const P2_31: f64 = 4.656612873077393E-10;
-pub const NFREQ: usize = 3;
-pub const NEXOBS: usize = 0;
+/// fidelity: upstream CMake build flags NFREQ=5 NEXOBS=5 (the header defaults
+/// 3/0 are overridden — extended slots carry collided lower-priority signals)
+pub const NFREQ: usize = 5;
+pub const NEXOBS: usize = 5;
 pub const MAXOBS: usize = 64;
 pub const SNR_UNIT: f64 = 0.001;
 pub const LLI_SLIP: u8 = 0x01;
@@ -27,8 +29,13 @@ pub const SYS_QZS: i32 = 32;
 // observation codes (subset — upstream mrtk_const.h values)
 pub const CODE_NONE: u8 = 0;
 pub const CODE_L1C: u8 = 1;
-pub const CODE_L2W: u8 = 16;
+pub const CODE_L2W: u8 = 20;
 pub const CODE_L5Q: u8 = 25;
+pub const CODE_L7I: u8 = 27;
+pub const CODE_L2I: u8 = 40;
+pub const CODE_L7D: u8 = 61;
+pub const CODE_L7P: u8 = 62;
+pub const CODE_L7Z: u8 = 63;
 
 pub const MAXFREQ: usize = 7;
 
@@ -107,6 +114,8 @@ pub fn code2freq_num(_sys: i32, code: u8) -> i32 {
         CODE_L1C => 1,
         CODE_L2W => 2,
         CODE_L5Q => 5,
+        CODE_L2I => 2,
+        CODE_L7I | CODE_L7D | CODE_L7P | CODE_L7Z => 7,
         _ => 0,
     }
 }
@@ -116,6 +125,11 @@ pub fn code2freq_idx_plan(sys: i32, code: u8, plan: &SigPlan) -> i32 {
     freq_num2freq_idx(sys, code2freq_num(sys, code), plan)
 }
 
+/// fidelity: msm_sig_cmp — ref table 3.5-108 + Amendment 2 B2b (#333)
+const MSM_SIG_CMP: [&str; 32] = [
+    "", "2I", "2Q", "2X", "", "", "", "6I", "6Q", "6X", "", "", "", "7I", "7Q", "7X", "", "", "",
+    "", "", "5D", "5P", "5X", "7D", "7P", "7Z", "", "", "1D", "1P", "1X",
+];
 /// fidelity: msm_sig_gps — ref table 3.5-91
 pub const MSM_SIG_GPS: [&str; 32] = [
     "", "1C", "1P", "1W", "", "", "", "2C", "2P", "2W", "", "", "", "", "2S", "2L", "2X", "", "",
@@ -128,6 +142,11 @@ pub fn code2obs(code: u8) -> &'static str {
         CODE_L1C => "1C",
         CODE_L2W => "2W",
         CODE_L5Q => "5Q",
+        CODE_L2I => "2I",
+        CODE_L7I => "7I",
+        CODE_L7D => "7D",
+        CODE_L7P => "7P",
+        CODE_L7Z => "7Z",
         _ => "",
     }
 }
@@ -138,6 +157,8 @@ pub fn code2freq(_sys: i32, code: u8, _fcn: i32) -> f64 {
         CODE_L1C => 1.57542e9,
         CODE_L2W => 1.22760e9,
         CODE_L5Q => 1.17645e9,
+        CODE_L2I => 1.561098e9,
+        CODE_L7I | CODE_L7D | CODE_L7P | CODE_L7Z => 1.20714e9,
         _ => 0.0,
     }
 }
@@ -218,38 +239,80 @@ pub fn adjweek(rtcm: &mut Rtcm, mut tow: f64) {
 /// fidelity: lossoflock — lock counter decrease or zero-from-zero means slip
 pub fn lossoflock(lock_hist: &mut [u16], sat: i32, idx: usize, lock: i32) -> bool {
     let s = (sat - 1) as usize;
-    let prev = lock_hist[s * 8 + idx];
+    let prev = lock_hist[s * (NFREQ + NEXOBS) + idx];
     let lli = (lock == 0 && prev == 0) || (lock as u16) < prev;
-    lock_hist[s * 8 + idx] = lock as u16;
+    lock_hist[s * (NFREQ + NEXOBS) + idx] = lock as u16;
     lli
 }
 
-/// fidelity: sigindex — highest-priority signal per band wins the slot
-/// (v1: no extended slots, NEXOBS=0 upstream; priority simplified to first-seen
-/// when bands don't collide — collision arbitration lands with getcodepri)
-pub fn sigindex(codes: &[u8], idx: &mut [i32]) {
-    let mut taken = [false; NFREQ + NEXOBS + 1];
-    let mut index = [0usize; NFREQ + NEXOBS + 1];
-    let n = codes.len();
+/// fidelity: sigindex (mrtk_rtcm3.c:2600) — highest-priority signal of each
+/// band keeps the primary slot; collided signals fill extended slots
+/// NFREQ+nex in order; bands outside the plan stay -1 (not saved)
+fn sigindex(sys: i32, code: &[u8], idx: &mut [i32], plan: &SigPlan) {
+    let n = code.len();
+    let mut pri_h = [0i32; 8];
+    let mut index = [0usize; 8];
+    let mut ex = [0usize; 32];
     for i in 0..n {
+        if code[i] == 0 {
+            continue;
+        }
         if idx[i] < 0 {
             continue;
         }
-        let b = idx[i] as usize;
-        if !taken[b] {
-            taken[b] = true;
-            index[b] = i;
-        }
-    }
-    for i in 0..n {
-        if idx[i] < 0 {
+        if idx[i] >= NFREQ as i32 {
+            ex[i] = 1;
             continue;
         }
+        let pri = getcodepri(sys, code[i], plan);
         let b = idx[i] as usize;
-        if index[b] != i {
-            idx[i] = -1; // no extended slots upstream NEXOBS=0: dropped
+        if pri > pri_h[b] {
+            if index[b] != 0 {
+                ex[index[b] - 1] = 1;
+            }
+            pri_h[b] = pri;
+            index[b] = i + 1;
+        } else {
+            ex[i] = 1;
         }
     }
+    let mut nex = 0i32;
+    for i in 0..n {
+        if ex[i] == 0 {
+            /* primary signal: index already assigned */
+        } else if nex < NEXOBS as i32 {
+            idx[i] = NFREQ as i32 + nex;
+            nex += 1;
+        } else {
+            idx[i] = -1; /* no space in obs data */
+        }
+    }
+}
+
+/// fidelity: getcodepri — structured priority table lookup (no opt override:
+/// the msm harness passes no -xLnn options); 14 highest .. 1 lowest, 0 = not
+/// in the table. Tables ported from SIG_PRIORITY_TABLE (mrtk_obs.c)
+fn getcodepri(sys: i32, code: u8, _plan: &SigPlan) -> i32 {
+    let freq_num = code2freq_num(sys, code);
+    if freq_num <= 0 {
+        return 0;
+    }
+    let plist: &[u8] = match (sys, freq_num) {
+        /* fidelity: SIG_PRIORITY_TABLE (mrtk_obs.c) — real upstream code numbers */
+        (SYS_GPS, 1) => &[1, 2, 4, 3, 5, 6, 7, 8], /* 1C/1P/1Y/1W/1M/1N/1S/1L */
+        (SYS_GPS, 2) => &[19, 21, 20, 14, 22, 23, 15, 17, 16, 18], /* 2P/2Y/2W/2C/2M/2N/2D/2L/2S/2X */
+        (SYS_GPS, 5) => &[25, 26, 24],                             /* 5Q/5X/5I */
+        (SYS_CMP, 2) => &[40, 41, 18],                             /* 2I/2Q/2X */
+        (SYS_CMP, 6) => &[42, 43, 33],                             /* 6I/6Q/6X */
+        (SYS_CMP, 7) => &[61, 27, 28, 29], /* 7D/7I/7Q/7X — 7P/7Z absent: priority 0 */
+        _ => return 0,
+    };
+    for (i, c) in plist.iter().enumerate() {
+        if *c == code {
+            return 14 - i as i32;
+        }
+    }
+    0
 }
 
 pub struct MsmH {
@@ -387,15 +450,20 @@ pub fn save_msm_obs(
     let mut code = [CODE_NONE; 32];
     let mut idx = [-1i32; 32];
     for i in 0..h.nsig {
-        let sig = if sys == SYS_GPS {
-            MSM_SIG_GPS[(h.sigs[i] - 1) as usize]
-        } else {
-            ""
+        let sig = match sys {
+            SYS_GPS => MSM_SIG_GPS[(h.sigs[i] - 1) as usize],
+            SYS_CMP => MSM_SIG_CMP[(h.sigs[i] - 1) as usize],
+            _ => "",
         };
         code[i] = match sig {
             "1C" => CODE_L1C,
             "2W" => CODE_L2W,
             "5Q" => CODE_L5Q,
+            "2I" => CODE_L2I,
+            "7I" => CODE_L7I,
+            "7D" => CODE_L7D,
+            "7P" => CODE_L7P,
+            "7Z" => CODE_L7Z,
             _ => CODE_NONE,
         };
         idx[i] = if code[i] != CODE_NONE {
@@ -404,7 +472,7 @@ pub fn save_msm_obs(
             -1
         };
     }
-    sigindex(&code[..h.nsig], &mut idx[..h.nsig]);
+    sigindex(sys, &code[..h.nsig], &mut idx[..h.nsig], &rtcm.sigplan);
 
     let mut j = 0usize;
     for i in 0..h.nsat {
@@ -459,7 +527,7 @@ pub fn satno_of(sys: i32, prn: i32) -> i32 {
         SYS_GPS if (1..=32).contains(&prn) => prn,
         SYS_GLO if (1..=27).contains(&prn) => 32 + prn,
         SYS_QZS if (193..=202).contains(&prn) => 96 + (prn - 193),
-        SYS_CMP if (1..=63).contains(&prn) => 105 + prn,
+        SYS_CMP if (1..=63).contains(&prn) => 102 + prn,
         _ => 0,
     }
 }
@@ -683,21 +751,23 @@ fn to_satid(sys: i32, sat: i32) -> i32 {
         SYS_GPS if (1..=32).contains(&sat) => sat,
         SYS_GLO if (33..=59).contains(&sat) => sat - 32,
         SYS_QZS if (96..=105).contains(&sat) => sat - 96 + 193 - 192, // msm id = prn-192
-        SYS_CMP if (106..=168).contains(&sat) => sat - 105,
+        SYS_CMP if (103..=165).contains(&sat) => sat - 102,
         _ => 0,
     }
 }
 
 fn to_sigid(sys: i32, code: u8) -> i32 {
-    if sys != SYS_GPS {
-        return 0;
-    }
     let obs = code2obs(code);
     if obs.is_empty() {
         return 0;
     }
-    for (i, s) in MSM_SIG_GPS.iter().enumerate() {
-        if *s == obs {
+    let tbl: &[&str; 32] = match sys {
+        SYS_GPS => &MSM_SIG_GPS,
+        SYS_CMP => &MSM_SIG_CMP,
+        _ => return 0,
+    };
+    for (i, s) in tbl.iter().enumerate() {
+        if !s.is_empty() && *s == obs {
             return i as i32 + 1;
         }
     }
@@ -843,7 +913,7 @@ fn gen_msm_fields(rtcm: &mut Rtcm, sys: i32, ix: &MsmIndex) -> MsmFields {
 
             // subtract phase-pseudorange integer cycle offset
             let mut lli = data.lli[j];
-            let cpkey = (data_sat - 1) as usize * 8 + j;
+            let cpkey = (data_sat - 1) as usize * (NFREQ + NEXOBS) + j;
             if (lli & 1) != 0 || (phrng_s - rtcm.cp[cpkey]).abs() > 1171.0 {
                 rtcm.cp[cpkey] = (phrng_s / lambda).round() * lambda;
                 lli |= 1;
@@ -883,7 +953,10 @@ fn encode_msm_head(rtcm: &mut Rtcm, type_: i32, sys: i32, sync: i32, ix: &MsmInd
             _ => return 0,
         };
     let mut i = 24usize;
-    let (_, tow) = rtcm.time.time2gpst();
+    let (_, mut tow) = rtcm.time.time2gpst();
+    if sys == SYS_CMP {
+        tow -= 14.0; /* GPST -> BDT (fidelity: time2gpst(gpst2bdt(time))) */
+    }
     let epoch = round_u(tow * 1e3);
     setbitu(&mut rtcm.buff, i, 12, type_full as u64);
     i += 12;

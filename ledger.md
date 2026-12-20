@@ -4727,3 +4727,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - **信号计划子系统移植**（sigplan——主战场共用资产）：obsdef 默认布局/apply_pppsig 频段选择（不叠加以默认表为准）/freq_num2freq_idx/code2freq_idx_plan——解码侧按自身 nav 计划落槽 #600 语义精确
 - 移植 bug 修正：code2obs L5Q 缺失致编码侧信号漏检（nsig 2 vs 3——调试钉子路径在案：分位掩码计数法）
 - 测试双向鉴别：L1/L2 计划 L5Q 丢弃、L1/L5 计划 L2W 丢弃+L5Q 入槽 1+P 量化往返
+
+### ★msm_bds_b2b 落地（12-21）——utest 27/57——NFREQ/NEXOBS 大翻案
+- **构建配置翻案**：上游 CMake 构建实为 NFREQ=5 NEXOBS=5（CMakeLists:160 覆盖头文件默认 3/0）——扩展槽语义为槽位仲裁正典——ledger 早先 "NFREQ=3 NEXOBS=0" 注记作废
+- **正版 sigindex 移植**：getcodepri 结构化优先级表（GPS L1/L2/L5+CMP B1I/B3/B2b 真实码号）——碰撞信号按序填扩展槽 NFREQ+nex——B2b 表 7D/7I/7Q/7X 而 7P/7Z 优先级 0→必入扩展槽（上游实证语义）
+- CMP MSM 全链：msm_sig_cmp 表（Amendment 2 B2b ids 25/26/27）/BDT±14s 时间换算/satno 102+prn 带布局/cp/lock/lltime 数组扩 MAXSAT×10 行
+- 移植 bug 修正链：to_satid CMP 逆映射臂未生效（python replace 未断言教训再犯——已强化断言纪律）/CODE_L2W 真值 20 非 16（此前编解一致掩盖）
+- 测试：2 星 6 信号 MSM7 往返（P/L/SNR 量化容差）+线级掩码符验（信号位 2/14/25/26/27 恰好 5 位/星位 6/21）+单信号帧逐码符验——全绿

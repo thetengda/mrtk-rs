@@ -172,3 +172,275 @@ mod unselected_band {
         decode_check(&enc, &[1, 0, 0, 0, 0], &[0, -1, 1], "L1/L5: L2W dropped");
     }
 }
+
+/// fidelity: utest_msm_bds_b2b.c — BDS MSM7 round trip incl. B2b (7D/7P/7Z)
+/// wire IDs 25/26/27 per RTCM 10403.3 Amendment 2 (#333)
+mod bds_b2b {
+    use mrtk_core::time::Gtime;
+    use mrtk_rtcm::frame::getbitu;
+    use mrtk_rtcm::msm::{
+        code2freq, satno_of, CLIGHT, CODE_L2I, CODE_L7D, CODE_L7I, CODE_L7P, CODE_L7Z, SNR_UNIT,
+        SYS_CMP,
+    };
+    use mrtk_rtcm::rtcm::{free_rtcm, gen_rtcm3, init_rtcm, input_rtcm3, Rtcm};
+
+    const TOL_P: f64 = 2E-3;
+    const TOL_L: f64 = 2E-3;
+    const TOL_SNR: f64 = 0.1;
+    const SATMASK_OFF: usize = 97;
+    const SIGMASK_OFF: usize = 161;
+
+    struct Msig {
+        sat: i32,
+        code: u8,
+        p: f64,
+        l: f64,
+        snr: f64,
+        label: &'static str,
+    }
+
+    fn mask_bit(buff: &[u8], off: usize, idx1: usize) -> u64 {
+        getbitu(buff, off + idx1 - 1, 1)
+    }
+    fn mask_popcount(buff: &[u8], off: usize, nbits: usize) -> u32 {
+        (0..nbits).map(|j| getbitu(buff, off + j, 1) as u32).sum()
+    }
+
+    fn epoch() -> Gtime {
+        Gtime::from_epoch(&[2025.0, 6.0, 3.0, 12.0, 0.0, 0.0]).unwrap()
+    }
+
+    fn fill(enc: &mut Rtcm, sigs: &[Msig]) {
+        let c21 = sigs
+            .iter()
+            .map(|s| s.sat)
+            .collect::<std::collections::HashSet<_>>();
+        let t0 = epoch();
+        enc.time = t0;
+        enc.staid = 1;
+        enc.obs.n = c21.len();
+        let mut sats: Vec<i32> = c21.into_iter().collect();
+        sats.sort();
+        for (si, sat) in sats.iter().enumerate() {
+            let d = &mut enc.obs.data[si];
+            d.time = t0;
+            d.sat = *sat;
+            let mut slot = 0;
+            for s in sigs.iter().filter(|s| s.sat == *sat) {
+                d.code[slot] = s.code;
+                d.p[slot] = s.p;
+                d.l[slot] = s.l;
+                d.snr[slot] = (s.snr / SNR_UNIT + 0.5) as u16;
+                slot += 1;
+            }
+        }
+    }
+
+    fn check_sig(obs: &mrtk_rtcm::msm::Obs, s: &Msig) {
+        let d = (0..obs.n)
+            .map(|i| &obs.data[i])
+            .find(|d| d.sat == s.sat)
+            .expect("sat present");
+        let slot = (0..8).find(|&k| d.code[k] == s.code).expect("code present");
+        let lambda = CLIGHT / code2freq(SYS_CMP, s.code, 0);
+        assert!(
+            (d.p[slot] - s.p).abs() < TOL_P,
+            "{}: P round-trips (|dP|={:.2e})",
+            s.label,
+            (d.p[slot] - s.p).abs()
+        );
+        assert!(
+            (d.l[slot] - s.l).abs() * lambda < TOL_L,
+            "{}: L round-trips (|dL|={:.2e} m)",
+            s.label,
+            (d.l[slot] - s.l).abs() * lambda
+        );
+        assert!(
+            (d.snr[slot] as f64 * SNR_UNIT - s.snr).abs() < TOL_SNR,
+            "{}: SNR round-trips",
+            s.label
+        );
+    }
+
+    fn signal_set() -> Vec<Msig> {
+        let c21 = satno_of(SYS_CMP, 21);
+        let c06 = satno_of(SYS_CMP, 6);
+        let f2 = code2freq(SYS_CMP, CODE_L2I, 0);
+        let f7i = code2freq(SYS_CMP, CODE_L7I, 0);
+        let f7d = code2freq(SYS_CMP, CODE_L7D, 0);
+        let f7p = code2freq(SYS_CMP, CODE_L7P, 0);
+        let f7z = code2freq(SYS_CMP, CODE_L7Z, 0);
+        vec![
+            Msig {
+                sat: c21,
+                code: CODE_L2I,
+                p: 22000000.000,
+                l: 22000000.000 * f2 / CLIGHT - 3.0,
+                snr: 40.0,
+                label: "C21 2I (control)",
+            },
+            Msig {
+                sat: c21,
+                code: CODE_L7D,
+                p: 22000003.250,
+                l: 22000003.250 * f7d / CLIGHT - 4.0,
+                snr: 42.0,
+                label: "C21 7D (B2b)",
+            },
+            Msig {
+                sat: c21,
+                code: CODE_L7P,
+                p: 22000006.500,
+                l: 22000006.500 * f7p / CLIGHT - 5.0,
+                snr: 44.0,
+                label: "C21 7P (B2b)",
+            },
+            Msig {
+                sat: c21,
+                code: CODE_L7Z,
+                p: 22000009.750,
+                l: 22000009.750 * f7z / CLIGHT - 6.0,
+                snr: 46.0,
+                label: "C21 7Z (B2b)",
+            },
+            Msig {
+                sat: c06,
+                code: CODE_L2I,
+                p: 23500000.125,
+                l: 23500000.125 * f2 / CLIGHT - 3.0,
+                snr: 38.0,
+                label: "C06 2I (control)",
+            },
+            Msig {
+                sat: c06,
+                code: CODE_L7I,
+                p: 23500004.375,
+                l: 23500004.375 * f7i / CLIGHT - 4.0,
+                snr: 41.0,
+                label: "C06 7I (control)",
+            },
+        ]
+    }
+
+    #[test]
+    fn golden_msm7_bds_roundtrip() {
+        let t0 = epoch();
+        let mut enc = Rtcm::default();
+        let mut dec = Rtcm::default();
+        assert!(init_rtcm(&mut enc) && init_rtcm(&mut dec));
+        let sigs = signal_set();
+        fill(&mut enc, &sigs);
+        assert_eq!(gen_rtcm3(&mut enc, 1127), 1, "gen 1127");
+        assert!(enc.nbyte > 0 && enc.nbyte == enc.len + 3);
+        assert_eq!(enc.buff[0], 0xD3);
+        assert_eq!(getbitu(&enc.buff, 24, 12), 1127);
+        /* wire-ID conformance */
+        let wire: [(usize, u8); 5] = [
+            (2, CODE_L2I),
+            (14, CODE_L7I),
+            (25, CODE_L7D),
+            (26, CODE_L7P),
+            (27, CODE_L7Z),
+        ];
+        for (id, _) in wire {
+            assert_eq!(
+                mask_bit(&enc.buff, SIGMASK_OFF, id),
+                1,
+                "wire: signal mask bit for ID {id} set"
+            );
+        }
+        assert_eq!(
+            mask_popcount(&enc.buff, SIGMASK_OFF, 32),
+            5,
+            "wire: signal mask popcount == 5"
+        );
+        assert_eq!(mask_bit(&enc.buff, SIGMASK_OFF, 24), 0, "wire: ID 24 clear");
+        assert_eq!(mask_bit(&enc.buff, SIGMASK_OFF, 28), 0, "wire: ID 28 clear");
+        assert_eq!(mask_bit(&enc.buff, SIGMASK_OFF, 29), 0, "wire: ID 29 clear");
+        assert_eq!(
+            mask_bit(&enc.buff, SATMASK_OFF, 6),
+            1,
+            "wire: sat mask PRN 6"
+        );
+        assert_eq!(
+            mask_bit(&enc.buff, SATMASK_OFF, 21),
+            1,
+            "wire: sat mask PRN 21"
+        );
+        assert_eq!(
+            mask_popcount(&enc.buff, SATMASK_OFF, 64),
+            2,
+            "wire: sat mask popcount == 2"
+        );
+        /* byte-by-byte decode */
+        dec.time = t0;
+        let mut ret = 0;
+        let mut ncomplete = 0;
+        let mut mid_ok = true;
+        for i in 0..enc.nbyte {
+            ret = input_rtcm3(&mut dec, enc.buff[i]);
+            if ret == 1 {
+                ncomplete += 1;
+            }
+            if i + 1 < enc.nbyte && ret != 0 {
+                mid_ok = false;
+            }
+        }
+        assert!(mid_ok, "no decode result before the final byte");
+        assert_eq!(ret, 1);
+        assert_eq!(ncomplete, 1);
+        assert_eq!(dec.obs.n, 2, "decoded epoch has 2 satellites");
+        assert!(
+            dec.obs.data[0].time.timediff(&t0).abs() < 1E-6,
+            "epoch round-trips BDT<->GPST"
+        );
+        for s in &sigs {
+            check_sig(&dec.obs, s);
+        }
+        free_rtcm(&mut enc);
+        free_rtcm(&mut dec);
+    }
+
+    #[test]
+    fn golden_msm7_bds_wire_ids() {
+        /* one-signal frames: each code alone sets exactly its own signal-ID bit */
+        let wire: [(usize, u8, &'static str); 5] = [
+            (2, CODE_L2I, "2I"),
+            (14, CODE_L7I, "7I"),
+            (25, CODE_L7D, "7D"),
+            (26, CODE_L7P, "7P"),
+            (27, CODE_L7Z, "7Z"),
+        ];
+        for (id, code, name) in wire {
+            let mut enc = Rtcm::default();
+            assert!(init_rtcm(&mut enc));
+            let c21 = satno_of(SYS_CMP, 21);
+            let t0 = epoch();
+            enc.time = t0;
+            enc.staid = 1;
+            enc.obs.n = 1;
+            let f = code2freq(SYS_CMP, code, 0);
+            {
+                let d = &mut enc.obs.data[0];
+                d.time = t0;
+                d.sat = c21;
+                d.code[0] = code;
+                d.p[0] = 22000000.0;
+                d.l[0] = 22000000.0 * f / CLIGHT - 3.0;
+                d.snr[0] = (40.0 / SNR_UNIT + 0.5) as u16;
+            }
+            assert_eq!(gen_rtcm3(&mut enc, 1127), 1, "gen 1127 {name}");
+            assert_eq!(
+                mask_bit(&enc.buff, SIGMASK_OFF, id),
+                1,
+                "wire {name}: own ID bit set"
+            );
+            assert_eq!(
+                mask_popcount(&enc.buff, SIGMASK_OFF, 32),
+                1,
+                "wire {name}: exactly one signal ID"
+            );
+            free_rtcm(&mut enc);
+        }
+    }
+}

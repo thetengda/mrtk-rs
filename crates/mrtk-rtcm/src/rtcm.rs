@@ -24,11 +24,11 @@ pub struct Rtcm {
     pub seqno: i32,
     pub obsflag: i32,
     /// carrier-phase integer-cycle offsets, indexed (sat-1)*8+slot
-    pub cp: [f64; 64 * 8],
+    pub cp: [f64; 256 * 10],
     /// per-satellite lock counters for loss-of-lock detection
-    pub lock: [u16; 64 * 8],
+    pub lock: [u16; 256 * 10],
     /// last loss-of-lock reset times, indexed (sat-1)*8+slot
-    pub lltime: [Gtime; 64 * 8],
+    pub lltime: [Gtime; 256 * 10],
 }
 
 impl Default for Rtcm {
@@ -45,9 +45,9 @@ impl Default for Rtcm {
             staid_recv: 0,
             seqno: 0,
             obsflag: 0,
-            cp: [0.0; 64 * 8],
-            lock: [0; 64 * 8],
-            lltime: [Gtime::default(); 64 * 8],
+            cp: [0.0; 256 * 10],
+            lock: [0; 256 * 10],
+            lltime: [Gtime::default(); 256 * 10],
             lclblk: None,
         }
     }
