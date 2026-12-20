@@ -562,6 +562,12 @@ pub fn sub_get_close_cssr(
     // upstream realtime decode-completion latency (measured uniform ~60s vs
     // our ~15s); the chain realigns pbias to trop so this single shift
     // propagates consistently. clocks/orbits stay fresh
+    // OPEN SEMANTIC QUESTION (ledger 12-21 four-cell matrix): the vintage
+    // aging hurts 239Q (0.211 vs 0.092 without) but is essential for 157U
+    // (0.114 vs 2.08 without) on correct message-tow epochs — the upstream
+    // realtime decode-availability semantics it replicates are not yet fully
+    // understood; default ON as the lesser-evil global state. NO_VINTAGE /
+    // TROP_SHIFT ablate
     let trop_ref_t = if std::env::var("NO_VINTAGE").is_ok() {
         bank.orbits[orbit].time_gps_s
     } else {
