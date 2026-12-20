@@ -3,3 +3,7 @@
 
 //! receiver raw protocol decoders — fidelity: src/data/rcv/*
 pub mod sbf;
+
+pub mod l6route;
+
+pub mod dgs;

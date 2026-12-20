@@ -1,0 +1,137 @@
+//! fidelity: mrtk_rcv_dgs.c — DGS L6 container frames: sync/checksum/fletcher
+//! validation, big-endian TOW, status flags reported not applied
+
+use crate::l6route::{decode_qzss_l6frame, l6_parse_header, L6_FRAME_LEN};
+
+pub const DGS_FRAME_LEN: usize = 272;
+pub const DGS_SYNC1: u8 = 0xF1;
+pub const DGS_SYNC2: u8 = 0xD9;
+pub const DGS_GROUP_RAW: u8 = 0x02;
+pub const DGS_ID_QZSSL6: u8 = 0x10;
+pub const DGS_PAYLOAD_LEN: usize = 264;
+pub const DGS_DATA_WORDS: u8 = 65;
+pub const DGS_FLAG_RS: u8 = 0x01;
+pub const DGS_FLAG_WEEK: u8 = 0x02;
+pub const DGS_FLAG_TOW: u8 = 0x04;
+pub const DGS_FLAG_UNUSABLE: u8 = 0x07;
+
+#[derive(Default)]
+pub struct DgsL6<'a> {
+    pub prn: i32,
+    pub week: i32,
+    pub tow: f64,
+    pub snr: u8,
+    pub flag: u8,
+    pub l6: &'a [u8],
+}
+
+/// fidelity: dgs_decode_l6 — container validation and field extraction
+pub fn dgs_decode_l6<'a>(frame: &'a [u8]) -> Option<DgsL6<'a>> {
+    if frame.len() < DGS_FRAME_LEN {
+        return None;
+    }
+    if frame[0] != DGS_SYNC1
+        || frame[1] != DGS_SYNC2
+        || frame[2] != DGS_GROUP_RAW
+        || frame[3] != DGS_ID_QZSSL6
+    {
+        return None;
+    }
+    if (frame[4] as usize | ((frame[5] as usize) << 8)) != DGS_PAYLOAD_LEN
+        || frame[9] != DGS_DATA_WORDS
+    {
+        return None;
+    }
+    let mut c1 = 0u8;
+    let mut c2 = 0u8;
+    for i in 2..DGS_FRAME_LEN - 2 {
+        c1 = c1.wrapping_add(frame[i]);
+        c2 = c2.wrapping_add(c1);
+    }
+    if c1 != frame[DGS_FRAME_LEN - 2] || c2 != frame[DGS_FRAME_LEN - 1] {
+        return None;
+    }
+    Some(DgsL6 {
+        prn: (frame[6] as i32 | ((frame[7] as i32) << 8)) - 700,
+        week: ((frame[10] as i32) << 8) | frame[11] as i32,
+        tow: (((frame[12] as u32) << 24)
+            | ((frame[13] as u32) << 16)
+            | ((frame[14] as u32) << 8)
+            | frame[15] as u32) as f64
+            * 1e-3,
+        snr: frame[16],
+        flag: frame[17],
+        l6: &frame[18..18 + L6_FRAME_LEN],
+    })
+}
+
+/// streaming input machine — fidelity: input_dgs byte feeding with sync
+/// realignment. Returns (ret, l6tag) per completed frame.
+pub struct DgsInput {
+    pub buff: Vec<u8>,
+    pub l6tag: f64,
+    pub time_week: i32,
+    pub time_tow: f64,
+    pub cur_prn: u8,
+}
+
+impl Default for DgsInput {
+    fn default() -> Self {
+        DgsInput {
+            buff: Vec::new(),
+            l6tag: 0.0,
+            time_week: 0,
+            time_tow: 0.0,
+            cur_prn: 0,
+        }
+    }
+}
+
+const DGS_SYNC: [u8; 4] = [DGS_SYNC1, DGS_SYNC2, DGS_GROUP_RAW, DGS_ID_QZSSL6];
+
+impl DgsInput {
+    fn align(&mut self, from: usize) {
+        let mut i = from;
+        while i < self.buff.len() {
+            let n = (self.buff.len() - i).min(4);
+            if self.buff[i..i + n] == DGS_SYNC[..n] {
+                break;
+            }
+            i += 1;
+        }
+        self.buff.drain(..i);
+    }
+
+    /// fidelity: input_dgs — byte-fed frame assembly; returns the routing code
+    /// of decode_qzss_l6frame for complete frames (0 otherwise/-1 RS failure)
+    pub fn input(&mut self, data: u8, l6e_decode: Option<&dyn Fn(&[u8]) -> i32>) -> i32 {
+        self.buff.push(data);
+        self.align(0);
+        if self.buff.len() < DGS_FRAME_LEN {
+            return 0;
+        }
+        let frame: Vec<u8> = self.buff.clone();
+        let dgs = match dgs_decode_l6(&frame) {
+            Some(d) => d,
+            None => {
+                self.align(1);
+                return 0;
+            }
+        };
+        self.buff.clear();
+        /* decode_dgs_l6 routing */
+        if dgs.flag & DGS_FLAG_RS != 0 {
+            return -1;
+        }
+        if dgs.flag & DGS_FLAG_UNUSABLE != 0 {
+            return 0;
+        }
+        self.time_week = dgs.week;
+        self.time_tow = dgs.tow;
+        self.l6tag = dgs.week as f64 * 604800.0 + dgs.tow;
+        let (_ok, hdr) = l6_parse_header(dgs.l6);
+        self.cur_prn = hdr.prn;
+        let is_l6d = hdr.prn <= 202;
+        decode_qzss_l6frame(dgs.l6, is_l6d, self.l6tag, l6e_decode)
+    }
+}

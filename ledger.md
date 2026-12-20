@@ -4803,3 +4803,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - has_rs.rs：GF(256) 表/生成多项式（ICD 表 42 全 26 抽查点）/系统生成矩阵/GF 高斯-约当逆/擦除解码全量——Annex C 15 页向量（wprime/mprime/page1 头/重编码复现）+合成往返（k=1/10/32 系统/校验/混合/strided）+非法输入拒绝全绿
 - 直通替代移除——has_complete 接正典 RS——has_mt1 保持全绿
 - 测试侧参考编码器独立复刻（prng 语义注记：上游 prng 读未推进状态 bits16-24——逐种子常数流——已如实复刻）
+
+### ★dgs 复现（12-21）——utest 40/57（MADOCA 车道挂账）
+- L6 路由子系统落地（mrtk-rcv/l6route.rs）：帧分类（preamble/vid/csid——VID_CLAS=5、SVC 枚举 0-5 上游正典值——初版伪造常数全数修正并记教训）、PRN 名义分配表、decode_qzss_l6frame 路由（CLAS/QZNMA/IONO 纯路由无需解码——关键架构洞察）
+- DGS 容器帧（dgs.rs）：sync/长度/fletcher 校验+大端 TOW+流式字节机组帧（sync 重对齐）——真实 capture 60 帧字段级+逐字节腐坏拒绝+截断恢复全绿
+- 挂账：test_input_rewrapped（DGS vs UBX 一致性）需 MADOCA L6E CSSR 解码器本体——归 MADOCA 战役
+- 纪律事件：L6/DGS 常数初版凭记忆伪造（preamble/VID/SVC/sync 全错）——规则：**协议常数必须先查上游头文件再写码**
