@@ -4113,3 +4113,7 @@ CI 全绿/测试全绿/全部推送——压缩后续作
 **根因终案**：既有 decode_cssr_atmos（新版合并大气消息 subtype 12）缺两处上游语义——①trop_avail!=0 时的质量位读取（6bit）——所有下游字段比特错位——STEC 值荒谬 ±35/85m；②格栅重置循环——nsat 跨消息无限累积。修复后 STEC 正常（6.2/5.5m）端到端 median 1.07m 稳定。**病程统一——两数据集现在同病**：浮点分数收敛不足（157U 仅 1 fixed vs 239Q 38）——VINTAGE/收敛战役受益全局
 
 **关键考古**：2025 流用 subtype 12 ATMOS 合并格式（2019 流用 ST8/9 分离格式）——subtype 库存差异由此解释——双格式解码器并存正确
+
+## Galileo 毒害实证（12-20 14:00）——NO_GAL 两数据集 fixed 爆发但伴错误整数——Galileo 偏差配对链是下一主嫌疑
+
+**证据**：239Q NO_GAL fixed 38→88（median 0.835 微升，10/88 fixed >1m 错误整数）/157U NO_GAL fixed 1→117（fxdmed 4.7m 全错）——Galileo 测量一致性差拖累全局 AR——频率/波长核实正确（E1 0.1903/E5a 0.2548）——嫌疑聚焦：Galileo 信号偏差配对（cellmask 信号索引/CSSR 偏差槽位）
