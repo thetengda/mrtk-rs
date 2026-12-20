@@ -4605,3 +4605,9 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 
 ### 残余嫌疑（下刀规格）
 垂直主导+前 2 历元有界 → ztd/iono 初始化耦合或首历元测量加权细节——下一刀：上游 trace 首 3 历元 ztd/iono 状态值与残差逐字段对照（资产 ~/pppwork/ppp_trace.pos.trace 已就位）
+
+### item 27 续查——ztd 初始化平反
+- 上游 trace 首历元全字段残差资产解出（ppp_res post=0 逐测量 res/sig/dion/dtrp/bias 分解）
+- 关键判读：上游 dtrp=2.9515 系**斜路径**对流层（el57.1° 映射 ×1.19）——zenith 换算 2.477 与我方 ztd-init 2.4774 **精确一致**——ztd 初始化链无罪
+- 上游播种首历元位置 14km 偏差（resprng 从地心迭代实证）仍输出正常——进一步佐证播种链非分歧源
+- 下一刀精确规格：我方首历元逐测量残差探针对照上游同字段表（G01: L1C 2.93/C1C 0.21/L2L 4.69 sig 0.011/0.467）——分歧必在测量装配或首历元加权
