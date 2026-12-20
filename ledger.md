@@ -4289,3 +4289,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## 157U 深查（12-20 15:55）——cbias 消融后码 DD 残差仍 20m+（sat8: ycode=22.9）——**码-相严重不一致而相位残差温和**——电离层改正错误或残余码偏差嫌疑——相位 dominated 滤波位置仍 0.25m 但 AR 一致性被毒害——nobs=15 星池——开门实验：劣质码星排除对照/电离层改正逐项验证
 
 ## 157U Galileo 战役取证（12-20 16:20）——①NO_GAL 消融 494→2034 fixed（80%）实锤毒害②cbias 平反（大值合法）③**波长链平反**——Galileo E5a 0.2548 正确解析④QZSS sat97 lam=0.2548 存疑（L5/L2 槽位待核）——剩余嫌疑：Galileo 偏差 smode 信号映射错位（改正应用到错误信号槽——157U Galileo 用 1X/5X 而 CSSR smode 索引或映射到 1C/5Q 等）——开门实验：smode 逐星对照/上游 157U yprobe 直采
+
+## ★★ 157U 信号配对链全解剖（12-20 16:50）——**QZSS 车道错位实锤**：OBSDEF_QZS 默认布局 index1=L5（0.2548 波长实证正确解析）——我方 QZSS 配 L1+**L5**——上游 conf gps_frequency=l1+l2 注释明确 "gps/**qzs** freq"——**上游 QZSS 配 L1+L2X**——157U QZSS 有 L2X 可用——车道不同→改正信号（smode）应用对象不同→系统性不一致——这就是 157U 深度病态的结构性根源候选（QZSS 是改正质量最高载体——它的错位污染全局）——GPS/Galileo 波长链均验证正确——**开门任务：QZSS 车道对齐 L1+L2X（freq 选择逻辑 per-system 细化）+上游 157U yprobe 直比验证（采集中）**
+
+**reader-reader 一致性确认**：观测槽位与 default_layout 同序——故 slot1 数据确实是 L5 相位——波长/数据自洽——错位在车道选择非数据解析
