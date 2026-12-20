@@ -1027,7 +1027,9 @@ fn main() {
                 // upstream cb=0.000 on f0 across all sats/epochs while nonzero
                 // on f1. our smode resolution previously returned metre-level
                 // garbage for f0 on the 2025 stream
-                let cb_use = if std::env::var("NO_CBIAS").is_ok() || (f == 0 && std::env::var("NO_CB0").is_err()) {
+                let cb_use = if std::env::var("NO_CBIAS").is_ok()
+                    || (f == 0 && std::env::var("NO_CB0").is_err())
+                {
                     0.0
                 } else {
                     osr.cbias[f]
@@ -1277,7 +1279,10 @@ fn main() {
             thresar: 3.0,
             posvar_ar_gate: 0.0,
             maxinno: 30.0,
-            minamb: std::env::var("MINAMB").ok().and_then(|v| v.parse().ok()).unwrap_or(4),
+            minamb: std::env::var("MINAMB")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4),
         };
         let nx_dbg = eng.layout.nx();
         let pre_x0 = eng.x.first().copied().unwrap_or(0.0);

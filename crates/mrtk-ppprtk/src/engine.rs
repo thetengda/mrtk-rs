@@ -438,7 +438,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 }
             }
             let vp = vr - corr;
-            let q = r_acc.get(row + row * kacc).copied().unwrap_or(1.0).max(1e-6);
+            let q = r_acc
+                .get(row + row * kacc)
+                .copied()
+                .unwrap_or(1.0)
+                .max(1e-6);
             vv += vp * vp / q;
             cnt += 1;
         }
