@@ -301,9 +301,8 @@ pub fn resamb_validate(
     // (upstream restamb semantics)
     let nx_full = x.len();
     let mut xa_full = x.to_vec();
-    for i in 0..na.min(nx_full) {
-        xa_full[i] = out.xa[i];
-    }
+    let ncopy = na.min(nx_full);
+    xa_full[..ncopy].copy_from_slice(&out.xa[..ncopy]);
     for k in 0..nb {
         let ri = pairs.ind_i[k] + na;
         let oi = pairs.ind_j[k] + na;
