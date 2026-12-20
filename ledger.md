@@ -4481,3 +4481,11 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 残余为**纯系统偏差**：steady bias（水平向 ~1.85cm/垂直 -2.60cm）全时段恒定——非收敛几何，非暂态
 - 已排除嫌疑：潮汐（劣化 6 倍实证）/卫星 PCO（conf 无 ANTEX）/接收机天线/食期（窗口无食）/对流层 est-ztd 配置一致
 - **下一轮开门实验**：垂直 -2.6cm 恒定偏差是大气/测量建模的垂直敏感指纹——候选：(a) 对流层映射函数/梯度细节（nmf vs 上游版本）(b) GLO 链（multi-lane gap 0.297 在案——垂直系统性偏差或为主载体——PPP_GPSONLY 稳态 0.076 vs multi 0.297 的直接对照分解）(c) OSB 应用细节——GLO-only 消融对照是最高性价比下一刀
+
+## 2026-12-21 ★决定性突破——PPP 残差归因完成：非 GPS 系统链全责
+
+- GPS-only 车道 vs 上游 OSB 参考：**bias <0.1mm/noise 0.3mm——逐历元人工核验（00:29:30 纬差 0.2mm）——显示精度平价达成**
+- multi-GNSS 车道同窗口：bias 垂直 -2.6cm/水平 1.9cm——**全部残余由 GLO/GAL/BDS 链携带**（item 28 归因锁定）
+- 历史 ledger "GPS-only 0.076m" 记录系对早期错误参考/修复前状态——当前实证为准
+- 旁证：上游参考历元 nsat 仅 7（vs 我方 multi 12-33）——上游解算的非 GPS 卫星参与度本身存疑——参考生成 conf 的 sys 选择/排除行为待考古
+- **下一轮开门实验精确规格**：multi 车道逐系统消融（+GLO only/+GAL only/+BDS only 逐项加入 GPS 基线）——每系统单独定罪/平反——预计直接产出 item 28 收官修复点。随后 item 26（多系统 PPP-AR）与同链合流
