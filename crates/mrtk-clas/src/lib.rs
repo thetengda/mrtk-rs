@@ -13,6 +13,7 @@ pub mod gridsel;
 pub mod health;
 pub mod interp;
 pub mod l6;
+pub mod l6seq;
 pub mod osrutil;
 pub mod route;
 pub mod satcorr;
