@@ -162,7 +162,6 @@ fn field_sub(buff: &[u8], pos: usize, width: usize) -> String {
     String::from_utf8_lossy(&buff[pos..end]).to_string()
 }
 
-#[allow(clippy::collapsible_if)] // band-range guards kept explicit for layout readability
 /// fidelity: satid2no — canonical band layout (GLO 33-59/GAL 60-95/QZS 96-105/CMP 106-168)
 pub fn satid2no(id: &str) -> i32 {
     let b = id.as_bytes();
@@ -173,60 +172,17 @@ pub fn satid2no(id: &str) -> i32 {
         Ok(v) => v,
         Err(_) => return 0,
     };
-    match b[0] {
-        b'G' => {
-            if (1..=32).contains(&prn) {
-                prn
-            } else {
-                0
-            }
-        }
-        b'R' => {
-            if (1..=27).contains(&prn) {
-                32 + prn
-            } else {
-                0
-            }
-        }
-        b'E' => {
-            if (1..=36).contains(&prn) {
-                59 + prn
-            } else {
-                0
-            }
-        }
-        b'J' => {
-            if (193..=202).contains(&prn) {
-                96 + (prn - 193) /* prn-97 canonical */
-            } else {
-                0
-            }
-        }
-        b'C' => {
-            if (1..=63).contains(&prn) {
-                105 + prn
-            } else {
-                0
-            }
-        }
-        b'I' => {
-            if (1..=14).contains(&prn) {
-                168 + prn
-            } else {
-                0
-            }
-        }
-        b'S' => {
-            if (120..=158).contains(&prn) {
-                182 + prn - 119
-            } else {
-                0
-            }
-        }
+    match (b[0], prn) {
+        (b'G', 1..=32) => prn,
+        (b'R', 1..=27) => 32 + prn,
+        (b'E', 1..=36) => 59 + prn,
+        (b'J', 193..=202) => 96 + (prn - 193), /* prn-97 canonical */
+        (b'C', 1..=63) => 105 + prn,
+        (b'I', 1..=14) => 168 + prn,
+        (b'S', 120..=158) => 182 + prn - 119,
         _ => 0,
     }
 }
-
 /// fidelity: obscodes table (mrtk_obs.c) — authoritative code numbering
 pub const OBSCODES: [&str; 72] = [
     "", "1C", "1P", "1W", "1Y", "1M", "1N", "1S", "1L", "1E", /* 0-9 */
