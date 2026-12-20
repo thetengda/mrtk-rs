@@ -4510,3 +4510,11 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ### 补遗 2（同轮）：参考生成 conf 实态——ppp_multi.conf navsys=31=GPS+SBS+GLO+GAL+QZS（**GLO 在内**，BDS 不在）——elmask 15/ppp-kine/est/est-ztd/l1+2/precise
 - **悖论待解**：上游 navsys 含 GLO 但参考每历元仅用 6-8 星（全程 Q=6）——我方 GPS-only 车道用 9-12 星——上游要么功能性剔除多数非 GPS 卫星（OSB 缺失/bias-drop），要么 nsat 列为固定子集计数——**这决定 GLO "修复"的正确方向是修链还是复刻剔除**
 - **下轮首刀精确规格**：上游二进制重跑 multi 参考+fileout trace——逐历元逐星统计参考解实际使用的系统组成——trace 配置参考 upstream_replay 已有先例——随后对照我方 GLO 测量装配逐项差分
+
+## 2026-12-21 GLO 战役取证重大突破——上游逐星残差对照资产入库
+
+- 上游 trace 重生成持久化：**~/pppwork/ppp_trace.pos.trace（14MB）**——行格式 `ppp_res: post=N 时间 R15 sat= 47 L1C res=-0.5727 sig=0.0121 el=60.6 cdtr= C=-0.9671 dion=3.9711(60.00) dtrp=(0.12) bias=6.0175 ifb=0.0000 fix=0`——逐星逐历元双频残差+电离层+对流层+模糊度+**ifb** 全字段
+- **关键翻案**：上游 GLO 卫星**实际参与解算**（R15 el 60° 残差 -0.57m 健康）——先前"上游剔除 GLO"假设死亡——GLO 链修复方向确认是**修链而非复刻剔除**
+- 参考 nsat 6-8 之谜消解方向：nsat 或为固定子集计数（Q=6 全程）——非参与星数
+- **GLO 嫌疑终排**：(a) **ifb 链间偏差**——上游逐星 ifb 字段存在——GLONASS FDMA 码偏差逐通道不同是 PPP 文献级经典问题——我方链是否建模待查（第一刀）(b) GLO pppsig 信号选择/观测码映射 (c) GLO 频率/OSB 码匹配细节
+- **对照基础设施就位**：我方需同格式逐星残差探针（ppp_res post 行式）——随后逐行 diff 上游 trace——直接定量定位 GLO 偏差来源字段（dion/ifb/bias/res 四选一）
