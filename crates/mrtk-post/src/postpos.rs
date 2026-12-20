@@ -40,9 +40,10 @@ fn reppath(path: &str, rov: &str, base: &str) -> String {
 }
 
 fn rinex_version(path: &Path) -> f64 {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = mrtk_io::read_file_maybe_gz(path) else {
         return 0.0;
     };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     for line in text.lines().take(5) {
         if line.contains("RINEX VERSION / TYPE") {
             return line[0..9.min(line.len())].trim().parse().unwrap_or(0.0);
@@ -54,7 +55,7 @@ fn rinex_version(path: &Path) -> f64 {
 /// scan a rinex obs file header for APPROX POSITION XYZ — fidelity: upstream seeds
 /// the first-epoch solver state from the header position
 fn read_approx_pos(path: &Path) -> Option<[f64; 3]> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = String::from_utf8_lossy(&mrtk_io::read_file_maybe_gz(path).ok()?).into_owned();
     for line in text.lines().take(60) {
         if line.contains("APPROX POSITION XYZ") {
             let mut v = [0.0f64; 3];
@@ -83,9 +84,10 @@ enum RnxKind {
 }
 
 fn detect_rinex(path: &Path) -> RnxKind {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = mrtk_io::read_file_maybe_gz(path) else {
         return RnxKind::Unknown;
     };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     for line in text.lines().take(60) {
         if line.contains("RINEX VERSION / TYPE") && line.len() > 20 {
             let t = line.as_bytes()[20];

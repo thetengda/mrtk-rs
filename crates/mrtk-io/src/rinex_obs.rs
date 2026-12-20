@@ -207,7 +207,7 @@ pub fn read_rinex_obs_rcv(path: &Path, rcv: u8) -> Result<Vec<Obs>, MrtkError> {
 }
 
 pub fn read_rinex_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
-    let bytes = std::fs::read(path)?;
+    let bytes = crate::read_file_maybe_gz(path)?;
     let text = String::from_utf8_lossy(&bytes);
     read_rinex_obs_str(&text)
 }

@@ -204,7 +204,7 @@ fn decode_geph2(head: &str, rows: &mut dyn Iterator<Item = String>) -> Option<mr
 }
 
 pub fn read_rinex2_nav(path: &Path) -> Result<Nav, MrtkError> {
-    let bytes = std::fs::read(path)?;
+    let bytes = crate::read_file_maybe_gz(path)?;
     let text = String::from_utf8_lossy(&bytes);
     let mut nav = Nav::default();
     let mut is_glo = false;

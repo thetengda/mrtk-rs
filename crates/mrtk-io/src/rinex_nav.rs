@@ -302,7 +302,7 @@ pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError>
 
 /// Read a RINEX 3.x navigation file (mixed or per-system, LNAV records).
 pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
-    let bytes = std::fs::read(path)?;
+    let bytes = crate::read_file_maybe_gz(path)?;
     let text = String::from_utf8_lossy(&bytes);
     let mut nav = Nav::default();
     let mut lines = text.lines().peekable();

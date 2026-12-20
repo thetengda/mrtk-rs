@@ -80,7 +80,7 @@ fn field16(line: &str, idx: usize) -> (f64, u8, u8) {
 }
 
 pub fn read_rinex2_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
-    let bytes = std::fs::read(path)?;
+    let bytes = crate::read_file_maybe_gz(path)?;
     let text = String::from_utf8_lossy(&bytes);
     read_rinex2_obs_str(&text)
 }

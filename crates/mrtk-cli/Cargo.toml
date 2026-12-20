@@ -12,3 +12,6 @@ path = "src/main.rs"
 mrtk-core = { path = "../mrtk-core" }
 mrtk-opt = { path = "../mrtk-opt" }
 mrtk-post = { path = "../mrtk-post" }
+
+[dev-dependencies]
+flate2 = "1"

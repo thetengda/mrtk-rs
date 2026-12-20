@@ -4868,3 +4868,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - anchor_week_ref 移植（兄弟通道周借用+半周调整——week_ref 为我方 delta 语义但双通道共享 feed 周，复制等价）；L6Buf 增 time/week_base 字段（上游 l6->time 观测点）
 - 接线差异在案：锚定调用在测试线束预置（语义等价——tow_ref==-1 仅在首个 mask 前成立，上游 decode 内调用点依赖仅兄弟状态）
 - 场景 12/13/15/16 全绿：stale tow0 不污染/rollover 后借用/半周回调整
+
+### ★gzip_zlib（12-21）——utest 51/57
+- mrtk-io read_file_maybe_gz（magic 1f8b 进程内 inflate，flate2/miniz 纯 Rust——无外部 gzip 依赖，损坏 gz 原地失败不触碰同名文件）——rinex v2/v3 obs/nav+postpos detect/version/approx 全链接线
+- CLI post 端到端实证：.gz 与明文解逐行一致（body_equal）
