@@ -508,14 +508,20 @@ pub fn sub_get_close_cssr(
             return None;
         }
     };
-    let trop = match get_close_trop(
-        bank,
-        time,
-        bank.orbits[orbit].time_gps_s,
-        network,
-        30.0,
-        !fastfix,
-    ) {
+    // experiment: age the atmosphere/bias correction vintage to replicate the
+    // upstream realtime decode-completion latency (measured uniform ~60s vs
+    // our ~15s); the chain realigns pbias to trop so this single shift
+    // propagates consistently. clocks/orbits stay fresh
+    let trop_ref_t = if std::env::var("NO_VINTAGE").is_ok() {
+        bank.orbits[orbit].time_gps_s
+    } else {
+        let shift = std::env::var("TROP_SHIFT")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(45.0);
+        bank.orbits[orbit].time_gps_s - shift
+    };
+    let trop = match get_close_trop(bank, time, trop_ref_t, network, 30.0, !fastfix) {
         Some(t) => t,
         None => {
             if dbg {
