@@ -185,6 +185,8 @@ pub fn l6_service_expected(h: &L6Header) -> bool {
     h.svc == info.svc
 }
 
+type L6eHook = dyn Fn(&[u8]) -> i32;
+
 /// fidelity: decode_qzss_l6frame — routing only; the MADOCA SSR body decode
 /// (decode_qzss_l6emsg -> 15) lands with the MADOCA campaign. The `l6e_decode`
 /// hook keeps the routing semantics exact once the decoder exists.
@@ -192,7 +194,7 @@ pub fn decode_qzss_l6frame(
     buff: &[u8],
     is_l6d: bool,
     _tag: f64,
-    l6e_decode: Option<&dyn Fn(&[u8]) -> i32>,
+    l6e_decode: Option<&L6eHook>,
 ) -> i32 {
     let (_ok, hdr) = l6_parse_header(buff);
     let _ = l6_service_expected(&hdr);

@@ -45,6 +45,7 @@ pub struct RcvEvent {
     pub log_text: String,
 }
 
+#[allow(clippy::derivable_impls)]
 impl Default for RcvEvent {
     fn default() -> Self {
         RcvEvent {

@@ -1,4 +1,10 @@
-//! fidelity: mrtk_stream.c serial lane — non-blocking termios device with
+//! fidelity: mrtk_stream.c serial lane
+#![allow(
+    clippy::unnecessary_box_returns,
+    clippy::needless_pass_by_value,
+    clippy::redundant_allocation,
+    clippy::boxed_local
+)] // Box mirrors the upstream heap port object — non-blocking termios device with
 //! EAGAIN-tolerant writes (a full output buffer is not a device error)
 
 use std::os::unix::io::RawFd;
