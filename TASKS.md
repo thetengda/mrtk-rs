@@ -129,3 +129,29 @@
 | misc ~7 | decode_negative/geoid_threads/has_mt1/has_rs/lclblk/l6_route/qzs_health | 零散——部分基建已在 |
 
 依赖序：stream 层为 rtksvr/rcv 前置——先 stream 族。
+
+
+## utest 复现战役状态（12-21 18:00 快照）
+
+**进度 32/57**——本日净增：clas_l6 13 场景/clas_l6seq 12 场景/stream_bytes/ftp_path/qzs_health/lclblk/msm_half_lli/msm_unselected_band/msm_bds_b2b/legacy_l2_slot(RTCM 段)/ntrip_server_response/ntripc_request/geoid_threads/sbf_type2_doppler/glo_l2_pri
+
+### 已落地子系统资产
+- mrtk-rtcm crate：帧层+crc24q+lclcorr+MSM4-7 全类型编解码+sigindex 正典仲裁+信号计划（sigplan/apply_pppsig/set_obsdef/getcodepri 优先级表）+legacy 1004/1012——**NFREQ=5/NEXOBS=5 构建正典**
+- mrtk-rcv crate：SBF 解码器（帧/measepoch 全链/selglol2/sigcfg 迷你链）——数据文件 tests/data/（sbfqzs_g5+sbfglo_mcla 已入库）
+- mrtk-stream：FTP 路径解码/字节计数/NTRIP 双向分类器
+- geoid 文件模型线程安全层
+
+### 正典编号钉死（全部在案 ledger）
+satno 带布局：GLO 33-59/GAL 60-95/QZS 96-105(prn-97)/CMP 106-168(105+prn)——NSATGLO=27
+
+### 剩余 25 项分族（依赖序）
+1. **SBF 余项 2**：sbf_qzss_svid（需 QZSRawL1CA+decode_frame 星历链+QZSNav——LNAV 子帧解码子系统未移植——规格已采收 ledger）+cres bin76（legacy_l2_slot 补齐——Crescent 协议）
+2. **rtksvr/rcv 6**：rtksvr_init/lifecycle/rcvcmd_events/rcvevent/qgc/dgs——rtksvr 子系统
+3. **stream 余项 4-5**：stream_serial（pty+termios）/gzip_zlib（CLI 集成——应用层）/trace_sink（trace 子系统）/has_mt1/has_rs（Galileo HAS 解码+RS——自包含中型）
+4. **RTCM 余项 3**：cssr2rtcm3_sched/b2b/mcssr_bd3——CSSR 转换子系统
+5. **MADOCA/NavIC/bias 4-5**：madoca_l6gap/navic_l5_tgd（prange 移植——SPP 核心函数）/bias_incoherent（SINEX 解析）/decode_negative（需 b2b/has/madoca 全 decoder 族）
+6. **misc**：l6_route/pvs（SBAS MT32）/nf_reject（postpos/rtksvr CLI 应用层）/sta_limit
+
+### 下一窗口开门首选
+navic_l5_tgd（prange 单函数移植——测试仅 40 行——基础设施 sigplan_resolve/sat2freq/gettgd 需配套）或 l6_route 评估——ledger 采收规格先行读
+
