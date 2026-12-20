@@ -804,36 +804,23 @@ pub fn decode_has_mt1(has: &mut Has, msg: &[u8], nbit: usize, time: Gtime) -> i3
     10
 }
 
-/// fidelity: has_rs_decode v1 — ordered complete page sets pass through;
-/// true RS erasure decoding lands with the has_rs lane
-fn rs_decode_passthrough(col: &HasCollect, out: &mut Vec<u8>) -> bool {
-    let mut present = [false; HAS_MAX_PAGES];
-    for k in 0..col.npid {
-        let pid = col.pid[k] as usize;
-        if pid >= 1 && pid <= col.ms as usize {
-            present[pid - 1] = true;
-        }
+/// fidelity: has_rs_decode — true RS(255,32) erasure decoding (has_rs lane)
+fn rs_decode(col: &HasCollect, out: &mut Vec<u8>) -> bool {
+    let k = col.npid.min(col.ms as usize);
+    let mut pages = Vec::with_capacity(k);
+    let mut pids = Vec::with_capacity(k);
+    for i in 0..k {
+        pages.push(col.page[i]);
+        pids.push(col.pid[i]);
     }
-    for p in 0..col.ms as usize {
-        if !present[p] {
-            return false;
-        }
-    }
-    out.clear();
-    for p in 1..=col.ms as usize {
-        for k in 0..col.npid {
-            if col.pid[k] as usize == p {
-                out.extend_from_slice(&col.page[k]);
-            }
-        }
-    }
-    true
+    crate::has_rs::has_rs_decode(&pages, &pids, out) == 0
+        && out.len() == col.ms as usize * HAS_PAGE_BYTES
 }
 
 fn has_complete(has: &mut Has, colidx: usize, time: Gtime) -> i32 {
     let col = has.collect[colidx].clone();
     let mut out: Vec<u8> = Vec::new();
-    if !rs_decode_passthrough(&col, &mut out) {
+    if !rs_decode(&col, &mut out) {
         return -1;
     }
     let mut ret = 0;

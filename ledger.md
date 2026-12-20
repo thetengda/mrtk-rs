@@ -4798,3 +4798,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - mrtk-nav/has.rs：页收集器（MID/MT 键控+MS 变更重启+超时+重复 PID 拒绝）+MT1 全块解码（mask/orbit/clock-full/clock-subset/codebias/phasebias）+TOH/延迟似然门+NA 语义（偏差清零非 INVALID——discnt 保留）+HASS=3 flush+has_sel_bias/biascode 信号选择全链
 - **RS 擦除解码暂为顺序完备直通**（记录在案——has_rs 战役时移植正典 RS(255,32)）
 - 符号约定在案：deph 取负（satpos_ssr rs += -R*deph vs HAS x~=x+R*dR）；pbias 周→米乘波长
+
+### ★has_rs 落地+正典接线（12-21）——utest 36/57
+- has_rs.rs：GF(256) 表/生成多项式（ICD 表 42 全 26 抽查点）/系统生成矩阵/GF 高斯-约当逆/擦除解码全量——Annex C 15 页向量（wprime/mprime/page1 头/重编码复现）+合成往返（k=1/10/32 系统/校验/混合/strided）+非法输入拒绝全绿
+- 直通替代移除——has_complete 接正典 RS——has_mt1 保持全绿
+- 测试侧参考编码器独立复刻（prng 语义注记：上游 prng 读未推进状态 bits16-24——逐种子常数流——已如实复刻）

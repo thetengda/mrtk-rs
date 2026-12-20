@@ -15,3 +15,5 @@ pub use eph::{Eph, Geph, Nav, MAXDTOE, MAXDTOE_CMP, MAXDTOE_GAL, MAXDTOE_GLO, MA
 pub mod bias_sinex;
 
 pub mod has;
+
+pub mod has_rs;
