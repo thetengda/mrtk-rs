@@ -189,6 +189,53 @@ pub fn udpos(
             p[(na + ni + i) + (na + j) * nx] *= ki;
         }
     }
+    // fidelity: upstream udpos_ppp — acceleration process noise rotated from
+    // the local ENU frame into ECEF and added to the acceleration block
+    // (prn[3]=accel_h m/s², prn[4]=accel_v). without it the position covariance
+    // collapses monotonically, the gain vanishes and the filter can never
+    // correct its initial error — the convergence-stall mechanism
+    if dynamics && na >= 9 && tt.abs() > 0.0 {
+        let accel_h = std::env::var("ACCEL_H")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.2);
+        let accel_v = std::env::var("ACCEL_V")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.1);
+        // ENU diagonal covariance rotated to ECEF: Qv = E'·Q·E where E rows
+        // are the east/north/up unit vectors at the receiver position
+        let pos = mrtk_core::coord::ecef2pos(&[x[0], x[1], x[2]]);
+        let (sp, cp) = pos[0].sin_cos();
+        let (sl, cl) = pos[1].sin_cos();
+        // rows: east, north, up (fidelity: upstream xyz2enu fill order)
+        let e = [
+            -sl,
+            cl,
+            0.0, // east
+            -sp * cl,
+            -sp * sl,
+            cp, // north
+            cp * cl,
+            cp * sl,
+            sp, // up
+        ];
+        let q = [
+            accel_h * accel_h * tt.abs(),
+            accel_h * accel_h * tt.abs(),
+            accel_v * accel_v * tt.abs(),
+        ];
+        // Qv_ecef[i][j] = sum_k q_k * E[k][i] * E[k][j]
+        for i in 0..3 {
+            for j in 0..3 {
+                let mut acc = 0.0;
+                for k in 0..3 {
+                    acc += q[k] * e[k * 3 + i] * e[k * 3 + j];
+                }
+                p[(i + 6) + (j + 6) * nx] += acc;
+            }
+        }
+    }
     false
 }
 
