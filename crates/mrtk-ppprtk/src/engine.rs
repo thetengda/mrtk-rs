@@ -512,6 +512,30 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         }
                     }
                     let r2 = crate::ddres::ddcov(&out2.nb, &out2.ri, &out2.rj, nv2);
+                    // fidelity: upstream TRD-pass validation chi — the
+                    // REASSEMBLED residuals at the updated position ARE the
+                    // postfit residuals (superseding the v−H·dx linear identity
+                    // whenever the reassembly ran). carrier rows only
+                    {
+                        let mut vv = 0.0;
+                        let mut cnt = 0usize;
+                        for row in 0..nv2 {
+                            let fl = out2.vflg.get(row).copied().unwrap_or(0);
+                            let ty = (fl >> 4) & 0xF;
+                            if ty != 0 {
+                                continue;
+                            }
+                            let q = r2.get(row + row * nv2).copied().unwrap_or(1.0).max(1e-6);
+                            vv += out2.v[row] * out2.v[row] / q;
+                            cnt += 1;
+                        }
+                        let np = 3usize;
+                        if cnt > np {
+                            eng.postfit_chi = vv
+                                / crate::state::CHISQR
+                                    [(cnt - np - 1).min(crate::state::CHISQR.len() - 1)];
+                        }
+                    }
                     if let Some(u2) = filter2_update(&eng.x, &eng.p, &h2, &out2.v, &r2, nx, nv2) {
                         eng.x = u2.xp;
                         eng.p = u2.pp;
