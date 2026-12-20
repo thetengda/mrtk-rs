@@ -1277,6 +1277,7 @@ fn main() {
                 1
             },
             thresar: 3.0,
+            thres_fix: 5.0,
             posvar_ar_gate: 0.0,
             maxinno: 30.0,
             minamb: std::env::var("MINAMB")
@@ -1348,6 +1349,7 @@ fn main() {
                         glomodear: inp.glomodear,
                         qzsmodear: inp.qzsmodear,
                         thresar: inp.thresar,
+                        thres_fix: 5.0,
                         posvar_ar_gate: inp.posvar_ar_gate,
                         maxinno: inp.maxinno,
                         minamb: inp.minamb,

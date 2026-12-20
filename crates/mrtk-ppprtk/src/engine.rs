@@ -143,6 +143,8 @@ pub struct EpochInput<'a> {
     pub glomodear: i32,
     pub qzsmodear: i32,
     pub thresar: f64,
+    /// post-fix validation chi threshold (upstream maxinno_ext[4] default 5.0)
+    pub thres_fix: f64,
     pub posvar_ar_gate: f64,
     pub maxinno: f64,
     pub minamb: usize,
@@ -151,6 +153,62 @@ pub struct EpochInput<'a> {
 /// one epoch of the PPP-RTK filter — time update, measurement update, AR.
 /// fidelity: ppp_rtk_pos single-channel core flow (l6mrg scaffolding excluded
 /// until the multi-channel lane is validated)
+/// fixed-solution validation chi-square — upstream TRD-pass approximation:
+/// posterior residuals v_post = v - H·(x_upd - x_pre), then adjusted for the
+/// fixed state xa: v_fix = v_post - H·(xa - x_upd), normalized by the noise
+/// diagonal over carrier rows only
+#[allow(clippy::too_many_arguments)]
+fn postfix_chi_sq(
+    v_acc: &[f64],
+    h_acc: &[f64],
+    r_acc: &[f64],
+    vflg: &[u32],
+    iv: &[usize],
+    xa: &[f64],
+    x_upd: &[f64],
+    x_pre: &[f64],
+    nx: usize,
+    kacc: usize,
+) -> f64 {
+    let mut vv = 0.0;
+    let mut cnt = 0usize;
+    for row in 0..kacc {
+        let fl = if row < iv.len() && iv[row] < vflg.len() {
+            vflg[iv[row]]
+        } else {
+            0
+        };
+        let ty = (fl >> 4) & 0xF;
+        if ty != 0 {
+            continue;
+        }
+        let mut vf = v_acc.get(row).copied().unwrap_or(0.0);
+        for c in 0..nx {
+            let d = x_upd.get(c).copied().unwrap_or(0.0) - x_pre.get(c).copied().unwrap_or(0.0);
+            if d != 0.0 {
+                vf -= h_acc.get(c + row * nx).copied().unwrap_or(0.0) * d;
+            }
+            let dxa = xa.get(c).copied().unwrap_or(0.0) - x_upd.get(c).copied().unwrap_or(0.0);
+            if dxa != 0.0 {
+                vf -= h_acc.get(c + row * nx).copied().unwrap_or(0.0) * dxa;
+            }
+        }
+        let q = r_acc
+            .get(row + row * kacc)
+            .copied()
+            .unwrap_or(1.0)
+            .max(1e-6);
+        vv += vf * vf / q;
+        cnt += 1;
+    }
+    let np = 3usize;
+    if cnt > np {
+        vv / crate::state::CHISQR[(cnt - np - 1).min(crate::state::CHISQR.len() - 1)]
+    } else {
+        0.0
+    }
+}
+
 pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     let nx = eng.layout.nx();
     let tt = if eng.prev_time == 0.0 {
@@ -561,9 +619,13 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             inp.glomodear,
             inp.qzsmodear,
         );
+        let ar_t0: f64 = std::env::var("AR_T0")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1566923600.0);
         if std::env::var("AR_DEBUG").is_ok()
             && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
-            && (1566923600.0..=1566923660.0).contains(&inp.time_gps_s)
+            && (ar_t0..=ar_t0 + 60.0).contains(&inp.time_gps_s)
         {
             eprintln!(
                 "ar ep t={:.0} nb={} minamb={}",
@@ -579,7 +641,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             let mut s_out = vec![0.0f64; 2];
             if std::env::var("AR_DEBUG").is_ok()
                 && inp.time_gps_s - inp.time_gps_s.floor() < 1.0
-                && (1566923600.0..=1566923660.0).contains(&inp.time_gps_s)
+                && (ar_t0..=ar_t0 + 60.0).contains(&inp.time_gps_s)
             {
                 let fracs: Vec<String> = y
                     .iter()
@@ -923,7 +985,31 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                     &s2,
                                     thres2,
                                 );
-                                if res2.fixed && (eng.chisq < 5.0 || eng.chisq == 0.0) {
+                                // fidelity-fix: the chi gate was dead (eng.chisq
+                                // always 0.0 in this era) — wrong integers at
+                                // lenient alpha=10% ratios flowed through.
+                                // upstream validates the fixed solution; gate
+                                // on the postfit chi (TRD-pass approximation)
+                                let chi2 = postfix_chi_sq(
+                                    &v_acc,
+                                    &h_acc,
+                                    &r_acc,
+                                    &out.vflg,
+                                    &rt.iv,
+                                    &res2.xa,
+                                    &eng.x,
+                                    &x_pre_update,
+                                    nx,
+                                    kacc,
+                                );
+                                if std::env::var("AR_DEBUG").is_ok() {
+                                    eprintln!("par chi2={:.2} ratio={:.2}", chi2, res2.ratio);
+                                }
+                                if res2.fixed
+                                    && (chi2 < inp.thres_fix.max(1.0)
+                                        || std::env::var("CHI_OFF").is_ok()
+                                        || std::env::var("NO_PFCHI_GATE").is_ok())
+                                {
                                     if std::env::var("AR_DEBUG").is_ok() {
                                         eprintln!(
                                             "par ok: excluded sat{} ratio={:.2}",
