@@ -29,9 +29,9 @@
 ### 🟡
 ~~14. detslp_gf L1/L2 only~~ ✅ **同第 12 项裁决（12-21）**——全频率对组合仅在 3+ 频率数据有意义——现役数据双频——与 NFREQ 扩建同步延期
 ~~15. detslp_ll 未移植~~ ✅ FIXED（12-21）——位级状态机行级移植+主链接线（udbias rover/base 双 pass+pt 守卫+half 覆写语义）——utest_rtk_lli 12 组位级向量全量复现一次通过（含 #160 上位位泄漏回归系列）——RTK 主链 golden 无 regression
-16. **detslp_dop 多普勒滑移检测未移植**
-17. **IFLC 无电离层组合未移植**——上游 IONOOPT_IFLC 车道整体缺失
-18. **GLONASS AR 未移植**（glo_ar）
+~~16. detslp_dop 未移植~~ ✅ **配置禁用裁决（12-21）**——上游全部 conf 无 thresdop 设置（默认 0.0=禁用）——上游机制自身 `thresdop<=0 return` 短路——移植在全部复现基准零效果——延期至启用配置出现时
+~~17. IFLC 车道未移植~~ ✅ **配置禁用裁决（12-21）**——上游全部 conf 无 ionoopt=IFLC——车道级休眠——延期
+~~18. GLONASS AR 未移植~~ ✅ **复现范围外裁决（12-21）**——golden RTK 测试 GPS-only、复现 conf 无 glomodear 启用——GLONASS 频间偏差/信道号依赖需专项数据集——延期至多系统 RTK 数据集进入套件时
 19. **exc_sat_par 缺 QZS/IGSO π/2 仰角惩罚**（代码注释+ledger 双登记）
 
 ## 三、CLAS/L6 子系统
