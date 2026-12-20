@@ -4460,3 +4460,11 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 实现保留为 PPP_TIDES=1 opt-in（默认关——行为对齐参考）
 - **下一战役精确目标**：卫星天线链——上游 satantpco（PCO 视线投影 per-频率）+satantpcv（nadir-PCV）+接收机 antmodel 全部入 corr_meas——我方三样全缺而基础设施（antmodel_s/satant.rs/atx 解析）已齐备——cm 级残余与 north+1.8/vert-2.2cm 偏移量级吻合——落地后逐项消融验证 mean3d 收敛路径
 - 注意：exclude_eclipse 上游亦开——食期排除语义未查（次级嫌疑）
+
+## 2026-12-21 item 28 战役第一轮终裁——嫌疑全灭记录在案
+
+- 卫星 PCO/PCV 假设：**前案已死**（ledger line 94——ppp.conf 无 ANTEX 双侧零 PCO——config evidence）——本轮复核确认——接线反会引入背离（与潮汐同构）
+- 固体潮假设：本轮实证死（接线劣化 6 倍——参考生成无潮汐）
+- 接收机天线：ppp.conf 无 receiver atx 同死
+- **残余 mean3d 0.034（N+1.8cm/U-2.2cm）归因重新开放**——候选重排：(a) exclude_eclipse 食期排除语义 (b) 对流层映射/梯度细节 (c) GLO 链（multi-lane gap 0.297 主嫌疑在案）(d) OSB 应用细节——**下一轮开门实验：exclude_eclipse 上游语义考古+消融**
+- item 27 冷启动 max3d 12.8m 暂态：与 28 可能同根或独立——未攻
