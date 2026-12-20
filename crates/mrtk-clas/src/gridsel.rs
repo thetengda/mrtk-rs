@@ -120,7 +120,10 @@ pub fn find_grid_surround(cands: &[GridInfo]) -> Vec<usize> {
         let nd = (d[0] * d[0] + d[1] * d[1]).sqrt();
         if n12 > 0.0 && nd > 0.0 {
             let cosv = (dd12[0] * d[0] + dd12[1] * d[1]) / (n12 * nd);
-            if cosv.abs() < 0.9 {
+            // fidelity: upstream accepts any non-perfectly-collinear third
+            // grid (cos < 1.0) — a stricter threshold rejects valid lattice
+            // triples and shifts the interpolation geometry
+            if cosv.abs() < 1.0 {
                 third = Some(i);
                 dd13 = d;
                 break;

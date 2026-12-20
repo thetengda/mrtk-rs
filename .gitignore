@@ -33,3 +33,5 @@ upstream_replay/work157/*.stat
 upstream_replay/work157/*.log
 upstream_replay/work157/out/
 !upstream_replay/golden_157U.stat
+upstream_replay/work157/*.trace
+upstream_replay/work157/rtkrcv_2025*.stat
