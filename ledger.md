@@ -4821,3 +4821,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - miono.rs 全量移植：MT1 覆盖/MT2 改正、8 相位字节交错多帧组装（最长 40 帧）、帧间隔丢弃语义、mgfid 奇偶位匹配、无效系数哨兵、形状 id 0 矩形/1 圆形、init_miono/input_qzssl6d
 - l6route FnMut hook 化（Mcssr 可变借用需求）
 - 测试一次通过：L6E PRN205 与 iono PRN200 双车道丢帧语义——间隔后首帧不改状态、下一子帧指示恢复与无损一致
+
+### ★l6_route 路由车道+UBX L6 子系统（12-21）——utest 43/57
+- ubx.rs：UBX 流同步/校验和/RXM-QZSSL6 解码+路由（err-free stat==1 门/头部服务路由非消息位）——观测车道未移植在案
+- l6_route 测试 10 场景全绿（7 路由+3 null）——CLAS 10/MADOCA 15/iono 16/QZNMA 17 计数与上游一致、ephsat 一致性检查移植
+- 延期在案：clas_input_cssr reject/null 车道（CLAS 内部态）与 rtksvr_ssr_applicable 车道（rtksvr 子系统）——部分复现计数规则适用
