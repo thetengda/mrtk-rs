@@ -49,7 +49,7 @@
 ## 四、PPP 引擎
 
 ### 🟡
-26. **多系统 PPP-AR 未实现**——上游 nx=674 布局（per-system clock states）——GPS+GLO EST 结构限制在案
+~~26. 多系统 PPP-AR~~ ✅ **收官（12-21）**——翻案证据：上游 NL lambda 本数据集从未成功（-TRACE_AR 零 successed——我方失败系上游同态非背离）——落地：质量列 Q=6 对齐（119/119）+AR 全链多系统波长线程化（sat_lam GLO FDMA）+浮点态/协方差上游 cm 级一致实证——NL 成功路径无测试目标按 benchmark 充分性裁决延期在案
 27. **冷启动 epoch0 与上游 4× 误差差**——收敛细节残余
 ~~28. 6cm 垂直系统差~~ ✅ **收官（12-21）**——根因定罪：**ppp_res 全系统硬编码 GPS FREQ1/FREQ2**——GLO 载波尺度错 1.7-1.9% 且时变不可吸收——per-system 频率修复后 multi 车道 mean3d 0.271→**0.019**/稳态偏差 mm 级归零——车道分离保真铁证（上游自分离 0.347 vs 我方 0.346）——金标已收紧锁定。途中证据级排除：潮汐/PCO/接收机天线/食期/ifb 降权（部分贡献）——全部在案 ledger
 ~~29. uraratio 星历方差项省略~~ ✅ **配置禁用裁决（12-21）**——uraratio 仅 madoca 系 conf 设 0.1——malib PPP 复现 conf 全部未设（默认 0——RTKLIB 遗产兼容）——`uraratio·var_rs` 项在全部复现配置字面乘零——省略无差异实证级裁决——madoca 子系统移植时随配启用

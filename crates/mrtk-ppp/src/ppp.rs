@@ -907,7 +907,10 @@ pub fn ppp_epoch(
 
     // fidelity: mrtk_ppp.c pppos tail — ambiguity resolution on xp/Pp, validated by a
     // postfit ppp_res pass (iter=9); fixed states land in xa/Pa, quality 6 when NL-fixed
-    let mut quality = 5u8;
+    // fidelity: upstream stat=SOLQ_PPP(6) for every successful PPP solution —
+    // the AR outcome never changes the printed quality (SOLQ_FIX_WL is rebranded
+    // SOLQ_PPP at output, mrtk_ppp.c:1985). quality 5 here was a labeling divergence.
+    let quality = 6u8;
     let ret = if std::env::var("PPP_NOAR").is_ok() {
         0
     } else {
@@ -920,9 +923,6 @@ pub fn ppp_epoch(
             ppp.xa.copy_from_slice(&xp);
             ppp.pa.copy_from_slice(&pp);
             ar_valid = true;
-            if ret > 1 {
-                quality = 6;
-            }
         }
     }
     // fidelity: upstream update_stat writes the solution from xp/Pp whenever the AR

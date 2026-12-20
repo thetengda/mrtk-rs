@@ -376,20 +376,27 @@ fn main() {
                 ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
             }
         }
-        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr) {
+        if let Some((rr, qfix)) = ppp_epoch(&mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr) {
             last_time = Some(time);
             prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic(0)]));
             if let Ok(target) = std::env::var("PPP_DUMP_AT") {
                 if _n == target.parse::<usize>().unwrap_or(0) {
                     for o in &used {
                         let s = o.sat as usize;
+                        let nx = mrtk_ppp::ppp::NX;
+                        let ii = mrtk_ppp::ppp::ii(o.sat);
+                        let i1 = mrtk_ppp::ppp::ib(o.sat, 0);
+                        let i2 = mrtk_ppp::ppp::ib(o.sat, 1);
                         eprintln!(
-                            "st sat{:2} ztd={:.4} ion={:+.4} b1={:+.4} b2={:+.4}",
+                            "st sat{:2} ztd={:.4} ion={:+.4}({:.3}) b1={:+.4}({:.3}) b2={:+.4}({:.3})",
                             o.sat,
                             ppp.x[mrtk_ppp::ppp::it()],
-                            ppp.x[mrtk_ppp::ppp::ii(o.sat)],
-                            ppp.x[mrtk_ppp::ppp::ib(o.sat, 0)],
-                            ppp.x[mrtk_ppp::ppp::ib(o.sat, 1)]
+                            ppp.x[ii],
+                            ppp.p[ii + ii * nx].sqrt(),
+                            ppp.x[i1],
+                            ppp.p[i1 + i1 * nx].sqrt(),
+                            ppp.x[i2],
+                            ppp.p[i2 + i2 * nx].sqrt()
                         );
                         let _ = s;
                     }
@@ -410,7 +417,7 @@ fn main() {
                 pos[0].to_degrees(),
                 pos[1].to_degrees(),
                 pos[2],
-                5,
+                qfix,
                 used.len()
             );
         }

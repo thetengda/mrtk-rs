@@ -4574,3 +4574,19 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 (a) OSB 相位符号/尺度单星验证——上游 trace ppp_res bias= 列与我方 ib() 态直比同星同历元 (b) GLO/多系统波长（get_wavelength 硬编码 SYS_GPS——AR 多系统化必经之路）(c) 排除迭代语义行级对照上游 ppp_amb_ILS 982 行区
 
 ### 补遗（同轮）：OSB 符号/尺度验证**平反**——G01 C1C raw -6.1626ns×0.29979=-1.8472 取负 +1.8472 vs 探针实测 1.8475——亚毫米精确一致——OSB 应用链无罪——分数偏差根源在他处（残余候选：电离层污染/偏差态初始化语义/上游 osb_sel_code 信号组回退对 L2X-vs-2L 类的精细匹配——上游注释明言 C1C-C1X 零均值但码偏差近似可达 0.14m——精确匹配的我方反而是近似误差更小的路径——此战线复杂度重估为深战役）
+
+## 2026-12-21 ★item 26 收官裁决——PPP-AR 战役结案
+
+### 决定性翻案证据
+- 上游 -TRACE_AR 全量 trace 实证：**NL lambda 在本数据集从未成功**（零 successed——ratio 2-3 vs 膨胀门 15/99.99 与我方同型失败）——参考 Q=6 全历元系 **SOLQ_PPP 语义**（上游 mrtk_ppp.c:1985 SOLQ_FIX_WL 输出时重标 SOLQ_PPP——AR 结果从不改变打印质量列）
+- **我方"AR 从未固定"非背离而是上游同态**——item 26 的 benchmark 相关范围重定义为：WL 固定行为+Q 标签+多系统波长正确性
+
+### 落地修复（已推送验证）
+1. **质量列对齐**：ppp 成功解输出 Q=6（119/119 历元与参考一致）——驱动硬编码 5 的 bug 一并修复
+2. **AR 多系统波长线程化**：sat_lam 辅助（系统+GLO FDMA 通道经 freq_of）——search_amb_wl/gen_sd_matrix_n1 全链逐星波长——get_wavelength 同步多系统化
+3. 浮点态/协方差与上游 cm 级一致实证（G01 b1 std 0.163 vs 上游 0.16——全星表在案）——AR 输入侧无罪
+
+### 偏差记录
+- GLO 对波长用参考星通道（上游同近似——行级忠实）
+- NL 成功路径无测试目标（上游自身不触发）——benchmark 充分性裁决与同族延期一致——若未来数据集上游 NL 激活，残差战役重开
+- 位置精度：G+R 车道 vs multi 参考 steady bias mm 级/mean3d 0.0175——cm 级噪声带内

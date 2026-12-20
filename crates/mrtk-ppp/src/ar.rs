@@ -14,8 +14,6 @@ const MIN_MATCH_RATE: f64 = 0.10;
 const REL_MATCH_RATE: f64 = 0.90;
 const MAX_FRAC_WL_FIX: f64 = 0.20;
 const MAX_STD_WL_FIX: f64 = 1.00;
-/// fidelity: GPS L1/L2 wavelengths (sat2freq of the signal plan; GPS-only v1)
-const LAM: [f64; 2] = [CLIGHT / 1.57542e9, CLIGHT / 1.22760e9];
 
 fn sqr(x: f64) -> f64 {
     x * x
@@ -99,6 +97,19 @@ fn gen_sat_sd(
     ns
 }
 
+/// per-satellite L1/L2 wavelengths with system and GLONASS FDMA channel
+/// threading — fidelity: upstream get_wavelength per-pair reference satellite.
+/// GLO pairs use the reference satellite's channel per upstream approximation.
+fn sat_lam(ppp: &Ppp, sat: i32) -> [f64; 2] {
+    let (navsys, _) = mrtk_nav::satpos::satsys(sat);
+    let mut out = [0.0f64; 2];
+    for (i, l) in out.iter_mut().enumerate() {
+        let f = crate::ppp::freq_of(ppp, navsys, sat, i);
+        *l = if f > 0.0 { CLIGHT / f } else { 0.0 };
+    }
+    out
+}
+
 /// fidelity: search_amb_wl — round the widelane float ambiguity per SD pair;
 /// reject when fraction or std exceeds thresholds. Returns count fixed.
 #[allow(clippy::too_many_arguments)]
@@ -129,13 +140,19 @@ fn search_amb_wl(
             sat2[i] = 0;
             continue;
         }
-        let b = (x[j1] / LAM[0] - x[j2] / LAM[1]) - (x[k1] / LAM[0] - x[k2] / LAM[1]);
+        let lam = sat_lam(ppp, sat1[i]);
+        if lam[0] == 0.0 || lam[1] == 0.0 {
+            sat1[i] = 0;
+            sat2[i] = 0;
+            continue;
+        }
+        let b = (x[j1] / lam[0] - x[j2] / lam[1]) - (x[k1] / lam[0] - x[k2] / lam[1]);
         let n = b.round();
         let frac = (n - b).abs();
-        let mut var = p[j1 + j1 * NX] / sqr(LAM[0]) + p[j2 + j2 * NX] / sqr(LAM[1])
-            - 2.0 * p[j1 + j2 * NX] / (LAM[0] * LAM[1]);
-        var += p[k1 + k1 * NX] / sqr(LAM[0]) + p[k2 + k2 * NX] / sqr(LAM[1])
-            - 2.0 * p[k1 + k2 * NX] / (LAM[0] * LAM[1]);
+        let mut var = p[j1 + j1 * NX] / sqr(lam[0]) + p[j2 + j2 * NX] / sqr(lam[1])
+            - 2.0 * p[j1 + j2 * NX] / (lam[0] * lam[1]);
+        var += p[k1 + k1 * NX] / sqr(lam[0]) + p[k2 + k2 * NX] / sqr(lam[1])
+            - 2.0 * p[k1 + k2 * NX] / (lam[0] * lam[1]);
         if var.sqrt() > MAX_STD_WL_FIX || frac > MAX_FRAC_WL_FIX {
             sat1[i] = 0;
             sat2[i] = 0;
@@ -145,10 +162,10 @@ fn search_amb_wl(
         sat2s[na] = sat2[i];
         a[na] = b;
         nn[na] = n;
-        d[j1 + na * NX] = 1.0 / LAM[0];
-        d[j2 + na * NX] = -1.0 / LAM[1];
-        d[k1 + na * NX] = -1.0 / LAM[0];
-        d[k2 + na * NX] = 1.0 / LAM[1];
+        d[j1 + na * NX] = 1.0 / lam[0];
+        d[j2 + na * NX] = -1.0 / lam[1];
+        d[k1 + na * NX] = -1.0 / lam[0];
+        d[k2 + na * NX] = 1.0 / lam[1];
         ppp.ssat[(sat1s[na] - 1) as usize].fix[1] = 1;
         ppp.ssat[(sat2s[na] - 1) as usize].fix[1] = 1;
         na += 1;
@@ -159,6 +176,7 @@ fn search_amb_wl(
 /// fidelity: gen_sd_matrix_n1 — N1 (L1) narrow-lane SD design matrix plus a=D'x, Q=D'PD
 #[allow(clippy::too_many_arguments)]
 fn gen_sd_matrix_n1(
+    ppp: &Ppp,
     x: &[f64],
     p: &[f64],
     sat1: &[i32],
@@ -184,10 +202,14 @@ fn gen_sd_matrix_n1(
         if x[j] == 0.0 || x[k] == 0.0 {
             continue;
         }
+        let lam = sat_lam(ppp, sat1[i]);
+        if lam[0] == 0.0 {
+            continue;
+        }
         sat1s[na] = sat1[i];
         sat2s[na] = sat2[i];
-        d[j + na * NX] = 1.0 / LAM[0];
-        d[k + na * NX] = -1.0 / LAM[0];
+        d[j + na * NX] = 1.0 / lam[0];
+        d[k + na * NX] = -1.0 / lam[0];
         ind.push((j, k));
         na += 1;
     }
@@ -407,7 +429,7 @@ pub fn ppp_amb_ils(
     for it in 0..ppp.opt.armaxiter.max(1) {
         iter = it;
         let na1 = gen_sd_matrix_n1(
-            x, p, &sat1, &sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut q, &mut d,
+            ppp, x, p, &sat1, &sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut q, &mut d,
         );
         if na1 < MIN_AMB_RES {
             na = 0;
@@ -460,20 +482,30 @@ pub fn ppp_ar(
 /// frequency. upstream resolves the slot through the sigplan; our obs slots
 /// are already freq-indexed under the same default layout
 pub fn get_wavelength(sat: i32, obs: &[&Obs], lam: &mut [f64]) {
-    use mrtk_io::sigplan::{freq_idx2freq_num, freq_num2freq, SigPlan, SYS_GPS};
+    use mrtk_io::sigplan::{freq_idx2freq_num, freq_num2freq, SigPlan};
+    use mrtk_nav::satpos::{satsys, NavSys};
     let plan = SigPlan::default_layout();
+    let (navsys, _) = satsys(sat);
+    let sysbits = match navsys {
+        NavSys::Gps => mrtk_io::sigplan::SYS_GPS,
+        NavSys::Glo => mrtk_io::sigplan::SYS_GLO,
+        NavSys::Gal => mrtk_io::sigplan::SYS_GAL,
+        NavSys::Qzs => mrtk_io::sigplan::SYS_QZS,
+        NavSys::Cmp => mrtk_io::sigplan::SYS_CMP,
+        NavSys::Sbs => mrtk_io::sigplan::SYS_SBS,
+        NavSys::Irn => mrtk_io::sigplan::SYS_IRN,
+    };
     let o = obs.iter().find(|o| o.sat == sat);
     for (i, l) in lam.iter_mut().enumerate() {
         let code = o.and_then(|o| o.code.get(i).copied()).filter(|&c| c != 0);
         if let Some(c) = code {
             // observed code wins — the CODE's own band frequency, not the slot's
             let fnum = mrtk_io::sigplan::code2freq_num(c as u8);
-            let freq = freq_num2freq(SYS_GPS, fnum, 0, Some(&plan));
+            let freq = freq_num2freq(sysbits, fnum, 0, Some(&plan));
             *l = if freq > 0.0 { CLIGHT / freq } else { 0.0 };
         } else {
-            let sys = SYS_GPS; // test scope: GPS/BDS-3 distinction out of scope
-            let fnum = freq_idx2freq_num(sys, i, Some(&plan));
-            let freq = freq_num2freq(sys, fnum, 0, Some(&plan));
+            let fnum = freq_idx2freq_num(sysbits, i, Some(&plan));
+            let freq = freq_num2freq(sysbits, fnum, 0, Some(&plan));
             *l = if freq > 0.0 { CLIGHT / freq } else { 0.0 };
         }
     }
