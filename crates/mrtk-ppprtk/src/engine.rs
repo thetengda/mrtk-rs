@@ -469,6 +469,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         }
     }
     let pre_x = eng.x.clone();
+    let pre_p = eng.p.clone();
     eng.x = upd.xp;
     eng.p = upd.pp;
     // fidelity: upstream validation chi comes from POSTFIT residuals (TRD-pass
@@ -515,6 +516,102 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 "pfchi t={:.0} chi={:.3} cnt={}",
                 inp.time_gps_s, eng.postfit_chi, cnt
             );
+        }
+    }
+    // fidelity: upstream chi-driven iterative rejection — the SND pass validates
+    // postfit residuals; if chi fails, the pre-update state is RESTORED and the
+    // update redone without the worst measurement. linear-model implementation:
+    // postfit residuals via the exact identity, retry up to 2 times
+    if std::env::var("NO_ITERREJ").is_err() {
+        for _iter in 0..2 {
+            if eng.postfit_chi < 1.0 || kacc < 6 {
+                break;
+            }
+            // find worst normalized postfit carrier row
+            let dx: Vec<f64> = (0..nx).map(|i| eng.x[i] - pre_x[i]).collect();
+            let mut worst: Option<(usize, f64)> = None;
+            for (row, vr) in v_acc.iter().enumerate().take(kacc) {
+                let fl = if rt.iv[row] < out.vflg.len() {
+                    out.vflg[rt.iv[row]]
+                } else {
+                    0
+                };
+                let ty = (fl >> 4) & 0xF;
+                if ty != 0 {
+                    continue;
+                }
+                let mut corr = 0.0;
+                for (c, &dc) in dx.iter().enumerate().take(nx) {
+                    let hv = h_acc.get(c + row * nx).copied().unwrap_or(0.0);
+                    if hv != 0.0 {
+                        corr += hv * dc;
+                    }
+                }
+                let vp = vr - corr;
+                let q = r_acc.get(row + row * kacc).copied().unwrap_or(1.0).max(1e-6);
+                let norm = vp * vp / q;
+                if worst.map_or(true, |w| norm > w.1) {
+                    worst = Some((row, norm));
+                }
+            }
+            let Some((wrow, wnorm)) = worst else { break };
+            if wnorm < 9.0 {
+                break; // worst row within 3-sigma — chi inflation is diffuse
+            }
+            // restore pre-update state and redo without the worst row
+            eng.x = pre_x.clone();
+            eng.p = pre_p.clone();
+            let fl = out.vflg[rt.iv[wrow]];
+            let si = ((fl >> 8) & 0xFF) as usize;
+            let fr = (fl & 0xF) as usize;
+            if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+                eng.ssat[si].vsat[fr] = false;
+            }
+            let mut iv2 = rt.iv.clone();
+            iv2.retain(|&x| x != rt.iv[wrow]);
+            if iv2.len() < 4 {
+                break;
+            }
+            let (v_a2, h_a2, r_a2) = crate::filter::select_rows(&out.v, &h, &r, &iv2, nx, nv);
+            let Some(upd2) = filter2_update(&eng.x, &eng.p, &h_a2, &v_a2, &r_a2, nx, iv2.len())
+            else {
+                break;
+            };
+            eng.x = upd2.xp;
+            eng.p = upd2.pp;
+            // recompute postfit chi over the new set
+            let dx2: Vec<f64> = (0..nx).map(|i| eng.x[i] - pre_x[i]).collect();
+            let mut vv = 0.0;
+            let mut cnt = 0usize;
+            for (row, vr) in v_a2.iter().enumerate().take(iv2.len()) {
+                let fl = if iv2[row] < out.vflg.len() { out.vflg[iv2[row]] } else { 0 };
+                if ((fl >> 4) & 0xF) != 0 {
+                    continue;
+                }
+                let mut corr = 0.0;
+                for (c, &dc) in dx2.iter().enumerate().take(nx) {
+                    let hv = h_a2.get(c + row * nx).copied().unwrap_or(0.0);
+                    if hv != 0.0 {
+                        corr += hv * dc;
+                    }
+                }
+                let vp = vr - corr;
+                let q = r_a2.get(row + row * iv2.len()).copied().unwrap_or(1.0).max(1e-6);
+                vv += vp * vp / q;
+                cnt += 1;
+            }
+            let np = 3usize;
+            eng.postfit_chi = if cnt > np {
+                vv / crate::state::CHISQR[(cnt - np - 1).min(crate::state::CHISQR.len() - 1)]
+            } else {
+                0.0
+            };
+            if std::env::var("ITERREJ_DEBUG").is_ok() {
+                eprintln!(
+                    "iterrej t={:.0} dropped row{} (norm {:.1}) chi now {:.2}",
+                    inp.time_gps_s, wrow, wnorm, eng.postfit_chi
+                );
+            }
         }
     }
     // experiment: upstream runs a second filter pass per epoch (SND stage) —
