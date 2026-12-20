@@ -4360,3 +4360,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 **12-20/21 会战总计**：PPP-RTK median 0.848→0.053m/98% fixed——utest 7/20——修复链 POS_RESEED/xa/REHOLD/QZSS车道/cbias/chi/L2降权/relatv——全部入库
 
 ## innovation 门移植（12-21 03:20）——ddres_x 保真化：maxinno/maxinno_code 门+新初始化偏差 10x 放宽（P 管线改造）——rtk 金标全绿无回归——**utest innovation/prefit_gate 复刻待续：ddres_x 私有+深耦合 Rtk 结构——需专用脚手架（暴露 API 或 pub(crate) 测试注入）——预估 40-60min 接续**
+
+## utest 8/20（12-21 03:50）——innovation 门金标复刻完成——门本体同期移植（maxinno/maxinno_code+10x 放宽）——剩余：prefit_gate/lli/glo_ar/iflc/pppiono_region/clas_si/l6/l6seq/net14/trop_list/health 系列——**prefit_gate 与 innovation 共享脚手架——接续成本最低**——全部 CI 绿
