@@ -4538,3 +4538,10 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - **由此 multi 参考相对 GPS-only 的 0.27m 移动全部由 GLO 驱动**——item 28 精确收敛为 G+R 车道平价问题（我方 G+R vs multi 参考 0.257）
 - ★**第一结构缺口锁定**：我方 multi 车道用 27-33 星（含 E/J）vs 上游 12-13 星（仅 G+R）——**卫星准入宽松度差异本身是保真 bug**——上游 pppsig/偏差准入失败剔除语义我方未复刻
 - **下轮双开门刀**：(a) 上游 GLO/E/J 准入剔除路径行级考古（corr_meas "bias does not exist" continue / pppsig 双频配对要求）——复刻严格准入 (b) 我方 G+R 残差与上游 trace 逐星对照——GLO 残余链消差
+
+## 2026-12-21 item 28 战役本轮终态——战场完全收敛
+
+- 决定性隔离实验（ifb 修复后二进制）：**G+R 车道与 multi 车道对 multi 参考偏离完全相同**（n-0.152/e-0.088/v+0.159/mean3d 0.271）——E/J/C 卫星在我方解中无实质影响（或无害）——**全部残余在 GLO 交互链**
+- 逻辑闭环：GPS-only 已证亚毫米——G+R 偏离 0.27——上游 multi 实亦仅用 G+R——**问题精确定义：上游加入 GLO 使其解移动 +0.27m 量级而我方 GLO 影响力/符号不同**
+- 信号层考古发现：ECJ02 Galileo 二频为 E5b(C7Q) 非 E5a——QZS 无 L5 走 L2L 回退（上游 auto-signal 日志实证）——上游 E/J 零参与系信号准入链结果——我方宽松准入无害但非正典——严格化列入结构清单
+- **GLO 交互嫌疑终排**（下轮开门）：(a) per-system 接收机钟状态（clk_index(sat) 系统映射——GLO 独立钟差状态我方是否建模）(b) udbias GLO 码偏差处理 (c) GLO 残差上游 trace 逐星对照（资产就位）——(a) 为第一刀：若上游 GLO 有独立钟状态而我方共用，GLO 系统钟差将由位置/对流层吸收——直接产生恒定系统偏差
