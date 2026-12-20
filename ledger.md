@@ -4380,3 +4380,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## 脚手架基础设施落地（12-21 05:50）——setbits 移植完成——trop_list/net14 所需位打包器齐备——**trop_list 复刻路径：put_head/put_atmos/put_grid 位布局照抄上游测试+input_subframe 馈入解码链——预估 1-1.5h**——段末状态：全部推送 CI 绿 81 测试套件绿
 
 ## net14 战役取证链（12-21 06:40——未收官接续规范）——①**CLAS_MAX_NETWORK 分歧修复已入库**：上游=13（网络 1-12）vs 我方 32——net14 无银行行归属语义对齐②**未解：net14 槽位写入抑制**——网格解码计数正常（nmsg 双增）但 next_trop 不进位——slot0 时间戳异常（weekstart-30 量级——**tow 重建链 suspect**——tow0/tow_last 周-时拼接与上游小时上下文语义偏差嫌疑）——脚手架+harness+仪表化在案（golden_net14_utest.rs ignore 标注）——接续：精读上游 check_week_ref/tow 拼接 vs 我方 decode_cssr_head——**附带发现：该 tow 链异常可能波及主战场改正时代对齐——优先级提升**
+
+## ★★ 重大根因修复+回归悬案（12-21 07:20——最高优先级接续）——**银行改正时间捕获 bug 修复**：time_gps_s 原在消息头解码前用前一消息（mask）tow 捕获——不同改正历元坍缩同槽——修复为上游语义（l6->time=gpst2time(week,tow)头解码后）——net14 测试全绿——**但 239Q 回归 median 0.053→0.246/fixed 2688→2319**——上游对齐与基准冲突——**调查方向①检索链时间键依赖旧行为：改正检索（vintage 60s 对齐机制）在错误时间基准上被调谐——真实语义下时代错位②时内重建（12bit+tow0）跨小时边界缺陷③真实数据改正历元分布探针**——**此修复揭示的可能是整个改正时代链的系统性错位——主战场精度战役的关键级线索**——接续第一优先

@@ -197,13 +197,11 @@ fn run_case(atmos: bool, tag: &str) {
 }
 
 #[test]
-#[ignore = "investigation in progress — net14 slot write suppressed; tow-reconstruction chain suspect (ledger 12-21)"]
 fn net14_grid() {
     run_case(false, "ST9");
 }
 
 #[test]
-#[ignore = "same as net14_grid"]
 fn net14_atmos() {
     run_case(true, "ST12");
 }
