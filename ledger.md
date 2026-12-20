@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr_init 语义复现（54/57，本窗口）
+
+- mrtk-rtksvr crate 新建：RtkSvr 结构（rtksvr_t 全字段语义——state/cycle/format/solopt/rtk/nb/缓冲/obs 3×128 环/nav/sbsmsg/stream×8/命令）+rtksvrinit/rtksvrnew 语义
+- **记录在案例外（类别 1 语言固有）**：上游测试逐字节 memcmp 两个构造路径（含 C 布局 padding）——Rust 无对应意义；所有值级断言全部复现（规范初始化与内容无关/nav 表尺寸 MAXSAT×4/NSATGLO×2/NSATSBS×2/solbuf 空/stream 无端口/raw/rtcm 零值）
+- 实现注记：服务器结构 MB 级——测试线程默认栈不足，于大栈线程运行（上游 CLAUDE.md 7.1 同旨——large struct 必须堆分配）
+- 开门：rtksvr_lifecycle 需服务器线程+流处理循环；rcvcmd_events 需命令注入事件——rtksvr.c 1831 行全量移植战役
+
 ## Setup
 - Local workspace /home/ubuntu/repos/mrtk-rs; GitHub repo pending user creation (propose_new_repo card); push when available
 - Ruling: execute locally before repo exists — user ordered execution + repo creation; local work loses nothing — none

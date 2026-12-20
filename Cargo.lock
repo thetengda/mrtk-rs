@@ -178,6 +178,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mrtk-rtksvr"
+version = "0.1.0"
+dependencies = [
+ "mrtk-core",
+ "mrtk-nav",
+ "mrtk-opt",
+ "mrtk-post",
+ "mrtk-rcv",
+ "mrtk-rtcm",
+ "mrtk-rtk",
+ "mrtk-stream",
+]
+
+[[package]]
 name = "mrtk-spp"
 version = "0.1.0"
 dependencies = [
