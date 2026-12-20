@@ -993,13 +993,16 @@ fn main() {
                     .map(|d| d.time_gps_s);
                 // fidelity: mrtk_clas_osr.c corrmeas inconsistency check —
                 // STEC time must satisfy 0 <= stec_time - pbias_time < 30s,
-                // else the correction combination is vintage-inconsistent and
-                // upstream rejects it; mirror by dropping the iono correction
+                // else upstream rejects the satellite outright (return 0) —
+                // keeping it with a zeroed iono correction injects the full
+                // ionosphere into the filter (the iono states then absorb
+                // decimetre-scale systematic error — IONO_DUMP evidence)
                 if let Some(st) = stec_time {
                     let pbias_t = corr.time[(o.sat - 1) as usize][5];
                     let dtv = st - pbias_t;
                     if pbias_t > 0.0 && (dtv < 0.0 || dtv >= 30.0) {
-                        osr.iono = 0.0;
+                        drop_consistent += 1;
+                        continue;
                     }
                 }
                 let pb: Vec<f64> = osr.pbias[..2].to_vec();
@@ -1675,7 +1678,10 @@ fn main() {
                         let var = eng.p[ii + ii * eng.x.len()];
                         eprintln!(
                             "ionst t={} sat{} iono={:+.4} std={:.4}",
-                            sec, sat, eng.x[ii], var.sqrt()
+                            sec,
+                            sat,
+                            eng.x[ii],
+                            var.sqrt()
                         );
                     }
                 }
