@@ -152,6 +152,7 @@ dependencies = [
 name = "mrtk-rcv"
 version = "0.1.0"
 dependencies = [
+ "mrtk-clas",
  "mrtk-core",
  "mrtk-io",
  "mrtk-nav",

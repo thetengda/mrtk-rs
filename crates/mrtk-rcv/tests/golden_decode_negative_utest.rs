@@ -303,3 +303,69 @@ fn golden_decode_negative_toml_cuts() {
         k += if k + 37 <= n { 37 } else { n - k };
     }
 }
+
+/// fidelity: test_l6 — valid frames decode positive; frames with the data
+/// part damaged (49-bit header kept) and 97-offset cuts must never crash
+fn test_l6(name: &str, dir: &str, seedname: &str, skip: usize, feed: &dyn Fn(&[u8]) -> i32) {
+    let seed = std::fs::read(format!("{CORPUS}/{dir}/{seedname}")).expect("corpus");
+    let n = seed.len() - skip;
+    let d = &seed[skip..];
+    let ndec = feed(d);
+    assert!(ndec > 0, "{name} valid frames decode ({ndec} messages)");
+    for pass in 0..8u32 {
+        let mut state = 777u32 + pass;
+        let mut buf = d.to_vec();
+        let mut i = 0;
+        while i + 250 <= n {
+            for j in 7..218 {
+                buf[i + j] = if pass == 0 {
+                    0xFF
+                } else if pass == 1 {
+                    0x00
+                } else {
+                    lcg(&mut state)
+                };
+            }
+            i += 250;
+        }
+        feed(&buf);
+    }
+    let mut k = 1;
+    while k < n {
+        feed(&d[..k]);
+        k += 97;
+    }
+}
+
+fn feed_clas(d: &[u8]) -> i32 {
+    let mut ch = mrtk_clas::dispatch::ChannelState::default();
+    let mut ndec = 0;
+    for &b in d {
+        ndec += mrtk_clas::dispatch::feed_byte(&mut ch, b, 2400) as i32;
+    }
+    ndec
+}
+
+fn feed_l6d(d: &[u8]) -> i32 {
+    let mut md = mrtk_rcv::miono::MdcL6d::default();
+    let mut ndec = 0;
+    for &b in d {
+        if mrtk_rcv::miono::input_qzssl6d(&mut md, b) == 10 {
+            ndec += 1;
+        }
+    }
+    ndec
+}
+
+#[test]
+fn golden_decode_negative_l6() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            test_l6("clas", "clas", "2025_157_ch1_30f", 1, &feed_clas);
+            test_l6("l6d", "l6d", "2025_157_200_b", 0, &feed_l6d);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
