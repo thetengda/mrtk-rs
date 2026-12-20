@@ -4647,3 +4647,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - **已在**：#392 tow0+hourly 重构（decode_cssr_head 整点回绕推进）/逐 subtype week_ref+tow_ref/ftag 帧缺口丢弃/#363 帧组装——set_l6tag setter 已补（feed_byte 前注入）
 - **缺口**：①time_gps_s 未接 week_ref（feed_byte week 参数固定——场景 7/8 周翻滚不可复现直至接通）②anchor_week_ref 跨通道借用简化（场景 12/13/15/16 待 l6mrg ctx 层）③l6buf.time 等价物=tow_last 可用于场景 5-9 校验
 - **复现切分**：第一批场景 1-4/2b/9-11/14（单通道机械）——第二批 5-8（week_ref 接通 time_gps_s 后）——第三批 12-16（多通道 ctx——l6mrg 车道）
+
+### clas_l6 第一批落地（12-21）——场景 1-4/2b 一次通过
+- 帧连续性五场景全绿（32/30/32/30/32 鉴别性预期——缺口/倒退/恢复语义实证）
+- 计数口径：nmsg[3] subtype 计数器增量替代上游 decode==10 循环（语义等价——ST3 解码事件）
+- 剩余批次按在案切分推进
