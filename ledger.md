@@ -4815,3 +4815,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - bds.rs：BDS 代际表全语义——set_bds2prn 重置先于解析（拒绝亦重置为空）/parse_bdslist 精确拒绝（尾随文本/不完整范围/超长整体拒绝）/IGSO 默认 C06-C08 显式替换语义/GEO 默认 C01-C04
 - 上游不一致记录在案：①尾部扫描步进 12 位可越界读入相邻结构体内存（上游隐性 UB）——我方零扩展读取等效复现观测行为 ②sigcode BD2/BD3 判别初版反向已修正（satsys_bd2==SYS_CMP 即非 BD2 用 BD3 表——默认全 BD3）
 - OBSCODES 权威表再裁决：6E=60/2Q=41/4A=66/4B=67/4X=68/1D=56/6A=30/6B=31/6C=32——初版凭摘要编码多处错误已修正（规则复申：协议常数必须查上游源文件）
+
+### ★madoca_l6gap+SBF L6 车道+miono 子系统（12-21）——utest 42/57
+- sbf.rs：QZSRawL6/4270/4271 解码+路由（SVID/prn/RS 校验门/l6tag/ephsat/l6frame 存储）——Raw 增 mcssr/ssr 内嵌存储
+- miono.rs 全量移植：MT1 覆盖/MT2 改正、8 相位字节交错多帧组装（最长 40 帧）、帧间隔丢弃语义、mgfid 奇偶位匹配、无效系数哨兵、形状 id 0 矩形/1 圆形、init_miono/input_qzssl6d
+- l6route FnMut hook 化（Mcssr 可变借用需求）
+- 测试一次通过：L6E PRN205 与 iono PRN200 双车道丢帧语义——间隔后首帧不改状态、下一子帧指示恢复与无损一致

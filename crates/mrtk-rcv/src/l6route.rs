@@ -185,7 +185,7 @@ pub fn l6_service_expected(h: &L6Header) -> bool {
     h.svc == info.svc
 }
 
-pub type L6eHook<'a> = dyn Fn(&[u8]) -> i32 + 'a;
+pub type L6eHook<'a> = dyn FnMut(&[u8]) -> i32 + 'a;
 
 /// fidelity: decode_qzss_l6frame — routing only; the MADOCA SSR body decode
 /// (decode_qzss_l6emsg -> 15) lands with the MADOCA campaign. The `l6e_decode`
@@ -194,7 +194,7 @@ pub fn decode_qzss_l6frame(
     buff: &[u8],
     is_l6d: bool,
     _tag: f64,
-    l6e_decode: Option<&L6eHook<'_>>,
+    mut l6e_decode: Option<&mut L6eHook<'_>>,
 ) -> i32 {
     let (_ok, hdr) = l6_parse_header(buff);
     let _ = l6_service_expected(&hdr);
@@ -203,7 +203,7 @@ pub fn decode_qzss_l6frame(
         L6_SVC_MADOCA_IONO => 16,
         L6_SVC_QZNMA => 17,
         L6_SVC_MADOCA => {
-            let ret = l6e_decode.map(|f| f(buff)).unwrap_or(0);
+            let ret = l6e_decode.as_mut().map(|f| f(buff)).unwrap_or(0);
             if ret == 10 {
                 15
             } else {
@@ -214,7 +214,7 @@ pub fn decode_qzss_l6frame(
             if is_l6d {
                 0 /* L6D null dropped before the CLAS demux */
             } else {
-                let ret = l6e_decode.map(|f| f(buff)).unwrap_or(0);
+                let ret = l6e_decode.as_mut().map(|f| f(buff)).unwrap_or(0);
                 if ret == 10 {
                     15
                 } else {

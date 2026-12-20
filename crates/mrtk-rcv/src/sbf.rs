@@ -119,6 +119,15 @@ pub struct Raw {
     pub nbyte: usize,
     pub len: usize,
     pub buff: [u8; 8192],
+    /// fidelity: raw->l6tag — receiver time tag of the last L6 frame
+    pub l6tag: f64,
+    /// fidelity: raw->ephsat — L6D satellite of the last routed frame
+    pub ephsat: i32,
+    /// MADOCA CSSR decoder control + correction store (rtcm-side upstream)
+    pub mcssr: crate::mcssr::Mcssr,
+    pub ssr: Vec<crate::mcssr::Ssr>,
+    /// fidelity: rtcm->buff of the last routed L6 frame (250 bytes)
+    pub l6frame: [u8; 250],
 }
 
 impl Default for Raw {
@@ -135,6 +144,11 @@ impl Default for Raw {
             nbyte: 0,
             len: 0,
             buff: [0; 8192],
+            l6tag: 0.0,
+            ephsat: 0,
+            mcssr: crate::mcssr::Mcssr::default(),
+            ssr: vec![crate::mcssr::Ssr::default(); crate::mcssr::MAXSAT],
+            l6frame: [0; 250],
         }
     }
 }
@@ -497,6 +511,55 @@ pub fn input_sbf(raw: &mut Raw, data: u8) -> i32 {
     decode_sbf(raw)
 }
 
+/// fidelity: decode_qzsrawl6 — QZSRawL6/L6D/L6E shared header + 250-byte frame;
+/// routed by the L6 header service (not the Source field), parity failure is
+/// a frame error. The MADOCA L6E body decode runs through the hook.
+pub fn decode_qzsrawl6(raw: &mut Raw) -> i32 {
+    let len = raw.len;
+    if len < 272 {
+        return -1;
+    }
+    let p = 8usize; /* jump to TOW location */
+    let tow = u4(&raw.buff.clone(), p);
+    let week = u2(&raw.buff.clone(), p + 4) as i32;
+    let svid = u1(&raw.buff, p + 6) as i32;
+    let parity = u1(&raw.buff, p + 7);
+    let source = u1(&raw.buff, p + 9);
+    let prn = svid - 180 + 193 - 1; /* MINPRNQZS 193 */
+    let sat = crate::mcssr::satno(crate::mcssr::SYS_QZS, prn);
+    if sat == 0 {
+        return -1;
+    }
+    if parity == 0 {
+        return -1; /* RS decode error at the receiver */
+    }
+    let mut buff = [0u8; 256];
+    let mut j = 0usize;
+    for i in 0..63 {
+        let w = u4(&raw.buff.clone(), p + 12 + i * 4);
+        buff[j] = ((w >> 24) & 0xFF) as u8;
+        buff[1 + j] = ((w >> 16) & 0xFF) as u8;
+        buff[2 + j] = ((w >> 8) & 0xFF) as u8;
+        buff[3 + j] = (w & 0xFF) as u8;
+        j += 4;
+    }
+    raw.l6tag = week as f64 * 604800.0 + tow as f64 * 0.001;
+    raw.mcssr.ftag = raw.l6tag;
+    raw.l6frame.copy_from_slice(&buff[..250]);
+    let frame: &[u8] = &buff[..250];
+    let mut mc = std::mem::take(&mut raw.mcssr);
+    let mut ssr_store = std::mem::take(&mut raw.ssr);
+    let l6e = |fr: &[u8]| -> i32 { crate::mcssr::decode_qzss_l6emsg(&mut mc, fr, &mut ssr_store) };
+    let mut l6e = l6e;
+    let ret = crate::l6route::decode_qzss_l6frame(frame, source == 1, raw.l6tag, Some(&mut l6e));
+    raw.mcssr = mc;
+    raw.ssr = ssr_store;
+    if ret == 10 || ret == 16 {
+        raw.ephsat = sat;
+    }
+    ret
+}
+
 fn decode_sbf(raw: &mut Raw) -> i32 {
     let type_ = u16::from_le_bytes([raw.buff[4], raw.buff[5]]) & 0x1fff;
     let len = raw.len;
@@ -515,6 +578,7 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
     raw.time = Gtime::gpst(week as i32, tow as f64 * 0.001);
     match type_ {
         4027 => decode_measepoch(raw),
+        4069 | 4270 | 4271 => decode_qzsrawl6(raw),
         _ => 0,
     }
 }
