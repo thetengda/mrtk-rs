@@ -1496,6 +1496,13 @@ fn ppp_res(
             // that otherwise destabilizes the position/ztd/clock near-singular direction.
             var += 0.01 * 0.01; // shortcut: uraratio*var_rs ephemeris term omitted (mm-level for precise orbits), upgrade when multi-GNSS PPP-AR needs it
             var += 0.0; // trop/iono state variance contributions upstream: vart + C²vari
+                        // fidelity: mrtk_ppp.c:1826 — GLONASS pseudorange measurements carry
+                        // FDMA channel-dependent inter-frequency biases (~0.6m); upstream inflates
+                        // the measurement noise instead of estimating a state, keeping the carrier
+                        // at full weight while the biased code is de-weighted
+            if matches!(sat_sys, mrtk_nav::satpos::NavSys::Glo) && !is_phase {
+                var += 0.6 * 0.6; // VAR_GLO_IFB
+            }
             rvec.push(var);
             // prefit rejection — fidelity: upstream excludes the whole satellite, sticky
             if prefit && yv.abs() > MAXINNO {

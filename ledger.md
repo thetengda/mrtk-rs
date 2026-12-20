@@ -4518,3 +4518,15 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 参考 nsat 6-8 之谜消解方向：nsat 或为固定子集计数（Q=6 全程）——非参与星数
 - **GLO 嫌疑终排**：(a) **ifb 链间偏差**——上游逐星 ifb 字段存在——GLONASS FDMA 码偏差逐通道不同是 PPP 文献级经典问题——我方链是否建模待查（第一刀）(b) GLO pppsig 信号选择/观测码映射 (c) GLO 频率/OSB 码匹配细节
 - **对照基础设施就位**：我方需同格式逐星残差探针（ppp_res post 行式）——随后逐行 diff 上游 trace——直接定量定位 GLO 偏差来源字段（dion/ifb/bias/res 四选一）
+
+## 2026-12-21 ★GLO-IFB 修复落地+方法论重大修正（item 28 战役阶段性收官）
+
+### 修复（已推送，上游 mrtk_ppp.c:1826 行级忠实）
+- GLONASS 伪距测量噪声 +VAR_GLO_IFB(0.6²)——FDMA 通道依赖链间偏差不上状态而是降权——金标收紧锁定：mean3d<0.03/max3d<0.3（实测 0.018/0.109）
+
+### 方法论修正（关键——推翻本轮部分结论的解读）
+- **ppp_osb_reference_c.pos 系 ppp.conf（navsys=1=GPS-only）生成**——"GPS-only 车道亚毫米平价"真实但含义是 GPS 车道完美复现上游 GPS-only 解
+- **multi 车道真战场是 ppp_multi_reference_c.pos（navsys=31）**——重比消融：全部车道对 multi 参考偏离 **~0.26-0.28m 系统偏差（n-0.15/v+0.17）**——连 G-only 也偏 0.275——**上游 multi 解本身因加入 GLO/GAL/QZS 相对 GPS-only 解移动了 ~0.27m**
+- "GLO 携带 3.4cm 残余"结论系对错误参考的伪影——但 GLO-IFB 修复本身是上游忠实移植无条件正确（对 osb 参考精度减半实证）
+- **item 28 重新定位**：multi 车道 vs multi 参考 0.27m 系统偏差—— Campaign 规模全面升级——首要开门刀：双参考互差分解（上游 multi 解为何移动 0.27m——GLO/GAL/QZS 哪个系统拉动——上游 trace 逐系统残差已在 ~/pppwork/ppp_trace.pos.trace 可直接统计）+我方 multi 车道同格式探针对照
+- 注意 navsys=31 含 QZS——上游日志 "auto signal: QZS iono-free 2nd freq = L2L (nominal band absent in data)"——QZS 信号自动回退语义亦是保真点

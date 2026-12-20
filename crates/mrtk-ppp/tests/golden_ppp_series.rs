@@ -126,12 +126,12 @@ fn golden_ppp_series_alignment() {
     );
     eprintln!("ppp golden: mean3d={mean3d:.3} max3d={max3d:.3} noise={noise:.3}");
     assert!(
-        mean3d < 0.06,
-        "mean3d {mean3d} regression (measured 0.034 post seed-gate)"
+        mean3d < 0.03,
+        "mean3d {mean3d} regression (measured 0.018 post GLO-IFB)"
     );
     assert!(
-        max3d < 14.5,
-        "max3d {max3d} regression (locked at 12.8, convergence transient)"
+        max3d < 0.3,
+        "max3d {max3d} regression (measured 0.109 post GLO-IFB)"
     );
     assert!(noise < 0.4, "noise {noise} regression (locked at 0.18)");
 }
