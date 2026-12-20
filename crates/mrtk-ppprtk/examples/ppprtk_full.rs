@@ -1026,6 +1026,12 @@ fn main() {
                 // filter states carry the post-correction residual iono/trop/amb
                 yv[f] = cp_pr[f].0 * lams[f] - modl_ph;
                 yv[2 + f] = cp_pr[f].1 - modl_pr;
+                if std::env::var("ZDY_DEBUG").is_ok() && (1566922200.0 - t).abs() < 0.5 {
+                    eprintln!(
+                        "zdy sat{} f{} yL={:.3} yP={:.3}",
+                        o.sat, f, yv[f], yv[2 + f]
+                    );
+                }
                 if std::env::var("CODE_ONLY").is_ok() {
                     yv[f] = 0.0;
                 }
