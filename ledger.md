@@ -4324,3 +4324,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## ★ partial-AR chi 门正典化（12-20 20:40）——postfix_chi_sq 助手提取（xa 调整+后验残差+载波行——上游 TRD 语义线性等价）——partial 路径死门修复（eng.chisq==0.0 恒真子句删除）——效果温和（157U 576→560 fixed 但 fxdmed 0.144→0.137 质量微升）——**QF 行考古：上游 alpha=10%（row4）验证与我方一致——lenient 门槛本身是上游语义非 bug**——239Q 零回归——AR_T0 探针窗口参数化入库
 
 **段落终态**：239Q 2685(98%)/0.057/0.056——157U 560/0.196/0.137——全部入库——CI 待确认
+
+## 段末交接（12-20 21:00）——sat31 取证：G31 观测在场 1694/2526 历元——corrmeas 795——**可见历元内仍有半数改正失败**——pbias 链失败为主（chain-fail 实证）——续作方向：sat31 专用 mask/network 归属或 iode 不匹配考古——AR 池 nb 18-20 大池本身非病——ratio 收敛差距在浮点质量——**基础设施工整**：postfit_chi_sq/AR_T0/chi 门全部入库 CI 绿
+
+**会战累计（12-20 全天）**：median 0.097→0.057（239Q）/fixed 2630→2685——157U 0.249→0.196/fixed 494→560——修复链：QZSS 车道/f0 cbias/chi 验证正典化/postfit 基础设施
