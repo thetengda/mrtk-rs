@@ -1439,7 +1439,10 @@ fn main() {
             adaptive_iono: std::env::var("ADPT").is_ok(), // implemented but hurts fix-rate as-ported — semantics under review; tropoff-only is the better interim
             forgetion: 0.3,
             afgainion: 3.0,
-            varholdamb: 0.001,
+            varholdamb: std::env::var("HOLDVAR")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.001),
             dynamics: true,
             time_gps_s: t,
             // fidelity: upstream passes rtk->sol.rr — the CURRENT best position
