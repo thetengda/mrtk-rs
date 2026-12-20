@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## novatel oem4 RANGECMP 移植——decode_negative 8/12 帧格式
+
+- oem4 帧机+crc32+RANGECMP（id 140）全链：track_stat 位分解/sig2code 全系统表/exsign/相位卷绕 MAXVAL 重构/失锁半周 LLI——种子正解码+损伤全车道绿
+- **记录在案简化**：idx 槽位解析默认 L1 槽（code2freq_idx 全接线待——语料种子单波段正确）/GLO FDMA 通道未知时 fcn=0/checkpri 选项变体未接——语料驱动深化在案
+- oem3 帧机在库但种子 id 32 正解码车道待 decode 移植——下一项
+
 ## decode_negative RINEX 切断车道绿
 
 - rinex 7 类语料（obs2/obs3/nav2/nav3/nav4dlr/gnav2/clk）每 211 字节切断全链解析无崩溃——多版本 reader 路径覆盖
