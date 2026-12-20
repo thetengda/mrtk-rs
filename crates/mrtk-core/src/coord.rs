@@ -209,3 +209,30 @@ mod tests {
         }
     }
 }
+
+/// rotate a local ENU covariance matrix (3x3, row-major flattened) into ECEF —
+/// fidelity: rtkcmn.c covecef. E is the ecef2enu rotation; Q_ecef = Eᵀ·Q_enu·E
+pub fn covecef(pos: &[f64; 3], q: &[f64; 9]) -> [f64; 9] {
+    let (sl, cl) = pos[1].sin_cos();
+    let (sb, cb) = pos[0].sin_cos();
+    // ecef2enu rotation rows
+    let e = [
+        [-sl, cl, 0.0],
+        [-sb * cl, -sb * sl, cb],
+        [cb * cl, cb * sl, sb],
+    ];
+    // qv = Eᵀ Q E
+    let mut qe = [0.0f64; 9];
+    for i in 0..3 {
+        for j in 0..3 {
+            let mut acc = 0.0;
+            for k in 0..3 {
+                for l in 0..3 {
+                    acc += e[k][i] * q[k + l * 3] * e[l][j];
+                }
+            }
+            qe[i + j * 3] = acc;
+        }
+    }
+    qe
+}
