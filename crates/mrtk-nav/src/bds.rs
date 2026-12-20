@@ -122,8 +122,12 @@ pub fn set_bds2prn(s: Option<&str>) -> i32 {
         t.gen = list;
         let str_ = match s {
             None => return 0,
-            Some(x) if x.is_empty() => return 0,
-            Some(x) => x,
+                Some(x) => {
+                if x.is_empty() {
+                    return 0;
+                }
+                x
+            }},
         };
         let n = parse_bdslist(str_, MINPRNBDS3 - 1, BDSGEN_2, &mut list);
         if n < 0 {
@@ -173,8 +177,12 @@ pub fn set_bds3igso(s: Option<&str>) -> i32 {
         t.igso = igso;
         let str_ = match s {
             None => return 3,
-            Some(x) if x.is_empty() => return 3,
-            Some(x) => x,
+            Some(x) => {
+                if x.is_empty() {
+                    return 3;
+                }
+                x
+            }
         };
         let mut list = [0u8; NBDSTBL];
         let n = parse_bdslist(str_, MAXPRNCMP, 1, &mut list);
@@ -205,8 +213,12 @@ pub fn set_bdsgeo(s: Option<&str>) -> i32 {
         t.geo = geo;
         let str_ = match s {
             None => return 4,
-            Some(x) if x.is_empty() => return 4,
-            Some(x) => x,
+            Some(x) => {
+                if x.is_empty() {
+                    return 4;
+                }
+                x
+            }
         };
         let mut list = [0u8; NBDSTBL];
         let n = parse_bdslist(str_, MAXPRNCMP, 1, &mut list);
