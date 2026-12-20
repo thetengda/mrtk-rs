@@ -4468,3 +4468,9 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 接收机天线：ppp.conf 无 receiver atx 同死
 - **残余 mean3d 0.034（N+1.8cm/U-2.2cm）归因重新开放**——候选重排：(a) exclude_eclipse 食期排除语义 (b) 对流层映射/梯度细节 (c) GLO 链（multi-lane gap 0.297 主嫌疑在案）(d) OSB 应用细节——**下一轮开门实验：exclude_eclipse 上游语义考古+消融**
 - item 27 冷启动 max3d 12.8m 暂态：与 28 可能同根或独立——未攻
+
+## 2026-12-21 exclude_eclipse 移植（item 28 战役第二轮）
+
+- testeclipse 行级移植（太阳方向/地影锥/无 atx 时全星候选上游语义）——PPP_NO_ECLIPSE 消融门
+- 消融实证：mean3d 0.0339 vs 0.034——**数据窗内无食卫星**——忠实保留零成本，item 28 嫌疑再灭一项
+- 残余候选收敛：trop 梯度/映射细节、GLO 链（multi-lane 0.297 gap 主嫌疑）、OSB 细节、或 cold-start 暂态主导 mean——**下一轮开门实验：分历元残差时间剖面——若均值被冷启动暂态主导则稳态已近平价，item 27/28 分离攻坚**

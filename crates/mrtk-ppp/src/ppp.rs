@@ -600,6 +600,35 @@ pub fn time_gpst2utc(t: Gtime) -> Gtime {
     t.gpst2utc()
 }
 
+/// fidelity: testeclipse — exclude measurements of eclipsing satellites. without
+/// antenna type information (no atx) every satellite is a candidate (upstream
+/// `*type` empty-guard semantics); sun-earth-satellite angle inside the earth
+/// shadow cone zeroes the position rows, which the residual formation drops
+/// via the r0<=0 gate
+fn testeclipse(time: Gtime, rs: &mut [[f64; 3]]) {
+    let (rsun, _, _) = mrtk_models::astro::sunmoonpos(time.gpst2utc(), &[0.0; 3]);
+    let nrm = (rsun[0] * rsun[0] + rsun[1] * rsun[1] + rsun[2] * rsun[2]).sqrt();
+    if nrm <= 0.0 {
+        return;
+    }
+    let esun = [rsun[0] / nrm, rsun[1] / nrm, rsun[2] / nrm];
+    for row in rs.iter_mut() {
+        let r = (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
+        if r <= 0.0 {
+            continue;
+        }
+        let mut cosa = (row[0] * esun[0] + row[1] * esun[1] + row[2] * esun[2]) / r;
+        cosa = cosa.clamp(-1.0, 1.0);
+        let ang = cosa.acos();
+        if ang < std::f64::consts::PI / 2.0 || r * ang.sin() > mrtk_core::coord::RE_WGS84 {
+            continue;
+        }
+        row[0] = 0.0;
+        row[1] = 0.0;
+        row[2] = 0.0;
+    }
+}
+
 /// per-epoch PPP processing. fidelity: pppos chain (MAX_ITER iterations, prefit/postfit)
 /// returns position or None
 pub fn ppp_epoch(
@@ -616,6 +645,16 @@ pub fn ppp_epoch(
     if n < 4 {
         return None;
     }
+    // fidelity: testeclipse in ppppos — zero eclipsing rows before use; the
+    // reference conf has exclude_eclipse=on. PPP_NO_ECLIPSE ablates
+    let mut rs_owned;
+    let rs = if std::env::var("PPP_NO_ECLIPSE").is_err() {
+        rs_owned = rs.to_vec();
+        testeclipse(time, &mut rs_owned);
+        &rs_owned[..]
+    } else {
+        rs
+    };
     EPOCH_NO.with(|e| e.set(e.get() + 1));
     let _rows_probe = std::env::var("PPP_ROWS").is_ok();
     let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
