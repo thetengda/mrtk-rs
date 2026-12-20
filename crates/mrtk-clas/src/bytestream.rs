@@ -68,6 +68,16 @@ pub fn setbitu(buff: &mut [u8], pos: usize, len: usize, v: u64) {
     }
 }
 
+/// fidelity: setbits — write len bits of a signed value two-complement MSB-first
+pub fn setbits(buff: &mut [u8], pos: usize, len: usize, v: i64) {
+    let mask = if len >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << len) - 1
+    };
+    setbitu(buff, pos, len, (v as u64) & mask);
+}
+
 /// fidelity: getbitu — read len bits MSB-first at bitpos
 pub fn getbitu(buff: &[u8], pos: usize, len: usize) -> u64 {
     let mut v = 0u64;
