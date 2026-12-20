@@ -42,3 +42,34 @@ pub fn clas_osr_healthexclude(obs: &mut Obs, svh: i32, masked: &mut u32) -> bool
     }
     false
 }
+
+/// reference-station id encoding for NMEA output — fidelity: mrtk_clas.c
+/// clas_nmea_refid. one decimal digit per channel (CLAS L6 PRNs 193-199 map
+/// to digits 1-7) at the hundreds/tens place plus the facility digit; a
+/// facility mismatch across channels yields 9 in the units place.
+pub fn clas_nmea_refid(channels: &[(bool, i32, i32)], nch: usize) -> i32 {
+    // channels: (use, l6prn, facility) per channel
+    let mut fac: i32 = -1;
+    let mut id = 0;
+    for (ch, &(use_, l6prn, facility)) in channels.iter().enumerate().take(nch.min(2)) {
+        if !use_ {
+            continue;
+        }
+        let digit = l6prn - 192;
+        if (1..=7).contains(&digit) {
+            id += digit * if ch == 0 { 100 } else { 10 };
+        }
+        if facility >= 0 {
+            fac = if fac < 0 || fac == facility + 1 {
+                facility + 1
+            } else {
+                9
+            };
+        }
+    }
+    if id != 0 {
+        id + if fac < 0 { 0 } else { fac }
+    } else {
+        0
+    }
+}
