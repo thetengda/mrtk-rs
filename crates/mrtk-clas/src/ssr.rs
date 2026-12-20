@@ -97,6 +97,8 @@ pub fn decode_cssr_oc(
     let h = decode_cssr_head(l6, CSSR_TYPE_OC, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, CSSR_REF_ORBIT);
+    // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[CSSR_REF_ORBIT] as f64 * 604800.0;
     if !facility_match || iod_mask != h.iod {
         return None;
     }
@@ -193,6 +195,8 @@ pub fn decode_cssr_cc(
     let h = decode_cssr_head(l6, 3, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, 2); // CSSR_REF_CLOCK
+                                  // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[2] as f64 * 604800.0;
     if !facility_match || iod_mask != h.iod {
         return None;
     }
@@ -244,6 +248,8 @@ pub fn decode_cssr_cb(l6: &mut L6Buf, dec: &mut [DecSsr], c: &BiasCtx, i0: usize
     let h = decode_cssr_head(l6, 4, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, 3); // CSSR_REF_CBIAS
+                                  // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[3] as f64 * 604800.0;
     if !facility_match || iod_mask != h.iod {
         return None;
     }
@@ -289,6 +295,8 @@ pub fn decode_cssr_pb(l6: &mut L6Buf, dec: &mut [DecSsr], c: &BiasCtx, i0: usize
     let h = decode_cssr_head(l6, 5, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, 4); // CSSR_REF_PBIAS
+                                  // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[4] as f64 * 604800.0;
     if !facility_match || iod_mask != h.iod {
         return None;
     }
@@ -350,6 +358,8 @@ pub fn decode_cssr_bias(
     let h = decode_cssr_head(l6, 6, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, 5); // CSSR_REF_BIAS
+                                  // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[5] as f64 * 604800.0;
     let cbflag = getbitu(&l6.buff, i, 1) != 0;
     i += 1;
     let pbflag = getbitu(&l6.buff, i, 1) != 0;
@@ -456,6 +466,8 @@ pub fn decode_cssr_ura(
     let h = decode_cssr_head(l6, 7, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, 6); // CSSR_REF_URA
+                                  // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[6] as f64 * 604800.0;
     if !facility_match || iod_mask != h.iod {
         return None;
     }
@@ -488,6 +500,8 @@ pub fn decode_cssr_combo(
     let h = decode_cssr_head(l6, 11, i0);
     let mut i = h.next;
     check_week_ref(l6, h.tow, 10); // CSSR_REF_COMBINED
+                                   // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[10] as f64 * 604800.0;
     let flg_orbit = getbitu(&l6.buff, i, 1) != 0;
     i += 1;
     let flg_clock = getbitu(&l6.buff, i, 1) != 0;

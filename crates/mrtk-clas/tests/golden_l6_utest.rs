@@ -139,3 +139,57 @@ fn golden_l6_continuity() {
         "(2b) recovery after discard"
     );
 }
+
+fn clock_time(ch: &ChannelState) -> (i64, i64) {
+    // invert time_gps_s = 315964800 + week*604800 + tow
+    let t0 = ch.dec[0].t0[1][0];
+    let total = t0 - 315964800;
+    (total % 604800, total / 604800)
+}
+
+#[test]
+fn golden_l6_hour_wrap() {
+    // (8) frame 7170: mask + clock in the same subframe — within-hour unchanged
+    let mut ch = ChannelState::default();
+    let mut w = W::new();
+    put_mask(&mut w, 7170);
+    put_clock(&mut w, 3570);
+    input_subframe(&mut ch, &w.sb, None);
+    let (tow, week) = clock_time(&ch);
+    assert_eq!(
+        (tow, week),
+        (7170, WEEK as i64),
+        "(8) clock within the hour"
+    );
+
+    // (5) hour-top ST1 lost: clock with hourly epoch 5 dated 7205 not 3605
+    let mut w = W::new();
+    put_clock(&mut w, 5);
+    input_subframe(&mut ch, &w.sb, None);
+    let (tow, week) = clock_time(&ch);
+    assert_eq!((tow, week), (7205, WEEK as i64), "(5) hour-top ST1 lost");
+
+    // (6) next ST1 keeps tow0 consistent
+    let mut w = W::new();
+    put_mask(&mut w, 7230);
+    put_clock(&mut w, 30);
+    input_subframe(&mut ch, &w.sb, None);
+    let (tow, _) = clock_time(&ch);
+    assert_eq!(tow, 7230, "(6) next ST1 consistent");
+
+    // (7) end of week: mask 604770 then week-top mask lost — epoch 5 dated week+1
+    let mut ch = ChannelState::default();
+    let mut w = W::new();
+    put_mask(&mut w, 604770);
+    put_clock(&mut w, 3570);
+    input_subframe(&mut ch, &w.sb, None);
+    let mut w = W::new();
+    put_clock(&mut w, 5);
+    input_subframe(&mut ch, &w.sb, None);
+    let (tow, week) = clock_time(&ch);
+    assert_eq!(
+        (tow, week),
+        (5, WEEK as i64 + 1),
+        "(7) week rollover without ST1"
+    );
+}
