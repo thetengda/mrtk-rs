@@ -4836,3 +4836,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - qgc.rs 全量移植：QG 帧容器/校验、NAV-TIME 门控（1Hz 速率窗/每星每周期一次标记）、PPP-B2b/HAS/L6 分期语义、QGC+RTCM3 混合流 demux、伪同步恢复
 - 测试 5/5 车道绿（容器/示例/速率/HAS 链/伪同步）——rtcm3/real 车道挂 RTCM3 星历解码子系统延期在案（部分复现计数规则）
 - ★l6time::time2gpst 大数精度损失修复：原实现先转 f64 减大纪元整数（ulp 2.4e-7 损失）——改整数优先（上游语义）——**影响全部 L6 车道时间戳精度**
+
+### ★trace 子系统+trace_sink（12-21）——utest 45/57
+- mrtk-core/trace.rs 全量移植：文件汇（级别门/互斥序列化写/tracet `%d %9.3f: ` 前缀）+回调汇（原子级别/MSGLEN-1 截断/NUL 字节透传/全局回退上下文）
+- 10/10 车道绿：levels×2/level_change/register_rules/tracet_no_prefix/truncation/long_with_file/nul/file_threads/threads（8 线程×20000 调用并发完整性）
+- 简化在案：截断按字符而非字节（ASCII 等效）；FTP/execcmd 车道挂应用层延期

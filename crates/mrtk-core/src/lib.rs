@@ -21,3 +21,5 @@ mod tests {
         assert!(format!("{e}").contains("x"));
     }
 }
+
+pub mod trace;
