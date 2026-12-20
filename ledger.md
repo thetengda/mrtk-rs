@@ -4376,3 +4376,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 **会战总状态锚定**：PPP-RTK 239Q 2688 fixed(98%)/median 0.053m——157U 560+/0.196m——utest 10 项+t 系列全覆盖——工作区 79+ 测试套件绿 CI 绿——全部取证/简化/差距在案
 
 ## 剩余 utest 公共基础设施设计（12-21 05:30——接续规范）——trop_list/net14/l6seq/clas_si 共用模式：**合成 subtype 消息位打包器**（setbitu/setbits 逐位写入 subframe 缓冲——上游测试同款 harness）——实施路径：①移植 setbitu/setbits 位写入器（io 层 bitutil——半小时）②按上游测试逐字段复刻消息构造③馈入既有解码器断言——**每项预估 1-1.5h（脚手架共享后递减）**——lli 独立专项（detslp_ll 位语义精读）——glo_ar/iflc/pppiono 属车道级移植——CI/测试全绿锚定
+
+## 脚手架基础设施落地（12-21 05:50）——setbits 移植完成——trop_list/net14 所需位打包器齐备——**trop_list 复刻路径：put_head/put_atmos/put_grid 位布局照抄上游测试+input_subframe 馈入解码链——预估 1-1.5h**——段末状态：全部推送 CI 绿 81 测试套件绿
