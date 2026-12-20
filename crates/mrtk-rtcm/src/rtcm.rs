@@ -4,6 +4,7 @@
 use crate::frame::crc24q;
 use crate::frame::{getbitu, setbitu};
 use crate::lclcorr::LclBlock;
+use crate::msm::Obs;
 use mrtk_core::time::Gtime;
 
 pub const RTCM3PREAMB: u8 = 0xD3;
@@ -16,6 +17,17 @@ pub struct Rtcm {
     pub nbit: usize,
     /// iono/trop corrections; lazily allocated on the first 2001-2016 message
     pub lclblk: Option<Box<LclBlock>>,
+    pub obs: Obs,
+    pub staid: i32,
+    pub staid_recv: i32,
+    pub seqno: i32,
+    pub obsflag: i32,
+    /// carrier-phase integer-cycle offsets, indexed (sat-1)*8+slot
+    pub cp: [f64; 64 * 8],
+    /// per-satellite lock counters for loss-of-lock detection
+    pub lock: [u16; 64 * 8],
+    /// last loss-of-lock reset times, indexed (sat-1)*8+slot
+    pub lltime: [Gtime; 64 * 8],
 }
 
 impl Default for Rtcm {
@@ -26,6 +38,14 @@ impl Default for Rtcm {
             len: 0,
             time: Gtime::default(),
             nbit: 0,
+            obs: Obs::default(),
+            staid: 0,
+            staid_recv: 0,
+            seqno: 0,
+            obsflag: 0,
+            cp: [0.0; 64 * 8],
+            lock: [0; 64 * 8],
+            lltime: [Gtime::default(); 64 * 8],
             lclblk: None,
         }
     }
@@ -81,9 +101,22 @@ pub fn input_rtcm3(rtcm: &mut Rtcm, data: u8) -> i32 {
 /// fidelity: decode_rtcm3 message-type dispatch — v1: local correction family
 fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
     let type_ = getbitu(&rtcm.buff, 24, 12) as i32;
+    use crate::msm::*;
     match type_ {
         2001 | 2011 => crate::lclcorr::decode_lcltrop(rtcm, type_),
         2002..=2006 | 2012..=2016 => crate::lclcorr::decode_lcliono(rtcm, type_),
+        1074 => decode_msm4(rtcm, SYS_GPS),
+        1075 => decode_msm5(rtcm, SYS_GPS),
+        1076 => decode_msm6(rtcm, SYS_GPS),
+        1077 => decode_msm7(rtcm, SYS_GPS),
+        1084 => decode_msm4(rtcm, SYS_GLO),
+        1085 => decode_msm5(rtcm, SYS_GLO),
+        1086 => decode_msm6(rtcm, SYS_GLO),
+        1087 => decode_msm7(rtcm, SYS_GLO),
+        1124 => decode_msm4(rtcm, SYS_CMP),
+        1125 => decode_msm5(rtcm, SYS_CMP),
+        1126 => decode_msm6(rtcm, SYS_CMP),
+        1127 => decode_msm7(rtcm, SYS_CMP),
         _ => 0,
     }
 }
@@ -98,9 +131,22 @@ pub fn gen_rtcm3(rtcm: &mut Rtcm, type_: i32) -> i32 {
     setbitu(&mut rtcm.buff, 8, 6, 0);
     setbitu(&mut rtcm.buff, 14, 10, 0);
 
+    use crate::msm::*;
     let ok = match type_ {
         2001 | 2011 => crate::lclcorr::encode_lcltrop(rtcm, type_),
         2002..=2006 | 2012..=2016 => crate::lclcorr::encode_lcliono(rtcm, type_),
+        1074 => encode_msm4(rtcm, SYS_GPS, 0),
+        1075 => encode_msm5(rtcm, SYS_GPS, 0),
+        1076 => encode_msm6(rtcm, SYS_GPS, 0),
+        1077 => encode_msm7(rtcm, SYS_GPS, 0),
+        1084 => encode_msm4(rtcm, SYS_GLO, 0),
+        1085 => encode_msm5(rtcm, SYS_GLO, 0),
+        1086 => encode_msm6(rtcm, SYS_GLO, 0),
+        1087 => encode_msm7(rtcm, SYS_GLO, 0),
+        1124 => encode_msm4(rtcm, SYS_CMP, 0),
+        1125 => encode_msm5(rtcm, SYS_CMP, 0),
+        1126 => encode_msm6(rtcm, SYS_CMP, 0),
+        1127 => encode_msm7(rtcm, SYS_CMP, 0),
         _ => 0,
     };
     if ok == 0 {

@@ -4717,3 +4717,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 
 ### CI 状态钉（12-21 17:15Z）：feat(rtcm) 提交 CI 红系 clippy 警告（下一提交 style 已修复转绿）——HEAD 绿——两 docs 提交 in_progress 预计绿
 ### decode_msm4 位结构速记（免重读）：head 后——sat 粗距 8bit×nsat（255 无效，RANGE_MS 单位）+sat 精距 10bit（P2_10）——cell 伪距 15bit 有符号（-16384 无效，P2_24）+载波 22bit（-2097152，P2_29）+lock 4bit+half 1bit+cnr 6bit——save_msm_obs 按 cellmask 分配槽位——sync=0 才完整帧（返回 1）
+
+### ★MSM4-7 编解码落地（12-21）——msm_half_lli 一次通过——utest 25/57
+- mrtk_rtcm3/3e MSM 全链移植：decode_msm_head+msm4-7 位结构/encode head+index+sat/sig fields/save_msm_obs（sigindex 槽位仲裁/lossoflock 滑移侦测/cp 整周偏移扣减/locktime_d）——GPS 全通，GLO/CMP 挂分派（fcn 车道随消费方）
+- 4 类型×9 历元×2 信号 LLI 位语义全向量绿——half-cycle+slip 复合位精确往返
+- 简化在案：sigindex 碰撞仲裁为先见优先（getcodepri 全表随 unselected_band 测试移植——下一项即触发）；GLO fcn/obs2code 全表随消费方
