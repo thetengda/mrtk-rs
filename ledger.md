@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 漂移实验矩阵终盘——散弹停止纪律（12-21 07:35）
+
+- PARPERM 四格矩阵：mixed+hold 0.103 / persys+hold 0.192 / mixed+nohold 0.101 / persys+nohold 0.081——无单一干净机制——多维交互系统单实验不可隔离——**停止实验散弹（ledger 纪律）**
+- 唯一纪律路径：**上游 trace 复跑对照基建**——rtkrcv trace level 3+ 逐历元内部态（ratio/chi/位置协方差/大气态）与我方同格式探针在漂移窗直比——replay 基建齐备（README 在案 mrtk 二进制已构建）——新一轮深工项目
+- NO_HOLD env 门控保留入库——hold 链确证为误差通道之一但非全因
+- 当前生产态锚定不变：默认 239Q 3313/0.051·157U 2217/0.111·全部测试绿·CI 绿
+
 ## holdamb 系统分组对齐+证伪笔记（12-21 07:00）
 
 - 移植上游 test_sys 分组（GPS/SBS=0 GLO=1 GAL=2 CMP=3 QZS=4）——跨系统 DD 钉住约束按 upstream 语义消除——DEFAULT 中性（3305/0.052 噪声内）PARPERM 反劣化（0.103→0.192）——**跨系统约束在连固定态净有益——钉住链漂移理论全面证伪**

@@ -1310,7 +1310,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                             - eng.x.get(2).copied().unwrap_or(0.0);
                         (dx * dx + dy * dy + dz * dz).sqrt()
                     };
-                    if par_chi.unwrap_or(postfix_chi) < 0.5
+                    if std::env::var("NO_HOLD").is_err() && par_chi.unwrap_or(postfix_chi) < 0.5
                         || std::env::var("HOLD_ALWAYS").is_ok()
                         || dxy
                             < std::env::var("HOLDDXY")
