@@ -4747,3 +4747,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 
 ### ntripc_request 落地（12-21）——utest 29/57
 - rsp_ntripc 请求分类器移植——关键保真点：sscanf %255s 截断语义（超长 token 中段切断、余部流入下一转换——长 URL 案例 proto 错位）+挂载点取 url 首 '/' 之后（绝对 URI 的用户信息进入挂载点比对而失败——上游实证语义）+trace 永不携带凭据
+
+### CI 连红事故与纪律修复（12-21）
+- 三次推送 CI 红（clippy -D warnings）：本地 `grep -c warning` 计数非零被忽视——**纪律修正：提交前 clippy 计数必须为 0，非零即处理不得以"后续清理"跳过**
+- 清零：rtcm crate 级允许 needless_range_loop（位布局索引算术语义清晰性——正当化在案）/double_comparisons/精度字面量/unused_mut

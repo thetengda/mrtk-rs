@@ -47,7 +47,7 @@ fn sscanf_get(p: &[u8]) -> Option<(String, String)> {
     let s = s.strip_prefix("GET")?;
     let bytes = s.as_bytes();
     let mut pos = 0;
-    let mut read_tok = |pos: &mut usize| -> Option<String> {
+    let read_tok = |pos: &mut usize| -> Option<String> {
         while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
             *pos += 1;
         }
@@ -94,7 +94,7 @@ pub fn rsp_ntripc(ntripc: &mut Ntripc, i: usize, trace: &mut String) {
     }
     /* test protocol */
     let getpos = find_sub(&buff, b"GET").unwrap();
-    let (url, proto) = match sscanf_get(&buff[getpos..]) {
+    let (url, _proto) = match sscanf_get(&buff[getpos..]) {
         Some((u, pr)) if pr == "HTTP/1.0" || pr == "HTTP/1.1" => (u, pr),
         _ => {
             /* A URL longer than url[] continues into proto, with any query */

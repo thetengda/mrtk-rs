@@ -8,7 +8,7 @@ use mrtk_core::time::Gtime;
 
 pub const CLIGHT: f64 = 299792458.0;
 pub const RANGE_MS: f64 = CLIGHT * 0.001;
-const P2_10: f64 = 9.765625000000000E-04;
+const P2_10: f64 = 9.765625E-04;
 const P2_24: f64 = 5.960464477539063E-08;
 const P2_29: f64 = 1.862645149230957E-09;
 const P2_31: f64 = 4.656612873077393E-10;
@@ -520,8 +520,7 @@ pub fn save_msm_obs(
                 }
                 if let (Some(rr), Some(rrf)) = (rr, rrf) {
                     if rrf[j] > -1e12 {
-                        rtcm.obs.data[index as usize].d[slot] =
-                            (-(rr[i] + rrf[j]) * f / CLIGHT) as f64;
+                        rtcm.obs.data[index as usize].d[slot] = -(rr[i] + rrf[j]) * f / CLIGHT;
                     }
                 }
                 let slip = lossoflock(&mut rtcm.lock, sat, slot, lock[j]);
@@ -1036,7 +1035,7 @@ macro_rules! encode_msm_body {
             // satellite data: rough range integer ms
             let vals: Vec<u64> = (0..ix.nsat)
                 .map(|j| {
-                    if fld.rrng[j] == 0.0 || fld.rrng[j] < 0.0 || fld.rrng[j] > RANGE_MS * 255.0 {
+                    if fld.rrng[j] <= 0.0 || fld.rrng[j] > RANGE_MS * 255.0 {
                         255
                     } else {
                         round_u(fld.rrng[j] / RANGE_MS / P2_10) >> 10
