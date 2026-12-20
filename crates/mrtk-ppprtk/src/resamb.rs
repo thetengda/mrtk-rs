@@ -428,28 +428,51 @@ pub fn holdamb(
     // collect held candidates per frequency — upstream iterates system groups;
     // the per-group reference collapse is equivalent for single-epoch pinning
     let mut rows: Vec<Vec<usize>> = Vec::new();
+    // fidelity: upstream test_sys grouping — DD constraints form within each
+    // system group separately (mrtk_ppp_rtk.c holdamb m-loop); cross-system
+    // pairs are not jointly integer through the inter-system bias and inject
+    // drift when pinned. canonical sat bands: GPS 1-32/SBS 183+/GLO 33-59/
+    // GAL 60-95/QZS 96-105/CMP 106-168 (QZS shares the GPS group when
+    // qzsmodear=2 — not the claslib lane)
+    fn sys_group(sat1: usize) -> usize {
+        match sat1 + 1 {
+            1..=32 => 0,
+            33..=59 => 1,
+            60..=95 => 2,
+            96..=105 => 4,
+            106..=168 => 3,
+            183..=221 => 0,
+            _ => 0,
+        }
+    }
     for f in 0..nf {
-        let mut group: Vec<(usize, usize)> = Vec::new(); // (sat-1, ib)
+        let mut groups: std::collections::BTreeMap<usize, Vec<(usize, usize)>> =
+            std::collections::BTreeMap::new();
         for (i, s) in ssat.iter().enumerate().take(maxsat) {
             if s.fix[f] == 2 && s.vsat[f] && s.el >= elmaskhold {
-                group.push((i, layout.ib(i + 1, f))); // ib is absolute (nr+MAXSAT*f+s-1)
+                groups
+                    .entry(sys_group(i))
+                    .or_default()
+                    .push((i, layout.ib(i + 1, f)));
             }
         }
-        if group.len() >= 2 {
-            rows.push(Vec::new());
-            let ridx = rows.len() - 1;
-            let ref_ib = group[0].1;
-            for &(si, ib) in &group {
-                ssat[si].fix[f] = 3;
-                index.push(ib);
-            }
-            for (k, &(_si, ib)) in group.iter().enumerate().skip(1) {
-                v.push((xa[ref_ib] - xa[ib]) - (x[ref_ib] - x[ib]));
-                rows[ridx].push(k); // marker
-                let mut row = vec![0.0f64; nx];
-                row[ref_ib] = 1.0;
-                row[ib] = -1.0;
-                h.extend_from_slice(&row);
+        for group in groups.values() {
+            if group.len() >= 2 {
+                rows.push(Vec::new());
+                let ridx = rows.len() - 1;
+                let ref_ib = group[0].1;
+                for &(si, ib) in group.iter() {
+                    ssat[si].fix[f] = 3;
+                    index.push(ib);
+                }
+                for (k, &(_si, ib)) in group.iter().enumerate().skip(1) {
+                    v.push((xa[ref_ib] - xa[ib]) - (x[ref_ib] - x[ib]));
+                    rows[ridx].push(k); // marker
+                    let mut row = vec![0.0f64; nx];
+                    row[ref_ib] = 1.0;
+                    row[ib] = -1.0;
+                    h.extend_from_slice(&row);
+                }
             }
         }
     }
