@@ -30,7 +30,7 @@ fn gf_inv_t(t: &RsTables, a: u8) -> u8 {
     t.gf_exp[RS_N - t.gf_log[a as usize] as usize]
 }
 
-#[allow(clippy::needless_range_loop)] // polynomial degree walk mirrors the upstream arithmetic
+#[allow(clippy::explicit_counter_loop)] // polynomial degree walk mirrors the upstream arithmetic
 fn build() -> RsTables {
     let mut gf_exp = [0u8; 2 * RS_N];
     let mut gf_log = [0u8; 256];
@@ -152,7 +152,7 @@ fn gf_invert(k: usize, a: &mut [[u8; RS_K]; RS_K], inv: &mut [[u8; RS_K]; RS_K])
 /// fidelity: has_rs_decode — erasure decode of k pages into k*53 ordered output
 pub fn has_rs_decode(pages: &[[u8; PAGE_OCT]], pids: &[u8], out: &mut Vec<u8>) -> i32 {
     let k = pids.len();
-    if k < 1 || k > RS_K || pages.len() < k {
+    if !(1..=RS_K).contains(&k) || pages.len() < k {
         return -1;
     }
     let t = tables();
