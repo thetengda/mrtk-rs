@@ -369,3 +369,144 @@ fn golden_decode_negative_l6() {
         .join()
         .unwrap();
 }
+
+/// fidelity: test_has_b2b — HAS page assembly and B2B message decode damage
+/// survival. the CRC-repair helper mirrors fuzz_frame.h fix_b2b
+fn timeadd0(sec: f64) -> mrtk_core::time::Gtime {
+    t0().timeadd(sec)
+}
+
+#[test]
+fn golden_decode_negative_has_b2b() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let seed = std::fs::read(format!("{CORPUS}/has/g5p3_296u_200p")).expect("corpus");
+            let n = seed.len();
+            let mut has = mrtk_nav::has::Has::default();
+            let mut ndec = 0;
+            let mut i = 0;
+            while i + 57 <= n {
+                if mrtk_nav::has::has_input_page(
+                    &mut has,
+                    seed[i] as i32,
+                    &seed[i + 1..i + 57],
+                    timeadd0((i / 57) as f64),
+                ) == 10
+                {
+                    ndec += 1;
+                }
+                i += 57;
+            }
+            assert!(ndec > 0, "has valid pages decode ({ndec} messages)");
+            for pass in 0..16u32 {
+                let mut state = 4242u32 + pass;
+                let mut has = mrtk_nav::has::Has::default();
+                let mut i = 0;
+                while i + 57 <= n {
+                    let mut page = seed[i + 1..i + 57].to_vec();
+                    for j in 3..56.min(page.len()) {
+                        page[j] = if pass == 0 {
+                            0xFF
+                        } else if pass == 1 {
+                            0x00
+                        } else if lcg(&mut state) & 3 != 0 {
+                            page[j]
+                        } else {
+                            lcg(&mut state)
+                        };
+                    }
+                    mrtk_nav::has::has_input_page(
+                        &mut has,
+                        seed[i] as i32,
+                        &page,
+                        timeadd0((i / 57) as f64),
+                    );
+                    i += 57;
+                }
+            }
+            /* recovered message of every length */
+            let mut has = mrtk_nav::has::Has::default();
+            for k in 1..=53 * 4 {
+                mrtk_nav::has::has_input_msg(&mut has, 1, &seed[..k.min(seed.len())], t0());
+            }
+            /* b2b lanes */
+            let seed = std::fs::read(format!("{CORPUS}/b2b/g5p3_296u_a")).expect("corpus");
+            let n = seed.len();
+            let mut b2b = mrtk_nav::b2b::B2b::default();
+            let mut ndec = 0;
+            let mut i = 0;
+            while i + 62 <= n {
+                if mrtk_nav::b2b::b2b_input_msg(
+                    &mut b2b,
+                    seed[i] as i32,
+                    &seed[i + 1..i + 62],
+                    timeadd0((i / 62) as f64),
+                ) > 0
+                {
+                    ndec += 1;
+                }
+                i += 62;
+            }
+            assert!(ndec > 0, "b2b valid messages decode ({ndec})");
+            let mut rec = seed[..62].to_vec();
+            rec[30] ^= 0x04;
+            assert_eq!(
+                mrtk_nav::b2b::b2b_input_msg(&mut b2b, rec[0] as i32, &rec[1..62], t0()),
+                -1,
+                "b2b payload bit flipped: CRC error"
+            );
+            for pass in 0..16u32 {
+                let mut state = 9000u32 + pass;
+                let mut b2b = mrtk_nav::b2b::B2b::default();
+                let mut i = 0;
+                while i + 62 <= n {
+                    let mut rec = seed[i..i + 62].to_vec();
+                    for j in 2..58 {
+                        rec[j] = if pass == 0 {
+                            0xFF
+                        } else if pass == 1 {
+                            0x00
+                        } else {
+                            lcg(&mut state)
+                        };
+                    }
+                    fix_b2b(&mut rec[1..62]);
+                    mrtk_nav::b2b::b2b_input_msg(
+                        &mut b2b,
+                        rec[0] as i32,
+                        &rec[1..62],
+                        timeadd0((i / 62) as f64),
+                    );
+                    i += 62;
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// fidelity: fix_b2b — repair the CRC of a 61-byte B2b message record
+fn fix_b2b(msg: &mut [u8]) {
+    let crc = crc24q(&msg[..msg.len() - 3]);
+    let n = msg.len();
+    msg[n - 3] = (crc >> 16) as u8;
+    msg[n - 2] = (crc >> 8) as u8;
+    msg[n - 1] = crc as u8;
+}
+
+fn crc24q(data: &[u8]) -> u32 {
+    let mut crc = 0u32;
+    for &b in data {
+        crc ^= (b as u32) << 16;
+        for _ in 0..8 {
+            crc = if crc & 0x800000 != 0 {
+                (crc << 1) ^ 0x1864CFB
+            } else {
+                crc << 1
+            } & 0xFFFFFF;
+        }
+    }
+    crc & 0xFFFFFF
+}

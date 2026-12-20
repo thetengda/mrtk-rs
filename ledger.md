@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## decode_negative HAS/B2B+oem3 车道绿——10/12 帧格式+全非帧车道近半
+
+- oem3 RGEB 移植（xor 校验逆逻辑/44 字节记录/符号翻转相位）——9/12
+- HAS 页面组装+B2B 消息损伤车道全绿（含 fix_b2b CRC 修复辅助——有效 CRC 的损伤内容不得崩溃；位翻转必须 CRC 拒绝 -1）——解码器已在库，语料直接驱动
+- 剩余：javad/binex（两大体积）+l6e 输入机——收官尾项
+
 ## novatel oem4 RANGECMP 移植——decode_negative 8/12 帧格式
 
 - oem4 帧机+crc32+RANGECMP（id 140）全链：track_stat 位分解/sig2code 全系统表/exsign/相位卷绕 MAXVAL 重构/失锁半周 LLI——种子正解码+损伤全车道绿
