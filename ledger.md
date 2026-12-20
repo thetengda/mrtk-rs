@@ -4364,3 +4364,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## utest 8/20（12-21 03:50）——innovation 门金标复刻完成——门本体同期移植（maxinno/maxinno_code+10x 放宽）——剩余：prefit_gate/lli/glo_ar/iflc/pppiono_region/clas_si/l6/l6seq/net14/trop_list/health 系列——**prefit_gate 与 innovation 共享脚手架——接续成本最低**——全部 CI 绿
 
 ## utest 9/20（12-21 04:10）——prefit_gate 复刻完成——innovation 脚手架复用见效——**剩余：lli/glo_ar/iflc/pppiono_region/clas_si/l6/l6seq/net14/trop_list（10项）+健康/l6 系列补遗**——下一最低成本：lli（124行——LLI 周跳检测门——ssat 状态机）——全部测试绿/CI 绿
+
+## utest 战役段末（12-21 04:30）——**lli 延期登记**：detslp_ll 位级语义链复杂（0x40/0x80 半周标志+前向/后向时序+slip[] 字节位布局 bits0-3 前后 LLI 存储）——需专项精读后复刻——**下一最低成本：pppiono_region 或 trop_list**——战役总进度 9/20 已固化——CI 全绿
