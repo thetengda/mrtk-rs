@@ -6,7 +6,7 @@
 
 use mrtk_rcv::sbf::Raw;
 
-const CORPUS: &str = "/home/ubuntu/repos/mrtklib/tests/fuzz/corpus";
+const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/corpus");
 
 struct Fmt {
     name: &'static str,

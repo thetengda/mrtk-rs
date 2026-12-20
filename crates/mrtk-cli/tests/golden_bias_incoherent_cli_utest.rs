@@ -8,9 +8,10 @@ fn golden_bias_incoherent_cli() {
     let dir = std::env::temp_dir().join(format!("mrtk-bia-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     /* one byte in every 200 replaced by '?' */
-    let bytes = std::fs::read(
-        "/home/ubuntu/repos/mrtklib/tests/data/igs/COD0MGXFIN_2026021_01D_OSB_recvbias.BIA",
-    )
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/COD0MGXFIN_2026021_01D_OSB_recvbias.BIA"
+    ))
     .unwrap();
     let mut bad = Vec::new();
     for (i, &c) in bytes.iter().enumerate() {
@@ -26,8 +27,14 @@ fn golden_bias_incoherent_cli() {
     let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
         .args(["post", "-p", "0", "-o"])
         .arg(&out)
-        .arg("/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex/07590920.05o")
-        .arg("/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex/07590920.05n")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/07590920.05o"
+        ))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/07590920.05n"
+        ))
         .arg(&badpath)
         .output()
         .unwrap();

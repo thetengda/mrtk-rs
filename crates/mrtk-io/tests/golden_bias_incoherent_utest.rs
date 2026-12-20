@@ -8,8 +8,10 @@ use std::path::Path;
 
 const HEALTHY_HASH: u64 = 1624952912822739602;
 const HEALTHY_N: i32 = 667;
-const FIXTURE: &str =
-    "/home/ubuntu/repos/mrtklib/tests/data/igs/COD0MGXFIN_2026021_01D_OSB_recvbias.BIA";
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/data/COD0MGXFIN_2026021_01D_OSB_recvbias.BIA"
+);
 
 fn mix(mut h: u64, v: u64) -> u64 {
     h ^= v;

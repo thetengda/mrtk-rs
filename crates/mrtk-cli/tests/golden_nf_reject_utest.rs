@@ -37,8 +37,8 @@ fn golden_nf_reject_cli() {
             "0",
             "-o",
             "/tmp/nf.pos",
-            "/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex/07590920.05o",
-            "/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex/07590920.05n",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/07590920.05o"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/07590920.05n"),
         ])
         .output()
         .unwrap();

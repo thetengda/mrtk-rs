@@ -5,8 +5,8 @@
 use std::process::Command;
 
 fn copy_obs_nav(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    let src_o = "/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex/07590920.05o";
-    let src_n = "/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex/07590920.05n";
+    let src_o = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/07590920.05o");
+    let src_n = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/07590920.05n");
     let plain = dir.join("07590920.05o");
     let nav = dir.join("07590920.05n");
     std::fs::copy(src_o, &plain).unwrap();
