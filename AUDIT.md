@@ -1,0 +1,79 @@
+# mrtk-rs × mrtklib 差异审阅清单（2026-12-21）
+
+审阅范围：全部 crate 源文件×上游 src/ 对照+ledger 在案记录+行为门控扫描。
+分级：🔴 数值行为分歧（影响输出）｜🟡 结构缺失/简化（功能面）｜⚪ 记录在案的无害差异
+
+## 一、PPP-RTK 引擎（主战场）
+
+### 🔴 数值行为分歧
+1. **测量装配单 pass**——上游 zdres FST/SND/TRD 三 pass 迭代重算（测量随更新位置重装配+chi² 失败剔除重试 niter×MAXREF）——我方单 pass 装配。评估在案：固定 regime 位置移动 5mm 级+上游 conf iterations=1，效益集中收敛期——**冷启动路径已用 POS_RESEED 代偿**——非精确等价
+2. **POS_RESEED 机制**（env 可关）——上游 kinematic 车道加速度过程噪声通胀位置协方差使我方 static 车道可校正——我方以每历元 P 重置 VAR_POS 复刻其效应——**非上游正典实现**（正典=kinematic 车道本体修复——构造器默认 static 从未真正端到端运行 kinematic）
+3. **vintage 改正老化**（TROP_SHIFT 默认 45s）——复刻上游实时解码完成延迟的人工老化——四格矩阵在案：239Q 受害/157U 依赖——**上游真实可用性语义未完全解明**——当前默认 ON 为全局较小恶
+4. **chi 验证线性恒等式近似**——postfit v−H·dx 线性精确但对非线性重线性化效益结构失明——上游为 TRD-pass 全量重算——逼近非等价
+5. **REHOLD/固定持久机制**——上游 fix-and-hold 每历元重新施加——已对齐语义但 holdamb 触发路径经 chi 门——chi 计算与上游 TRD 语义逼近非全等
+
+### 🟡 结构缺失/简化
+6. **天线接收机改正默认关闭**（ANT_ON opt-in）——as-is 符号回归 0.41vs0.34——槽位映射语义未解在案——上游应用 antmodel
+7. **OTL 海洋潮汐负载未实现**——上游 tidedisp bitmask 含 otl——cm 级时变效应缺失
+8. **comp E5a 跳过**（上游同款——对齐非分歧⚪）
+9. **kinematic 车道过程噪声链不完整**——accel ENU→ECEF 旋转注入已修但全车道未端到端验证
+10. **电离层状态估计链**——上游 EST/EST_ADPT 层级与网格改正叠加语义与我方单层存在细节差
+11. **参考星选择动态**——上游逐 pass 可换参考星（MAXREF 重试）——我方固定选择
+
+## 二、RTK 引擎
+
+### 🔴
+12. **NFREQ=2 vs 上游 3**——crate 编译期常量——varerr 已参数化兼容但全链 2 频率——上游三频语义在多处
+13. **rtk 车道 static 重置语义**——udpos 无动力学车道已对齐；恒加速度车道已移植（udpos_dyn）但未接入主链
+
+### 🟡
+14. **detslp_gf 简化**（L1/L2 only）——上游全频率对组合
+15. **detslp_ll 未移植**——位级状态机（0x40/0x80 半周标志）——utest 延期在案
+16. **detslp_dop 多普勒滑移检测未移植**
+17. **IFLC 无电离层组合未移植**——上游 IONOOPT_IFLC 车道整体缺失
+18. **GLONASS AR 未移植**（glo_ar）
+19. **exc_sat_par 缺 QZS/IGSO π/2 仰角惩罚**（代码注释+ledger 双登记）
+
+## 三、CLAS/L6 子系统
+
+### 🔴→已修复（12-21 改正时代链战役）
+20. ~~银行时间戳前置捕获~~ ✅ 已修复统一为消息 tow
+21. ~~CLAS_MAX_NETWORK 32 vs 13~~ ✅ 已对齐
+
+### 🟡
+22. **LatestTrop 已移植但 stec0/stec 双轨语义细节**（上游 stec0 基础值+stec 残差合成）待深验
+23. **vintage/BASE_COMPOSE/LATEST_BIAS/BIAS_SHIFT** 实验性门控——上游 bias delta+base 合成语义未最终裁决（BASE_COMPOSE 实验回归在案）
+24. **isi/quality 数值链部分抽样验证**——非全量逐位
+25. **通道合并/multi-channel borrowing** 未实现（anchor_week_ref 简化注释在案）
+
+## 四、PPP 引擎
+
+### 🟡
+26. **多系统 PPP-AR 未实现**——上游 nx=674 布局（per-system clock states）——GPS+GLO EST 结构限制在案
+27. **冷启动 epoch0 与上游 4× 误差差**——收敛细节残余
+28. **6cm 垂直系统差**——PCO/trop 细节嫌疑未收官
+29. **uraratio 星历方差项省略**（注释 mm 级未验证）
+
+## 五、SPP/IO/模型层（基本全对齐⚪）
+
+30. sigplan 信号偏好静态简化（sig.rs:94）
+31. freq_num2ant_idx 静态默认映射（antenna.rs:30）
+32. Galileo seleph I/NAV-F/NAV 选择语义已对齐（ledger M2 战役）
+
+## 六、未移植子系统（结构空白）
+
+33. **实时流/接收机协议**（stream/ntrip/serial/rtksvr 全族）
+34. **RTCM/MSM 转换**（cssr2rtcm3 等）
+35. **MADOCA**（miono pppiono 整体）
+36. **VRS 模式**（cssr2osr 第二种路径）
+37. **BDS/NavIC 车道细节**
+38. **后处理 postpos 加固项**（snrmask_post 等）
+
+## 七、测试对齐状态
+
+- t_* 核心算法 33/33 复现全绿
+- utest 独立向量 12 项复现——剩余为子系统移植解锁型（与本清单 🟡 项一一对应）
+
+## 审阅方法论备注
+- 行为门控 20+ 项全部有 ledger 取证链——多数为 ablation 实验开关非分歧
+- 在案制执行：每项简化/分歧附证据与理由
