@@ -74,6 +74,7 @@ pub struct BankCtrl {
     // entries merge code and phase bias via bflag bits when time+network match
     pub bias: Vec<BiasBankEntry>,
     pub trop: Vec<TropBankEntry>,
+    pub latest_trop: LatestTrop,
     pub next_orbit: usize,
     pub next_clock: usize,
     pub next_bias: usize,
@@ -94,6 +95,7 @@ impl Default for BankCtrl {
             trop: (0..CLAS_BANK_NUM)
                 .map(|_| TropBankEntry::default())
                 .collect(),
+            latest_trop: LatestTrop::default(),
             next_orbit: 0,
             next_clock: 0,
             next_bias: 0,
@@ -257,6 +259,54 @@ impl Default for BiasBankEntry {
         }
     }
 }
+
+/// fidelity: upstream LatestTrop — running latest-valid snapshot per
+/// network/grid/satellite; invalid values in new bank entries fall back to
+/// these within the valid age (3600s)
+#[derive(Clone)]
+pub struct LatestTrop {
+    pub gridnum: [i32; CLAS_MAX_NETWORK],
+    // flat boxed slices — index [ni][i] = ni*CLAS_MAX_GP+i; [ni][i][si] =
+    // (ni*CLAS_MAX_GP+i)*MAXSAT+si — huge arrays must never materialize on the
+    // stack (upstream CLAUDE.md 7.1 heap rule)
+    pub total: Box<[f64]>,
+    pub wet: Box<[f64]>,
+    pub troptime: Box<[f64]>,
+    pub prn: Box<[i32]>,
+    pub stec: Box<[f64]>,
+    pub stec0: Box<[f64]>,
+    pub stectime: Box<[f64]>,
+}
+
+#[inline]
+fn lt2(ni: usize, i: usize) -> usize {
+    ni * CLAS_MAX_GP + i
+}
+#[inline]
+fn lt3(ni: usize, i: usize, si: usize) -> usize {
+    (ni * CLAS_MAX_GP + i) * MAXSAT + si
+}
+
+impl Default for LatestTrop {
+    fn default() -> Self {
+        let n2 = CLAS_MAX_NETWORK * CLAS_MAX_GP;
+        let n3 = n2 * MAXSAT;
+        LatestTrop {
+            gridnum: [0; CLAS_MAX_NETWORK],
+            total: vec![0.0f64; n2].into_boxed_slice(),
+            wet: vec![0.0f64; n2].into_boxed_slice(),
+            troptime: vec![0.0f64; n2].into_boxed_slice(),
+            prn: vec![0i32; n3].into_boxed_slice(),
+            stec: vec![0.0f64; n3].into_boxed_slice(),
+            stec0: vec![0.0f64; n3].into_boxed_slice(),
+            stectime: vec![0.0f64; n3].into_boxed_slice(),
+        }
+    }
+}
+
+/// troposphere/stec correction validity age (s) — upstream CSSR_TROPVALIDAGE/STECVALIDAGE
+pub const CSSR_TROPVALIDAGE: f64 = 3600.0;
+pub const CSSR_STECVALIDAGE: f64 = 3600.0;
 
 /// fidelity: clas_trop_bank_t — trop+stec grid snapshot ring entry
 // fidelity note: upstream heap-allocates these banks (CLAUDE.md 7.1) — the trop
@@ -802,6 +852,7 @@ pub fn set_bank_trop(
     ssrn: &crate::atmos::SsrNet,
     time: f64,
     network: i32,
+    lt: &LatestTrop,
 ) {
     use crate::atmos::{CSSR_MAX_LOCAL_SV, CSSR_TROP_INVALID_AS_F64};
     let idx = match entries
@@ -829,17 +880,110 @@ pub fn set_bank_trop(
         trop.gridpos[ni][i] = ssrn.grid[i];
         trop.total[ni][i] = ssrn.trop_total[i] as f64;
         trop.wet[ni][i] = ssrn.trop_wet[i] as f64;
+        // fidelity: upstream invalid-value fallback — fill from the latest-valid
+        // snapshot within the validity age
+        if trop.total[ni][i] == CSSR_TROP_INVALID_AS_F64
+            || trop.wet[ni][i] == CSSR_TROP_INVALID_AS_F64
+        {
+            if let Some((tt, ww)) = get_latest_trop(lt, time, network, i) {
+                trop.total[ni][i] = tt;
+                trop.wet[ni][i] = ww;
+            }
+        }
         trop.satnum[ni][i] = (ssrn.nsat[i].min(CSSR_MAX_LOCAL_SV)) as i32;
         for j in 0..ssrn.nsat[i].min(CSSR_MAX_LOCAL_SV) {
             // stec TECU → meters of L1 iono delay: 40.3e16/(f1*f2) factor (fidelity)
             const FREQ1: f64 = 1.57542e9;
             const FREQ2: f64 = 1.22760e9;
             if ssrn.stec[i][j] as f64 == CSSR_TROP_INVALID_AS_F64 {
-                trop.iono[ni][i][j] = CSSR_TROP_INVALID_AS_F64;
+                trop.iono[ni][i][j] = get_latest_iono(lt, time, network, i, ssrn.sat[i][j])
+                    .unwrap_or(CSSR_TROP_INVALID_AS_F64);
             } else {
                 trop.iono[ni][i][j] = 40.3e16 / (FREQ1 * FREQ2) * ssrn.stec[i][j] as f64;
             }
             trop.prn[ni][i][j] = ssrn.sat[i][j];
         }
     }
+}
+
+/// fidelity: set_cssr_latest_trop — update the running latest-valid snapshot
+/// from a decoded network message (per-satellite arrays indexed by sat-1)
+pub fn set_latest_trop(lt: &mut LatestTrop, time: f64, ssrn: &crate::atmos::SsrNet, network: i32) {
+    use crate::atmos::CSSR_TROP_INVALID_AS_F64;
+    if !(1..CLAS_MAX_NETWORK as i32).contains(&network) {
+        return;
+    }
+    let ni = (network - 1) as usize;
+    for i in 0..ssrn.ngp.min(CLAS_MAX_GP) {
+        for j in 0..ssrn.nsat[i].min(CSSR_MAX_LOCAL_SV) {
+            if (ssrn.stec[i][j] as f64) != CSSR_TROP_INVALID_AS_F64 {
+                let sat = ssrn.sat[i][j] as usize;
+                if sat >= 1 && sat <= MAXSAT {
+                    lt.stec0[lt3(ni, i, sat - 1)] = ssrn.stec0[i][j] as f64;
+                    lt.stec[lt3(ni, i, sat - 1)] = ssrn.stec[i][j] as f64;
+                    lt.stectime[lt3(ni, i, sat - 1)] = time;
+                    lt.prn[lt3(ni, i, sat - 1)] = sat as i32;
+                }
+            }
+        }
+        if (ssrn.trop_total[i] as f64) != CSSR_TROP_INVALID_AS_F64
+            && (ssrn.trop_wet[i] as f64) != CSSR_TROP_INVALID_AS_F64
+        {
+            lt.total[lt2(ni, i)] = ssrn.trop_total[i] as f64;
+            lt.wet[lt2(ni, i)] = ssrn.trop_wet[i] as f64;
+            lt.troptime[lt2(ni, i)] = time;
+        }
+    }
+    lt.gridnum[ni] = ssrn.ngp as i32;
+}
+
+/// fidelity: get_cssr_latest_trop — fall back to the latest valid trop within age
+pub fn get_latest_trop(
+    lt: &LatestTrop,
+    time: f64,
+    network: i32,
+    index: usize,
+) -> Option<(f64, f64)> {
+    if !(1..CLAS_MAX_NETWORK as i32).contains(&network) {
+        return None;
+    }
+    let ni = (network - 1) as usize;
+    if index < lt.gridnum[ni] as usize
+        && (time - lt.troptime[lt2(ni, index)]).abs() <= CSSR_TROPVALIDAGE
+    {
+        return Some((lt.total[lt2(ni, index)], lt.wet[lt2(ni, index)]));
+    }
+    None
+}
+
+/// fidelity: get_cssr_latest_iono — fall back to the latest valid stec within age
+pub fn get_latest_iono(
+    lt: &LatestTrop,
+    time: f64,
+    network: i32,
+    index: usize,
+    sat: i32,
+) -> Option<f64> {
+    if !(1..CLAS_MAX_NETWORK as i32).contains(&network) || sat < 1 {
+        return None;
+    }
+    let ni = (network - 1) as usize;
+    let si = (sat - 1) as usize;
+    if si >= MAXSAT {
+        return None;
+    }
+    if index < lt.gridnum[ni] as usize
+        && lt.prn[lt3(ni, index, si)] == sat
+        && (time - lt.stectime[lt3(ni, index, si)]).abs() <= CSSR_STECVALIDAGE
+    {
+        const FREQ1: f64 = 1.57542e9;
+        const FREQ2: f64 = 1.22760e9;
+        let src = if lt.stec[lt3(ni, index, si)] == crate::atmos::CSSR_TROP_INVALID_AS_F64 {
+            lt.stec0[lt3(ni, index, si)]
+        } else {
+            lt.stec[lt3(ni, index, si)]
+        };
+        return Some(40.3e16 / (FREQ1 * FREQ2) * src);
+    }
+    None
 }

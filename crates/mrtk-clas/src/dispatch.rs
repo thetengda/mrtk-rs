@@ -165,6 +165,10 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
         // fidelity: gtime-scale consistency — unix-scale seconds (315964800 = unix time
         // of the gps epoch) so bank entries align with observation times directly
         let time_gps_s = 315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
+        // fidelity: upstream correction epochs are each message's OWN tow —
+        // decode_cssr_head updates tow_last inside the decoder, so the correct
+        // write time must be read AFTER the decode call (pre-capturing used the
+        // prior message's tow — the mask's — collapsing distinct epochs)
         let facility_match =
             ch.mask.l6facility == ch.facility || ch.mask.l6facility == 0 || ch.facility == 0;
         let before = ch.l6.nbit;
@@ -207,7 +211,12 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 )
                 .is_some()
                 {
-                    crate::bank::set_bank_orbit(&mut ch.bank, &ch.dec, time_gps_s, 0);
+                    crate::bank::set_bank_orbit(
+                        &mut ch.bank,
+                        &ch.dec,
+                        315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64,
+                        0,
+                    );
                     ch.nmsg[2] += 1;
                     count += 1;
                 } else {
@@ -230,7 +239,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     crate::bank::set_bank_clock(
                         &mut ch.bank,
                         &ch.dec,
-                        time_gps_s,
+                        315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64,
                         0,
                         ch.delivery as i32,
                     );
@@ -267,7 +276,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                             &mut ch.bank.bias,
                             &mut nx,
                             &ch.dec,
-                            time_gps_s,
+                            315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64,
                             0,
                         );
                         ch.bank.next_bias = nx;
@@ -277,7 +286,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                             &mut ch.bank.bias,
                             &mut nx,
                             &ch.dec,
-                            time_gps_s,
+                            315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64,
                             0,
                         );
                         ch.bank.next_bias = nx;
@@ -313,7 +322,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                             &mut ch.bank.bias,
                             &mut nx,
                             &ch.dec,
-                            time_gps_s,
+                            315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64,
                             out.network,
                         );
                         ch.bank.next_bias = nx;
@@ -324,7 +333,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                             &mut ch.bank.bias,
                             &mut nx,
                             &ch.dec,
-                            time_gps_s,
+                            315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64,
                             out.network,
                         );
                         ch.bank.next_bias = nx;
@@ -433,8 +442,15 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                         &scratch,
                         msg_time,
                         inet,
+                        &ch.bank.latest_trop,
                     );
                     ch.bank.next_trop = nx;
+                    crate::bank::set_latest_trop(
+                        &mut ch.bank.latest_trop,
+                        msg_time,
+                        &scratch,
+                        inet,
+                    );
                     // fidelity: ST9 preserves the ST8-owned coefficient fields
                     // (a/sat_f/quality_f + their timestamps) — the polynomial
                     // base the grid reconstruction depends on (the cm-only-STEC
@@ -517,8 +533,15 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                         &scratch,
                         msg_time,
                         inet,
+                        &ch.bank.latest_trop,
                     );
                     ch.bank.next_trop = nx;
+                    crate::bank::set_latest_trop(
+                        &mut ch.bank.latest_trop,
+                        msg_time,
+                        &scratch,
+                        inet,
+                    );
                     ch.nets[inet as usize] = scratch;
                     ch.net_svmasks[inet as usize] = svmask_out;
                     ch.nmsg[12] += 1;
