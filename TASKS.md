@@ -25,14 +25,22 @@
 - [ ] **A5+ 157U/239Q 收官手术：zdres 迭代重算环**（唯一未移植上游系统级机制——统一理论终解——规格在 ledger）——改正值已平反（与上游逐星一致）——嫌疑：天线PCV(comp=0)/偏差应用目标/ISB ← **进行中**
 - [x] **A6 chi 验证**——收官：postfix chi 二态健康实证（固定历元 0.1 正常鉴别）+postfit 基础设施入库——上游 min_fix=0 附加门默认禁用——TRD 重算环简化为线性恒等式等价
 - [x] B0a utest 向量复刻战役第一阶段——**12/20 完成**（+l6header/trop_list/net14）
-- [ ] B0b utest 第二阶段——子系统移植解锁型（lli/glo_ar/iflc/clas l6 系列/pppiono 等——与 B1 合流）
-- [ ] **B0c CLAS l6 解码脚手架**（l6/l6seq/l6seq+net14——主战场健壮性服务）← **进行中**
+- [x] B0b utest 第二阶段——**17/20**（+glo_ar/iflc/clas_si/pppiono_region——lli 早前已计）——ddidx 全系统化/IFLC 组合算术/ST10 块计数/MADOCA 区域机械实质移植
+- [ ] **B0c CLAS l6 解码脚手架**——剩 clas_l6（16 场景——规格在案 ledger）+clas_l6seq（12 场景多文件序列器子系统）← **进行中**
 - [ ] B1 VRS 模式/GLONASS/多系统 PPP-AR（广度——A 战役收官后）
 
 **已完成（三连突破日）**：POS_RESEED 协方差通胀/xa 全长重建/REHOLD 强化循环——239Q 96% fixed median 0.097m
 
 ---
-## 二、当前进度（2026-12-20 12:30 快照）
+## 二、当前进度（2026-12-21  snapshot——utest 战役日）
+
+**utest 17/20 + PPP 引擎区全关闭日**：
+1. **AUDIT item 26 收官**——上游 NL 本数据集从未固定实证（我方同态非背离）+Q=6 质量列对齐+AR 多系统波长线程化
+2. **item 27 结案**——记录在案例外：暂态有界前 2 历元/60s 自熄/播种链排除/结构不可消除
+3. **utest 13→17**：glo_ar（ddidx 全系统化实质移植）/iflc/clas_si/pppiono_region——全部一次通过
+4. CI 纪律教训：fmt 必须随每次提交（连续红灯后修复）
+
+## 二、前序进度（2026-12-20 12:30 快照）
 
 **PPP-RTK 战役突破日**——双根因修复连锁：
 1. **POS_RESEED**——上游 kinematic 协方差通胀效应复刻（滤波器永远可校正）——收敛速度病治愈
