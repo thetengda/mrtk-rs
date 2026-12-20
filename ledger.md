@@ -4642,3 +4642,8 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 
 ### 战役总盘
 utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.053/3287·157U 0.11/2160·PPP multi 0.019——AUDIT 三区 25 项关闭
+
+### clas_l6 复现开工侦查——机械完备度清单（12-21 末）
+- **已在**：#392 tow0+hourly 重构（decode_cssr_head 整点回绕推进）/逐 subtype week_ref+tow_ref/ftag 帧缺口丢弃/#363 帧组装——set_l6tag setter 已补（feed_byte 前注入）
+- **缺口**：①time_gps_s 未接 week_ref（feed_byte week 参数固定——场景 7/8 周翻滚不可复现直至接通）②anchor_week_ref 跨通道借用简化（场景 12/13/15/16 待 l6mrg ctx 层）③l6buf.time 等价物=tow_last 可用于场景 5-9 校验
+- **复现切分**：第一批场景 1-4/2b/9-11/14（单通道机械）——第二批 5-8（week_ref 接通 time_gps_s 后）——第三批 12-16（多通道 ctx——l6mrg 车道）

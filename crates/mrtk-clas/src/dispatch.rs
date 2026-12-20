@@ -577,6 +577,12 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
     count
 }
 
+/// fidelity: clas_set_l6tag — per-frame receiver time tag driving the frame-gap
+/// discard rule; write before feeding the frame's bytes
+pub fn set_l6tag(ch: &mut ChannelState, tag: f64) {
+    ch.l6.ftag = tag;
+}
+
 /// feed one byte — returns messages decoded when a frame completes
 pub fn feed_byte(ch: &mut ChannelState, data: u8, week: i32) -> usize {
     let had_frame = input_cssr(&mut ch.l6, &mut ch.delivery, data);
