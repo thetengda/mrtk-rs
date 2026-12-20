@@ -23,7 +23,7 @@
 - [~] A3 垂直漂移——QZSS 车道修复后大幅收窄（median 0.097→0.057）——残余验证中
 - [ ] A4 首固定 latency 83s→65s 对齐
 - [ ] **A5 157U Galileo 测量链**——改正值已平反（与上游逐星一致）——嫌疑：天线PCV(comp=0)/偏差应用目标/ISB ← **进行中**
-- [ ] A6 chi 验证正典化（TRD-pass）+nfix/pdop 门——正确性债
+- [x] **A6 chi 验证**——收官：postfix chi 二态健康实证（固定历元 0.1 正常鉴别）+postfit 基础设施入库——上游 min_fix=0 附加门默认禁用——TRD 重算环简化为线性恒等式等价
 - [ ] B1 VRS 模式/GLONASS/多系统 PPP-AR（广度——A 战役收官后）
 
 **已完成（三连突破日）**：POS_RESEED 协方差通胀/xa 全长重建/REHOLD 强化循环——239Q 96% fixed median 0.097m
