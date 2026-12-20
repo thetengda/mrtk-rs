@@ -621,6 +621,40 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         cost.sqrt(),
                         norm / pairs.nb as f64
                     );
+                    if std::env::var("ROUNDY_SYS").is_ok() {
+                        // per-system frac means — settles measurement-bug vs
+                        // geometry-artifact for the Galileo poison question
+                        let mut gpsf = Vec::new();
+                        let mut galf = Vec::new();
+                        let mut qzsf = Vec::new();
+                        for a in 0..pairs.nb {
+                            let sat = pairs.ind_j[a] % 300 + 1;
+                            let fa = (y[a] - y[a].round()).abs();
+                            if sat <= 32 {
+                                gpsf.push(fa);
+                            } else if sat <= 95 {
+                                galf.push(fa);
+                            } else {
+                                qzsf.push(fa);
+                            }
+                        }
+                        let mean = |v: &Vec<f64>| {
+                            if v.is_empty() {
+                                0.0
+                            } else {
+                                v.iter().sum::<f64>() / v.len() as f64
+                            }
+                        };
+                        eprintln!(
+                            "roundy-sys gps={:.3}(n{}) gal={:.3}(n{}) qzs={:.3}(n{})",
+                            mean(&gpsf),
+                            gpsf.len(),
+                            mean(&galf),
+                            galf.len(),
+                            mean(&qzsf),
+                            qzsf.len()
+                        );
+                    }
                 }
             }
             if std::env::var("QBDUMP").is_ok() && pairs.nb >= 10 {

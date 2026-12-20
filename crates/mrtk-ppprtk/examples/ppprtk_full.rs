@@ -986,6 +986,12 @@ fn main() {
                         }
                     }
                 }
+                if std::env::var("BIASVAL_DEBUG").is_ok() && n_epochs % 300 == 77 {
+                    eprintln!(
+                        "biasval sat{} sys{:?} pbias=[{:.3},{:.3}] cbias=[{:.3},{:.3}]",
+                        o.sat, sys, osr.pbias[0], osr.pbias[1], osr.cbias[0], osr.cbias[1]
+                    );
+                }
                 if std::env::var("IONOVAL_DEBUG").is_ok() && n_epochs % 200 == 50 {
                     eprintln!(
                         "ionoval sat{} el{:.0} iono={:.3} trop={:.3}",
