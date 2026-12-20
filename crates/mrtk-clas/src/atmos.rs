@@ -306,9 +306,6 @@ pub fn decode_cssr_si(l6: &mut L6Buf, i0: usize) -> (usize, bool, i32, i32, [u64
     (i, sync, cnt, sz, data)
 }
 
-const DSTEC_LSB_T: [f64; 4] = [0.04, 0.12, 0.16, 0.24];
-const DSTEC_SZ_T: [usize; 4] = [4, 4, 5, 7];
-
 /// fidelity: decode_cssr_atmos — ST12 combined atmospheric correction.
 /// trop polynomial + wet residual per grid; stec polynomial per network satellite
 /// with per-grid residual. avail bitmasks gate each section.
@@ -338,9 +335,26 @@ pub fn decode_cssr_atmos(
     net.ngp = getbitu(&l6.buff, i, 6) as usize;
     i += 6;
     net.t0[0] = time_gps_s;
+    // fidelity: upstream resets all grid slots before populating — stale
+    // entries otherwise survive when ngp shrinks and nsat accumulates without bound
+    for j in 0..CSSR_MAX_GP {
+        net.trop_total[j] = CSSR_INVALID_VALUE as f32;
+        net.trop_wet[j] = CSSR_INVALID_VALUE as f32;
+        net.grid[j] = [0.0; 3];
+        net.nsat[j] = 0;
+    }
     let mut ct = [0.0f64; 6];
     let mut trop_type = -1i32;
     let mut stec_type = -1i32;
+    // fidelity: quality bits precede the trop polynomial whenever trop is
+    // available at all — missing this read bit-misaligned everything downstream
+    if trop_avail != 0 {
+        let qa = getbitu(&l6.buff, i, 3) as i32;
+        i += 3;
+        let qb = getbitu(&l6.buff, i, 3) as i32;
+        i += 3;
+        net.quality = quality_trop(qa, qb);
+    }
     if trop_avail & 0x01 == 0x01 {
         trop_type = getbitu(&l6.buff, i, 2) as i32;
         i += 2;
@@ -473,3 +487,6 @@ pub fn decode_cssr_atmos(
     l6.nbit = i as i32;
     Some((i, inet as i32))
 }
+
+const DSTEC_LSB_T: [f64; 4] = [0.04, 0.12, 0.16, 0.24];
+const DSTEC_SZ_T: [usize; 4] = [4, 4, 5, 7];
