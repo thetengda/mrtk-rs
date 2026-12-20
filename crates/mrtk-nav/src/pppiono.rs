@@ -139,7 +139,7 @@ fn miono_delay(sat: i32, a: &MionoArea, ll: [f64; 2]) -> f64 {
 
 /// fidelity: miono_sel_area — nearest reference-point area containing the user
 /// position; rectangle or circle shape test; regions invalid/alert skipped
-fn miono_sel_area<'a>(p: &'a mut PppIono, rr: &[f64; 3], ll: [f64; 2]) -> Option<usize> {
+fn miono_sel_area(p: &mut PppIono, rr: &[f64; 3], ll: [f64; 2]) -> Option<usize> {
     let mut min_dist = 1e5f64;
     let mut sel: Option<(usize, usize)> = None;
     for (i, slot) in p.re.iter().enumerate() {
