@@ -380,7 +380,12 @@ fn main() {
             if tt <= 0.0 {
                 continue;
             }
-            if let Some(c) = mrtk_clas::corr::bank_get_close(&ch.bank, tt, net, std::env::var("NO_FASTFIX").is_err()) {
+            if let Some(c) = mrtk_clas::corr::bank_get_close(
+                &ch.bank,
+                tt,
+                net,
+                std::env::var("NO_FASTFIX").is_err(),
+            ) {
                 corr = Some(c);
                 break;
             }
