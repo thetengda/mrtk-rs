@@ -194,6 +194,13 @@ fn gen_sd_matrix_n1(
     for jj in 0..na {
         let (j0, j1) = ind[jj];
         a[jj] = d[j0 + jj * NX] * x[j0] + d[j1 + jj * NX] * x[j1];
+        if std::env::var("PPP_AR_DEBUG").is_ok() {
+            let frac = a[jj] - a[jj].round();
+            eprintln!(
+                "ar: n1 sat{}-{} a={:.3} frac={:+.3}",
+                sat1s[jj], sat2s[jj], a[jj], frac
+            );
+        }
         for ii in jj..na {
             let (i0, i1) = ind[ii];
             let mut qq = d[i0 + ii * NX] * p[i0 + j0 * NX] * d[j0 + jj * NX];
@@ -252,6 +259,16 @@ fn search_amb_lambda(
         thres = 99.99;
     }
     ppp.ratio = (s[1] / s[0]).min(999.9) as f32;
+    if std::env::var("PPP_AR_DEBUG").is_ok() {
+        eprintln!(
+            "ar: nl na={} ratio={:.2} thres={:.2} rate={:.2} fracs={:?}",
+            na,
+            s[1] / s[0],
+            thres,
+            rate,
+            a[..na].iter().map(|v| v - v.round()).collect::<Vec<_>>()
+        );
+    }
     if s[1] / s[0] < thres {
         return 0;
     }

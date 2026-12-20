@@ -1392,6 +1392,18 @@ fn ppp_res(
             // fidelity: corr_meas applies satellite OSB whenever loaded; empty tables
             // yield zero correction, so float (no-bia inputs) and AR lanes share this path
             let noosb = std::env::var("PPP_NOOSB").is_ok();
+            if std::env::var("PPP_OSBDBG").is_ok() && EPOCH_NO.with(|e| e.get()) == 60 {
+                let cc = o.code[f];
+                eprintln!(
+                    "osbdbg sat{} f{} code={}{} phase={} corr={:.4}",
+                    sat,
+                    f,
+                    (cc >> 8) as u8 as char,
+                    (cc & 0xff) as u8 as char,
+                    is_phase,
+                    osb_corr(is_phase)
+                );
+            }
             let meas = if is_phase {
                 if o.l[f] == 0.0 {
                     continue;

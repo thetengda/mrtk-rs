@@ -4556,3 +4556,19 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 上游自身两参考（multi vs gps-only）车道分离 mean3d 0.347/max 1.947——我方 multi 对 osb 参考分离 0.346/2.229——**实质等同**——金标重构：multi 参考为严格主门（mean3d<0.05/max<0.6），osb 比较转为车道分离保真窗 [0.25,0.5]——分离过小反而证明非真 multi
 - 残余：allmean 0.0194 中冷启动暂态主导（max 0.313 在收敛窗）——item 27 暂态战役为 PPP 区最后残余
 - 注意：freq_of 对 GLO 用 base 频率+通道——satantoff 的 PCO 路径 FDMA 未线程仍无碍（无 atx）
+
+## 2026-12-21 item 26 PPP-AR 战役开火——取证链第一轮
+
+### 现状定量
+- AR 全链已接线（ar.rs 463 行 WL/EWL/NL 三阶梯+update_states 伪测量约束）但**从未固定**（全 119 历元 q=5 vs 上游全程 Q=6）
+- 探针链已建：PPP_AR_DEBUG 全程（sd cand/n1 frac/nl ratio+thres+fracs 全字段）——**全为提交级资产**
+
+### 关键取证
+1. 上游真相（trace 实锤）：WL 分数同样远离整数（0.2-0.47 排除式修复 2-4/5）——**NL 首历元即成功（na=2 部分 AR+排除重试机制）**——update_states frac -0.001 级——上游靠"排除坏对保留好对"而非全干净
+2. 我方 NL 实证：ratio 1.1-1.7 vs thres 15（na=4 触发 THRES_FACT[0]=5 放大——上游同构但部分 AR 迭代内缩减）——分数偏差 -0.3~0.49 系统性存在
+3. OSB 悖论：NOOSB 消融下部分分数更近整数——OSB 应用（非零实效 0.2-2.7m 值域合理）后分数反而变差——**符号/缩放/码匹配之一存疑**——sat2 f1 码空值发现
+4. na=4 小池：多数对 x[j]==0 缺失偏差态或 WL 门槛——上游 nsat=5 同级正常
+5. upstream min-fix 机制：armaxiter 排除迭代是成败关键——我方 exc_sat_par 迭代已移植但 ratio 从未达标触发
+
+### 下轮开门刀（精确排序）
+(a) OSB 相位符号/尺度单星验证——上游 trace ppp_res bias= 列与我方 ib() 态直比同星同历元 (b) GLO/多系统波长（get_wavelength 硬编码 SYS_GPS——AR 多系统化必经之路）(c) 排除迭代语义行级对照上游 ppp_amb_ILS 982 行区
