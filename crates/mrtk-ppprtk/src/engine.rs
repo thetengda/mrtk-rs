@@ -743,6 +743,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                             vv += vfix_rows[a] * qi[a + b * vfix_rows.len()] * vfix_rows[b];
                         }
                     }
+                    if std::env::var("CHIDEC_DEBUG").is_ok() && cnt > 3 {
+                        let vmax = vfix_rows.iter().map(|x| x.abs()).fold(0.0f64, f64::max);
+                        let qmax = (0..vfix_rows.len())
+                            .map(|a| qi[a + a * vfix_rows.len()].abs())
+                            .fold(0.0f64, f64::max);
+                        eprintln!(
+                            "chidec vmax={:.4} qdiag_max={:.2e} n={} vv={:.1}",
+                            vmax, qmax, cnt, vv
+                        );
+                    }
                     if cnt > 3 {
                         vv / cnt as f64
                     } else {
@@ -874,7 +884,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // fidelity: holdamb — pin fixed ambiguities as pseudo-
                     // measurements when the post-fix chi-square passes the
                     // stricter hold threshold (0.5)
-                    if postfix_chi < 0.5 {
+                    if postfix_chi < 0.5 || std::env::var("HOLD_ALWAYS").is_ok() {
                         let xa_copy = eng.xa.clone();
                         let layout_ref = &eng.layout;
                         let nx_copy = eng.x.len();

@@ -4206,3 +4206,16 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 1. holdamb/reset 交互——固定簇断裂机制（avg 23 即断 vs 上游永续）——backup/恢复语义考古修正（上游 backup 是改正回退非状态——断裂根因在别处）
 2. chi 验证修复（正确性债）
 3. kinematic 正典车道（POS_RESEED 是其效应等效——本体修复可再进一步）
+
+## ★★ holdamb 死亡 cascade 全解剖（12-20 19:10）——固定断裂根因链闭合
+
+**cascade**：postfix chi 计算数据错位（vfix 调整后仍 15-25m——真实滤波残差 cm 级——v_acc/h_acc 行对齐或 x_pre_update 捕获错位）→ chi 恒 >1000 → holdamb 门控 postfix_chi<0.5 永不满足 → **holdamb 自始从未触发** → 固定无约束保持 → 浮点退化即断 → 固定簇 avg 23 即断
+
+**决定性旁证**：HOLD_ALWAYS 灾难性（48 fixed/fxdmed 26.7m——错误整数被钉死——p90 37m）——chi 鉴别力不可或缺——修复 chi=解锁正确 hold=固定持久性
+
+**续作精确路径**：
+1. chi 调整链对齐调试——v_acc/h_acc/x_pre_update 三数据源的索引一致性（行压缩/排序错位嫌疑）
+2. 验收：固定连段 131→数百/连续——fixed 644→1500+
+3. 正典参考：上游 restamb 后 residuals 重算验证语义（mrtk_ppp_rtk.c post-validation）
+
+**当前基线稳固**：644 fixed/0.229m/0.162 fxdmed——全部入库——CI 绿
