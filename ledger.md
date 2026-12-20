@@ -4506,3 +4506,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 修复后预期：multi PPP 整体进亚毫米——item 28 收官——并直接服务 item 26 多系统 PPP-AR
 
 ### 补遗（同轮）：FDMA 嫌疑先排——测量主链 FDMA 通道接线已在（pppseries L373 fcn 查找+sat2freq 链路）——仅 satantoff PCO 缺线程但 PCO 无 atx 无关——**嫌疑重排：(a) GLO 钟差/ifb 码相位偏差链 (b) GLO 信号槽位/观测码映射（pppsig 选择器保真度）(c) GLO 专用偏差处理（上游 corr_meas glo ifb 项）——下轮首刀：上游 corr_meas GLO 专用路径行级复读**
+
+### 补遗 2（同轮）：参考生成 conf 实态——ppp_multi.conf navsys=31=GPS+SBS+GLO+GAL+QZS（**GLO 在内**，BDS 不在）——elmask 15/ppp-kine/est/est-ztd/l1+2/precise
+- **悖论待解**：上游 navsys 含 GLO 但参考每历元仅用 6-8 星（全程 Q=6）——我方 GPS-only 车道用 9-12 星——上游要么功能性剔除多数非 GPS 卫星（OSB 缺失/bias-drop），要么 nsat 列为固定子集计数——**这决定 GLO "修复"的正确方向是修链还是复刻剔除**
+- **下轮首刀精确规格**：上游二进制重跑 multi 参考+fileout trace——逐历元逐星统计参考解实际使用的系统组成——trace 配置参考 upstream_replay 已有先例——随后对照我方 GLO 测量装配逐项差分
