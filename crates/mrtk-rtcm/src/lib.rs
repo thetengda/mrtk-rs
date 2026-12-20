@@ -3,5 +3,6 @@
 
 pub mod frame;
 pub mod lclcorr;
+pub mod legacy;
 pub mod msm;
 pub mod rtcm;

@@ -116,6 +116,9 @@ pub fn code2freq_num(_sys: i32, code: u8) -> i32 {
         CODE_L5Q => 5,
         CODE_L2I => 2,
         CODE_L7I | CODE_L7D | CODE_L7P | CODE_L7Z => 7,
+        2 => 1,       /* L1P */
+        14 | 19 => 2, /* L2C/L2P */
+        18 | 15 => 2, /* L2X/L2D */
         _ => 0,
     }
 }
@@ -152,7 +155,15 @@ pub fn code2obs(code: u8) -> &'static str {
 }
 
 /// fidelity: code2freq GPS (sigplan-free lanes)
-pub fn code2freq(_sys: i32, code: u8, _fcn: i32) -> f64 {
+pub fn code2freq(sys: i32, code: u8, fcn: i32) -> f64 {
+    if sys == SYS_GLO {
+        /* fidelity: freq_num2freq GLO branch — band base + dfrq*fcn */
+        return match code2freq_num(sys, code) {
+            1 => 1.60200e9 + 0.56250e6 * fcn as f64,
+            2 => 1.24600e9 + 0.43750e6 * fcn as f64,
+            _ => 0.0,
+        };
+    }
     match code {
         CODE_L1C => 1.57542e9,
         CODE_L2W => 1.22760e9,
@@ -345,6 +356,9 @@ impl Default for MsmH {
     }
 }
 
+pub fn round_f(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
 fn round_u(x: f64) -> u64 {
     (x + 0.5).floor() as u64
 }
@@ -532,7 +546,7 @@ pub fn satno_of(sys: i32, prn: i32) -> i32 {
     }
 }
 
-fn getbits(buff: &[u8], pos: usize, len: usize) -> i64 {
+pub fn getbits(buff: &[u8], pos: usize, len: usize) -> i64 {
     let v = getbitu(buff, pos, len) as i64;
     let signbit = 1i64 << (len - 1);
     if v & signbit != 0 {
@@ -542,7 +556,7 @@ fn getbits(buff: &[u8], pos: usize, len: usize) -> i64 {
     }
 }
 
-fn setbits(buff: &mut [u8], pos: usize, len: usize, data: i64) {
+pub fn setbits(buff: &mut [u8], pos: usize, len: usize, data: i64) {
     let mask = if len >= 64 {
         u64::MAX
     } else {
@@ -1127,3 +1141,27 @@ encode_msm_body!(encode_msm4, 4, false, false);
 encode_msm_body!(encode_msm5, 5, true, false);
 encode_msm_body!(encode_msm6, 6, false, true);
 encode_msm_body!(encode_msm7, 7, true, true);
+
+pub const CODE_L2C: u8 = 14;
+
+/// fidelity: set_obsdef — slot i gets band freq_nums[i] when it exists in the
+/// system's default table (selections do not stack), else the slot clears
+pub fn set_obsdef(plan: &mut SigPlan, sys: i32, freq_nums: &[i32; MAXFREQ]) {
+    if !plan.set {
+        *plan = sigplan_default();
+    }
+    let row = sigplan_row(sys);
+    if row == usize::MAX {
+        return;
+    }
+    let def = sigplan_default().freq_num[row];
+    for i in 0..MAXFREQ {
+        plan.freq_num[row][i] = 0;
+        for j in 0..MAXFREQ {
+            if def[j] as i32 == freq_nums[i] && freq_nums[i] != 0 {
+                plan.freq_num[row][i] = def[j];
+                break;
+            }
+        }
+    }
+}

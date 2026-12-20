@@ -4734,3 +4734,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - CMP MSM 全链：msm_sig_cmp 表（Amendment 2 B2b ids 25/26/27）/BDT±14s 时间换算/satno 102+prn 带布局/cp/lock/lltime 数组扩 MAXSAT×10 行
 - 移植 bug 修正链：to_satid CMP 逆映射臂未生效（python replace 未断言教训再犯——已强化断言纪律）/CODE_L2W 真值 20 非 16（此前编解一致掩盖）
 - 测试：2 星 6 信号 MSM7 往返（P/L/SNR 量化容差）+线级掩码符验（信号位 2/14/25/26/27 恰好 5 位/星位 6/21）+单信号帧逐码符验——全绿
+
+### legacy 1004/1012 层落地（12-21）——legacy_l2_slot RTCM 段绿
+- legacy.rs 全链：decode_head1001/1009/adjday_glot（utc+3h 日帧）/adjcp 滚转/decode1004+1012/encode1004+1012（gen_obs_gps/glo——fdma 通道频率/to_lock 非线性压缩/cp_pr 绕卷/locktime）——解码侧信号计划落槽（P-20 #649：默认/移槽/丢弃三计划鉴别绿）
+- 修复链：code2freq GLO 分支编辑静默未生效（replace 无断言——再犯已三次，纪律：凡 python replace 必断言）——GLO 频率曾回退 GPS 表致 1.98e6 周误差——实证定位法：期望值反推频率识别误诊表
+- glo_fcn 通道存储/恢复链（fcn+8 存储/字段 fcn+7）——set_obsdef 任意计划编排移植
+- **cres bin76 段挂起**：依赖 Crescent 接收机协议解码器（rcv 族）——utest 计数待该族落地后补齐（行级规格：utest_legacy_l2_slot.c run_cres+cres_decode 测试内嵌帧）

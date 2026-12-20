@@ -24,6 +24,7 @@ pub struct Rtcm {
     pub seqno: i32,
     pub obsflag: i32,
     /// carrier-phase integer-cycle offsets, indexed (sat-1)*8+slot
+    pub glo_fcn: [u8; 64],
     pub cp: [f64; 256 * 10],
     /// per-satellite lock counters for loss-of-lock detection
     pub lock: [u16; 256 * 10],
@@ -45,6 +46,7 @@ impl Default for Rtcm {
             staid_recv: 0,
             seqno: 0,
             obsflag: 0,
+            glo_fcn: [0; 64],
             cp: [0.0; 256 * 10],
             lock: [0; 256 * 10],
             lltime: [Gtime::default(); 256 * 10],
@@ -107,6 +109,8 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
     match type_ {
         2001 | 2011 => crate::lclcorr::decode_lcltrop(rtcm, type_),
         2002..=2006 | 2012..=2016 => crate::lclcorr::decode_lcliono(rtcm, type_),
+        1004 => crate::legacy::decode_type1004(rtcm),
+        1012 => crate::legacy::decode_type1012(rtcm),
         1074 => decode_msm4(rtcm, SYS_GPS),
         1075 => decode_msm5(rtcm, SYS_GPS),
         1076 => decode_msm6(rtcm, SYS_GPS),
@@ -137,6 +141,8 @@ pub fn gen_rtcm3(rtcm: &mut Rtcm, type_: i32) -> i32 {
     let ok = match type_ {
         2001 | 2011 => crate::lclcorr::encode_lcltrop(rtcm, type_),
         2002..=2006 | 2012..=2016 => crate::lclcorr::encode_lcliono(rtcm, type_),
+        1004 => crate::legacy::encode_type1004(rtcm, 0),
+        1012 => crate::legacy::encode_type1012(rtcm, 0),
         1074 => encode_msm4(rtcm, SYS_GPS, 0),
         1075 => encode_msm5(rtcm, SYS_GPS, 0),
         1076 => encode_msm6(rtcm, SYS_GPS, 0),
