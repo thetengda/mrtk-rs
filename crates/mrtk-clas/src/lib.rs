@@ -10,6 +10,7 @@ pub mod decode;
 pub mod dispatch;
 pub mod griddef;
 pub mod gridsel;
+pub mod health;
 pub mod interp;
 pub mod l6;
 pub mod osrutil;
