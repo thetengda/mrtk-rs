@@ -4378,3 +4378,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## 剩余 utest 公共基础设施设计（12-21 05:30——接续规范）——trop_list/net14/l6seq/clas_si 共用模式：**合成 subtype 消息位打包器**（setbitu/setbits 逐位写入 subframe 缓冲——上游测试同款 harness）——实施路径：①移植 setbitu/setbits 位写入器（io 层 bitutil——半小时）②按上游测试逐字段复刻消息构造③馈入既有解码器断言——**每项预估 1-1.5h（脚手架共享后递减）**——lli 独立专项（detslp_ll 位语义精读）——glo_ar/iflc/pppiono 属车道级移植——CI/测试全绿锚定
 
 ## 脚手架基础设施落地（12-21 05:50）——setbits 移植完成——trop_list/net14 所需位打包器齐备——**trop_list 复刻路径：put_head/put_atmos/put_grid 位布局照抄上游测试+input_subframe 馈入解码链——预估 1-1.5h**——段末状态：全部推送 CI 绿 81 测试套件绿
+
+## net14 战役取证链（12-21 06:40——未收官接续规范）——①**CLAS_MAX_NETWORK 分歧修复已入库**：上游=13（网络 1-12）vs 我方 32——net14 无银行行归属语义对齐②**未解：net14 槽位写入抑制**——网格解码计数正常（nmsg 双增）但 next_trop 不进位——slot0 时间戳异常（weekstart-30 量级——**tow 重建链 suspect**——tow0/tow_last 周-时拼接与上游小时上下文语义偏差嫌疑）——脚手架+harness+仪表化在案（golden_net14_utest.rs ignore 标注）——接续：精读上游 check_week_ref/tow 拼接 vs 我方 decode_cssr_head——**附带发现：该 tow 链异常可能波及主战场改正时代对齐——优先级提升**
