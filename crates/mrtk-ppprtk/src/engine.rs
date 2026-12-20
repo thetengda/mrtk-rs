@@ -718,11 +718,28 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         // — the pre-fit v is stale; validating xa against it
                         // double-counts the float correction
                         let mut vf = v_acc[row];
+                        let v0 = vf;
                         for c in 0..nx {
                             let dupd = eng.x[c] - x_pre_update[c];
                             if dupd != 0.0 {
                                 vf -= h_acc[c + row * nx] * dupd;
                             }
+                        }
+                        if false {
+                            let mut big: Vec<(usize, f64)> = (0..nx)
+                                .map(|c| {
+                                    (c, h_acc[c + row * nx] * (eng.x[c] - x_pre_update[c]).abs())
+                                })
+                                .filter(|x| x.1 > 0.5)
+                                .collect();
+                            big.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+                            eprintln!(
+                                "chidec2 row{} v0={:.3} vfpost={:.3} topcontribs={:?}",
+                                row,
+                                v0,
+                                vf,
+                                big.iter().take(3).collect::<Vec<_>>()
+                            );
                         }
                         for c in 0..nx {
                             let d = res.xa.get(c).copied().unwrap_or(0.0) - eng.x[c];
@@ -748,9 +765,14 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         let qmax = (0..vfix_rows.len())
                             .map(|a| qi[a + a * vfix_rows.len()].abs())
                             .fold(0.0f64, f64::max);
+                        let (argmx, _) = vfix_rows
+                            .iter()
+                            .enumerate()
+                            .max_by(|a, b| a.1.abs().partial_cmp(&b.1.abs()).unwrap())
+                            .unwrap();
                         eprintln!(
-                            "chidec vmax={:.4} qdiag_max={:.2e} n={} vv={:.1}",
-                            vmax, qmax, cnt, vv
+                            "chidec vmax={:.4} qdiag_max={:.2e} n={} vv={:.1} argmax_row={}",
+                            vmax, qmax, cnt, vv, argmx
                         );
                     }
                     if cnt > 3 {

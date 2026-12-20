@@ -4219,3 +4219,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 3. 正典参考：上游 restamb 后 residuals 重算验证语义（mrtk_ppp_rtk.c post-validation）
 
 **当前基线稳固**：644 fixed/0.229m/0.162 fxdmed——全部入库——CI 绿
+
+## chi 病灶精确定位续（12-20 19:30）——vfix 巨大源于特定测量行：argmax_row 分布 1(810)/27(914)/28(173)/0(133)——row1/27/28 系统性 15-25m——row0 正常 mm 级——**特定卫星/频率行的 prefit 残差在收敛后仍然巨大且滤波校正不到**——指向：个别测量的系统性大残差（粗差卫星未剔除）或行-测量映射错位——下一开门实验：行→卫星对映射打印对齐
