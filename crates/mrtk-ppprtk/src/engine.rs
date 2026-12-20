@@ -1115,6 +1115,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 let mut fixed_final =
                     res.fixed && (postfix_chi < 5.0 || std::env::var("CHI_OFF").is_ok());
                 let mut res_final = res;
+                // fidelity: the winning PAR trial's own chi gates the hold —
+                // upstream validates the fixed solution actually produced
+                // (mrtk_ppp_rtk.c:3282-3300); using the failed full-set chi
+                // pins wrong integers and cascades
+                let mut par_chi: Option<f64> = None;
                 // fidelity: upstream partial AR (posopt[6]) — elevation-ascending
                 // satellite exclusion trials when the full set fails validation;
                 // each trial temporarily drops the satellite from AR pairing
@@ -1244,6 +1249,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                             );
                                         }
                                         eng.sol.ratio = res2.ratio;
+                                        par_chi = Some(chi2);
                                         res_final = res2;
                                         fixed_final = true;
                                         break 'trials;
@@ -1304,7 +1310,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                             - eng.x.get(2).copied().unwrap_or(0.0);
                         (dx * dx + dy * dy + dz * dz).sqrt()
                     };
-                    if postfix_chi < 0.5
+                    if par_chi.unwrap_or(postfix_chi) < 0.5
                         || std::env::var("HOLD_ALWAYS").is_ok()
                         || dxy
                             < std::env::var("HOLDDXY")
