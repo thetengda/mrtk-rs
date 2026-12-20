@@ -194,7 +194,7 @@ fn main() {
         .floor() as i32;
     for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
         if idx == 3 && std::env::var("TROPIME_DEBUG").is_ok() {
-            for (si, e) in ch.bank.trop.iter().take(4).enumerate() {
+            for (si, e) in ch.bank.trop.iter().enumerate() {
                 if e.in_use {
                     println!(
                         "tropslot{} time={:.0} mod30={:.1} gridnum0={}",
