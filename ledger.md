@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★★ 统一理论——电离层改正应用链系统性误差（12-21 08:00——trace 复跑对照战役首轮取证）
+
+- **上游 trace/stat 金矿**（replay 基建复活——`mrtk run -s -p PORT -r 2 -t 3 -o conf` 6min/小时数据）：上游 t+40 即 PAR 首固定（排除 sat8/nb6）——PAR 为常规早期机制非边缘；$ION 逐历元电离层态残差全程 ±0.01m 微小——SSR 改正近乎完全吸收电离层
+- **TCONST 实验翻案解读**：TCONST=10（上游真值）default 态 fixed 3313→**3497**（上游 3534 近平价！）但 median 0.449 崩溃——快衰变下电离层态无法积累改正误差⇒测量残差带偏⇒位置漂移——**统一理论：电离层改正应用存在系统性误差（幅度/符号/映射），默认态被慢衰变（1800s）电离层态吸收掩盖，同时正是漂移悬案病根**——覆盖与精度两个悬案汇流单点
+- **验证实验规格**（开门刀次序）：①stec→slant 映射函数行级对照（上游 clas_osr zdres 消费链 vs 我方）②改正幅度直比——上游 trace level 4-5 含逐星 zdres 细节，与我方 VDUMP 对照③符号/频率 scaling（1/f²）核查④iono_compensation meas 通道（compdisp 已移植——接线验证）
+- alphaar 平反：conf 10%→alphaar=4 行索引与我方一致（上游枚举标签 3:5%/4:10%）；QF 门限链无 bug；udion/udpos/holdamb 机械行级一致
+- 资产：work157/rtkrcv_202612202217.trace（34MB 逐历元内部态）+stat（$ION/$VELACC 逐历元）——对照基建永久在案
+
 ## 漂移实验矩阵终盘——散弹停止纪律（12-21 07:35）
 
 - PARPERM 四格矩阵：mixed+hold 0.103 / persys+hold 0.192 / mixed+nohold 0.101 / persys+nohold 0.081——无单一干净机制——多维交互系统单实验不可隔离——**停止实验散弹（ledger 纪律）**
