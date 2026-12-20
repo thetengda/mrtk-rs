@@ -4708,3 +4708,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - msm_bds_b2b（333）：BDS B2b 组合链
 - 移植对象 mrtk_rtcm3.c 3887 行中 MSM4-7 编解码段（decode_msm4-7/encode_msm4-7+msm 头部+信号映射表 sig_msm）——非 MSM 类型按消费驱动后续
 - 帧层/gen/input 基建已就绪（lclblk 战役）——MSM 直接挂 type 分派
+
+### MSM 移植精确行级锚点（12-21 末钉）
+- decode 侧 src/rtcm/mrtk_rtcm3.c：save_msm_obs(2646)/decode_msm_head(2792)/decode_msm0(2888)/msm4(2898)/msm5(2970)/msm6(3062)/msm7(3134)/分派(3586+)
+- encode 侧在 rtcm3e 或同文件后半——按 type 1074-1077 GPS 先行（half_lli 测试只跑 GPS 1074-1077）
+- 依赖：obsd_t 观测结构（mrtk-core obs 已有？查证）/code2freq/CLIGHT/sig_msm 信号映射表（msm 信号编号↔CODE_L1C/L2W 槽位——GPS 表先行）/half-cycle LLI 位语义（测试向量数组在 utest_msm_half_lli.c 头）
+- NFREQ+NEXOBS 槽位语义——观测槽布局对齐上游
