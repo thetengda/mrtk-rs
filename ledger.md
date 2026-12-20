@@ -4504,3 +4504,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 探针资产：PPP_SYSMASK 环境门（pppseries 驱动，字母掩码）已入库
 - **GLO 嫌疑排序**（下轮开门）：(a) FDMA 逐星频率通道——satantoff 注释已自承 "GLO per-satellite FDMA frequencies not yet threaded (v1: base frequencies)"——IF 组合系数/载波波长错位是恒定系统误差的天然载体 (b) GLO 钟差/ifb 码相位偏差 (c) GLO 信号槽位/观测码映射——逐项上游对照
 - 修复后预期：multi PPP 整体进亚毫米——item 28 收官——并直接服务 item 26 多系统 PPP-AR
+
+### 补遗（同轮）：FDMA 嫌疑先排——测量主链 FDMA 通道接线已在（pppseries L373 fcn 查找+sat2freq 链路）——仅 satantoff PCO 缺线程但 PCO 无 atx 无关——**嫌疑重排：(a) GLO 钟差/ifb 码相位偏差链 (b) GLO 信号槽位/观测码映射（pppsig 选择器保真度）(c) GLO 专用偏差处理（上游 corr_meas glo ifb 项）——下轮首刀：上游 corr_meas GLO 专用路径行级复读**
