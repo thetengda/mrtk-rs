@@ -4744,3 +4744,6 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### ntrip_server_response 落地（12-21）——utest 28/57
 - NTRIP 响应分类器移植：rspntrip_s（v1 OK\r\n/ICY 识别+HTTP 优先http parser/http_header_end 不全继续等待/200 按 req_v2 协商 chunked/401 断开/ERROR/溢出）+http_header_end/http_status_code——7 向量一次通过
 - legacy_l2_slot 计部分复现（RTCM 段绿，cres bin76 段挂 rcv 族）——utest 计数纪律：仅全量复现计数
+
+### ntripc_request 落地（12-21）——utest 29/57
+- rsp_ntripc 请求分类器移植——关键保真点：sscanf %255s 截断语义（超长 token 中段切断、余部流入下一转换——长 URL 案例 proto 错位）+挂载点取 url 首 '/' 之后（绝对 URI 的用户信息进入挂载点比对而失败——上游实证语义）+trace 永不携带凭据
