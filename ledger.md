@@ -4293,3 +4293,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## ★★ 157U 信号配对链全解剖（12-20 16:50）——**QZSS 车道错位实锤**：OBSDEF_QZS 默认布局 index1=L5（0.2548 波长实证正确解析）——我方 QZSS 配 L1+**L5**——上游 conf gps_frequency=l1+l2 注释明确 "gps/**qzs** freq"——**上游 QZSS 配 L1+L2X**——157U QZSS 有 L2X 可用——车道不同→改正信号（smode）应用对象不同→系统性不一致——这就是 157U 深度病态的结构性根源候选（QZSS 是改正质量最高载体——它的错位污染全局）——GPS/Galileo 波长链均验证正确——**开门任务：QZSS 车道对齐 L1+L2X（freq 选择逻辑 per-system 细化）+上游 157U yprobe 直比验证（采集中）**
 
 **reader-reader 一致性确认**：观测槽位与 default_layout 同序——故 slot1 数据确实是 L5 相位——波长/数据自洽——错位在车道选择非数据解析
+
+## ★★★★ QZSS 车道修复战果（12-20 17:00）——**双数据集共振**：239Q median 0.097→**0.057m**/fixed 2685/fxdmed **0.056m**——157U 0.249→0.199/530 fixed——per-system SLOT_MAP+slot 驱动波长——根源：上游 gps_frequency=l1+l2 注释的 "gps/qzs" 覆盖语义——QZSS 也应 L1+L2——剩余：157U Galileo 毒害（NO_GAL 4×）深入+上游 157U 直比（采集中）
