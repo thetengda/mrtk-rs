@@ -4170,3 +4170,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 4. 验收：首固定时延 184s→~65s 量级跃迁 + ratio p50 2.06→3+
 
 **开工即此——无其他前置**
+
+## 回归防线（12-20 16:30）——双数据集金标 benchmark 自动化：scripts/bench_157u.sh 基线 median 1.097/1 fixed——zdres 重构的安全网就位
