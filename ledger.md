@@ -4784,3 +4784,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### ✏️satno"分歧"翻案之翻案（12-21）——原映射正确，nsatglo=27 为正典
 - 前条"偏 3"笔记错误：上游 NSATGLO=27（MAXPRNGLO 27）——QZS satno=32+27+36+prn−193+1=prn−97（**原实现正确**）；CMP=105+prn（我方曾作 102+prn——真偏差已修正）
 - 正典全带布局：GLO 33-59/GAL 60-95/QZS 96-105/CMP 106-168——msm/satno_of/to_satid/sbf sys_of_sat/gal_satno 已统一；clippy overlap 警告即此错位暴露
+
+### navic_l5_tgd 落地（12-21）——utest 33/57
+- **prange 正典移植**（mrtk_spp.c——SPP 核心函数入 mrtk-spp/prange.rs）：iflc_freq2_idx 数据驱动二频选择+全系统单/双频分支——NavIC L5 关键语义：非 IFLC 时 gamma 恒为 S/L5 标称比（FREQ9/FREQ5）²与实际跟踪波段无关（L9 在测不变）；GLO 固定 9/7 比即便 G2 未跟踪
+- 简化在案：cbias DCB/GAL seleph/CMP B1C 分支细节/sigplan_resolve 恒等语义（上游本身即恒等——非简化）

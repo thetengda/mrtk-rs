@@ -133,6 +133,7 @@ dependencies = [
  "mrtk-io",
  "mrtk-models",
  "mrtk-nav",
+ "mrtk-rtcm",
 ]
 
 [[package]]
