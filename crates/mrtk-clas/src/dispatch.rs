@@ -420,6 +420,12 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     // is the message tow, not the prior (mask) tow. pre-capturing
                     // collapsed distinct correction epochs into one bank slot
                     let msg_time = 315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
+                    if std::env::var("GRIDTOW_DEBUG").is_ok() {
+                        eprintln!(
+                            "gridtow st9 inet={} tow_last={} msg_time={:.0}",
+                            inet, ch.l6.tow_last, msg_time
+                        );
+                    }
                     let mut nx = ch.bank.next_trop;
                     crate::bank::set_bank_trop(
                         &mut ch.bank.trop,
@@ -498,6 +504,12 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     start,
                 ) {
                     let msg_time = 315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
+                    if std::env::var("GRIDTOW_DEBUG").is_ok() {
+                        eprintln!(
+                            "gridtow st12 inet={} tow_last={} msg_time={:.0}",
+                            inet, ch.l6.tow_last, msg_time
+                        );
+                    }
                     let mut nx = ch.bank.next_trop;
                     crate::bank::set_bank_trop(
                         &mut ch.bank.trop,
