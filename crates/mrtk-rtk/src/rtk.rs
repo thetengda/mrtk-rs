@@ -25,7 +25,7 @@ const ERR_CBIAS: f64 = 0.3;
 const REL_HUMI: f64 = 0.0;
 
 #[inline]
-fn ib(sat: i32, f: usize) -> usize {
+pub fn ib(sat: i32, f: usize) -> usize {
     NR + MAXSAT * f + (sat as usize - 1)
 }
 
