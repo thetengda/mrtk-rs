@@ -120,6 +120,7 @@
 
 | 族 | 项 | 依赖子系统 |
 | --- | --- | --- |
+| RTCM 帧层战役 ~9 | lclblk/legacy_l2_slot/glo_l2_pri/msm×3/b2b/mcssr_bd3/cssr2rtcm3_sched | rtcm 9644 行——帧层先行（规格在 ledger） |
 | 流/网络层 ~8 | stream_bytes/stream_ftp_path/stream_serial/ntrip_server_response/ntripc_request/gzip_zlib/trace_sink/sta_limit | stream 子系统未移植 |
 | rtksvr/rcv 层 ~6 | rtksvr_init/rtksvr_lifecycle/rcvcmd_events/rcvevent/qgc/dgs | rtksvr+接收机指令子系统 |
 | 接收机协议解析 ~3 | sbf_qzss_svid/sbf_type2_doppler/pvs | rcv 解析器族 |

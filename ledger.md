@@ -4685,3 +4685,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 ### qzs_health 落地+GLO 健康分歧修复（12-21）——utest 23/57
 - satexclude 独立移植入 mrtk-nav/exclude（QZS L1 双位互斥清零 #512/BDS 保留位掩码/GLO ICD 三位语义/exsat 强制出入）
 - **主战场附带修复**：spp 内联版缺 GLO 宽容分支——svh=0x02 等良性位曾被误排除——已对齐上游
+
+### ★RTCM 子系统战役开门规格（12-21——fresh-context 执行）
+**目标 utest 族**（9 项全部依赖 rtcm 帧层）：lclblk(200)/legacy_l2_slot(276)/glo_l2_pri(318)/msm_half_lli/msm_unselected_band/msm_bds_b2b/b2b/mcssr_bd3/cssr2rtcm3_sched
+**战役切分**（依赖序）：
+1. **帧层基座**（新 crate mrtk-rtcm）：crc24q+setbitu/getbitu 位打包+gen_rtcm3/input_rtcm3 帧同步+type 分派骨架+rtcm_t（**7.5MB——严禁栈分配，堆 Box**）+init_rtcm/free_rtcm——上游 src/rtcm/mrtk_rtcm.c+mrtk_rtcm3.c 参考行
+2. **lclblk**（首个目标）：mrtk_rtcm3_local_corr.c 766 行——initblkinf/decode_lclhead/decode+encode_lcltrop+lcliono/block2stat——依赖 tropmodel（mrtk-models 已有）——test 关键不变量：lclblk 惰性分配/单网格点 mask[0]=1 索引重合（encode 用 gp[i] 索引 grid 而 decode 紧凑填充——仅 gp[i]==i 时一致——上游注释在案）
+3. **MSM 族**：mrtk_rtcm3.c MSM4-7 编解码——half_lli/unselected_band/bds_b2b 三测试语义在案上游文件头
+4. legacy_l2_slot/glo_l2_pri：1004/1012 L2 槽位语义——观测码优先级链（rtk.rs 侧已有部分）
+**其余族续后**：rtksvr（6504 行 stream 全族）/rcv 解析器/HAS（has_mt1+has_rs——RS 擦除解码独立模块）/MADOCA（madoca_l6gap+mcssr）/geoid_threads（模型替换+线程安全——内嵌版已在）/bias_incoherent（银行已在）/sta_limit（bias_sinex 833 行 station 分组存储——主战场保真相关）
+**状态锚**：utest 23/57·全工作区绿·CI 绿——下一动作：mrtk-rtcm crate 帧层开工
