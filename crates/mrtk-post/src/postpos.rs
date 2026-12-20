@@ -314,6 +314,8 @@ fn procpos_rtk(
     let _ = navsys;
     // fidelity: engine parameters flow from the processing options (sysopts chain)
     let ropt = RtkOptions {
+        maxinno: 30.0,
+        maxinno_code: -1.0,
         elmin: pop.elmin,
         eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
         err: pop.err,
