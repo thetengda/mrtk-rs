@@ -4311,3 +4311,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## ★ f0 cbias 修正（12-20 18:40）——上游对齐差分实锤：iono/pbias 已 mm-cm 级一致，**cbias-diff std 2.5-3.0m**——上游 f0（L1 参考信号）恒零 vs 我方米级跳变垃圾——修正后 157U fixed 530→576/median 0.196——239Q 无回归（2685/0.057）——NO_CBIAS 恶化之谜解开：f1 cbias（0.94m）为必需真实改正，f0 才是垃圾
 
 ## 157U Galileo 战役收官取证（12-20 19:20）——ddobs 双频结构：**载波行双频一致（y0≈y1 差异 cm 级——载波链健康）**，码行频间发散 13-24m（色散电离层改正残差或码测量噪声——不直接毒害 AR 但通过滤波耦合）——NO_GAL 重测警示：2109 fixed 但 fxdmed 0.456——**大量错误整数**（chi 验证门 dead 已知债）——NO_GAL 密度提升部分假象——Galileo 真实毒害程度需折扣——minamb 6 中性——**战役重估：157U 主病或不在 Galileo 本身而在 chi 验证缺失+码测量噪声耦合**——开门任务：①TRD-pass chi 正典实现（A6——正确性债，影响全局）②Galileo 码测量噪声权重核查
+
+## ★ chi 验证机制重估（12-20 19:50）——postfix chi 实际**二态健康**：固定历元 0.1（<0.5 门通过——holdamb 实际已在工作！）vs 浮动/过渡历元 43000+（正确阻断）——此前"holdamb 从未触发"的评估已被后续修复超越——REHOLD 时代 chi 门已在正常鉴别——新增 postfit_chi 基础设施（卡尔曼恒等式 v_post=v-H·dx——滤波器健康度 0.02-0.25 连续可探）——剩余正确性债收窄：nfix 连续计数+PDOP 门（上游 holdamb 附加门）未移植——TRD-pass 重算迭代环仍简化

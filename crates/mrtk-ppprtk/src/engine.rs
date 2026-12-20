@@ -33,6 +33,9 @@ pub struct Solution {
 #[derive(Clone)]
 pub struct PppRtkEngine {
     pub chisq: f64,
+    /// postfit chi-square from the linear-model identity v_post = v - H·dx
+    /// (upstream TRD-pass approximation) — 0 until first update
+    pub postfit_chi: f64,
     /// satellites rejected in the last epoch residual test (sat-1, freq) —
     /// harness iterative-rejection-ring input
     pub last_rejected: Vec<(usize, usize)>,
@@ -70,6 +73,7 @@ impl PppRtkEngine {
         let nx = layout.nx();
         Self {
             chisq: 0.0,
+            postfit_chi: 0.0,
             last_rejected: Vec::new(),
             gf_mem: vec![[0.0; 2]; 300],
             layout,
@@ -409,6 +413,48 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     let pre_x = eng.x.clone();
     eng.x = upd.xp;
     eng.p = upd.pp;
+    // fidelity: upstream validation chi comes from POSTFIT residuals (TRD-pass
+    // zdres recompute). linear-model exact identity: v_post = v - H·dx over the
+    // accepted rows; chi normalized by the chi-square table as residual_test
+    {
+        let dx: Vec<f64> = (0..nx).map(|i| eng.x[i] - pre_x[i]).collect();
+        let mut vv = 0.0;
+        let mut cnt = 0usize;
+        for (row, vr) in v_acc.iter().enumerate().take(kacc) {
+            let fl = if rt.iv[row] < out.vflg.len() {
+                out.vflg[rt.iv[row]]
+            } else {
+                0
+            };
+            let ty = (fl >> 4) & 0xF;
+            if ty != 0 {
+                continue; // carrier rows only — upstream validation semantics
+            }
+            let mut corr = 0.0;
+            for (c, &dc) in dx.iter().enumerate().take(nx) {
+                let hv = h_acc.get(c + row * nx).copied().unwrap_or(0.0);
+                if hv != 0.0 {
+                    corr += hv * dc;
+                }
+            }
+            let vp = vr - corr;
+            let q = r_acc.get(row + row * kacc).copied().unwrap_or(1.0).max(1e-6);
+            vv += vp * vp / q;
+            cnt += 1;
+        }
+        let np = 3usize;
+        eng.postfit_chi = if cnt > np {
+            vv / crate::state::CHISQR[(cnt - np - 1).min(crate::state::CHISQR.len() - 1)]
+        } else {
+            0.0
+        };
+        if std::env::var("PFCHI_DEBUG").is_ok() && (inp.time_gps_s as i64) % 100 == 0 {
+            eprintln!(
+                "pfchi t={:.0} chi={:.3} cnt={}",
+                inp.time_gps_s, eng.postfit_chi, cnt
+            );
+        }
+    }
     // experiment: upstream runs a second filter pass per epoch (SND stage) —
     // cheap approximation without zdres recompute: reapply the same
     // measurement set once more. convergence weight doubles
