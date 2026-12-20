@@ -519,7 +519,7 @@ fn detslp_gf(rtk: &mut Rtk, obs: &Obs, sat: i32) {
 
 /// fidelity: ddres — DD measurement rows, noise covariance, outlier rejection (GPS-only v1)
 #[allow(clippy::too_many_arguments)]
-fn ddres_x(
+pub fn ddres_x(
     rtk: &mut Rtk,
     rover: &[&Obs],
     _base: &[&Obs],
