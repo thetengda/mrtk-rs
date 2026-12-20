@@ -85,7 +85,7 @@ pending the consumers' canonical numbering; sufficient for the sbf tests
 which cover GPS/GLO/QZS lanes) */
 fn gal_satno(prn: i32) -> i32 {
     if (1..=36).contains(&prn) {
-        32 + 24 + prn
+        59 + prn
     } else {
         0
     }
@@ -201,7 +201,7 @@ pub fn sig_tbl(sig: i32) -> (i32, u8) {
 /// chains; non-primary codes of a band fall to extended slots NFREQ+n
 pub fn sig2idx(sat: i32, sig: i32, opt: &str, plan: &SigPlan, code_out: &mut u8) -> i32 {
     let sys = sys_of_sat(sat);
-    if sig < 0 || sig > SBF_MAXSIG {
+    if !(0..=SBF_MAXSIG).contains(&sig) {
         return -1;
     }
     let (tsys, code) = sig_tbl(sig);
@@ -257,12 +257,14 @@ pub fn sig2idx(sat: i32, sig: i32, opt: &str, plan: &SigPlan, code_out: &mut u8)
 }
 
 fn sys_of_sat(sat: i32) -> i32 {
+    /* fidelity: canonical upstream band layout — GLO 33-59 (NSATGLO 27),
+    GAL 60-95, QZS 96-105, CMP 106-168 */
     match sat {
         1..=32 => SYS_GPS,
         33..=59 => SYS_GLO,
         60..=95 => SYS_GAL,
         96..=105 => SYS_QZS,
-        103..=165 => SYS_CMP,
+        106..=168 => SYS_CMP,
         _ => 0,
     }
 }
@@ -333,9 +335,9 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
         let n2 = u1(&buff, p + 19) as i32;
         let mut fcn = 0;
         if sig == 31 {
-            sig = ((info >> 3) + 32) as i32;
+            sig = (info >> 3) + 32;
         } else if (8..=11).contains(&sig) {
-            fcn = ((info >> 3) - 8) as i32;
+            fcn = (info >> 3) - 8;
         }
         let blk_adv = (len1 + len2 * n2) as usize;
         if ant as i32 != ant_sel {
@@ -406,7 +408,7 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
             let ant2 = u1(&buff, q) >> 5;
             let info2 = u1(&buff, q + 5) as i32;
             if sig2 == 31 {
-                sig2 = ((info2 >> 3) + 32) as i32;
+                sig2 = (info2 >> 3) + 32;
             }
             if ant2 as i32 == ant_sel {
                 let mut code2 = 0u8;

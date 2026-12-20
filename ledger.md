@@ -4780,3 +4780,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - obs_selcode/selglol2/glol2code/sigcfg 迷你链全移植：扩展槽优先级仲裁（高优先级码入主槽、值随码动）+LLI 滑位 prev 追踪（码变即滑）+sigcfg 首选码覆盖（前插 -RLxx 压过用户选项——首个 -RL 位置优先语义）
 - part1/1b 真实捕获（sbfqzs_g5/sbfglo_mcla——mcla 数据 L2C/A-only 时 -RL2P 槽位 1 全空即单频）+part2/3 合成单元+part4 sigcfg——全绿
 - 移植调试记录在案：part2 上游 prev=NULL 语义（合成同星记录不得共享追踪）——obs_selcode prev 可选化
+
+### ✏️satno"分歧"翻案之翻案（12-21）——原映射正确，nsatglo=27 为正典
+- 前条"偏 3"笔记错误：上游 NSATGLO=27（MAXPRNGLO 27）——QZS satno=32+27+36+prn−193+1=prn−97（**原实现正确**）；CMP=105+prn（我方曾作 102+prn——真偏差已修正）
+- 正典全带布局：GLO 33-59/GAL 60-95/QZS 96-105/CMP 106-168——msm/satno_of/to_satid/sbf sys_of_sat/gal_satno 已统一；clippy overlap 警告即此错位暴露

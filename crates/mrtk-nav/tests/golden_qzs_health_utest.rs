@@ -12,7 +12,7 @@ fn check(sat: i32, svh: i32, expect: bool) {
 
 #[test]
 fn golden_qzs_health() {
-    let qzs = 96 + (196 - 193); // satno(SYS_QZS, 196)
+    let qzs = 96 + (196 - 193); // satno(SYS_QZS, 196) — upstream prn-97 band layout (NSATGLO=27)
     let gps = 5;
     check(qzs, 0x00, false);
     check(qzs, 0x01, false); // QZS-2/3/4: L1C/B not broadcast

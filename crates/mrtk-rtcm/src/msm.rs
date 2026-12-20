@@ -539,8 +539,8 @@ pub fn satno_of(sys: i32, prn: i32) -> i32 {
     match sys {
         SYS_GPS if (1..=32).contains(&prn) => prn,
         SYS_GLO if (1..=27).contains(&prn) => 32 + prn,
-        SYS_QZS if (193..=202).contains(&prn) => 96 + (prn - 193),
-        SYS_CMP if (1..=63).contains(&prn) => 102 + prn,
+        SYS_QZS if (193..=202).contains(&prn) => 96 + (prn - 193), /* fidelity: prn-97 — NSATGLO=27 band layout */
+        SYS_CMP if (1..=63).contains(&prn) => 105 + prn,
         _ => 0,
     }
 }
@@ -763,8 +763,8 @@ fn to_satid(sys: i32, sat: i32) -> i32 {
     match sys {
         SYS_GPS if (1..=32).contains(&sat) => sat,
         SYS_GLO if (33..=59).contains(&sat) => sat - 32,
-        SYS_QZS if (96..=105).contains(&sat) => sat - 96 + 193 - 192, // msm id = prn-192
-        SYS_CMP if (103..=165).contains(&sat) => sat - 102,
+        SYS_QZS if (96..=105).contains(&sat) => sat - 96 + 1, // msm id = prn-192: sat=prn-97 -> id=sat-95
+        SYS_CMP if (106..=168).contains(&sat) => sat - 105,
         _ => 0,
     }
 }

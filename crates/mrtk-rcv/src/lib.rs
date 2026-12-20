@@ -1,2 +1,5 @@
+// bit-layout protocol port: explicit indexing is clearer than iterator chains
+#![allow(clippy::needless_range_loop)]
+
 //! receiver raw protocol decoders — fidelity: src/data/rcv/*
 pub mod sbf;
