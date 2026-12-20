@@ -122,12 +122,12 @@ pub fn set_bds2prn(s: Option<&str>) -> i32 {
         t.gen = list;
         let str_ = match s {
             None => return 0,
-                Some(x) => {
+            Some(x) => {
                 if x.is_empty() {
                     return 0;
                 }
                 x
-            }},
+            }
         };
         let n = parse_bdslist(str_, MINPRNBDS3 - 1, BDSGEN_2, &mut list);
         if n < 0 {
@@ -140,7 +140,7 @@ pub fn set_bds2prn(s: Option<&str>) -> i32 {
 
 /// fidelity: bds_gen
 pub fn bds_gen(prn: i32) -> u8 {
-    if prn < MINPRNCMP || MAXPRNCMP < prn {
+    if !(MINPRNCMP..=MAXPRNCMP).contains(&prn) {
         return 0;
     }
     if MINPRNBDS3 <= prn {
@@ -196,7 +196,7 @@ pub fn set_bds3igso(s: Option<&str>) -> i32 {
 
 /// fidelity: is_bds3igso
 pub fn is_bds3igso(prn: i32) -> bool {
-    if prn < MINPRNCMP || MAXPRNCMP < prn {
+    if !(MINPRNCMP..=MAXPRNCMP).contains(&prn) {
         return false;
     }
     with_tables(|t| t.igso[prn as usize] != 0)
@@ -231,7 +231,7 @@ pub fn set_bdsgeo(s: Option<&str>) -> i32 {
 }
 
 pub fn is_bdsgeo(prn: i32) -> bool {
-    if prn < MINPRNCMP || MAXPRNCMP < prn {
+    if !(MINPRNCMP..=MAXPRNCMP).contains(&prn) {
         return false;
     }
     with_tables(|t| t.geo[prn as usize] != 0)

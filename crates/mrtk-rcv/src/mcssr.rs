@@ -162,13 +162,7 @@ pub fn satno(sys: i32, prn: i32) -> i32 {
                 0
             }
         }
-        SYS_CMP => {
-            if prn <= 63 {
-                105 + prn
-            } else {
-                0
-            }
-        }
+        SYS_CMP if prn <= 63 => 105 + prn,
         _ => 0,
     }
 }
@@ -419,6 +413,7 @@ fn adjweek(gt: &mut Gtime, tow: f64) {
 }
 
 struct Head {
+    #[allow(dead_code)] // MMI decoded but unused, as upstream
     sync: i32,
     iod: i32,
     ep: i32,
@@ -450,10 +445,10 @@ fn decode_mcssr_head(mc: &Mcssr, st: i32, mut i: usize) -> (usize, Head) {
 fn gnssmask_of(gnssid: i32) -> u64 {
     match gnssid {
         MCSSR_SYS_GPS => (0xFFFFFFFFu64 << 8) | 0xFF,
-        MCSSR_SYS_GLO => (0xFFFFFF00u64 << 8) | 0x00,
+        MCSSR_SYS_GLO => 0xFFFFFF00u64 << 8,
         MCSSR_SYS_GAL => (0xFFFFFFFFu64 << 8) | 0xF8,
         MCSSR_SYS_BDS => (0xFFFFFFFFu64 << 8) | 0xFF,
-        MCSSR_SYS_QZS => (0xFFC00000u64 << 8) | 0x00,
+        MCSSR_SYS_QZS => 0xFFC00000u64 << 8,
         MCSSR_SYS_BD3 => (0xFFFFFFFFu64 << 8) | 0xFF,
         _ => (0xFFFFFFFFu64 << 8) | 0xFF,
     }
@@ -507,10 +502,8 @@ fn decode_mcssr_mask(mc: &mut Mcssr, mut i: usize) -> usize {
         let mut sat_slice: Vec<i32> = vec![0; MAXSAT - base];
         let mut gid_slice: Vec<i32> = vec![0; MAXSAT - base];
         let nsat = svmask2list(svmask, gnssid, &mut sat_slice, &mut gid_slice);
-        for k in 0..nsat {
-            mc.satlist[base + k] = sat_slice[k];
-            mc.gidlist[base + k] = gid_slice[k];
-        }
+        mc.satlist[base..base + nsat].copy_from_slice(&sat_slice[..nsat]);
+        mc.gidlist[base..base + nsat].copy_from_slice(&gid_slice[..nsat]);
         /* rebuild siglist from scratch each time (upstream semantics: the array
         is rewritten in place; earlier systems keep their own index) */
         let mut sl = [0i32; MCSSR_MAX_SIGMASK];
