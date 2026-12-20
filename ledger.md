@@ -4295,3 +4295,7 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 **reader-reader 一致性确认**：观测槽位与 default_layout 同序——故 slot1 数据确实是 L5 相位——波长/数据自洽——错位在车道选择非数据解析
 
 ## ★★★★ QZSS 车道修复战果（12-20 17:00）——**双数据集共振**：239Q median 0.097→**0.057m**/fixed 2685/fxdmed **0.056m**——157U 0.249→0.199/530 fixed——per-system SLOT_MAP+slot 驱动波长——根源：上游 gps_frequency=l1+l2 注释的 "gps/qzs" 覆盖语义——QZSS 也应 L1+L2——剩余：157U Galileo 毒害（NO_GAL 4×）深入+上游 157U 直比（采集中）
+
+## 157U Galileo 战役终审证据链（12-20 17:30）——①改正值与上游**逐星完全一致**（pbias 全星小数点后两位对齐——检索链无罪）②上游 cbias 全零（f0——值得注意的应用差异）③上游 Galileo 固定态残差 5.8-8.4mm 正常——**Galileo 在上游工作正常**④我方 prefit 残差混合系统偏大（GAL 0.42-0.72 主导但 GPS sat31 最坏 1.58）——**嫌疑收敛于：测量装配链的系统间细节（ISB 接收机侧/天线 PCV Galileo 频率/配对结构）而非改正本身**——基础设施：上游 157U yprobe 全量在 /tmp/yprobe157.log（312k 行——重启易失需入库——TODO）
+
+**里程碑基线（全部入库 CI 绿）**：239Q 2685 fixed(98% 持平上游)/median **0.057m**/fxdmed 0.056——157U 530/0.199——QZSS 车道修复双共振
