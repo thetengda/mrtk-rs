@@ -144,11 +144,13 @@ pub fn udpos(
         }
     }
     // Pxi' = ki·Fx·Pxi
+    // fidelity: upstream symmetrizes the cross-blocks before propagation —
+    // Pxi = 0.5·(P[a,i] + P[i,a]) absorbing accumulated asymmetry
     let pxi: Vec<f64> = (0..na * ni)
         .map(|idx| {
             let i = idx % na;
             let j = idx / na;
-            p[i + (na + j) * nx]
+            0.5 * (p[i + (na + j) * nx] + p[(na + j) + i * nx])
         })
         .collect();
     let pxin = matmul_nn(&fx, &pxi, na, ni, na, ki);
@@ -163,7 +165,7 @@ pub fn udpos(
         .map(|idx| {
             let i = idx % na;
             let j = idx / na;
-            p[i + (na + ni + j) * nx]
+            0.5 * (p[i + (na + ni + j) * nx] + p[(na + ni + j) + i * nx])
         })
         .collect();
     let pxbn = matmul_nn(&fx, &pxb, na, nb, na, 1.0);
@@ -233,6 +235,37 @@ pub fn udpos(
                     acc += q[k] * e[k * 3 + i] * e[k * 3 + j];
                 }
                 p[(i + 6) + (j + 6) * nx] += acc;
+            }
+        }
+    } else if !dynamics && tt.abs() > 0.0 {
+        // fidelity: upstream non-dynamics lane — process noise added to the
+        // position block (stats_prnposith/v), ENU rotated to ECEF via covecef
+        let prnpos_h = std::env::var("PRNPOS_H")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let prnpos_v = std::env::var("PRNPOS_V")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        if prnpos_h > 0.0 || prnpos_v > 0.0 {
+            let pos = mrtk_core::coord::ecef2pos(&[x[0], x[1], x[2]]);
+            let (sp, cp) = pos[0].sin_cos();
+            let (sl, cl) = pos[1].sin_cos();
+            let e = [-sl, cl, 0.0, -sp * cl, -sp * sl, cp, cp * cl, cp * sl, sp];
+            let q = [
+                prnpos_h * prnpos_h * tt.abs(),
+                prnpos_h * prnpos_h * tt.abs(),
+                prnpos_v * prnpos_v * tt.abs(),
+            ];
+            for i in 0..3 {
+                for j in 0..3 {
+                    let mut acc = 0.0;
+                    for k in 0..3 {
+                        acc += q[k] * e[k * 3 + i] * e[k * 3 + j];
+                    }
+                    p[i + j * nx] += acc;
+                }
             }
         }
     }

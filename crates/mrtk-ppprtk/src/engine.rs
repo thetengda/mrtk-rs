@@ -114,6 +114,9 @@ use crate::resamb::{ddmat, resamb_assemble, resamb_validate};
 use crate::udstate::{udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, UdionParams};
 
 /// per-epoch inputs the caller (integration layer) must resolve
+/// geometric reassembly closure: maps an updated receiver position to freshly assembled measurements
+pub type ReassembleFn<'a> = &'a dyn Fn(&[f64; 3]) -> Vec<DdresObs>;
+
 pub struct EpochInput<'a> {
     pub adaptive_iono: bool,
     pub forgetion: f64,
@@ -152,7 +155,7 @@ pub struct EpochInput<'a> {
     /// post-update receiver position (fidelity: zdres recompute on xp). The
     /// callback captures the harness correction context; geometric terms
     /// (range/los/azel) are recomputed exactly
-    pub reassemble: Option<&'a dyn Fn(&[f64; 3]) -> Vec<DdresObs>>,
+    pub reassemble: Option<ReassembleFn<'a>>,
 }
 
 /// one epoch of the PPP-RTK filter — time update, measurement update, AR.
@@ -239,6 +242,13 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     // fidelity: upstream kinematic-lane covariance inflation keeps the position
     // correctable every epoch (probe: pre-update P diag == VAR_POS) — default on;
     // NO_RESEED disables for forensic comparison
+    if std::env::var("VAR_DEBUG").is_ok() {
+        let v = (eng.p[0] + eng.p[1 + nx] + eng.p[2 + 2 * nx]) / 3.0;
+        eprintln!(
+            "VARDBG t={:.0} var={:.3} fresh={}",
+            inp.time_gps_s, v, fresh
+        );
+    }
     if std::env::var("NO_RESEED").is_err() && !fresh {
         for i in 0..3usize {
             if i < nx {

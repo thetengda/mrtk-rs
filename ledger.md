@@ -4419,3 +4419,10 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 - 检索：逆距离加权平均最近 4 网格点——上游 ocean_tide_clasgrid 的 weighted-average 回退路径语义（Gmat/Emat 双线性和加权平均两路并存，回退路径为忠实实现）——ENU→ECEF 旋转后累加进 zdres 几何链位移
 - 极潮考古：tidedisp_solid opt=5 调用已隐含极潮（opt&4 分支，erpv 零值走 IERS 平均极——上游同语义）——审计时误标 pending，注释已修正
 - 验证（双数据集，NO_OTL 消融对照）：239Q median 0.054→0.053 / fixed-median 0.052→0.051 / fixed 3287 不变；157U median 0.111→0.11 / fixed-median 0.109→0.108 / fixed 2160 不变——cm 级时变效应小幅正向，无回归，上游忠实默认启用（NO_OTL 门控保留）
+
+## 2026-12-21 kinematic 车道过程噪声链（AUDIT 第 9 项）
+
+- 修复1：Pxi/Pxb 交叉块传播前 0.5·(P+P') 对称化——上游 udpos_ppp 行级语义——239Q 消融数值完全中性（0.053/3287/0.051 逐值相同——P 实际保持对称），保留作忠实对齐
+- 修复2：static 车道位置过程噪声 else 分支移植（covecef 旋转，stats_prnposith/v）——上游 claslib conf position_h/v=0.0，零默认即忠实，env PRNPOS_H/V 可配
+- 实证：NO_RESEED 消融下 accel 噪声通胀链自发形成通胀-重置循环（VAR_DEBUG 探针：重置后 var 塌缩至 0.04-0.15，~500-600s 通胀回 900+ 触发大协方差重置，全 run 123 次）——链结构运转
+- 悬案在案：上游探针逐历元 P==VAR_POS（重置逐历元）vs 我方 ~10min 周期——Joseph 形式我方已具备非成因——测量削减/噪声通胀平衡差异（权重量级或隐蔽通胀源）未解——NO_RESEED 崩溃主因是两重置间 var 过小滤波器过自信——POS_RESEED 复刻上游观测终态保留默认
