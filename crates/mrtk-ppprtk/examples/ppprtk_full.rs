@@ -158,6 +158,15 @@ fn main() {
                 v *= (2.55f64 / 1.55).powi(2);
             }
         }
+        // fidelity: upstream state-error terms c²/d² — stats_erriono/
+        // stats_errtrop are NOT set by the clas conf and default to zero in
+        // mrtklib (no explicit initialization) — the term is upstream-zero
+        // for this configuration; the ERRIONO env remains for ablation
+        let c: f64 = std::env::var("ERRIONO")
+            .ok()
+            .and_then(|x| x.parse().ok())
+            .unwrap_or(0.0);
+        v += c * c;
         v
     };
 
