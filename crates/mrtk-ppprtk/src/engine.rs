@@ -1017,8 +1017,12 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     // region instead of letting process noise drift it out (ledger: pinning
     // dilution). REHOLD=epochs since last fix to keep reinforcing
     if eng.sol.stat != SOLQ_FIX {
-        if let Ok(rehold) = std::env::var("REHOLD") {
-            let window: i32 = rehold.parse().unwrap_or(0);
+        // fidelity: upstream claslib modear=fix-and-hold — the hold constraints
+        // re-apply every epoch while the fix flags persist (default on;
+        // NO_REHOLD disables for forensic comparison; REHOLD=n overrides window)
+        let rehold_env = std::env::var("REHOLD").unwrap_or_else(|_| "30".to_string());
+        if std::env::var("NO_REHOLD").is_err() {
+            let window: i32 = rehold_env.parse().unwrap_or(30);
             let has_fixed_pairs = eng.ssat.iter().any(|ss| ss.fix.iter().any(|&f| f >= 2));
             let xa_valid = eng.xa.first().copied().unwrap_or(0.0).abs() > 1.0;
             if window > 0 && has_fixed_pairs && xa_valid && eng.float_count <= window as usize {
