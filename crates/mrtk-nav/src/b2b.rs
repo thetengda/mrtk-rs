@@ -128,7 +128,7 @@ pub fn satsys(sat: i32) -> i32 {
 }
 
 /// fidelity: satno canonical bands
-#[allow(clippy::collapsible_if)]
+#[allow(clippy::collapsible_if, clippy::collapsible_match)]
 pub fn satno(sys: i32, prn: i32) -> i32 {
     match sys {
         SYS_GPS => {
@@ -282,7 +282,7 @@ fn b2b_clear_corr(b2b: &mut B2b) -> i32 {
 
 /// fidelity: decode_b2b_mask — MT1
 fn decode_b2b_mask(b2b: &mut B2b, msg: &[u8], i: usize, time: Gtime) -> i32 {
-    let Some((i, _t0, iodssr)) = decode_b2b_head(msg, i, time) else {
+    let Some((mut i, _t0, iodssr)) = decode_b2b_head(msg, i, time) else {
         return -1;
     };
     if !b2b_bits_ok(i, 4 + B2B_MASK_BITS) {
@@ -303,7 +303,6 @@ fn decode_b2b_mask(b2b: &mut B2b, msg: &[u8], i: usize, time: Gtime) -> i32 {
         m.sat[nsat] = b2b_slot2sat(k as i32 + 1);
         nsat += 1;
     }
-    i += B2B_MASK_BITS;
     m.iodp = iodp;
     m.nsat = nsat;
     m.valid = true;
