@@ -29,6 +29,9 @@ pub struct ChannelState {
     /// grid positions per network (from grid definition file)
     pub grid_pos: crate::griddef::GridPos,
     pub si_data: [u64; 4],
+    /// fidelity: cssr_t si_cnt/si_sz — ST10 service-information counter and block size
+    pub si_cnt: i32,
+    pub si_sz: i32,
 }
 
 impl Default for ChannelState {
@@ -48,6 +51,8 @@ impl Default for ChannelState {
             last_subtype: 0,
             grid_pos: crate::griddef::GridPos::default(),
             si_data: [0; 4],
+            si_cnt: 0,
+            si_sz: 0,
         }
     }
 }
@@ -475,8 +480,10 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
             }
             10 => {
                 use crate::atmos::decode_cssr_si;
-                let (_end, _sync, _cnt, _sz, data) = decode_cssr_si(&mut ch.l6, start);
+                let (_end, _sync, cnt, sz, data) = decode_cssr_si(&mut ch.l6, start);
                 ch.si_data = data;
+                ch.si_cnt = cnt;
+                ch.si_sz = sz;
                 ch.nmsg[10] += 1;
                 count += 1;
             }
