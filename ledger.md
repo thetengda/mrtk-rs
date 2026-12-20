@@ -4402,3 +4402,5 @@ zdres(rr) → ddres(FST) → filter2(xp 更新) → zdres(xp 重算!) → ddres(
 ## ★★★ AUDIT 第 1 项落地——SND pass 重装配战役胜（12-21 12:30）——上游三 pass 结构核心件实现：测量残差随更新位置重装配（geodist/satazel 精确重算+潮汐位移复用+改正量保持）+二次滤波更新——**239Q median 0.211→0.054/fixed 3203→3287——157U 0.114→0.111/fixed 1983→2160**——重线性化效益实锤——位移门控 1cm（收敛历元跳过控成本）——残余与上游差距：完整 niter×MAXREF 重试环与 TRD xa 验证为后续增量——在案
 
 ## AUDIT 第 2 项侦察（12-21 13:00——kinematic 车道断点）——①DYN+NO_RESEED：fixed 27/median 8.3m——车道本体破损实锤（从未端到端）②POS_RESEED 仍是固定链命脉（noreseed fixed=0）③断点嫌疑排序：速度/加速度状态初始化后传播链（F 矩阵耦合+过程噪声注入+dynamics 传播函数是否真被调用）——**udpos 的 dynamics 分支需逐行对照上游 udpos_ppp kinematic 路径**④udpos_dyn 已移植但未接入主链——**接续规范：对照上游确认动态传播调用点+过程噪声量级（PRN_PVA）+reset 语义——预估 2-3h 子战役**——在案
+
+## 第 2 项断点终查（12-21 13:40——接续行级）——**上游 conf 实锤：claslib dynamics=true——POS_RESEED 确属代偿非正典**——车道传播链实态：F 矩阵加速度耦合构造存在但①`if layout.ni==0 return false` 早退嫌疑——传播被离子层布局耦合绑架②过程噪声注入段未核（Q accel ENU→ECEF covecef——上游 prn[3]/prn[4] 水平垂直分离）③大 variance 重置分支在 dynamics 下也初始化 vel/acc——重置频率交互——**接续：逐行对照上游 udpos_ppp 传播段（已全文在案 12-21 13:30 输出）——先查 ni==0 早退是否跳过传播——再验 Q 注入**——基准对照锚：DYN+NO_RESEED fixed 27/median 8.3m 为破损态——修复验收：DYN 无 reseed 下 fixed 密度与精度逼近现基线（239Q 0.054/3287）——在案
