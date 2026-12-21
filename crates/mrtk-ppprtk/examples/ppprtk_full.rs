@@ -1627,6 +1627,9 @@ fn main() {
                         osr.comp_l[fc],
                     )
                 };
+                if std::env::var("IONODBG").is_ok() && o.sat == 8 {
+                    println!("ionodbg t={t:.0} iono={:.4}", osr.iono);
+                }
                 if std::env::var("CPCSERIES_DEBUG").is_ok() && o.sat == 29 {
                     eprintln!(
                         "cpcseries t={:.0} pb0={:.3} pb1={:.3} cb0={:.3} iono={:.3}",
