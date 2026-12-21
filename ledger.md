@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 周期交接便签⑨（12-22 21:00——终案开门三行级对照就绪）
+
+**审计现状**：我方银行端口**结构存在**（discnt/sflag/bias_save_point 全有）——检索侧合并逻辑已见（bank.rs:680-715 家族合并+sentinel 传播）——**下游审计起点：上游检索有效性门精确行**——上游 corrmeas 如何判决 E5a invalid（疑在 discnt 位域 CLAS_DISC_VALID/NET/GLB 的检索检查——我方合并仅 |= 传播无检查）
+**下一周期开门即终案**：①上游 corrmeas 偏差检索行（mrtk_clas_osr.c corrmeas 内 bank 查询段）逐行对照②我方 corr.pbias 填充链有效性门缺失点定位③修复后验证：Galileo E5a 应自然无效化——上游同态——预期分数偏差/精度/覆盖连锁收官
+**状态锚**：全部推送·CI 绿·战役距终案一层纸
+
 ## 银行层机制采收——终案最后一公里规格（12-22 20:40）
 
 **上游 set_cssr_bank_pbias 机制**（mrtk_clas.c:833-885 全采）：
