@@ -1180,7 +1180,12 @@ fn main() {
                 }
                 let two = [(packed >> 8) as u8 as char, (packed & 0xFF) as u8 as char];
                 let label: String = two.iter().collect();
-                codes[f] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
+                // fidelity: corrmeas iterates codes in obsdef-compacted order
+                // (obs-slot positions) — writing at the semantic engine index f
+                // misplaced Galileo/QZSS L5-class codes, so bias_smode never
+                // matched them and the L5 corrections stayed invalid (12-23
+                // root cause of the f2 residual poisoning)
+                codes[slot] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
             }
             if std::env::var("SLOT_DEBUG").is_ok() && n_epochs == 100 {
                 eprintln!(
