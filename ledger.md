@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## satcorr 常量/iod 保真对齐+摄入时序悬案（12-21 15:30）
+
+- 修复三处常量背离：MAXAGESSR_SIS 90→**60**（上游 clas_osr.c:925）·MAXECORSSR 30→10·MAXCCORSSR→1e-6·CLIGHT+**iod[0]≠iod[1] 拒收移植**（上游 satpos_ssr 实有我方缺失）
+- 实证：157U 行为中性（3029 vs 3055）——**239Q 覆盖回归 3506→3185**——60s 窗拒收真实发生——**上游同 60s 窗维持 3534 全覆——证明上游改正摄入更新鲜**——摄入时序/消息选取差异悬案立案（下一开门刀：bank_get_close 选取时序 vs 上游 ingestion 行级对照）
+- SSR LOS 假警报撤销：上游 zdres 用 EPHOPT_SSRAPC 全 3D 改正（line 1863）——LOS 标量仅服务 pbias 滑移连续性——我方 3D 应用正确
+- satantoff/dant 卫星天线项上游 satpos_ssr 实有（opt 门控）——conf satellite_antenna=false 但 ephopt 门语义待查——在案
+
 ## SSR 应用语义差异候选（12-21 15:00）
 
 - satcorr_compute 本体行级忠实（udi 半更新居中/deph+dclk 速率/hrclk/RAC 框架/LOS 投影全在）

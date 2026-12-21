@@ -6,9 +6,12 @@
 //! frame application (sign-flipped), line-of-sight projection, continuity
 //! tracking of the sis reference across clock epoch hops.
 
-pub const MAXAGESSR_SIS: f64 = 90.0;
-pub const MAXECORSSR_SIS: f64 = 30.0;
-pub const MAXCCORSSR_SIS: f64 = 30.0;
+// fidelity: upstream mrtk_clas_osr.c:925-927 — MAXAGESSR_SIS 60 / MAXECORSSR
+// 10 / MAXCCORSSR 1e-6·CLIGHT; the former 90/30/30 values were deviations
+// (stale corrections admitted 50% longer, oversized orbit corrections passed)
+pub const MAXAGESSR_SIS: f64 = 60.0;
+pub const MAXECORSSR_SIS: f64 = 10.0;
+pub const MAXCCORSSR_SIS: f64 = 1e-6 * 299_792_458.0;
 
 /// per-satellite correction outcome for one evaluation epoch
 #[derive(Clone, Copy, Default)]
@@ -47,6 +50,11 @@ pub fn satcorr_compute(
     rr: &[f64; 3],
 ) -> Option<(f64, f64)> {
     if inp.t0[0] == 0.0 || inp.t0[1] == 0.0 {
+        return None;
+    }
+    // fidelity: upstream satpos_ssr — inconsistent orbit/clock iod rejects the
+    // correction outright (different ephemeris generations referenced)
+    if inp.iod[0] != inp.iod[1] {
         return None;
     }
     let mut t1 = time - inp.t0[0];
