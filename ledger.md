@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 终案审计进展——ssr_ch 填充链定位（12-22 21:20）
+
+**上游链全图**：decode→bank（网络索引+discnt 位域）→merge corr 快照→clas_update_global 写 nav->ssr_ch（t0/udi/iod/discnt——**pbias/cbias 数组写入点未在本段——另处**）→corrmeas `pbias[smode-1]` 直读
+**下一周期精确开门**：①上游 ssr_ch pbias 数组写入点定位（grep corr->pbias 写入）②对照我方 corr 快照填充链（bank.rs merge vs harness corr 装配）③**重点怀疑：合并层按网络/discnt 有效性过滤——Galileo E5a 或属"非成员信号"被上游滤除而我方直通**
+**状态锚**：全部推送·CI 绿——战役终案一层纸不变
+
 ## 周期交接便签⑨（12-22 21:00——终案开门三行级对照就绪）
 
 **审计现状**：我方银行端口**结构存在**（discnt/sflag/bias_save_point 全有）——检索侧合并逻辑已见（bank.rs:680-715 家族合并+sentinel 传播）——**下游审计起点：上游检索有效性门精确行**——上游 corrmeas 如何判决 E5a invalid（疑在 discnt 位域 CLAS_DISC_VALID/NET/GLB 的检索检查——我方合并仅 |= 传播无检查）
