@@ -222,3 +222,329 @@ pub fn input_bnx(raw: &mut Raw, data: u8) -> i32 {
     raw.nbyte = 0;
     decode_bnx(raw)
 }
+
+/* --------------------------------------------------------------------------
+ * 0x7f-05 obs subrecord — fidelity: decode_bnx_7f_05/_obs
+ * per-system binex code index tables (upstream verbatim)
+ * -------------------------------------------------------------------------*/
+pub const CODES_GPS: [u8; 32] = [
+    1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 10, 17, 18, 19, 0, 0, 22, 23, 24, 25, 0, 0,
+    0, 0, 0,
+];
+// NOTE: values above are placeholder slots rewritten below — upstream CODE_L*
+// enum is not 1:1 with our packed u16 representation; tables use dedicated
+// binex-index → (band, rinex-code) mapping instead (see BnxCode::decode).
+
+/// decoded single channel of one satellite (pre slot-resolution)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BnxChan {
+    pub code_idx: u8,
+    pub range: f64,
+    pub phase: f64, // meters
+    pub cnr: f64,   // dB-Hz
+    pub doppler: f64,
+    pub slip: u8,
+    pub slipcnt: u8,
+}
+
+/// one satellite's obs for one epoch (pre slot-resolution)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BnxSatObs {
+    pub sys: u8, // binex sys: 0=GPS 1=GLO 2=SBS 3=GAL 4=CMP 5=QZS 6=IRN
+    pub prn: u8,
+    pub nchan: usize,
+    pub chans: [BnxChan; 8],
+}
+
+/// decoded 0x7f-05 epoch
+pub struct BnxEpoch {
+    /// gps seconds (minute*60+msec/1000 relative to gpst epoch)
+    pub time_gps_s: f64,
+    pub clkoff: f64,
+    pub sats: Vec<BnxSatObs>,
+}
+
+fn bitu(p: &[u8], pos: usize, len: usize) -> u32 {
+    crate::mcssr::getbitu(p, pos, len)
+}
+fn bits(p: &[u8], pos: usize, len: usize) -> i32 {
+    crate::mcssr::getbits(p, pos, len)
+}
+
+/// fidelity: decode_bnx_7f_05_obs — single satellite channel block walk.
+/// returns bytes consumed or None on truncation.
+fn decode_obs_block(p: &[u8], nobs: usize, out: &mut BnxSatObs) -> Option<usize> {
+    let mut q = 0usize;
+    let mut range = [0.0f64; 8];
+    for i in 0..nobs.min(8) {
+        if q + 1 > p.len() {
+            return None;
+        }
+        let flag = bitu(&p[q..], 0, 1);
+        let slip = bitu(&p[q..], 2, 1) as u8;
+        let code_idx = bitu(&p[q..], 3, 5) as u8;
+        q += 1;
+        let mut flags = [0u8; 4];
+        let mut fl = flag;
+        let mut nj = 0;
+        while fl != 0 && nj < 4 {
+            if q >= p.len() {
+                return None;
+            }
+            let f2 = p[q];
+            q += 1;
+            flags[(f2 & 0x03) as usize] = f2 & 0x7F;
+            fl = (f2 & 0x80) as u32;
+            nj += 1;
+        }
+        let acc = if flags[0] & 0x20 != 0 { 0.0001 } else { 0.00002 };
+        if q >= p.len() {
+            return None;
+        }
+        let mut cnr = p[q] as f64 * 0.4;
+        q += 1;
+        if q + 5 > p.len() {
+            return None;
+        }
+        if i == 0 {
+            cnr += bits(&p[q..], 0, 2) as f64 * 0.1;
+            range[i] = bitu(&p[q..], 2, 32) as f64 * 0.064 + bitu(&p[q..], 34, 6) as f64 * 0.001;
+            q += 5;
+        } else if flags[0] & 0x40 != 0 {
+            cnr += bits(&p[q..], 0, 2) as f64 * 0.1;
+            range[i] = range[0] + bits(&p[q..], 4, 20) as f64 * 0.001;
+            q += 3;
+        } else {
+            range[i] = range[0] + bits(&p[q..], 0, 16) as f64 * 0.001;
+            q += 2;
+        }
+        let phase;
+        if flags[0] & 0x40 != 0 {
+            phase = range[i] + bits(&p[q..], 0, 24) as f64 * acc;
+            q += 3;
+        } else {
+            cnr += bits(&p[q..], 0, 2) as f64 * 0.1;
+            phase = range[i] + bits(&p[q..], 2, 22) as f64 * acc;
+            q += 3;
+        }
+        let mut doppler = 0.0;
+        if flags[0] & 0x04 != 0 {
+            doppler = bits(&p[q..], 0, 24) as f64 / 256.0;
+            q += 3;
+        }
+        let mut slipcnt = 0u8;
+        if flags[0] & 0x08 != 0 {
+            if flags[0] & 0x10 != 0 {
+                if q + 2 > p.len() {
+                    return None;
+                }
+                slipcnt = u16::from_be_bytes([p[q], p[q + 1]]) as u8;
+                q += 2;
+            } else {
+                slipcnt = p[q];
+                q += 1;
+            }
+        }
+        out.chans[i] = BnxChan {
+            code_idx,
+            range: range[i],
+            phase,
+            cnr,
+            doppler,
+            slip,
+            slipcnt,
+        };
+    }
+    out.nchan = nobs.min(8);
+    Some(q)
+}
+
+/// fidelity: decode_bnx_7f_05 — epoch header + per-satellite walk.
+/// buff = subrecord body after the 7-byte (id/min/msec) header.
+pub fn decode_bnx_7f_05(buff: &[u8]) -> Option<BnxEpoch> {
+    if buff.is_empty() {
+        return None;
+    }
+    let mut q = 0usize;
+    let flag = buff[q] as u32;
+    q += 1;
+    let nsat = (flag & 0x3F) as usize + 1;
+    let mut clkoff = 0.0;
+    if flag & 0x80 != 0 {
+        if q + 3 > buff.len() {
+            return None;
+        }
+        clkoff = bits(&buff[q..], 2, 22) as f64 * 1e-9;
+        q += 3;
+    }
+    if flag & 0x40 != 0 {
+        if q + 1 > buff.len() {
+            return None;
+        }
+        let nsys = bitu(&buff[q..], 0, 4) as usize;
+        q += 1;
+        q += 4 * nsys;
+    }
+    let mut sats = Vec::new();
+    for _ in 0..nsat {
+        if q + 2 > buff.len() {
+            return None;
+        }
+        let prn = buff[q];
+        let nobs = bitu(&buff[q + 1..], 1, 3) as usize;
+        let sys = bitu(&buff[q + 1..], 4, 4) as u8;
+        q += 2;
+        let mut so = BnxSatObs {
+            sys,
+            prn,
+            ..Default::default()
+        };
+        let used = decode_obs_block(&buff[q..], nobs, &mut so)?;
+        q += used;
+        sats.push(so);
+    }
+    Some(BnxEpoch {
+        time_gps_s: 0.0,
+        clkoff,
+        sats,
+    })
+}
+
+/// full-record extraction helper: parse one whole 0x7f record body
+/// (starting at subrecord id) — returns decoded epoch with time.
+pub fn parse_bnx_obs_record(body: &[u8]) -> Option<BnxEpoch> {
+    if body.len() < 8 || body[0] != 0x05 {
+        return None;
+    }
+    let minute = u32::from_be_bytes([body[1], body[2], body[3], body[4]]) as f64;
+    let msec = u16::from_be_bytes([body[5], body[6]]) as f64;
+    let mut ep = decode_bnx_7f_05(&body[7..])?;
+    // binex minute counts minutes since gps epoch (1980-01-06)
+    ep.time_gps_s = minute * 60.0 + msec / 1000.0;
+    Some(ep)
+}
+
+/// test-support: expose length parsing
+pub fn getbnxi_pub(p: &[u8]) -> (usize, u32) {
+    getbnxi(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// golden: 0627157U.bnx first epochs — E13 must show idx4(E1)/idx9(E5a)
+    /// channels with cnr 43-46 from the very first epoch (verified vs python
+    /// reference parser during the precision campaign)
+    #[test]
+    fn obs_record_first_epochs() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../upstream_replay/work157/0627157U.bnx"
+        );
+        let data = match std::fs::read(path) {
+            Ok(d) => d,
+            Err(_) => return, // asset optional in CI
+        };
+        let mut i = 0usize;
+        let mut found = 0;
+        let mut e13_checked = false;
+        while i < data.len() - 16 && found < 5 {
+            if (data[i] == 0xC2 || data[i] == 0xE2) && data[i + 1] == 0x7f {
+                let (lenh, rlen) = getbnxi(&data[i + 2..]);
+                let end = i + 2 + lenh + rlen as usize;
+                if end < data.len() {
+                    let body = &data[i + 2 + lenh..end];
+                    if let Some(ep) = parse_bnx_obs_record(body) {
+                        found += 1;
+                        assert!(ep.time_gps_s > 0.0);
+                        assert!(ep.sats.len() > 8, "epoch should carry >8 sats");
+                        if found == 1 {
+                            let e13 = ep.sats.iter().find(|s| s.sys == 3 && s.prn == 13);
+                            let e13 = e13.expect("E13 present from first epoch");
+                            let c0 = &e13.chans[0];
+                            let c1 = &e13.chans[1];
+                            assert_eq!(c0.code_idx, 4, "E1 idx4");
+                            assert_eq!(c1.code_idx, 9, "E5a idx9");
+                            assert!(c0.cnr > 40.0, "cnr healthy: {}", c0.cnr);
+                            assert!(c0.phase > 2.0e7, "phase meters sane");
+                            e13_checked = true;
+                        }
+                    }
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        assert!(found >= 3, "epochs decoded: {}", found);
+        assert!(e13_checked);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * slot resolution — binex channel → frequency slot (L1=0, L2/L5=1)
+ * band tables per upstream codes_* arrays' band membership; priority prefers
+ * X-combined codes then W/P then plain, matching upstream getcodepri defaults
+ * for the bands relevant to CLAS dual-frequency operation.
+ * -------------------------------------------------------------------------*/
+
+/// band of a binex code index per system: 1=L1/E1, 2=L2, 5=L5/E5a, 0=other/unsupported
+pub fn band_of(sys: u8, idx: u8) -> u8 {
+    match (sys, idx) {
+        (0, 0..=9) => 1,          // GPS L1 family
+        (0, 10..=19) => 2,        // GPS L2 family
+        (0, 22..=25) => 5,        // GPS L5
+        (3, 0..=5) => 1,          // GAL E1
+        (3, 6..=9) => 5,          // GAL E5a
+        (3, 10..=13) => 7,        // GAL E5b
+        (3, 18..=23) => 6,        // GAL E6
+        (5, 0..=4) | (5, 30..=31) => 1, // QZS L1
+        (5, 7..=10) => 2,         // QZS L2
+        (5, 13..=16) | (5, 25..=27) => 5, // QZS L5
+        (5, 18..=24) => 6,        // QZS L6
+        (1, 0..=2) => 1,          // GLO G1
+        (1, 10..=12) => 2,        // GLO G2
+        _ => 0,
+    }
+}
+
+/// priority within band — higher wins. X-combined preferred (tracking maturity),
+/// then W/P/Y/M, then plain C/A/B. fidelity direction: upstream getcodepri.
+fn pri_of(sys: u8, idx: u8) -> u8 {
+    match (sys, idx) {
+        (0, 9) | (0, 15) => 30,   // L1X/L2X
+        (0, 3) | (0, 10) | (0, 16) => 25, // L1W/L2W
+        (0, 2) => 20,             // L1P
+        (3, 4) | (3, 6) | (3, 9) => 30, // E1X/E5X variants
+        (3, 3) => 20,             // E1C
+        (5, 4) | (5, 13) | (5, 16) => 30, // QZS X codes
+        (5, 2) | (5, 3) => 25,    // QZS L1S/L1L
+        (_, i) if i % 3 == 0 => 15,
+        _ => 10,
+    }
+}
+
+/// resolved per-slot channel for a satellite — slot0=L1/E1, slot1=L5/E5a preferred
+/// else L2 (dual-frequency CLAS lane semantics).
+pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 2] {
+    let mut out: [Option<BnxChan>; 2] = [None, None];
+    let mut best = [0u8; 2];
+    for c in so.chans.iter().take(so.nchan) {
+        let band = band_of(so.sys, c.code_idx);
+        let slot = match band {
+            1 => 0,
+            5 | 2 => 1, // L5/E5a preferred; L2 fallback — refined below
+            _ => continue,
+        };
+        let pri = pri_of(so.sys, c.code_idx) + if band == 5 { 100 } else { 0 };
+        // L5 always outranks L2 for slot1 when both present
+        let cur_best = best[slot];
+        if out[slot].is_none() || pri > cur_best {
+            // don't let L2 evict an already-selected L5 (the +100 handles it)
+            out[slot] = Some(*c);
+            best[slot] = pri;
+        }
+    }
+    out
+}

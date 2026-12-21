@@ -61,7 +61,89 @@ fn main() {
     let dir = std::env::var("DATA_DIR")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests").to_string());
     let obs_name = std::env::var("OBS_FILE").unwrap_or_else(|_| "0627239Q.obs".to_string());
-    let obs = read_rinex_obs(Path::new(&format!("{dir}/{obs_name}"))).unwrap();
+    // BNX_FILE: binex direct input (fidelity stage-1 — native stream semantics,
+    // bypasses convbin conversion loss). slot0=L1/E1 slot1=L5/E5a-or-L2 per the
+    // CLAS dual-frequency lane; frequencies from the sigplan default layout.
+    let obs: Vec<mrtk_io::rinex_obs::Obs> = if let Ok(bnx_name) = std::env::var("BNX_FILE") {
+        let raw = std::fs::read(format!("{dir}/{bnx_name}")).unwrap();
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i + 16 < raw.len() {
+            if (raw[i] == 0xC2 || raw[i] == 0xE2) && raw[i + 1] == 0x7f {
+                let (lenh, rlen) = mrtk_rcv::binex::getbnxi_pub(&raw[i + 2..]);
+                let end = i + 2 + lenh + rlen as usize;
+                if end < raw.len() {
+                    if let Some(ep) = mrtk_rcv::binex::parse_bnx_obs_record(&raw[i + 2 + lenh..end]) {
+                        let sec = (315964800.0 + ep.time_gps_s) as i64; // gps epoch offset
+                        for so in &ep.sats {
+                            let sys = match so.sys {
+                                0 => NavSys::Gps,
+                                1 => NavSys::Glo,
+                                3 => NavSys::Gal,
+                                5 => NavSys::Qzs,
+                                _ => continue,
+                            };
+                            let sat = mrtk_io::sig::satno(sys, so.prn as i32);
+                            if sat == 0 {
+                                continue;
+                            }
+                            let slots = mrtk_rcv::binex::resolve_slots(so);
+                            if slots[0].is_none() {
+                                continue;
+                            }
+                            let mut o = mrtk_io::rinex_obs::Obs::default();
+                            o.time = mrtk_core::time::Gtime {
+                                sec,
+                                frac: 0.0,
+                            };
+                            o.sat = sat;
+                            for (f, sl) in slots.iter().enumerate() {
+                                if let Some(c) = sl {
+                                    let freq = match (sys, f) {
+                                        (NavSys::Gps, 0) => 1575.42e6,
+                                        (NavSys::Gps, _) => {
+                                            if mrtk_rcv::binex::band_of(so.sys, c.code_idx) == 5 {
+                                                1176.45e6
+                                            } else {
+                                                1227.60e6
+                                            }
+                                        }
+                                        (NavSys::Gal, 0) => 1575.42e6,
+                                        (NavSys::Gal, _) => 1176.45e6,
+                                        (NavSys::Qzs, 0) => 1575.42e6,
+                                        (NavSys::Qzs, _) => {
+                                            if mrtk_rcv::binex::band_of(so.sys, c.code_idx) == 5 {
+                                                1176.45e6
+                                            } else {
+                                                1227.60e6
+                                            }
+                                        }
+                                        (NavSys::Glo, 0) => 1602.0e6,
+                                        _ => 1246.0e6,
+                                    };
+                                    let lam = 299792458.0 / freq;
+                                    o.p[f] = c.range;
+                                    o.l[f] = c.phase / lam; // meters → cycles
+                                    o.d[f] = c.doppler as f32 as f64;
+                                    o.snr[f] = c.cnr;
+                                    o.lli[f] = c.slip;
+                                    o.code[f] = c.code_idx as u16;
+                                }
+                            }
+                            out.push(o);
+                        }
+                    }
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        out.sort_by_key(|o| (o.time.sec, o.sat));
+        out
+    } else {
+        read_rinex_obs(Path::new(&format!("{dir}/{obs_name}"))).unwrap()
+    };
     let nav_name = std::env::var("NAV_FILE").unwrap_or_else(|_| "sept_2019239.nav".to_string());
     let nav = read_rinex_nav(Path::new(&format!("{dir}/{nav_name}"))).unwrap();
     let l6_name = std::env::var("L6_FILE").unwrap_or_else(|_| "2019239Q.l6".to_string());
@@ -106,6 +188,12 @@ fn main() {
         }
         epochs.entry(o.time.sec).or_default().push(o);
     }
+    eprintln!(
+        "loader: obs={} epochs={} first={:?}",
+        obs.len(),
+        epochs.len(),
+        epochs.keys().next()
+    );
 
     let mut compst = mrtk_clas::compdisp::CompState::default();
     let mut ch = ChannelState {
