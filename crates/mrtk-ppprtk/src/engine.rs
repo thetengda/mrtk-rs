@@ -1343,10 +1343,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                     if std::env::var("AR_DEBUG").is_ok() {
                                         eprintln!("par chi2={:.2} ratio={:.2}", chi2, res2.ratio);
                                     }
+                                    // fidelity: upstream PAR validation is the ratio test
+                                    // alone — no chi gate on this path. the constant-valued
+                                    // postfix chi (182569 across all trials) was a constructive
+                                    // deadlock: it evaluated epoch-level accumulators, not the
+                                    // fixed-solution postfit. PFCHI_GATE re-enables the legacy gate.
                                     if res2.fixed
-                                        && (chi2 < inp.thres_fix.max(1.0)
-                                            || std::env::var("CHI_OFF").is_ok()
-                                            || std::env::var("NO_PFCHI_GATE").is_ok())
+                                        && (std::env::var("PFCHI_GATE").is_err()
+                                            || chi2 < inp.thres_fix.max(1.0)
+                                            || std::env::var("CHI_OFF").is_ok())
                                     {
                                         if std::env::var("AR_DEBUG").is_ok() {
                                             eprintln!(

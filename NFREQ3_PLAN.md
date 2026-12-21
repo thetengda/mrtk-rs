@@ -847,3 +847,12 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **机理链**：chi 门系 12-23 防错整数加固（TRD-pass 近似）——但实现位置错误：应评 fixed-solution postfit 而非历元累加器——主 fix 路径不经过此门故主路径幸存
 **判决**：PAR 从未验证成功的唯一根因——非 ratio 不够（ratio 1.15-2.06 本有过门潜力）——修复=chi 门重构或移除（上游 PAR 路径无此门——line 1116 主路径对照）
 **开门即修**：postfix_chi_sq 调用链审计——正确实现=对 xa 固定解重算 postfit 残差 vs R——或直接移除（上游同构）——预期 PAR 激活→车道错星自动排除→N/U 残余收敛终局
+
+
+## chi 门移除实验+PAR 触发机理定罪（12-24 09:30）
+
+**实验**：PAR chi 门移除（上游同构）——benchmark **零效果**（fixed 3512 同·差分逐位一致）——PAR 路径 4 轮换存在但无作为
+**机理定罪**：PAR 仅在主验证**失败**时进入——我方主验证带错车道 sat8 即过门（ratio 够高）——PAR 永无机会执行——错车道在首 fix 锁定+hold 固化全程
+**终局问题纯化**：为何上游同点 ratio 2.00-3.03 边际失败（thres 2.59-3.05）而我方过门？——①我方 ratio 虚高（covariance 过自信）②或阈值差——AR_DEBUG 首 fix ratio 序列采收即决胜
+**开门首查**：AR_DEBUG=1 首 fix 窗 ratio/thres 逐值 vs 上游序列（2.00/2.59/3.03→5.31）——若我方 ratio 系统性偏高→covariance 审计；若相当而过门→阈值链审计
+**资产**：chi 门已移除（上游同构）——PARPERM 4 轮在位
