@@ -1159,3 +1159,16 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - 垂直 +0.3 残余系精微组成——嫌疑压缩至：①边际 fix 差（ Galileo 若干星）②解算权重细节③upstream stat 版本考古未竟
 **开门首查**：①239Q 复测（水平战果确认——廉价高值）②upstream fix 列 Galileo 逐星复审（我方 68/90 对应 PRN 的 upstream fix 状态——若上游同不固定则组成同构终案——垂直残余转移解算权重/参考帧嫌疑）
 **窗口终态**：推送·master 绿·clippy 零
+
+
+## 编号映射终审+upstream fix 对照锁定（12-25 16:30）
+
+**映射**（sig.rs 实证）：Galileo 内部=59+prn·QZSS 内部=prn-97——sat68=**E09**·sat90=**E31**·**sat97=J02（zenith el85）**·sat98=J03
+**upstream fix 对照终审**：
+| 我方 | upstream | 判决 |
+|---|---|---|
+| sat68(E09) f000 | fix=1 部分 | 边际星——非大分歧 |
+| sat90(E31) f000 | **fix=3** | **真分歧——E31 应可固定** |
+| sat97(J02) f303 | fix=3 resp 精确 0 | **zenith 分歧——垂直主嫌疑** |
+**开门决胜**：sat97(J02 zenith) 固定链审计——分数偏差 f0 -0.240/f2 +0.255——upstream 近零——**zenith 偏差应用差系垂直 +0.3 最一致单源**（近天顶投影纯垂直）——E31 次之
+**窗口终态**：推送·master 绿
