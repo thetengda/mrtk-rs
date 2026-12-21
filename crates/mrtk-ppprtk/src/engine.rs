@@ -323,11 +323,22 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         eng.sol.stat = SOLQ_NONE;
         return;
     }
+    // fidelity: upstream ddmat reads lock/slip from rtk->ssat — decorate the
+    // harness-supplied obs with the engine-side tracking state before residual
+    // formation so the reference-satellite gates see real lock counts
+    let mut obs_decorated: Vec<DdresObs> = inp.obs.to_vec();
+    for o in obs_decorated.iter_mut() {
+        let si = (o.sat - 1) as usize;
+        if si < eng.ssat.len() {
+            o.lock = eng.ssat[si].lock.clone();
+            o.slip = eng.ssat[si].slip.clone();
+        }
+    }
     // ---- measurement update (single refinement pass of the upstream niter loop)
     let out = ddres_single_channel(
         &eng.layout,
         &eng.x,
-        &inp.obs,
+        &obs_decorated,
         &inp.ddopt,
         nx,
         &inp.tropmapf_base,

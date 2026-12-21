@@ -364,6 +364,7 @@ fn main() {
             1
         },
         lam_carr0: CLIGHT / 1.57542e9,
+        elmaskar: 20.0f64.to_radians(),
     };
     // fidelity: upstream varerr — a=fact*err[1] b=fact*err[2] with err phase
     // 0.01/0.005 elev-dependent, code/phase ratio 50 (eratio L1), plus the
@@ -1640,6 +1641,8 @@ fn main() {
                 e,
                 azel: [azel[0], azel[1]],
                 lam: lams,
+                lock: vec![0; 2],
+                slip: vec![0; 2],
             });
             // reassembly capture: per-satellite geometric inputs for the
             // upstream SND-pass re-linearization (reassemble with updated rr)
@@ -1786,6 +1789,8 @@ fn main() {
                     e: e2,
                     azel: [az2.1[0], az2.1[1]],
                     lam: rsat.lam.clone(),
+                    lock: vec![0; 2],
+                    slip: vec![0; 2],
                 });
             }
             out
@@ -2089,5 +2094,6 @@ fn ddopt_copy(d: &DdresOpt) -> DdresOpt {
         glomodear: d.glomodear,
         qzsmodear: d.qzsmodear,
         lam_carr0: d.lam_carr0,
+        elmaskar: d.elmaskar,
     }
 }

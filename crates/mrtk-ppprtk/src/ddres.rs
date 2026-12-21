@@ -21,6 +21,10 @@ pub struct DdresObs {
     pub azel: [f64; 2],
     /// wavelengths per frequency slot
     pub lam: Vec<f64>,
+    /// lock count per frequency (reference-satellite gate, upstream ddmat)
+    pub lock: Vec<i32>,
+    /// slip flags per frequency (bit2 = reference disqualifier)
+    pub slip: Vec<u32>,
 }
 
 pub struct DdresOpt {
@@ -32,6 +36,8 @@ pub struct DdresOpt {
     pub qzsmodear: i32,
     /// reference frequency wavelength (GPS L1)
     pub lam_carr0: f64,
+    /// AR elevation mask for reference-satellite eligibility (rad)
+    pub elmaskar: f64,
 }
 
 pub struct DdresOut {
@@ -48,17 +54,21 @@ pub struct DdresOut {
 
 // fidelity: test_sys — system selector bitmask mapping of the m loop index
 fn test_sys(sys: i32, m: usize, qzsmodear: i32, code: i32) -> bool {
-    let _ = code;
+    // fidelity: upstream groups 0:GPS/SBS 1:GLO 2:GAL 3:BDS 4:QZS 5:GPS(L2X) —
+    // L2X-using GPS satellites form their own subgroup so their ambiguities
+    // never pair against L2W/L2C receivers (12-22: group indices had been
+    // swapped 3/4 with group 5 missing — inert on L2X-free data, live otherwise)
+    const CODE_L2X: i32 = 15; // packed-index of L2X in the internal table
     let base = match m {
-        0 => sys == 1,    // GPS
-        1 => sys == 2,    // GLO
-        2 => sys == 4,    // GAL
-        3 => sys == 8,    // QZS
-        4 => sys == 0x10, // BDS
-        5 => sys == 0x20, // SBS
+        0 => (sys == 1 && code != CODE_L2X) || sys == 0x20, // GPS without L2X + SBS
+        1 => sys == 2,                                      // GLO
+        2 => sys == 4,                                      // GAL
+        3 => sys == 0x10,                                   // BDS/CMP
+        4 => sys == 8,                                      // QZS
+        5 => sys == 1 && code == CODE_L2X,                  // GPS L2X subgroup
         _ => false,
     };
-    base || (m == 3 && qzsmodear != 0 && sys == 8)
+    base || (m == 4 && qzsmodear == 2 && sys == 1) || (m == 0 && qzsmodear == 2 && sys == 8)
 }
 
 // fidelity: validobs — both phase and code rows valid for the slot
@@ -114,6 +124,10 @@ pub fn ddres_single_channel(
         if m == 1 && opt.glomodear == 0 {
             continue;
         }
+        // fidelity: upstream skips the QZSS group unless qzsmodear==1
+        if m == 4 && opt.qzsmodear != 1 {
+            continue;
+        }
         // frequency loop: phase slots then code slots
         for f in 0..nf * 2 {
             let block_start = out.v.len();
@@ -124,6 +138,15 @@ pub fn ddres_single_channel(
                     continue;
                 }
                 if !validobs(&o.y, nf, f) {
+                    continue;
+                }
+                // fidelity: upstream ddmat reference gates — positive lock, no
+                // slip bit2, above the AR elevation mask (12-22: missing gates
+                // let unlocked/low satellites lead DD groups — convicted)
+                if o.lock.get(f % nf).copied().unwrap_or(0) <= 0
+                    || (o.slip.get(f % nf).copied().unwrap_or(0) & 2) != 0
+                    || o.azel[1] < opt.elmaskar
+                {
                     continue;
                 }
                 if iref.is_none() || o.azel[1] >= obs[iref.unwrap()].azel[1] {
