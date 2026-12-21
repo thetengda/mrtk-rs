@@ -1236,3 +1236,16 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **注**：post-fit 残差小系模糊度态吸收未改正偏差——代价：模糊度非整数对齐——分数偏差 +0.2 机理闭环
 **在跑**：SMODEDBG——sat97 smode 行采收即定罪名
 **窗口终态**：推送·master 绿
+
+
+## QZSS L2 审计链行级锁定（12-25 22:30——开门即决胜）
+
+**已排除层**（全部验证正常）：
+- corrmeas 消费侧 fc=slot_map[f] 翻译正确（line 1481）
+- smode 行填充正确 [1,18,26]=L1C/L2X/L5X（SMODEDBG 采收）
+- codes[slot] compacted 写入正确（12-23 修复在案）
+**残余嫌疑精锁两点**：
+1. **obs2code(label)=0**——binex QZSS L2 通道 label 无法映射 OBSCODES（'2X'/'2W'/packed ASCII 格式差）——ycomp-code sat97 既有输出 `code=12` 存疑——开门首查：binex 通道 label 实际值+obs2code 返回值
+2. bias_smode exact/fallback 对 code=0 结构性失败（code_freq_idx(0)=-1）——若 1 成立即修复点
+**伴生发现**：ISB J2P 修正缺失——(Qzs,2) 槽位无匹配（line 1173-1178 仅覆盖 slot 0/1——compacted L2 在 slot2）——码测量 3.4m 级修正遗漏——保真 bug 独立修复项
+**窗口终态**：推送·master 绿
