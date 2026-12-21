@@ -1227,3 +1227,12 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **修正**：sat97 f2 pbias=-10000 系**早期历元样本**（t1749240126——bias 消息周期性到达前）——tow505000 残差小（f0-0.094/f2+0.195）实证**晚期 bias 已应用**——"完全缺失"定罪降级为"**晚期值精度差/信号匹配部分错位**"——upstream resp 精确 0 vs 我方 ±0.1-0.2 精微差仍待解释
 **在跑**：yc4 全运行 YCOMP_DEBUG——每 300 历元全星 bias 值——晚期 sat97/98 逐频 pbias vs upstream 0.546/0.642/0.667 决胜对照
 **窗口终态**：推送·master 绿
+
+
+## zenith 定罪恢复+机制收窄（12-25 21:30——晚期样本决胜）
+
+**晚期铁证**（t505026+）：sat97 f0 pbias +0.549 ≈ upstream +0.546 ✓——sat98 f0 -0.216 ≈ upstream -0.218 ✓——**L1 链完美**——但 **sat97/98 f2（QZSS L2 语义槽——binex compacted idx2）pbias 恒 -10000** vs upstream **+0.642**——L2 特缺非全星缺——**L1 有效证明：QZSS bias 消息解码正常+smode 行已填充**——失败系 L2 信号级
+**机理收窄三候选**：①观测 L2 信号码与广播不匹配且 fallback 失效 ②smode 行 L2 位置 pbias 无效（部分解码）③mask 解码位偏移
+**注**：post-fit 残差小系模糊度态吸收未改正偏差——代价：模糊度非整数对齐——分数偏差 +0.2 机理闭环
+**在跑**：SMODEDBG——sat97 smode 行采收即定罪名
+**窗口终态**：推送·master 绿
