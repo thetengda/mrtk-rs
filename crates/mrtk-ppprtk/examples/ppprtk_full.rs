@@ -1311,6 +1311,9 @@ fn main() {
             };
             let trop_corr =
                 mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, tdv_u, twv_u, m_d, m_w);
+            if std::env::var("TROPDBG").is_ok() && o.sat == 8 {
+                println!("tropdbg t={t:.0} corr={trop_corr:.3}");
+            }
             if n_epochs == 0 && o.sat == 26 {
                 println!("tropprobe: ztdr={ztd_ratio:.3} zwdr={zwd_ratio:.3} md={m_d:.2} mw={m_w:.2} wsum={wsum:.2}");
             }
