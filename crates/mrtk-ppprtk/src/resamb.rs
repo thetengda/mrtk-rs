@@ -90,6 +90,7 @@ pub fn ddmat(
             continue;
         }
         for f in 0..nf {
+            let before = ind_i.len();
             // find the reference satellite for this system-freq
             let mut iref: Option<usize> = None;
             for (si, ss) in ssat.iter().enumerate() {
@@ -126,6 +127,9 @@ pub fn ddmat(
                 {
                     ind_i.push(layout.ib(ri + 1, f) - na);
                     ind_j.push(layout.ib(sj + 1, f) - na);
+                    if std::env::var("PAIRDBG").is_ok() {
+                        eprintln!("pair m={} f={} ref={} mem={}", m, f, ri + 1, sj + 1);
+                    }
                 }
             }
         }
