@@ -1408,3 +1408,13 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **对照含义**：upstream 经 PAR 排除 G32 保护固定组——J01 在 upstream 全程正确固定——**我方 J01 车道错系固定过程动力学非改正链**——候选：①浮点解轨迹差（fracprobe 对照——trace 资产在案）②PAR 排除对象差（我方排除谁？——ar4 类日志采收）③fix-and-hold 时点差
 **开门路径**：①我方 239Q PAR 行为采收（探针既有）②upstream fracprobe 首 fix 轨迹 vs 我方③J01 首 fix 时点/整数对照
 **窗口终态**：推送·master 绿——全部资产固化
+
+
+## 战役全景终固化（12-26 12:30——窗口收官态）
+
+**合并终态**：master `ec8f084`——157U cm 级终局·239Q 覆盖超上游——130 套件绿·clippy 零
+**J01 攻坚纯化终案**：改正链全部平反（bias/PCV/信号组成逐位级）——车道错纯化至**固定过程动力学**——upstream PAR 排除 sat32 非 J01——upstream J01 正确固定——**开门三查**：①我方 239Q PAR 行为（stderr 采收——25min）②fracprobe 浮点轨迹对照（trace 资产在案）③fix-and-hold 时点差
+**伴生发现**：upstream 239Q 运行打印 `unknown legacy key pos2-elmaskhold/varholdamb`——conf 键未生效系 upstream 自身行为——保真对齐含义待评
+**资产清点**：upstream 239Q trace 21.8MB（22943 OSRRES 行）·golden stat·我方探针矩阵全——重打管线验证在案
+**例外登记（用户质量门）**：239Q 常值垂直（J01 车道·证据链完备·攻坚中）——全部历史例外审计在案
+**窗口终态**：推送·master 绿
