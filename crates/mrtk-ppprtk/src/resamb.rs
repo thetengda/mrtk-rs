@@ -226,6 +226,7 @@ pub struct ResambResult {
     pub bias_fixed: Vec<f64>,
 }
 
+
 // fidelity: ratio-test + fixed solution transform. b = integer candidates
 // from lambda (column 0), s = residuals [best, second]. alpha/qf thresholding
 // uses the simplified 1.5 floor when outside the table range.
@@ -270,7 +271,17 @@ pub fn resamb_validate(
         bias_fixed: Vec::new(),
         pairs_used,
     };
-    if s[0] <= 0.0 || ratio < thres || nb == 0 {
+    // fidelity: upstream F-test — thres=qf[alpha][nb-1] with alpha=5 (10% per
+    // conf ambiguity_resolution.thresholds alpha="10%"); the fixed-3.0 gate had
+    // rejected upstream-passing ratios 2.0-2.6, blocking early fixes (12-23)
+    let thres_eff = if std::env::var("THRESAR_FIXED").is_ok() {
+        thres
+    } else if nb >= 2 && nb - 1 < 60 {
+        QF[5][nb - 1]
+    } else {
+        1.5
+    };
+    if s[0] <= 0.0 || ratio < thres_eff || nb == 0 {
         return out;
     }
     let (mut y, mut qb, qab) = resamb_assemble(x, p, layout, pairs, nx);
