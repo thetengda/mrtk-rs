@@ -942,7 +942,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 inp.time_gps_s, pairs.nb, inp.minamb
             );
         }
-        if pairs.nb >= inp.minamb.max(2) {
+        // experiment gate: MIN_AR_T=<gps-time> suppresses AR before that epoch —
+        // tests whether premature fixation on immature corrections causes wrong-lane
+        // integer selection (12-26: upstream first-valid SSR biases at +21/+60s while
+        // our feed alignment delivers them earlier — fixation before maturity is the
+        // wrong-lane candidate mechanism)
+        let min_ar_t: f64 = std::env::var("MIN_AR_T")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.0);
+        if pairs.nb >= inp.minamb.max(2) && inp.time_gps_s >= min_ar_t {
             let (y, mut qb, _qab) = resamb_assemble(&eng.x, &eng.p, &eng.layout, &pairs, nx);
             // lambda integer search — reuse the mrtk-rtk implementation through
             // a plain transpose: upstream lambda(n,2,a,q,F,s) expects the float

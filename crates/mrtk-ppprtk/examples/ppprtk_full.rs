@@ -494,7 +494,12 @@ fn main() {
         // fidelity: realtime alignment — feed frames until the bank's newest
         // clock correction covers the current observation epoch. the stream is
         // self-timestamped so this self-aligns regardless of the obs/stream
-        // start offset (the epoch-index mapping was systematically 20-36s stale)
+        // start offset (the epoch-index mapping was systematically 20-36s stale).
+        // 12-26 experiment: strict one-frame-per-epoch alignment REGRESSED badly
+        // (only 1309/3599 epochs produced solutions — correction starvation) —
+        // upstream stream replay is timestamp-driven via the .tag metadata, not
+        // file-position-driven, so the catch-up loop's behavior is the closer
+        // emulation. the early-bias-availability question stays open (ledger).
         while frame_idx < frames {
             let newest = ch
                 .bank
@@ -1469,6 +1474,12 @@ fn main() {
                 // and QZSS slot1/slot2 corrections, the millions-scale residual
                 // chain)
                 let fc = slot_map[f];
+                if std::env::var("BIASGATE_DEBUG").is_ok() && n_epochs < 130 && f == 0 {
+                    eprintln!(
+                        "biasgate ep{} sat{} fc{} pb{:.3} frame_idx{}",
+                        n_epochs, o.sat, fc, osr.pbias[fc], frame_idx
+                    );
+                }
                 if osr.pbias[fc] <= -9000.0 || osr.cbias[fc] <= -9000.0 {
                     continue;
                 }
