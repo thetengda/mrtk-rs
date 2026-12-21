@@ -1266,7 +1266,15 @@ fn main() {
                         unsafe {
                             let st = SEEN.get_or_insert_with(HashSet::new);
                             if st.insert(o.sat) {
-                                eprintln!("corr1st sat{} t={:.0}", o.sat, t);
+                                // FUTURE probe: correction data timestamp vs
+                                // retrieval epoch — positive lead = feeding
+                                // races ahead of realtime replay semantics
+                                let stl = series
+                                    .first()
+                                    .and_then(|se| se.data.iter().find(|d| d.sat == o.sat))
+                                    .map(|d| d.time_gps_s - t)
+                                    .unwrap_or(f64::NAN);
+                                eprintln!("corr1st sat{} t={:.0} lead={:+.0}", o.sat, t, stl);
                             }
                         }
                     }
