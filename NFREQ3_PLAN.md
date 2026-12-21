@@ -646,3 +646,10 @@ tropprobe 门 `n_epochs==0 && sat==26`——sat26 首历元不在场——开门
 
 **实查**：upstream trace udbias 行仅计数型（tt/n）无逐星初值——初值直接对照不可得——**决胜路径重定向**：①upstream trace `set initial` 行（23922 行在案）——逐星初始化记录采收②或反向工程：上游首 fix 历元的分数偏差轨迹（fracprobe 在案）vs 我方同点——**偏差收敛形态对照即定罪**——开门首查：fracprobe 采收+AR_DEBUG 同窗口形态对照
 **窗口终态确认**：157U +43/3361/0.113·239Q 3558/0.131——分支推送·master 绿·clippy 零·utest 绿
+
+
+## fracprobe 不可得——决胜路径终定向（12-24 05:20）
+
+**实查**：upstream trace 无 fracprobe 行——需重打上游 trace（trace level 提升+重跑——upstream_replay 资产在案）——**开门第一工序**：重打上游 trace（trace=5 带 fracprobe/udbias 逐星行）——形态对照即终局定罪
+**替代快查**（更便宜——开门首选）：**上游首 fix 后固定解分数偏差**——upstream `set initial`/resamb 行采收——或我方 NO_ISB 实验（ISB 关断对照 median 变化——一行实验隔离 ISB 贡献）
+**窗口终态确认**：157U +43/3361/0.113·239Q 3558/0.131——分支推送·master 绿·clippy 零·utest 绿·战役主体收官在望
