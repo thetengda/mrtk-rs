@@ -1949,7 +1949,9 @@ fn main() {
             // fidelity: upstream partial_ar=true — exclusion retry breaks the
             // first-fix deadlock in marginal windows
             partial_ar: std::env::var("NO_PAR").is_err(),
-            // fidelity: upstream hold_elevation=30°, variance=0.001
+            // fidelity: upstream hold_elevation=30° IS effective — verified behaviorally: every
+            // first fix=3 transition in golden_239Q.stat occurs above el30 (min 30.6); sub-30 fix3
+            // rows are held satellites descending, not low-elevation hold transitions.
             elmaskhold: 30.0f64.to_radians(),
             // fidelity: upstream ionosphere=est-adaptive, conf iono_forgetting=0.3
             // iono_gain=3.0
