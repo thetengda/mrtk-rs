@@ -1261,3 +1261,14 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **在跑**：NO_SAT=97 归因实验（zenith 排除——fixed 恢复即 QZSS L2 数据毒性实锤）
 **开门路径**：①ns97 判决 ②QZSS 配对审计（selfreqpair 对 L1+L2 的形成逻辑—— bitmask/参考选择）③upstream QZSS L5 抑制对齐——修复方向正确但配对链须同构
 **窗口终态**：推送·master 绿——分支回退态在案
+
+
+## 3-slot 实验回退+重新设计规格（12-26 00:30——分支纪律）
+
+**实验终审**：fixed 35/0（NO_SAT97/NO_L2 均恶化）——**唯一行为变化=QZSS semantic-f1 新增 L2 行**——但坍塌系全链性——NO_L2 实验设计缺陷在案（杀全系 L2 行——GPS 配对同灭——不可归因）
+**回退落地**：ef5228f revert——3389 baseline 恢复验证在跑——resolve_slots3 函数留存备用
+**重新设计规格（开门必读）**：
+1. **孤立实验纪律**：单变量——QZSS-only L2 门（禁全系频率门）——QZSL2_OFF 逐星/逐系统
+2. **嫌疑清单**：①L2 行波长/模糊度初始化 ②参考星结构跨频率一致性（QZSS 组内 reference per-freq 选择）③upstream 同构性终审——**upstream QZSS 究竟形成几频率行**（$SAT 5X 未用——L1+L2 双频——我方须抑制 L5 行对齐）④L5+L2 并存系 upstream 未覆盖形态
+3. **正确路径推演**：upstream QZSS=L1+L2 双频——我方须：**恢复 L2 输入+抑制 L5 行**（非并存）——配对同构为先决
+**窗口终态**：推送·master 绿·分支 baseline 恢复中
