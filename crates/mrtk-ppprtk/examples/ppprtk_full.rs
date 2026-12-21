@@ -307,6 +307,7 @@ fn main() {
 
     let mut epochs: BTreeMap<i64, Vec<_>> = BTreeMap::new();
     for o in &obs {
+            if std::env::var("NO_SAT").map(|v| v.parse::<i32>().unwrap_or(0) == o.sat).unwrap_or(false) { continue; }
         if o.p[0] == 0.0 {
             continue;
         }
