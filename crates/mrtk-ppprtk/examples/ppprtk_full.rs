@@ -74,7 +74,10 @@ fn main() {
                 let end = i + 2 + lenh + rlen as usize;
                 if end < raw.len() {
                     if let Some(ep) = mrtk_rcv::binex::parse_bnx_obs_record(&raw[i + 2 + lenh..end]) {
-                        let sec = (315964800.0 + ep.time_gps_s) as i64; // gps epoch offset
+                        // continuous-scale keying identical to the RINEX lane —
+                        // cross-correlation verdict: zero leap adjustment (the
+                        // Gtime scale is continuous unix-anchored throughout)
+                        let sec = (315964800.0 + ep.time_gps_s) as i64;
                         for so in &ep.sats {
                             let sys = match so.sys {
                                 0 => NavSys::Gps,
@@ -127,7 +130,39 @@ fn main() {
                                     o.d[f] = c.doppler as f32 as f64;
                                     o.snr[f] = c.cnr;
                                     o.lli[f] = c.slip;
-                                    o.code[f] = c.code_idx as u16;
+                                    // binex code index → packed rinex two-char
+                                    // code (upstream codes_* tables — harness
+                                    // bias/smode matching consumes these)
+                                    let cc: &[u8; 2] = match (sys, c.code_idx) {
+                                        (NavSys::Gps, 0) | (NavSys::Gps, 1) => b"1C",
+                                        (NavSys::Gps, 2) => b"1P",
+                                        (NavSys::Gps, 3) => b"1W",
+                                        (NavSys::Gps, 9) => b"1X",
+                                        (NavSys::Gps, 10) | (NavSys::Gps, 16) => b"2W",
+                                        (NavSys::Gps, 15) => b"2X",
+                                        (NavSys::Gps, 12) => b"2P",
+                                        (NavSys::Gps, 23) | (NavSys::Gps, 25) => b"5X",
+                                        (NavSys::Gal, 0) | (NavSys::Gal, 3) => b"1C",
+                                        (NavSys::Gal, 1) => b"1A",
+                                        (NavSys::Gal, 2) => b"1B",
+                                        (NavSys::Gal, 4) => b"1X",
+                                        (NavSys::Gal, 6) | (NavSys::Gal, 9) => b"5X",
+                                        (NavSys::Gal, 7) => b"5I",
+                                        (NavSys::Gal, 8) => b"5Q",
+                                        (NavSys::Gal, 10) | (NavSys::Gal, 13) => b"7X",
+                                        (NavSys::Qzs, 0) | (NavSys::Qzs, 1) => b"1C",
+                                        (NavSys::Qzs, 2) => b"1S",
+                                        (NavSys::Qzs, 3) => b"1L",
+                                        (NavSys::Qzs, 4) => b"1X",
+                                        (NavSys::Qzs, 7) | (NavSys::Qzs, 10) => b"2X",
+                                        (NavSys::Qzs, 8) => b"2S",
+                                        (NavSys::Qzs, 9) => b"2L",
+                                        (NavSys::Qzs, 13) | (NavSys::Qzs, 16) => b"5X",
+                                        (NavSys::Qzs, 14) => b"5I",
+                                        (NavSys::Qzs, 15) => b"5Q",
+                                        _ => b"  ",
+                                    };
+                                    o.code[f] = ((cc[0] as u16) << 8) | cc[1] as u16;
                                 }
                             }
                             out.push(o);
@@ -194,6 +229,12 @@ fn main() {
         epochs.len(),
         epochs.keys().next()
     );
+    // lane comparison probe: sat4 series across first epochs
+    for (&sc, ep) in epochs.iter().take(30) {
+        if let Some(o) = ep.iter().find(|o| o.sat == 4) {
+            eprintln!("laneprobe t={} sat4 P0={:.3} L0={:.3}", sc, o.p[0], o.l[0]);
+        }
+    }
 
     let mut compst = mrtk_clas::compdisp::CompState::default();
     let mut ch = ChannelState {
@@ -317,7 +358,14 @@ fn main() {
     let week = ((epochs.iter().next().map(|(s, _)| *s).unwrap_or(0) as f64 - 315964800.0)
         / 604800.0)
         .floor() as i32;
+    let maxep: usize = std::env::var("MAXEP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(usize::MAX);
     for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
+        if idx >= maxep {
+            break;
+        }
         if idx == 3 && std::env::var("TROPIME_DEBUG").is_ok() {
             for (si, e) in ch.bank.trop.iter().enumerate() {
                 if e.in_use {

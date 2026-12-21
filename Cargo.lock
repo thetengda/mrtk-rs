@@ -144,6 +144,7 @@ dependencies = [
  "mrtk-models",
  "mrtk-nav",
  "mrtk-ppp",
+ "mrtk-rcv",
  "mrtk-rtk",
  "mrtk-spp",
 ]
