@@ -212,7 +212,9 @@ fn main() {
                                         (NavSys::Gps, 2) => b"1P",
                                         (NavSys::Gps, 3) => b"1W",
                                         (NavSys::Gps, 9) => b"1X",
-                                        (NavSys::Gps, 10) | (NavSys::Gps, 16) => b"2W",
+                                        (NavSys::Gps, 10)
+                                        | (NavSys::Gps, 16)
+                                        | (NavSys::Gps, 17) => b"2W",
                                         (NavSys::Gps, 15) => b"2X",
                                         (NavSys::Gps, 12) => b"2P",
                                         (NavSys::Gps, 23) | (NavSys::Gps, 25) => b"5X",

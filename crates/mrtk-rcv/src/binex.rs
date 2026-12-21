@@ -523,14 +523,14 @@ fn pri_of(sys: u8, idx: u8) -> u8 {
         // for L1 where no W alternative exists in the correction plan.
         // (12-23: X-first resolution picked the 2X bias entry, diverging
         // 0.081 cycles from upstream's L2W value and biasing f1 ambiguities)
-        (0, 9) => 30,                     // L1X
-        (0, 3) | (0, 10) | (0, 16) => 28, // L1W/L2W — L2W above L2X for the CLAS lane
-        (0, 15) => 25,                    // L2X below L2W
-        (0, 2) => 26,                     // L1P
-        (3, 4) | (3, 6) | (3, 9) => 30,   // E1X/E5X variants
-        (3, 3) => 20,                     // E1C
-        (5, 4) | (5, 13) | (5, 16) => 30, // QZS X codes
-        (5, 2) | (5, 3) => 25,            // QZS L1S/L1L
+        (0, 9) => 30,                               // L1X
+        (0, 3) | (0, 10) | (0, 16) | (0, 17) => 28, // L1W/L2W — idx17=L2W per upstream codes_gps table
+        (0, 15) => 25,                              // L2X below L2W
+        (0, 2) => 26,                               // L1P
+        (3, 4) | (3, 6) | (3, 9) => 30,             // E1X/E5X variants
+        (3, 3) => 20,                               // E1C
+        (5, 4) | (5, 13) | (5, 16) => 30,           // QZS X codes
+        (5, 2) | (5, 3) => 25,                      // QZS L1S/L1L
         (_, i) if i % 3 == 0 => 15,
         _ => 10,
     }
@@ -539,6 +539,20 @@ fn pri_of(sys: u8, idx: u8) -> u8 {
 /// resolved per-slot channel for a satellite — slot0=L1/E1, slot1=L5/E5a preferred
 /// else L2 (dual-frequency CLAS lane semantics).
 pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 2] {
+    if std::env::var("CHANDBG").is_ok() && (so.prn == 8 || so.prn == 97) {
+        let inv: Vec<String> = so
+            .chans
+            .iter()
+            .take(so.nchan)
+            .map(|c| format!("{}(b{})", c.code_idx, band_of(so.sys, c.code_idx)))
+            .collect();
+        eprintln!(
+            "chandbg sys{} prn{} chans={}",
+            so.sys,
+            so.prn,
+            inv.join(",")
+        );
+    }
     let mut out: [Option<BnxChan>; 2] = [None, None];
     let mut best = [0u8; 2];
     for c in so.chans.iter().take(so.nchan) {
