@@ -78,7 +78,8 @@ fn prescan_eph_arrivals(raw: &[u8]) -> std::collections::HashMap<i32, f64> {
                     if raw[i + 1] == 0x7f && body[0] == 0x05 {
                         let minute =
                             u32::from_be_bytes([body[1], body[2], body[3], body[4]]) as f64;
-                        cur_t = minute * 60.0;
+                        let msec = u16::from_be_bytes([body[5], body[6]]) as f64;
+                        cur_t = minute * 60.0 + msec / 1000.0;
                     } else if raw[i + 1] == 0x01 {
                         let sub = body[0];
                         let prn = body[1] as i32 + 1;
