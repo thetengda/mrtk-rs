@@ -1853,6 +1853,15 @@ fn main() {
                 // validobs then accepted, forming the millions-scale residual
                 // chain that poisoned chi and stalled ratio convergence
                 // (12-23). width widened to the 3-slot layout.
+                if std::env::var("REASMDBG").is_ok() {
+                    eprintln!(
+                        "reasm sat{} cp=({:.1},{:.1})|({:.1},{:.1})|({:.1},{:.1})",
+                        rsat.sat,
+                        rsat.cp_pr[0].0, rsat.cp_pr[0].1,
+                        rsat.cp_pr[1].0, rsat.cp_pr[1].1,
+                        rsat.cp_pr[2].0, rsat.cp_pr[2].1
+                    );
+                }
                 let mut yv2 = vec![0.0f64; 6];
                 for f in 0..3usize {
                     if rsat.cp_pr[f].0 == 0.0 && rsat.cp_pr[f].1 == 0.0 {
