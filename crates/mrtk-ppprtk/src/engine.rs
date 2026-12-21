@@ -56,6 +56,9 @@ pub struct PppRtkEngine {
     pub sol: Solution,
     /// float-persistence counter (fidelity: prtk_ctx.float_count)
     pub float_count: usize,
+    /// rotating partial-AR exclusion state — the last satellite excluded by
+    /// the rotation (fidelity: rtk_t.excsat in manage_amb_LAMBDA)
+    pub excsat: i32,
     pub prev_time: f64,
 }
 
@@ -103,6 +106,7 @@ impl PppRtkEngine {
                 refid: 0,
             },
             float_count: 0,
+            excsat: 0,
             prev_time: 0.0,
         }
     }
@@ -1273,11 +1277,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // the cascade that motivated the single-round default was an
                     // artifact of the Galileo-poisoned ignition window, not the
                     // mechanism itself (GALDELAY experiment: +136/3433/0.092)
-                    let par_rounds = if std::env::var("NO_PARPERM").is_ok() {
-                        1
-                    } else {
-                        4
-                    };
+                    // fidelity: upstream rotation performs a single exclusion
+                    // trial per epoch — compounding rounds are an artifact of
+                    // the subset-search design the rotation replaces
+                    let par_rounds = 1;
                     for _round in 0..par_rounds {
                         if std::env::var("STAGE").is_ok() {
                             eprintln!("stage par-round");
@@ -1287,7 +1290,37 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         }
                         let mut exsat: i32 = 0;
                         let mut best_ratio = 0.0f64;
-                        'trials: for &si in &order {
+                        let mut rot_idx: Option<usize> = None;
+                        {
+                            // fidelity: upstream rotating exclusion — ONE candidate
+                            // per epoch (manage_amb_LAMBDA excsat rotation), not a
+                            // subset search; the rotation advances past the satellite
+                            // excluded in the previous failed epoch
+                            let start = order
+                                .iter()
+                                .position(|&s| s as i32 + 1 == eng.excsat)
+                                .map(|pp| pp + 1)
+                                .unwrap_or(0);
+                            for k in 0..order.len() {
+                                let si2 = order[(start + k) % order.len()];
+                                if eng.ssat[si2].el <= inp.elmaskar {
+                                    continue;
+                                }
+                                let mut miss2 = 0;
+                                for f in 0..nf {
+                                    if !eng.ssat[si2].vsat[f] || eng.ssat[si2].lock[f] <= 0 {
+                                        miss2 += 1;
+                                    }
+                                }
+                                if miss2 > 1 {
+                                    continue;
+                                }
+                                rot_idx = Some(si2);
+                                break;
+                            }
+                        }
+                        let trial_list: Vec<usize> = rot_idx.iter().copied().collect();
+                        'trials: for &si in &trial_list {
                             if eng.ssat[si].el <= inp.elmaskar {
                                 continue;
                             }
@@ -1364,6 +1397,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                     if std::env::var("AR_DEBUG").is_ok() {
                                         eprintln!("par chi2={:.2} ratio={:.2}", chi2, res2.ratio);
                                     }
+                                    eng.excsat = si as i32 + 1;
                                     // fidelity: upstream PAR validation is the ratio test
                                     // alone — no chi gate on this path. the constant-valued
                                     // postfix chi (182569 across all trials) was a constructive
