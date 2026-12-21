@@ -335,6 +335,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         }
     }
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
+        eprintln!("vsatdbg t={:.0} nvsat={}", inp.time_gps_s, 0);
+    }
+    if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
         for o in obs_decorated.iter().take(6) {
             let si = (o.sat - 1) as usize;
             eprintln!(
@@ -796,6 +799,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     distinct.sort();
     distinct.dedup();
     eng.sol.ns = distinct.len();
+    if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
+        eprintln!("vsatdbg t={:.0} nvsat={} sample={:?}", inp.time_gps_s, out.vsat.len(), out.vsat.iter().take(6).collect::<Vec<_>>());
+    }
     // fidelity: upstream ppp_rtk line ~3149 — lock/outc/vsat update ONLY for
     // satellites with formed DD residuals (correction-valid), never for mere
     // observation presence; outc resets here, not in the presence scan
@@ -805,6 +811,13 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             eng.ssat[si].vsat[f] = true;
             eng.ssat[si].lock[f] += 1;
             eng.ssat[si].outc[f] = 0;
+            if std::env::var("LOCKDBG").is_ok()
+                && (1749240050.0..1749240053.0).contains(&inp.time_gps_s)
+                && sat == 8
+                && f == 0
+            {
+                eprintln!("incdbg t={:.0} sat8f0 lock={}", inp.time_gps_s, eng.ssat[si].lock[f]);
+            }
         }
     }
     for &sat in &distinct {
