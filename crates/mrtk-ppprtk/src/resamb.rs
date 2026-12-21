@@ -269,6 +269,15 @@ pub fn resamb_validate(
         return out;
     }
     let (mut y, mut qb, qab) = resamb_assemble(x, p, layout, pairs, nx);
+    if std::env::var("QB_DEBUG").is_ok() {
+        // qbprobe counterpart — DD ambiguity covariance diagonal before inversion;
+        // upstream reference values at first fix ~0.23-1.52 cycles^2
+        let d: Vec<String> = (0..qb.len().min(nb * nb))
+            .step_by(nb.max(1) + 1)
+            .map(|i| format!("{:.4}", qb[i]))
+            .collect();
+        eprintln!("qbdiag n{} {}", nb, d.join(" "));
+    }
     for i in 0..nb {
         y[i] -= b[i];
     }
