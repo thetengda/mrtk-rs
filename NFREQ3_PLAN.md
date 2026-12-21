@@ -1205,3 +1205,9 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **机理候选**：GPS idx17=L2W 同族问题——QZSS L2 信号（2W/2X）bias 匹配/掩码解码缺口——smode 1/18 在案
 **开门即修**：QZSS L2 bias 流存在性验证（SSR 流 QZSS 掩码解码——codes 表对照）+匹配链修复——修复后 sat97 固定+垂直收敛终局预期
 **窗口终态**：推送·master 绿
+
+
+## QZSS L2 匹配链审计起点（12-25 19:30——开门即施）
+
+**结构采收**：sigplan QzsL2 优先表 [17,18,16]·obsdef QZS 模式 1=L1L2/2=L1L5L2——ycomp-code sat97 smode0=1/smode1=18——**L2 观测信号 index 18 携 bias 缺失**——开门核查三点：①SSR QZSS 掩码中 index 18 是否发播（流存在性——DEPCB 探针/decode 层）②上游同信号 index 对照（upstream smode 行）③index 18=何信号（2X/2W/2L——codes 表）
+**状态**：推送·master 绿——239Q 复测在跑
