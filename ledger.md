@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 周期交接便签（12-21 20:30——上下文饱和）
+
+- 进行中线索：测试 nav Galileo 类型位解析未遂（版式字段错位——勿 rabbit-hole）——**直接走实证路线**：①上游 seleph eph_sel[2] 默认值考古（mrtk_eph.c:503）②binex 0x01-02/03 Galileo 星历解码实现（解码器仅有 0x01-01 GPS——子系统缺口连带）③或捷径：conv2.nav 去重过滤实验（每星每历元单类型）验证混合毒性
+- 全部基准资产：/tmp/conv157.obs·/tmp/conv239.obs（已入库 tests/）·conv2.nav 在 /tmp/bnxconv/（/tmp 易失——重启后需重新 convbin 转换：mrtk convert -r binex -o x.obs -n x.nav）
+- 基线锚定：157U conv 链 fixed 2600/med 0.104·239Q fixed 3502/med 0.151·NO_GAL 参考 +114s/3449
+
 ## ★ Galileo 病根收窄至星历类型（12-21 20:10）
 
 - **消融矩阵收官**：NO_QZS=基线（QZS 平反）·NO_GAL +114s/3449——**Galileo 唯一病源确证**
