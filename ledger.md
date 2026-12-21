@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 摄入机制现状记录（12-21 15:40）
+
+- 我方摄入：按需喂帧至最新钟差参考历元覆盖观测历元即停（`newest >= sec`）——理论新鲜度应有保障——60s+ 老化来源待查：流本身缺口/解码丢失/参考历元-传输延迟结构（CLAS 30s 周期+传输延迟使典型 age 30-45s——触 60 需异常）
+- 下一开门刀具体化：AGE_DEBUG 探针全量采集 age 分布（现探针限 sat26）——定位 60+ 老化的时段/卫星分布——区分流缺口 vs 选取逻辑
+- 备选假说：udi 居中先后次序/时钟参考历元语义（tow vs 消息历元）差异——upstream 对照需 ingestion 层 trace
+
 ## satcorr 常量/iod 保真对齐+摄入时序悬案（12-21 15:30）
 
 - 修复三处常量背离：MAXAGESSR_SIS 90→**60**（上游 clas_osr.c:925）·MAXECORSSR 30→10·MAXCCORSSR→1e-6·CLIGHT+**iod[0]≠iod[1] 拒收移植**（上游 satpos_ssr 实有我方缺失）
