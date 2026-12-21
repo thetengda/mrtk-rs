@@ -145,6 +145,10 @@ pub fn ddres_single_channel(
                 if !validobs(&o.y, nf, f) {
                     continue;
                 }
+                // upstream zdres-level vsat: valid corrected measurement present
+                if f < nf && !out.vsat.iter().any(|&(s2, f2)| s2 == o.sat && f2 == f) {
+                    out.vsat.push((o.sat, f));
+                }
                 // fidelity: upstream ddmat reference gates — positive lock, no
                 // slip bit2, above the AR elevation mask (12-22: missing gates
                 // let unlocked/low satellites lead DD groups — convicted)
@@ -231,12 +235,6 @@ pub fn ddres_single_channel(
             }
             // fidelity: ddcov blocks — one per (system,freq) sharing the reference
             let cnt = out.v.len() - block_start;
-            if cnt > 0 {
-                if let Some(ii) = iref {
-                    let fr = if f >= nf { f - nf } else { f };
-                    out.vsat.push((obs[ii].sat, fr));
-                }
-            }
             if cnt > 0 {
                 out.nb.push(cnt);
             }
