@@ -517,9 +517,16 @@ pub fn band_of(sys: u8, idx: u8) -> u8 {
 /// then W/P/Y/M, then plain C/A/B. fidelity direction: upstream getcodepri.
 fn pri_of(sys: u8, idx: u8) -> u8 {
     match (sys, idx) {
-        (0, 9) | (0, 15) => 30,           // L1X/L2X
-        (0, 3) | (0, 10) | (0, 16) => 25, // L1W/L2W
-        (0, 2) => 20,                     // L1P
+        // fidelity: upstream resolves GPS L2 to the W-semantics lane for the
+        // CLAS correction chain (conf signals declare G2W; the L2W/L2P(Y)
+        // biases are the stream's reference). X-combined tracking still wins
+        // for L1 where no W alternative exists in the correction plan.
+        // (12-23: X-first resolution picked the 2X bias entry, diverging
+        // 0.081 cycles from upstream's L2W value and biasing f1 ambiguities)
+        (0, 9) => 30,                     // L1X
+        (0, 3) | (0, 10) | (0, 16) => 28, // L1W/L2W — L2W above L2X for the CLAS lane
+        (0, 15) => 25,                    // L2X below L2W
+        (0, 2) => 26,                     // L1P
         (3, 4) | (3, 6) | (3, 9) => 30,   // E1X/E5X variants
         (3, 3) => 20,                     // E1C
         (5, 4) | (5, 13) | (5, 16) => 30, // QZS X codes

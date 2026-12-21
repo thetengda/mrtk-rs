@@ -473,3 +473,10 @@ if (sys & SYS_GAL) {
 **机理终推**：我方 exact 匹配 2X→pbias[17]（-1.518）——上游同流却得 -1.599——**上游 L2X→L2W 归一化/分组机制缺失于我方**（qd Piedmont——上游 test_sys L2X 分组/gps_frequency conf 联动——或 upstream exact-match 前的码变换）——**开门首查：上游 corrmeas 调用处码入参——是否经 L2X→L2W 映射（mrtk_clas_osr.c:779 行区采收）+`gps_frequency` conf 语义无配置默认行为**
 **附证**：GPS pb2=-10000 vs 上游 -1.496——**L5 偏差解码缺失**——SSR bias 解码槽位完整性并发审计（decode_cssr_bias 槽位映射——DECDBG 资产在案）
 **窗口终态**：分支推送·master 绿·utest 绿
+
+
+## L2 优先级实验判决——decode 槽位映射终定罪（12-23 22:50）
+
+**实验**：binex L2 优先级 W 优先调整——**pb1 仍 -1.518 无变化**——优先级非根因（流内或仅 X 通道）——**机理终推**：upstream pass1 条件 `exact && pbias[exact-1] != INVALID`——**上游流内 2X 条目 INVALID→fallback 2W(-1.599)·我方 decode 将 2X 填为有效(-1.518)**——**SSR bias decode 槽位映射分歧终定罪**——并发铁证：GPS L5 条目（slot25）上游有效我方 -10000——decode 完整性双重破裂
+**下一周期开门（精锁·修复终点）**：decode_cssr_bias 行级对照上游 `decode_cssr` 原文——信号槽位写入索引逐个核对——DECDBG 探针资产在案——修复后 pb1=-1.599+pb2=-1.496 双收→f1 分数偏差归零→整数车道正确→**三线齐收终局**
+**窗口终态**：首 fix +125/覆盖 3459·残差 cm 级·分支推送·master 绿·utest 绿
