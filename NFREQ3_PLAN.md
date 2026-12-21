@@ -84,3 +84,17 @@ if (sys & SYS_GAL) {
 **现状表**（mrtk-io/sigplan.rs）：GPS 1/2/5 已带位正确·**GAL 1/5/7/6/8（E5a@slot1 压缩——待改 1/7/5）**·QZS 1/5/2/6（E5a@slot1——QZSS 槽序上游待验——conf J1C/J5Q/J2X 暗示 1/5/2 但带位固定或要求 1/2/5）
 **未决矛盾备忘**：conf 清单序 vs 带位固定——若上游确实按清单序则 Galileo slot1=E5a 与实证矛盾——**实证优先**（OSRRES pb1 invalid/pb2 valid——引擎运行时事实）——实施以实证为准：GAL slot0=E1/slot1=E5b/slot2=E5a——验证标准：corrmeas pb 结构与上游 OSRRES 逐值一致
 **QZSS 验证资产**：上游 OSRRES sys16 行——pb 结构对照（下一周期开门一并查）
+
+
+## ★ 终局综合——架构重定位（12-23 04:30——手术靶点最终确认）
+
+**反转链闭合**：
+1. golden freqidx 实证上游 obsdef **压缩序正确**（GAL 1C→0/5Q→1/7Q→2·QZS 5Q→1/2L→2）——表序回滚保真——obsdef 非手术靶
+2. **真靶——引擎对偶槽位架构**：selfreqpair qj 位掩码语义=L1/L2/L5 **语义位**非压缩索引——Galileo E5a 填 **L5 语义位（slot2）**·slot1（L2 位）天然空——GPS L1/L2/L5·QZS 同·Galileo E1/E5b/E5a 按语义位分布——**全部证据链终洽**（OSRRES pb1 空 pb2 有效/selfreqpair 返 2/f==1 skip no-op）
+3. corrmeas/zdres 频率槽=**对偶语义位**——我方压缩映射（Galileo E5a→slot1）错位——**手术靶=引擎层槽位语义映射非 obsdef**
+**手术方案终版**：
+- obsdef/sigplan 不动（golden 保真）
+- harness/corrmeas/zdres 引入**语义位映射**：band→对偶槽（L1类→0/L2类→1/L5类→2）——Galileo E5a→2·E5b→1·GPS/QZS 同构
+- 三槽数组化（nf=3·空槽无观测自然跳过）
+- 验证标准：corrmeas pb 结构与上游 OSRRES 逐值一致（Galileo pb1 invalid/pb2=-1.372）
+**下一周期开门即实施——蓝图完备零勘查**
