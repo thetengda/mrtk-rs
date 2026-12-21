@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★ ISB 主嫌疑升级——应用点上游实证（12-22 17:10——窗口终点）
+
+**上游 zdres 直证**（mrtk_clas_osr.c awk214-330）：
+- `meas[f] -= isb_val[f][0]`（相位）·`meas[f+nf] -= isb_val[f][1]`（码）——**ISB 直接修正测量值**——全系统适用非仅 QZSS
+- line 326 `meas[1] += ydif*lam[1]`——L2 车道调整项——待译
+- pbias slip 修复机制（±100 周跳修复——我方未移植立案）
+**裁决**：ISB 缺失从"非收敛主因"（NO_QZS 消融旧证）**升级为分数偏差主要嫌疑**——常值码偏差直接投影分数偏移——与 s85f1 -0.34 指纹机理兼容
+**下一周期唯一开门**：ISB 全链实施（readisb/setisb/chk_isb——规格已采——Trimble NetR9 表值在案）——预期 Galileo/QZSS 分数偏差同步收紧
+**窗口终态**：全部推送·CI 绿·战役单点聚焦完成
+
 ## PAR 判决修正+战役终局纯化（12-22 16:40——本窗口终点）
 
 **PAR 诊断修正**：非休眠——retry 逻辑运行但**从未验证成功**（par ok 零 fire——试次 ratio 不达阈）——与上游 +40s PAR 成功 ratio5.09 对照——**PAR 效度差=分数偏差/协方差质量投影**——战役全部结构性嫌疑自此清零

@@ -94,6 +94,16 @@ pub fn corrmeas_assemble(
             out.pbias[i] = ssr.pbias[(smode - 1) as usize];
             out.cbias[i] = ssr.cbias[(smode - 1) as usize];
         }
+        if std::env::var("BIASDBG").is_ok() && sat == 85 {
+            eprintln!(
+                "biasdbg sat85 f{} code={} smode={} pb={:.4} cb={:.4}",
+                i,
+                code,
+                smode,
+                out.pbias[i],
+                out.cbias[i]
+            );
+        }
     }
     // fidelity: stec interpolation — required, iono-less satellites excluded
     let stec = match stec_grid_data(
