@@ -555,6 +555,19 @@ fn main() {
             pos_llh[0].to_degrees(),
             pos_llh[1].to_degrees(),
         );
+        if std::env::var("GRIDSEL_DEBUG").is_ok() && n_epochs == 100 {
+            for (k, g) in sel.iter().enumerate() {
+                eprintln!(
+                    "oursel grid{}: idx={} pos={:.3} {:.3} w={:.3} dist={:.1}km",
+                    k + 1,
+                    g.index,
+                    g.pos[0],
+                    g.pos[1],
+                    weights[k],
+                    g.weight / 1000.0
+                );
+            }
+        }
         // convert corr.stec grid series into StecSeries vector aligned to sel
         let mut series: Vec<StecSeries> = Vec::new();
         let mut index: Vec<usize> = Vec::new();
