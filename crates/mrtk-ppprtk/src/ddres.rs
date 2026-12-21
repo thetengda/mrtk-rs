@@ -149,12 +149,16 @@ pub fn ddres_single_channel(
                 if f < nf && !out.vsat.iter().any(|&(s2, f2)| s2 == o.sat && f2 == f) {
                     out.vsat.push((o.sat, f));
                 }
-                // fidelity: upstream ddmat reference gates — positive lock, no
-                // slip bit2, above the AR elevation mask (12-22: missing gates
-                // let unlocked/low satellites lead DD groups — convicted)
-                if o.lock.get(f % nf).copied().unwrap_or(0) <= 0
-                    || (o.slip.get(f % nf).copied().unwrap_or(0) & 2) != 0
-                    || o.azel[1] < opt.elmaskar
+                // upstream ddmat reference gates — positive lock, no slip
+                // bit2, above the AR elevation mask. GATED experiment (12-22):
+                // upstream lock semantics require the full correction-valid
+                // tracking chain which is still divergent — pinned at -minlock
+                // in practice, deadlocking AR. Default off until the udbias
+                // reset-path audit lands; REFGATE=1 re-enables.
+                if std::env::var("REFGATE").is_ok()
+                    && (o.lock.get(f % nf).copied().unwrap_or(0) <= 0
+                        || (o.slip.get(f % nf).copied().unwrap_or(0) & 2) != 0
+                        || o.azel[1] < opt.elmaskar)
                 {
                     continue;
                 }
