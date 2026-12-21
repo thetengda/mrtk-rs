@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★ Galileo 病根收窄至星历类型（12-21 20:10）
+
+- **消融矩阵收官**：NO_QZS=基线（QZS 平反）·NO_GAL +114s/3449——**Galileo 唯一病源确证**
+- 排除链：波长精确·改正值逐星一致·CPC 组成行级一致（fi=lam 比系统自适应+FREQ2/FREQ1 常量上游同款）·观测到达装配
+- **新主嫌疑——Galileo 星历类型链**：①测试 nav 系 convbin 2.4.2 旧版转换（53 E 记录——单类型）vs 新 convbin 0.7.20（106 记录——F/NAV+I/NAV 双类型并存）②上游用流内解码星历非任何 RINEX——F/NAV 参考 E1/E5a（匹配信号）vs I/NAV 参考 E1/E5b——错配类型=每星米级钟差系统误差=AR 全网崩溃指纹吻合③conv nav 换装实验 total=0 崩溃——混合类型选择跳变或 3.04 版式兼容问题——**双类型混选毒性反证 Galileo 钟差敏感性**
+- 下一开门刀：① rinex_nav 阅读器 Galileo 类型区分/选择逻辑行级对照上游 seleph②rtkrcv.nav 第 4 字段语义（107=类型位？）③单一 F/NAV 过滤实验——若解锁收敛即定罪收官
+
 ## ★ Galileo 定罪+排除链（12-21 19:20）
 
 - **消融铁证**：NO_GAL 首 fix +963→+114s·fixed 2600→3449（上游 97%）——Galileo 是迟收敛+覆盖缺口共同主因
