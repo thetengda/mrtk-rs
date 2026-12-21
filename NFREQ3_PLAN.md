@@ -253,3 +253,12 @@ if (sys & SYS_GAL) {
 **根因终版纯化**：浮点 covariance 收敛速度——剩余主嫌疑：**电离层约束/先验强度**（上游 iono est-adaptive 初始 std 0.01m——conf 在案——我方初始化/过程噪声审计）+udbias init 质量
 **下一周期开门**：上游 trace `fracprobe` 行实存在案（mrtk_ppp_rtk.c:2508 fprintf 实证）——提取上游逐历元分数偏差轨迹 vs 我方同点——收敛速度差逐星分解
 **窗口终态**：157U +148/3449/0.063·239Q 100.6%·utest 绿·分支推送·master 绿
+
+
+## L2X 四分之一周嫌疑翻案（12-23 13:10）
+
+**证据链**：conf `phase_shift="table"` 上游激活→l2csft.tbl 实查——**Trimble NetR9 移位=-0.00——对本数据集系 no-op**——嫌疑翻案——保真义务（实现路径规格）在案待办但非根因
+**上游首 fix 结构铁证**：ratio 轨迹 2.00/2.60/3.05/5.09——**nb=6-8 小集即固定**（qf[5][5-7]=2.23-1.94——ratio 2.0 首试即过门）——上游收敛本体极快
+**根因对比终版**：我方 ratio 1.0-1.6 恒低——浮点 covariance 不收缩——剩余嫌疑压缩至：①电离层过程噪声/自适应钳位细节（prn1/prnionomax 值对照）②udbias init 质量（上游 initx std/初值语义）③meas 层其余未对齐细节
+**下一周期开门**：上游 conf prniono 全文采收 vs 我方 UdionParams 全参数对照——逐值表
+**窗口终态**：157U +148/3449/0.063·239Q 100.6%·utest 绿·分支推送·master 绿
