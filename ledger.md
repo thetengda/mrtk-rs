@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★★★ vintage 定罪终审落地（12-21 20:00——战役终案定量判决）
+
+**判决数据（corr1st 探针）**：我方**全部 15 星改正 t+0 即可用**（含 8 颗 Galileo）——上游逐星 +39/+42/+45/+54/+57/+60/+63/+752(E06)——因果性分歧定量实锤
+**嫌疑收窄二位**：
+1. **STEC 逐星到达时序**——上游 STEC 网格消息分型循环分发——逐星 stec 数据数分钟 ramps——我方 t+0 全有=**stec0 回退误用**（AUDIT item 22——参考网络 stec 替补机制——若误用则改正未熟星提前"可用"）或检索因果性破坏
+2. **bank 检索 vintage**——上游 corr 选取行级考古为最终对照
+**下一周期开门刀（行级定点）**：①stec_grid_data 检索路径审计——stec0 回退条件 vs 上游 clas_stec_grid_data 行级（mrtk_clas_osr.c 790 区域已定位）②因果性验证——corr 数据时间戳 vs 历元时序对照③定罪后实施对齐——预期收敛窗 nb 18→8 上游级·首 fix 前移战役收官
+**probe 资产**：corr1st 机制入库（harness·env CORR1ST）
+
 ## vintage 悬案激活为终案（12-21 19:45——排查收敛终点）
 
 **排除收官**：corrmeas 六道闸行级全对齐（bias 年龄/smode/STEC 可用/stec-pbias[0,30)/stec-orbit±30/pbias-cbias[-30,0]）·无效星丢弃链存在——**闸门无罪**

@@ -1037,6 +1037,17 @@ fn main() {
             let mut osr = match corrmeas_assemble(&corr, &g2, &ssr, o.sat, t, sysc, &codes) {
                 Ok(v) => {
                     *succ_map.entry(o.sat).or_insert(0) += 1;
+                    if std::env::var("CORR1ST").is_ok() {
+                        use std::collections::HashSet;
+                        static mut SEEN: Option<HashSet<i32>> = None;
+                        #[allow(static_mut_refs)]
+                        unsafe {
+                            let st = SEEN.get_or_insert_with(HashSet::new);
+                            if st.insert(o.sat) {
+                                eprintln!("corr1st sat{} t={:.0}", o.sat, t);
+                            }
+                        }
+                    }
                     v
                 }
                 Err(e) => {
