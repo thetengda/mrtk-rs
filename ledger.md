@@ -1,5 +1,26 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 周期交接便签④（12-21 17:20——ISB 实施规格行级采收完毕）
+
+**本周期排除链**：prnadpt（上游 disabled）·迭代环（上游 niter=1）·L2C 移相（NetR9 表值 -0.00 零效应）·init-cov（对齐实验——浮点 plateau 暴露测量模型误差——病根重定性非收敛机制）
+
+**头号实害分歧——ISB 未实现**（行级规格采收完）：
+- 量级：Trimble NetR9 QZSS 伪距 ISB **J1P -4.37ns(-1.31m)·J2P -11.34ns(-3.40m)**——米级系统偏差直接毒化浮点锚定——与浮点 dm plateau 量级吻合（多星最小二乘分摊后）
+- 上游应用点：clas_osr.c:1577-1587——meas[f]-=isb_val[f][0](相位)·meas[f+nf]-=isb_val[f][1](伪码)——残差形成前减除
+- chk_isb 语义：sta->isb[sys2isbidx(sys)][freq][phase/code]——接收机类型行匹配（setisb 在 readisb 后按 rectype 选定行）
+- 单位换算：表值 ns——存储/应用侧为米（readisb/setisb 内换算——实施时核对行级）
+- sys2isbidx 映射在 mrtk_clas_isb.c:90
+- GPS/Galileo 表值全零——**仅 QZSS 受害**——与"J2 收敛快但浮点 plateau"兼容（QZSS 仅 2 星——分摊后全局 cm-dm 级）
+- NO_QZS+真配置消融实验运行中（判决：浮点 plateau 若消失即定罪）
+
+**实施清单（开门即战）**：
+1. isb.tbl 解析器（格式采收完——RECEIVER TYPE 双列+S/F/O+BIAS ns——mrtk_clas_isb.c:304 readisb 行级）
+2. setisb 接收机匹配+ns→m 换算
+3. zdres 测量装配点减除（对照上游 1577-1587）
+4. 验收：浮点 plateau 0.085→cm 级+239Q/157U 双数据集重基线
+
+**次席待办**：逐星残差直比探针（YCOMP on conv——.stat resp/resc 对照）·天线 PCV 频率索引复核（E6 修复后未重测）·windup 验证
+
 ## ★★ 战役最终重构——测量模型系统误差为唯一病根（12-21 17:00）
 
 **判别实验链收官**：
