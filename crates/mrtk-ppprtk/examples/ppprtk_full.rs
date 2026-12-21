@@ -64,9 +64,15 @@ fn isb_table() -> &'static Option<mrtk_clas::isb::IsbTable> {
         let path = std::env::var("ISB_FILE").unwrap_or_else(|_| {
             format!("{}/isb.tbl", std::env::var("DATA_DIR").unwrap_or_else(|_| "/tmp".into()))
         });
-        std::fs::read_to_string(&path)
+        let r = std::fs::read_to_string(&path)
             .ok()
-            .map(|text| mrtk_clas::isb::IsbTable::parse(&text, "Trimble NetR9"))
+            .map(|text| mrtk_clas::isb::IsbTable::parse(&text, "Trimble NetR9"));
+        if let Some(t) = &r {
+            eprintln!("isb: loaded {} entries", t.entries.len());
+        } else {
+            eprintln!("isb: no table at {}", path);
+        }
+        r
     })
 }
 static EPHTBL: std::sync::OnceLock<std::collections::HashMap<i32, f64>> =
