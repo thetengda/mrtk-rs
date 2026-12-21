@@ -510,3 +510,10 @@ if (sys & SYS_GAL) {
 1. **bank SAVE 路径**——L5 值入 bank 时槽位分配（corr_bias_slot exact/empty 逻辑对 L5 mode 的容纳——smode 数组填充序）
 2. **corrmeas 检索 exact-vs-fallback 行为差**——我方 exact 2X 命中即返 vs 上游 exact-invalid-then-fallback 2W——**上游 2X 条目 invalid 的根因=save 路径选择性填充**——两点同源——**开门首查：bank 填充时各 mode 的有效性标记（sflag/discnt）逐槽 dump vs upstream trace OSRRES 反推**
 **窗口终态**：分支推送·master 绿·utest 绿
+
+
+## 双流通道实证+优先级修复未生效（12-23 末——开门即验）
+
+**铁证**：conv157.obs 头——GPS 实载 **C2W/L2W 与 C2X/L2X 双通道**——流内 W 通道存在——上游选 W（conf G2W）exact 命中 2W(-1.599)——**我方优先级修复后 pb1 未变——修复未生效或槽位值源不同**
+**开门第一查（一行决胜）**：SLOT_DEBUG codes dump 重测——sat8 的 codes[1] 是 18(2X) 还是 20(2W)——若仍 18 则 resolver 未生效（调试为何）·若 20 则 smode 匹配链另行——**逐层判决树清晰**
+**窗口终态**：分支推送·master 绿·utest 绿
