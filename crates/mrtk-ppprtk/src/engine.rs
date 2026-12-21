@@ -305,7 +305,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         })
         .collect();
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240053.0).contains(&inp.time_gps_s) {
-        eprintln!("preud t={:.0} sat8 lock={:?}", inp.time_gps_s, eng.ssat[7].lock);
+        eprintln!(
+            "preud t={:.0} sat8 lock={:?}",
+            inp.time_gps_s, eng.ssat[7].lock
+        );
     }
     udbias(
         &mut eng.x,
@@ -319,7 +322,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         &inp.udbias_params,
     );
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240053.0).contains(&inp.time_gps_s) {
-        eprintln!("postud t={:.0} sat8 lock={:?}", inp.time_gps_s, ssat_bias[7].lock);
+        eprintln!(
+            "postud t={:.0} sat8 lock={:?}",
+            inp.time_gps_s, ssat_bias[7].lock
+        );
     }
     for (i, sb) in ssat_bias.iter().enumerate() {
         eng.ssat[i].lock = sb.lock.clone();
@@ -806,7 +812,12 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     distinct.dedup();
     eng.sol.ns = distinct.len();
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
-        eprintln!("vsatdbg t={:.0} nvsat={} sample={:?}", inp.time_gps_s, out.vsat.len(), out.vsat.iter().take(6).collect::<Vec<_>>());
+        eprintln!(
+            "vsatdbg t={:.0} nvsat={} sample={:?}",
+            inp.time_gps_s,
+            out.vsat.len(),
+            out.vsat.iter().take(6).collect::<Vec<_>>()
+        );
     }
     // fidelity: upstream ppp_rtk line ~3149 — lock/outc/vsat update ONLY for
     // satellites with formed DD residuals (correction-valid), never for mere
@@ -822,7 +833,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 && sat == 8
                 && f == 0
             {
-                eprintln!("incdbg t={:.0} sat8f0 lock={}", inp.time_gps_s, eng.ssat[si].lock[f]);
+                eprintln!(
+                    "incdbg t={:.0} sat8f0 lock={}",
+                    inp.time_gps_s, eng.ssat[si].lock[f]
+                );
             }
         }
     }
@@ -1505,7 +1519,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         }
     }
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240053.0).contains(&inp.time_gps_s) {
-        eprintln!("endep t={:.0} sat8 lock={:?}", inp.time_gps_s, eng.ssat[7].lock);
+        eprintln!(
+            "endep t={:.0} sat8 lock={:?}",
+            inp.time_gps_s, eng.ssat[7].lock
+        );
     }
     eng.prev_time = inp.time_gps_s;
 }
