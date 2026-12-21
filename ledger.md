@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 终案机制链倒数第二环（12-22 23:30——基值存在性=最后判决点）
+
+**检索链全图**（上游行级全采）：
+- corrmeas 直读 `ssr_ch.pbias[smode-1]`←clas_update_global（smode 映射拷贝）←`clas_bank_get_close(time, grid->network)`（rover 网格网络）←base+delta 合成
+- decdbg 实证：sat85 slot26 在 net2/3/4/12 **全有解码值**（成员资格全绿）——故无效化唯一可能源：**base+delta 合成的无效传播**——基值条目（30s 整边界）若缺 slot26→合成 invalid
+- 我方合成产出 -3.434（vs 原始 net4 -3.662——合成确发生）——**双侧合成行为分歧点：基值条目存在性/配对网络选择（add_base_value 跨 network-0 配对逻辑——我方注释"network-0 跨界配对"——上游 or 更严）**
+**下一周期开门（单行级决胜）**：dump 基值条目（time%30==0）中 sat85 slot26 存在性按网络——对照 upstream 合成逻辑 get_same_bias(basetime, network) 的网络参数——**我方正跨 network-0 配对而上游用 grid->network 直查**——若上游基值在 network-0 而 rover 网络无基值→上游 invalid·我方跨网配对出值——**机理完全闭合候选**
+**状态**：全部推送·CI 绿——终案一层纸
+
 ## ★★★ 行为定罪实锤+机制精锁检索层（12-22 23:00——战役转折收官）
 
 **GALE5AINV 决胜实验**（已推送）：median 0.361→**0.088**·覆盖 3241→**3403（95.7%）**——伪造 E5a 偏差=精度病根实锤——与历史最优 0.086 平级
