@@ -1074,3 +1074,16 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **垂直 +0.3 终案纯化**：全部大气/机制嫌疑排除——**唯一残余：垂直敏感几何整数车道**——高仰角星车道错垂直投影主导（zenith 星 J02 el85 候选——近天顶车道纯垂直）——水平已对齐系水平投影小的错车道仍存活证据
 **开门决胜路径**：①zenith/高仰角星 NO_SAT 排除指纹（J02/G27 el73/G16 el60——每实验 20min——按仰角优先序）②upstream fix 组成对照（stat 行卫星集 vs 我方——廉价先查）③strict QF 后分数偏差谱复审——残余大分数偏差星即候选
 **窗口终态**：推送·master 绿·clippy 零
+
+
+## ★★ upstream $SAT 金矿——逐星 resp/fix 组成基线（12-25 08:00——终局对照资产）
+
+**列语义**（rtkpos.c:187）：`$SAT,week,tow,sat,frq,az,el,resp,resc,vsat,snr,fix,slip,lock,outc,slipc,rejc,code`
+**tow 505000 关键采收**：
+- fix 语义：0 无/1 部分/2 ?/3 hold——E09 fix1·E06 fix2·多数 fix3
+- **G07 f1 resp=+1.092**——上游自身带 1 周级残差运行——容错结构证据
+- Galileo f0/f2（E1/E5a）·GPS f0/f1——语义槽位再实证
+- resp 普遍 ±0.1-0.3 周——upstream 固定后残差量级基线
+- G08 resp f0 -0.328/f1 +0.073——**sat8 非零残差上游同样携带**——PAR 排除系点火期非全程
+**开门决胜**：我方同格式逐星 resp 采收对照——残差谱差异星=车道错星直接定位（免排除实验——每实验 20min 成本消除）——ycomp/osr 探针已有部分基础设施
+**窗口终态**：推送·master 绿——ns98 排除实验并行在跑（对照资产落地后可弃）
