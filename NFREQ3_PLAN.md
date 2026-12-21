@@ -115,3 +115,15 @@ if (sys & SYS_GAL) {
 3. ddres/filter 频率维数组 2→3——空槽零观测自然跳过（zdres meas=0 机制已有）
 **验证序列**：①编译绿+utest 绿②BIASDBG 对照上游 OSRRES（Galileo pb1 invalid/pb2=-1.372 逐值）③157U/239Q benchmark 全量
 **风险点**：cp_pr/lams 数组维·iono 项 fi 计算·ddres 配对——逐段验证纪律
+
+
+## 分支进度（12-23 05:40——devin/nfreq3）
+
+**已落地**：harness slot_map 语义化（GAL/QZS [0,2,1]）+循环 0..3+cp_pr/lams/yv 三槽宽——编译绿
+**已知中间态**：下游 ddres 仍 2 宽——Galileo E5a 现落 cp_pr[2] 未被消费——**覆盖/精度暂退（预期内中间态——非回归）**
+**下一周期开门（精锁顺序）**：
+1. DdresObs 频率维 2→3——lock/slip/l/p/codes 全字段——涟漪沿编译错误推进（机械）
+2. ddres 配对/组合逻辑三槽适配——空槽零观测自然跳过机制利用
+3. corrmeas 偏差槽位语义对齐——验证：BIASDBG Galileo pb 结构与上游 OSRRES 逐值一致（pb1 invalid/pb2=-1.372）
+4. benchmark 双数据集全量——精度判决
+**纪律**：全链相干前不合 master——分支推进——utest 保持绿
