@@ -35,11 +35,11 @@ pub fn code_freq_idx(sys: i32, code: i32) -> i32 {
     if matches!(c, 27..=29) {
         return 7;
     }
-    if matches!(c, 30..=32) {
+    // fidelity-fix: 30..=36 are all E6/L6-family codes (6A/6B/6C/6X/6Z/6S/6L
+    // per the OBSCODES table) — the earlier split mapped 6X/6Z/6S/6L to band 8
+    // (E5ab), corrupting same-frequency fallback for any E6-involved lane
+    if matches!(c, 30..=36) {
         return 6;
-    }
-    if matches!(c, 33..=36) {
-        return 8;
     }
     if matches!(c, 37..=39) {
         return 8;
