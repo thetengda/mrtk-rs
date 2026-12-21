@@ -992,6 +992,20 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                             mean(&qzsf),
                             qzsf.len()
                         );
+                        if std::env::var("ROUNDY_SAT").is_ok() {
+                            // per-satellite per-frequency fractional detail — pinpoints
+                            // whether the Galileo poison is constellation-wide or
+                            // satellite/frequency-specific
+                            let mut det: Vec<String> = Vec::new();
+                            for a in 0..pairs.nb {
+                                let jj = pairs.ind_j[a];
+                                let sat = jj % 300 + 1;
+                                let fq = jj / 300;
+                                let fr = y[a] - y[a].round();
+                                det.push(format!("s{}f{}={:+.2}", sat, fq, fr));
+                            }
+                            eprintln!("roundy-sat t={:.0} {}", inp.time_gps_s, det.join(" "));
+                        }
                     }
                 }
             }
