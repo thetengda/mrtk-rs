@@ -1479,7 +1479,12 @@ fn main() {
                 // dataset-specific errors, not the root cause. suspect: L2
                 // compact-slot-4 fallback or PCV projection sign. investigation
                 // gates: ANT_ON enables, FLIP_ANT flips (ledger exception).
-                let antr_f = if std::env::var("ANT_ON").is_err() {
+                // 12-24 verdict: antr values bit-aligned with upstream OSRRES
+                // (sat8 f0 -0.0723 vs -0.072) — upstream applies the correction
+                // unconditionally, so parity requires default-on. The residual
+                // horizontal regression is independent lane-error exposure,
+                // not antenna error (evidence matrix in NFREQ3_PLAN.md).
+                let antr_f = if std::env::var("ANT_OFF").is_ok() {
                     0.0
                 } else {
                     match rcv_pcv {
