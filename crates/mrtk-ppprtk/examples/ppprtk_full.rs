@@ -52,7 +52,7 @@ struct ReasmSat {
     dts: f64,
     prc: [f64; 2],
     cpc: [f64; 2],
-    cp_pr: [(f64, f64); 2],
+    cp_pr: [(f64, f64); 3],
     lam: Vec<f64>,
 }
 
@@ -1086,7 +1086,7 @@ fn main() {
             let mut yv = vec![0.0f64; 4];
             let mut cm_prc = [0.0f64; 2];
             let mut cm_cpc = [0.0f64; 2];
-            let mut cp_pr = [(0.0f64, 0.0f64); 2];
+            let mut cp_pr = [(0.0f64, 0.0f64); 3];
             // fidelity: the upstream golden lane runs GPS on L1+L2W (conf
             // signals G1C+G2W) — frequency index 1 maps to the L2 slot. the L5
             // lane stays behind L5_LANE for experiment; its bias resolution
@@ -1099,20 +1099,31 @@ fn main() {
             // fidelity: upstream gps_frequency=l1+l2 covers gps AND qzs — QZSS
             // must pair L1+L2 (obsdef_qzs default layout has L5 at index1, L2
             // at index2); Galileo pairs E1+E5a which is already index1 there
-            let base_map: [usize; 2] = if std::env::var("L5_LANE").is_ok() {
-                [0, 2]
-            } else {
-                [0, 1]
+            // fidelity: upstream pair-semantic frequency slots — the engine
+            // frequency index is a SEMANTIC position (0=L1-class, 1=L2-class,
+            // 2=L5-class), not the compacted obsdef index. selfreqpair returns
+            // bitmask 2 for Galileo (E5a lives at the L5-semantic slot); slot1
+            // is the L2-class position, naturally empty for Galileo (no E5b
+            // in the data). obs slots stay obsdef-compacted; this map is the
+            // engine-freq -> obs-slot translation per system.
+            let slot_map: [usize; 3] = match sys {
+                // QZS obsdef: idx0=L1 idx1=L5 idx2=L2 — semantic L2 at obs2,
+                // L5 at obs1. NO_QZSL2 experiment legacy: disabling L2 shifts
+                // QZSS to L1+L5-only (slot1 empty)
+                NavSys::Qzs => {
+                    if std::env::var("NO_QZSL2").is_err() {
+                        [0, 2, 1]
+                    } else {
+                        [0, 2, 1]
+                    }
+                }
+                // GAL obsdef: idx0=E1 idx1=E5a idx2=E5b — E5b (L2-class) has
+                // no data, E5a sits at the L5-semantic slot via obs1
+                NavSys::Gal => [0, 2, 1],
+                // GPS/SBS obsdef already semantic-aligned (idx0=L1 idx1=L2 idx2=L5)
+                _ => [0, 1, 2],
             };
-            let slot_map: [usize; 2] = if sys == NavSys::Qzs
-                && std::env::var("L5_LANE").is_err()
-                && std::env::var("NO_QZSL2").is_err()
-            {
-                [0, 2] // QZSS L1+L2 (L2 at obsdef index2)
-            } else {
-                base_map
-            };
-            for f in 0..2usize {
+            for f in 0..3usize {
                 let slot = slot_map[f];
                 let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
                 if fnum <= 0 {
