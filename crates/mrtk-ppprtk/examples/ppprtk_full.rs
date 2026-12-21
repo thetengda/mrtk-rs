@@ -1846,11 +1846,21 @@ fn main() {
                 if az2.1[1] <= 0.0 {
                     continue;
                 }
-                let mut yv2 = vec![0.0f64; 4];
-                for f in 0..2usize {
+                // fidelity: reassembly must preserve first-pass validity — a
+                // slot whose measurement never entered the residual chain
+                // (cp_pr zero) must stay zero in yv2; writing the bare
+                // geometric base there produced nonzero ~20M-meter rows that
+                // validobs then accepted, forming the millions-scale residual
+                // chain that poisoned chi and stalled ratio convergence
+                // (12-23). width widened to the 3-slot layout.
+                let mut yv2 = vec![0.0f64; 6];
+                for f in 0..3usize {
+                    if rsat.cp_pr[f].0 == 0.0 && rsat.cp_pr[f].1 == 0.0 {
+                        continue;
+                    }
                     let base = r2 - mrtk_clas::zdres::CLIGHT * rsat.dts;
                     yv2[f] = rsat.cp_pr[f].0 * rsat.lam[f] - (base + rsat.cpc[f]);
-                    yv2[2 + f] = rsat.cp_pr[f].1 - (base + rsat.prc[f]);
+                    yv2[3 + f] = rsat.cp_pr[f].1 - (base + rsat.prc[f]);
                 }
                 out.push(DdresObs {
                     sat: rsat.sat,
