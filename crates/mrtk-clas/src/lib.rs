@@ -12,6 +12,7 @@ pub mod griddef;
 pub mod gridsel;
 pub mod health;
 pub mod interp;
+pub mod isb;
 pub mod l6;
 pub mod l6seq;
 pub mod osrutil;

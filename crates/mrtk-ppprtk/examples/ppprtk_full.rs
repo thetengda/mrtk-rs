@@ -57,6 +57,18 @@ struct ReasmSat {
 }
 
 static T0_ANCHOR: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
+static ISBTBL: std::sync::OnceLock<Option<mrtk_clas::isb::IsbTable>> = std::sync::OnceLock::new();
+
+fn isb_table() -> &'static Option<mrtk_clas::isb::IsbTable> {
+    ISBTBL.get_or_init(|| {
+        let path = std::env::var("ISB_FILE").unwrap_or_else(|_| {
+            format!("{}/isb.tbl", std::env::var("DATA_DIR").unwrap_or_else(|_| "/tmp".into()))
+        });
+        std::fs::read_to_string(&path)
+            .ok()
+            .map(|text| mrtk_clas::isb::IsbTable::parse(&text, "Trimble NetR9"))
+    })
+}
 static EPHTBL: std::sync::OnceLock<std::collections::HashMap<i32, f64>> =
     std::sync::OnceLock::new();
 
@@ -1103,11 +1115,31 @@ fn main() {
                 } else {
                     o.l.get(slot).copied().unwrap_or(0.0)
                 };
-                let p = if std::env::var("NO_CODE").is_ok() {
+                let mut p = if std::env::var("NO_CODE").is_ok() {
                     0.0
                 } else {
                     o.p.get(slot).copied().unwrap_or(0.0)
                 };
+                // fidelity: upstream zdres ISB correction — meas_code -= isb
+                // (meters); only nonzero entries exist for QZSS code in the
+                // NetR9 table (J1P −4.37ns, J2P −11.34ns); frequency number is
+                // the RINEX band of the slot
+                if p != 0.0 {
+                    if let Some(tbl) = isb_table() {
+                        let (syl, fnum) = match (sys, slot) {
+                            (NavSys::Qzs, 0) => ('J', 1u8),
+                            (NavSys::Qzs, 1) => ('J', 2u8),
+                            (NavSys::Gps, 0) => ('G', 1u8),
+                            (NavSys::Gps, 1) => ('G', 2u8),
+                            (NavSys::Gal, 0) => ('E', 1u8),
+                            (NavSys::Gal, 1) => ('E', 5u8),
+                            _ => (' ', 0u8),
+                        };
+                        if fnum > 0 {
+                            p -= tbl.bias(syl, fnum, 'P');
+                        }
+                    }
+                }
                 if l == 0.0 || p == 0.0 {
                     continue;
                 }
