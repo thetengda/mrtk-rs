@@ -142,12 +142,13 @@ pub fn ddmat(
 }
 
 fn ssys_match(sys: i32, m: usize) -> bool {
+    // bitmask encoding aligned with test_sys/navsys_code (12-23 fix)
     match m {
-        0 => sys == 1,
-        1 => sys == 2,
-        2 => sys == 4,
-        3 => sys == 0x10,
-        4 => sys == 8,
+        0 => sys == 1 || sys == 0x40,
+        1 => sys == 4,
+        2 => sys == 8,
+        3 => sys == 0x20,
+        4 => sys == 0x10,
         // m=5 GPS-L2C group requires per-signal code discrimination upstream
         // (test_sys checks the L2C code) — not separable in the simplified port
         5 => false,
