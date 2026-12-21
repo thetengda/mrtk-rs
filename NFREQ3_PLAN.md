@@ -1104,3 +1104,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 2. fix 标记谱对照（$SAT fix 列已采收——我方 fix[] 探针 cheap）
 3. upstream 配置版本考古（stat 系 6 月产——L6 原版 vs test 版——conf 版本差）
 **窗口终态**：推送·master 绿·clippy 零·utest 294+绿——全部证据/资产固化
+
+
+## resp 对照层级差定罪+post-fit 规格（12-25 11:00）
+
+**采收反思**：zdyseries yL 系**状态减除前**零差残差（含整数模糊度全量——数十周量级正常）——upstream $SAT resp 系 **post-fit**（状态减除后±0.1-0.3 周）——**直接比较无效**——层级差定罪
+**开门正确路径**：我方 post-fit 残差=ddres 内 v 行（y 差减状态后）——out.resp/resc DD 残余已存在——**upstream 对照需将 upstream ZD 差分化为 DD 或我方 DD 集成为 ZD**——最简单同构对照：upstream resp 对参考星差分 vs 我方 DD resp——探针植入点 ddres.rs:249 既有——RESPDBG 门输出（sat,f,v）三元组
+**关键 upstream QZSS 事实在案**：J02 zenith resp 0.000 完美固定——我方 J02(sat97/98)若车道错即垂直主源——zdy 原始值 sat97 f0 +140cyc/f2 +305cyc 量级异常大（其他星 20-100——待状态减除后重判）
+**窗口终态**：推送·master 绿——资产：zdy.out 全量原始残差·upstream $SAT 全列语义采收完毕
