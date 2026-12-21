@@ -1400,3 +1400,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **改正链全部平反**——J01 车道错非改正源——**纯化至固定过程动力学**：浮点解质量/整数选择/PAR 验证——upstream fracprobe/ambiguity 轨迹对照系唯一路径（21.8MB trace 资产在案）
 **战役边际评估**：J01 系低仰角边际星（el28）——排除实验 U 减半已证——正确固定链修复系深度边际工程——**建议优先级重评：广度线（rtksvr/streams/MADOCA 全量重写目标）vs 单星车道深度攻坚**
 **窗口终态**：推送·master 绿
+
+
+## upstream 239Q PAR 形态采收+攻坚路径（12-26 12:00）
+
+**采收**：upstream 239Q PAR 持续排除 **sat32(el62)**——非 J01——G32 伪距残余 -0.476 同源——PAR 机制活跃（30 行·ratio 999→23 轨迹）
+**对照含义**：upstream 经 PAR 排除 G32 保护固定组——J01 在 upstream 全程正确固定——**我方 J01 车道错系固定过程动力学非改正链**——候选：①浮点解轨迹差（fracprobe 对照——trace 资产在案）②PAR 排除对象差（我方排除谁？——ar4 类日志采收）③fix-and-hold 时点差
+**开门路径**：①我方 239Q PAR 行为采收（探针既有）②upstream fracprobe 首 fix 轨迹 vs 我方③J01 首 fix 时点/整数对照
+**窗口终态**：推送·master 绿——全部资产固化
