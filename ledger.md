@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## SSR 应用语义差异候选（12-21 15:00）
+
+- satcorr_compute 本体行级忠实（udi 半更新居中/deph+dclk 速率/hrclk/RAC 框架/LOS 投影全在）
+- **但 harness 应用方式分歧**：上游用 LOS 投影标量 orb 作**距离改正**（卫星位置保持广播值），我方弃 LOS 标量改将全 3D deph 直接加到卫星位置——一阶等价二阶分歧：e 向量/仰角/H 矩阵/地球自转改正全用改正后位置 vs 上游广播位置——**mm-cm 级系统差候选**——且 OSRRES orb 列语义是 LOS 标量——直比口径需对齐
+- clk 应用：我方 dts_c += clk/CLIGHT 与上游 sc->clk 下游应用链——逐行对照待办
+- 下一周期开门刀序：①SSR orb LOS vs 3D 语义消融实验（NO_ORB 对照组已有）②垂直 -29cm 误差源（trop 低仰角链残余/卫星天线 PCO-apc 转换链）③239Q 水平 E+10.7 特查
+
 ## 真配置偏移剖面+天线符号定量（12-21 14:40）
 
 真配置（tconst=10+无瀑布）稳态常值偏移：
