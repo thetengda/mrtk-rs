@@ -60,3 +60,20 @@
 - Galileo 清单序 E1C/E5Q/E7Q→freq_nums=[1,5,7]→**slot0=E1/slot1=E5a/slot2=E5b——压缩序**——与运行时实证（slot1 空/5X 在 slot2）**矛盾未解**
 **矛盾破解最后候选——freq pair 架构**：corrmeas/zdres 的 f 槽非 plan 槽——**osr_siglist/selfreqpair 频率配对结构**——L1+L2/L1+L5 配对选择性填充——f1 或为 E5b 配对位（无数据→invalid）·f2=E5a——**下一周期开门：clas_osr selfreqpair/siglist 全行读**（mrtk_clas_osr.c:312-557 段已部分在手）
 **手术门槛纪律**：pair 架构读懂前不动刀——若证实槽位=pair 驱动非 plan 压缩——改造方案重设计（pair 结构移植优先于 NFREQ 扩容）
+
+
+## ★ 手术蓝图终审完备（12-23 03:40——architectural proof complete）
+
+**selfreqpair 决定性实证**（mrtk_clas_osr.c:474-510）：
+```c
+/* For GAL: prefer L5 if available */
+if (sys & SYS_GAL) {
+    if (obsL(obs, e2) != 0.0 || obsP(obs, e2) != 0.0) return 2;
+    return 0;
+}
+```
+- 返回**频率对位掩码 qj**——zdres 中 `if (f>0 && !(f & qj)) continue`——qj=2 → f=2 通过 f=1 跳过——**Galileo 第二频固定在索引 2**——`f==1&&SYS_GAL continue` 双保险
+- 引擎频率布局=**带位固定非压缩**：索引 1=L2/E5b 类槽·索引 2=L5/E5a 类槽（GPS L1/L2/L5 同构）——Galileo 无 E5b→slot1 天然空——**全部证据链一致闭合**
+**手术方案确认**：NFREQ=3+带位固定布局——Galileo slot 映射 0=E1/1=E5b(空)/2=E5a——GPS 0=L1/1=L2/2=L5——QZSS 同 GPS
+**实施第一刀**（下一周期开门）：①sigplan OBSDEF 表槽序改带位固定（GAL: 1/7/5 序→slot0=1/slot1=7/slot2=5）②binex 观测填充按带位槽（E5a→slot2）③harness 循环 0..2→0..3 逐处——每步测试绿
+**资产**：上游全部行级蓝图在手——无需再勘查——开门即手术
