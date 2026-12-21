@@ -354,7 +354,13 @@ fn main() {
         // solid earth + pole tide (upstream bitmask 5; erpv zero → IERS mean pole)
         // before any elevation/range computation — missing this leaves cm-level
         // per-satellite line-of-sight errors in every residual
-        let rr_geo: [f64; 3] = if std::env::var("NO_TIDE").is_ok() {
+        // fidelity reversal: upstream never displaces the receiver by tides in
+        // this pipeline — prcopt_default.tidecorr=0 and the conf key never
+        // loads (trace: "unknown legacy key pos1-tidecorr"). ablation evidence:
+        // NO_TIDE removes the -4.7cm east bias entirely and improves median
+        // 0.197→0.174; NO_OTL alone is identical to baseline. TIDE_ON re-enables
+        // for experiments.
+        let rr_geo: [f64; 3] = if std::env::var("TIDE_ON").is_err() {
             rr_cur
         } else {
             let gt = mrtk_core::time::Gtime {

@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★ 潮汐位移翻案——E 偏移归零（12-21 15:20）
+
+- **根因链**：prcopt_default.tidecorr=0（mrtk_opt.c 行级实证）+conf 键从未加载（trace unknown legacy key pos1-tidecorr）——**上游零潮汐位移**，我方此前实心+OTL+极潮全套注入
+- **消融裁决**：NO_OTL≈baseline（OTL 无关）·NO_TIDE E -4.7→**-0.6cm 归零**·U -12.8→-10.0·median 0.197→**0.174**——东偏全部归因潮汐
+- 默认翻转（TIDE_ON 选择性复活）——双数据集 benchmark 验证中
+- 方法论再加固：**"unknown legacy key"=死配置铁证模式**——继 floatcnt 后第二次同型翻案——上游 conf 字面语义不可信必须 trace 实证（memory 已录）
+- 残余：N+10.5/U-10.0cm——北偏双数据集一致性指向残余共同源
+
 ## 钟差/相对论链平反+yP 分解终态（12-21 14:00）
 
 - 上游探针点位考证：zdres 内 y 向量原始 meas-modl——定义与我方一致——+1.7m 共模差异非探针伪影
