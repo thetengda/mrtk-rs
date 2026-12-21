@@ -1197,3 +1197,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 2. 我方 sat97 全频 pbias vs upstream 0.546/0.642/0.667 逐频对照（yc3.err 或新探针——f1/f2 差即 zenith 车道错生源）
 3. sat97 分数偏差 f0 -0.240 生源分解（偏差差不足释——wup/comp/相位绕卷候选）
 **窗口终态**：推送·master 绿
+
+
+## ★★★ zenith 生源定罪——QZSS L2 偏差缺失（12-25 19:00——垂直攻坚决定性）
+
+**铁证**：我方 sat97(J02 zenith) f2(L2 语义槽——QZSS slot map [0,2,1]) **pbias/cbias=-10000 INVALID** vs upstream **pb=+0.642 有效**——**QZSS L2 相位偏差改正缺失**——zenith 星 L2 无改正→分数偏差 +0.255 残留→固定失败/车道错→**垂直 +0.3 最一致单源**（近天顶投影纯垂直）
+**机理候选**：GPS idx17=L2W 同族问题——QZSS L2 信号（2W/2X）bias 匹配/掩码解码缺口——smode 1/18 在案
+**开门即修**：QZSS L2 bias 流存在性验证（SSR 流 QZSS 掩码解码——codes 表对照）+匹配链修复——修复后 sat97 固定+垂直收敛终局预期
+**窗口终态**：推送·master 绿
