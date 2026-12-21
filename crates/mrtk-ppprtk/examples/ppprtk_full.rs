@@ -1147,7 +1147,7 @@ fn main() {
                 // (meters); only nonzero entries exist for QZSS code in the
                 // NetR9 table (J1P −4.37ns, J2P −11.34ns); frequency number is
                 // the RINEX band of the slot
-                if p != 0.0 {
+                if p != 0.0 && std::env::var("NO_ISB").is_err() {
                     if let Some(tbl) = isb_table() {
                         let (syl, fnum) = match (sys, slot) {
                             (NavSys::Qzs, 0) => ('J', 1u8),

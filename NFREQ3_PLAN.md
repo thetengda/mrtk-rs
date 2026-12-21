@@ -653,3 +653,10 @@ tropprobe 门 `n_epochs==0 && sat==26`——sat26 首历元不在场——开门
 **实查**：upstream trace 无 fracprobe 行——需重打上游 trace（trace level 提升+重跑——upstream_replay 资产在案）——**开门第一工序**：重打上游 trace（trace=5 带 fracprobe/udbias 逐星行）——形态对照即终局定罪
 **替代快查**（更便宜——开门首选）：**上游首 fix 后固定解分数偏差**——upstream `set initial`/resamb 行采收——或我方 NO_ISB 实验（ISB 关断对照 median 变化——一行实验隔离 ISB 贡献）
 **窗口终态确认**：157U +43/3361/0.113·239Q 3558/0.131——分支推送·master 绿·clippy 零·utest 绿·战役主体收官在望
+
+
+## NO_ISB 实验判决——ISB 完全平反（12-24 05:50）
+
+**铁证**：NO_ISB 逐位一致（+43/3361/0.113 完全相同）——ISB 贡献为零——**平反**——残余候选终压缩至 comp_l 色散补偿/L2 波长常数两点
+**战役验证全景**（全层审计完毕）：输入✓星历✓暖机✓偏差值✓大气✓结构✓ISB✓残差路径✓——**全案仅余 comp_l/波长细节一点**
+**窗口终态**：分支推送·master 绿·clippy 零·utest 绿
