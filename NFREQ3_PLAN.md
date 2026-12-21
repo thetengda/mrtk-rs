@@ -708,3 +708,10 @@ tropprobe 门 `n_epochs==0 && sat==26`——sat26 首历元不在场——开门
 **实查**：我方 antmodel 用 NOAZI 单行 interpvar——**ANTEX 文件含 DAZI=5.0 方位依赖行（实测 TRM55971 多方位行在案）**——upstream claslib 若方位插值则量级/符号细节分歧——**开门首查：upstream antmodel/claslib 方位处理原文（mrtk_clas_osr.c 或 antenna.c——azimuth 关键词）——若上游方位插值则移植即修复**
 **附：频率分裂丢失独立嫌疑**——ai 映射/pcv.var 槽位填充（NFREQPCV=5 槽——G01→0/G02→1 或 4/G05→2——解析填充顺序审计）
 **窗口终态**：分支推送·master 绿·clippy 零·utest 绿
+
+
+## ★ antr 案终审——ANTEX 解析层定罪（12-24 10:30）
+
+**判决链闭合**：upstream antmodel 与我方**逐行一致**（同公式·同 NOAZI——upstream 注释明示不支持方位依赖）——分歧唯一源=**pcv 表内容（read_antex 解析层）**——症状指纹（频率分裂丢失+量级比 0.68）指向**多频率行解析合并/槽位错位**——var 数组跨槽相同化嫌疑
+**开门第一工序（一行决胜）**：解析后 pcv.off/pcv.var 槽位矩阵 dump——G01(0.85,0.34,64.19)/G02/G05 三行 off 值是否区分——若全同则解析合并实锤——修复后 antr 频率分裂恢复→双数据集精度齐收→**战役精度终局**
+**窗口终态**：分支推送·master 绿·clippy 零·utest 绿
