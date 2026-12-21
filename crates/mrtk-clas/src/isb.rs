@@ -22,7 +22,7 @@ impl IsbTable {
     pub fn parse(text: &str, rectype: &str) -> Self {
         let mut entries = HashMap::new();
         for line in text.lines() {
-            if line.len() < 55 || line.starts_with(|c: char| c == '-' || c == '*') {
+            if line.len() < 55 || line.starts_with(['-', '*']) {
                 continue;
             }
             let rt = line.get(0..20).unwrap_or("").trim();
