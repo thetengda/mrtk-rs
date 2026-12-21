@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★ Galileo 测量流平反——binex 0x7f-05 直读实证（12-21 23:40）
+
+- python 最小解析器实读 binex 流：Galileo 各星通道**仅 X 合成码**（L1X/L5X/L7X/L8X——无独立 C1B/C1C/C5I/C5Q 分量）——上游与 convbin 摄入**完全相同的测量**——分量合成假说死亡
+- 解析器规格实证：帧 sync+recid+bnxi 长度·0x7f 头 7 字节（srec/min/msec）·per-obs 位打包（acc 0.0001/0.00002·range 差分编码）——/tmp/bnxgal.py 留存
+- **Galileo 全输入链至此彻底平反**：测量/星历/改正/波长/组成/权重常数——病根必在**处理链内部**（AR 集成/NL 分数/滤波细节）
+- 下一开门刀（仅剩）：①上游 trace Galileo 逐星残差直比（$SAT 或残差行考古——3.3GB 资产）②NL frac 逐系统探针③frac→AR 决策链行级对照
+- binex obs 解码移植**降级**：输入已证一致，仅余子系统完整性价值（utest 已绿）——回归广度队列原优先级
+
 ## binex 格式采收（12-21 23:10——obs 解码实现前置规格）
 
 - 同步字节族：0xC2/0xE2/0xC8/0xE8（正序）+0xD2/F2/D8/F8（反序）——小端/大端×regular/enhanced crc
