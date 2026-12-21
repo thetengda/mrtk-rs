@@ -206,6 +206,7 @@ fn main() {
     let mut float_count = 0usize;
     let mut n_resets = 0usize;
     let mut succ_map: std::collections::BTreeMap<i32, usize> = std::collections::BTreeMap::new();
+    let mut fail_map: std::collections::BTreeMap<(i32, &'static str), usize> = std::collections::BTreeMap::new();
     let mut drop_corr = 0usize;
     let mut drop_grid = 0usize;
     let mut drop_series = 0usize;
@@ -955,9 +956,10 @@ fn main() {
                         eprintln!("gal-drop sat{} ep{} err={:?}", o.sat, n_epochs, e);
                     }
                     match e {
-                        mrtk_clas::corrmeas::CorrmeasErr::BiasAge => drop_biasage += 1,
+                        mrtk_clas::corrmeas::CorrmeasErr::BiasAge => { drop_biasage += 1; *fail_map.entry((o.sat,"biasage")).or_insert(0) += 1; },
                         mrtk_clas::corrmeas::CorrmeasErr::IonoMissing => {
                             drop_iono += 1;
+                            *fail_map.entry((o.sat,"iono")).or_insert(0) += 1;
                             if std::env::var("IONO_DEBUG").is_ok() && drop_iono % 300 == 1 {
                                 for (k, se) in series.iter().enumerate() {
                                     let sats: Vec<i32> = se.data.iter().map(|d| d.sat).collect();
@@ -978,7 +980,7 @@ fn main() {
                                 }
                             }
                         }
-                        _ => drop_consistent += 1,
+                        _ => { drop_consistent += 1; *fail_map.entry((o.sat,"consistent")).or_insert(0) += 1; },
                     }
                     continue;
                 }
@@ -1002,6 +1004,7 @@ fn main() {
                     let dtv = st - pbias_t;
                     if pbias_t > 0.0 && (dtv < 0.0 || dtv >= 30.0) {
                         drop_consistent += 1;
+                        *fail_map.entry((o.sat,"pbstec")).or_insert(0) += 1;
                         continue;
                     }
                 }
@@ -1698,6 +1701,7 @@ fn main() {
     println!("epochs run: {n_epochs} fixed: {n_fixed} float: {n_float} resets: {n_resets}");
     println!("corrmeas success per sat: {:?}", succ_map);
     println!("drops: corr={drop_corr} grid={drop_grid} series={drop_series} biasage={drop_biasage} iono={drop_iono} consistent={drop_consistent} nsat={drop_nsat}");
+    println!("fail per sat: {:?}", fail_map);
     println!("--- positions (first 10):");
     for line in out.lines().take(10) {
         println!("{line}");
