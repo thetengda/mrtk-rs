@@ -2142,6 +2142,16 @@ fn main() {
                     for (sat, val) in rows {
                         eprintln!("ionoest t{sec} sat{} {:.6}", sat, val);
                     }
+                    // fix-flag spectrum — upstream $SAT fix column comparison
+                    for (si, ss) in eng.ssat.iter().enumerate() {
+                        if ss.vsat.iter().any(|&v| v) {
+                            eprintln!(
+                                "fixflags t{sec} sat{} f{}",
+                                si + 1,
+                                ss.fix.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("")
+                            );
+                        }
+                    }
                 }
             }
         }
