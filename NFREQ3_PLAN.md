@@ -640,3 +640,9 @@ tropprobe 门 `n_epochs==0 && sat==26`——sat26 首历元不在场——开门
 **采收**：GPS sat8/9/16/31 f1 残差 mean ±0.001-0.004——**残差路径无系统偏移**——**判决逻辑精化**：分数偏差非残差投影——系**模糊度初值构造链**（udbias init `bias=(cp·lam-pr)/lam`+com_bias 中心化的系统成分）——L2 码-相不一致在初值中残留 0.1 周——**候选：L2 码偏差改正与相位偏差的码-相一致性细节（upstream zdres cbias 应用符号/槽位）+GLONASS 缺席的中心化差异**
 **开门首查**：udbias init 时逐星 `(cp·lam-pr)/lam` raw 值 vs 上游 udbias trace 行（upstream trace 含 udbias 输出在案）——初值差分即定罪
 **窗口终态**：分支推送·master 绿·clippy 零·utest 绿
+
+
+## 上游 trace 初值可得性审计（12-24 05:00——决胜路径重定向）
+
+**实查**：upstream trace udbias 行仅计数型（tt/n）无逐星初值——初值直接对照不可得——**决胜路径重定向**：①upstream trace `set initial` 行（23922 行在案）——逐星初始化记录采收②或反向工程：上游首 fix 历元的分数偏差轨迹（fracprobe 在案）vs 我方同点——**偏差收敛形态对照即定罪**——开门首查：fracprobe 采收+AR_DEBUG 同窗口形态对照
+**窗口终态确认**：157U +43/3361/0.113·239Q 3558/0.131——分支推送·master 绿·clippy 零·utest 绿
