@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 周期交接便签⑧（12-22 16:00——精度主线开门规格）
+
+**开门三刀（优先级序）**：
+1. **PAR 点火活动对照**——上游首 fix `PAR OK: excluded sat=8 el=46.2 nb=6 ratio=5.09`——PAR 是上游点火质量救星——我方 PAR 点火窗活动未证——探针：resamb PAR 路径插桩（excluded/ratio 逐试次）+点火窗对照——若 PAR 不火或不效即定罪
+2. **首 fix 整数质量解剖**——157U +70 首 fix 历元 y/Qb dump vs 验证通过向量——错整数识别（分数偏差表对照——哪些星被错整）
+3. **bias 对齐编号一致性终验**（obs2code 往返+smode 行取用 dump——asset: corrmeas 插桩规格在案）
+**悬案登记**：157U 0.327 vs 粗粒度 0.086 差——整数模具依赖——点火质量为本·非稳态精度
+**资产锚**：pos_lkf3/q239f 全存·上游 stat/trace 资格集全采·探针体系（roundy-sat/qbdump/incdbg/gatedbg）全部在位
+**状态**：全部推送·CI 绿·clippy 零·测试 335+ 绿
+
 ## ★ 双数据集终审通过——结构修复链验证健康（12-22 15:50）
 
 **239Q 最终链（EPHTIME+全部结构修复）**：**fixed 3539——超上游 3534（100.1%）·定位起点 +17s 固定**——双数据集裁决维持——结构修复无回归实证
