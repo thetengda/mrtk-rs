@@ -462,3 +462,14 @@ if (sys & SYS_GAL) {
 
 **下一周期开门（精锁二步）**：①SMODEDBG sat8 smode 行全清单 vs 流内 L2 家族条目——错选分支实锤②bias_smode pass1/pass2 行级对照上游（mrtk_clas_osr.c:694-718 已采收）——修复后 L2 分数偏差 0.3-0.4→0——整数车道正确→三线齐收预期
 **窗口终态**：首 fix +125/覆盖 3459·残差 cm 级·分支推送·master 绿·utest 绿
+
+
+## smode 行决胜采收（12-23 22:10——终战精确坐标）
+
+**铁证**：
+- sat8(GPS) smode=[1,18,20,26]=[1C,**2X,2W**,5X]——流内 L2 双条目并存
+- sat97(QZSS) smode=[1,18,26]=[1C,2X,5X]
+- 数据观测码：binex GPS L2 实际为 **2X**（非 conf G2W 假设）
+**机理终推**：我方 exact 匹配 2X→pbias[17]（-1.518）——上游同流却得 -1.599——**上游 L2X→L2W 归一化/分组机制缺失于我方**（qd Piedmont——上游 test_sys L2X 分组/gps_frequency conf 联动——或 upstream exact-match 前的码变换）——**开门首查：上游 corrmeas 调用处码入参——是否经 L2X→L2W 映射（mrtk_clas_osr.c:779 行区采收）+`gps_frequency` conf 语义无配置默认行为**
+**附证**：GPS pb2=-10000 vs 上游 -1.496——**L5 偏差解码缺失**——SSR bias 解码槽位完整性并发审计（decode_cssr_bias 槽位映射——DECDBG 资产在案）
+**窗口终态**：分支推送·master 绿·utest 绿

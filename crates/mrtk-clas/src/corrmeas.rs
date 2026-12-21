@@ -109,7 +109,7 @@ pub fn corrmeas_assemble(
                 ssr.cbias.get(25).copied().unwrap_or(-99999.0),
             );
         }
-        if std::env::var("SMODEDBG").is_ok() && (sat == 85 || sat == 86) {
+        if std::env::var("SMODEDBG").is_ok() && ((8..=99).contains(&sat)) {
             eprintln!(
                 "smodedbg sat{} row={:?}",
                 sat,
