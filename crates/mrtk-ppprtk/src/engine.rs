@@ -343,10 +343,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         // residuals median ~0.15 units; distribution divergence exposes the
         // correction-quality gap
         for &(sat, f, r) in out.resp.iter() {
-            eprintln!("respd t={:.0} sat{} f{} r={:.4} P", inp.time_gps_s, sat, f, r);
+            eprintln!(
+                "respd t={:.0} sat{} f{} r={:.4} P",
+                inp.time_gps_s, sat, f, r
+            );
         }
         for &(sat, f, r) in out.resc.iter() {
-            eprintln!("respd t={:.0} sat{} f{} r={:.4} C", inp.time_gps_s, sat, f, r);
+            eprintln!(
+                "respd t={:.0} sat{} f{} r={:.4} C",
+                inp.time_gps_s, sat, f, r
+            );
         }
     }
     if out.v.is_empty() {
