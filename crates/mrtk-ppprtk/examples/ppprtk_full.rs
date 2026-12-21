@@ -1420,6 +1420,13 @@ fn main() {
                 if cp_pr[f].1 == 0.0 {
                     continue;
                 }
+                // fidelity: clas_osr_zdres — upstream unconditionally skips the
+                // Galileo second-frequency slot in residual formation
+                // ("Keep CLAS PPP-RTK Galileo slots aligned with upstream:
+                // slot 1 is not used") — Galileo enters single-frequency
+                if sys == NavSys::Gal && f == 1 {
+                    continue;
+                }
                 if osr.pbias[f] <= -9000.0 || osr.cbias[f] <= -9000.0 {
                     continue;
                 }
