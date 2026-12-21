@@ -1,5 +1,24 @@
 # mrtk-rs M0+M1 execution ledger
 
+## TRD pass 移植实施规格（12-21 18:15——开门即执行）
+
+**上游行级序列**（mrtk_ppp_rtk.c:3266-3300 采收）：
+1. nb>1（固定成功）后：`clas_osr_zdres(obs,n,...,xa,...)` **以固定解 xa 重算零差残差**（每 ch 循环·load/save cpc）
+2. `ddres(rtk,nav,xa,NULL,NULL,obs,y,e,azel,n,v,NULL,R,vflg,k,pch,TRD)`——TRD 序 DD 残差
+3. `filter2(rtk,xp,Pp,H,v,R,nx,nv,vflg,2)`——flg=2 验证更新——产生 prtk_ctx.chisq
+4. chi 门：`thres_hold=maxinno_ext[3]||0.5` → holdamb（需 nfix>=minfix·pdop 门）·`thres_fix=maxinno_ext[4]||5.0` → 固定解接受
+5. conf157 值：hold_chi_square=0.5·fix_chi_square=5.0·min_fix=0
+
+**我方现状**：postfix_chi_sq 近似（v−H·dx 线性恒等式——audit item 4 记录在案非等价）——无真实重算
+
+**实施路径**：
+1. engine 内 AR 成功后调用 reassemble 回调（已有 inp.reassemble 机制——SND pass 在用）以 xa 装配观测量
+2. ddres_single_channel 以 xa 重算→filter2_update flg=2 等价调用→取真实 chi
+3. 替换 postfix_chi_sq 近似为真实 chi——hold/fix 门接线不变
+4. 验收基准：PARPERM+真配置下误固定应被真实 chi 拦截——固定精度和覆盖率应兼得（目标：+60s 内首 fix·fixed med <0.05）
+
+**风险**：reassemble 回调成本翻倍每固定历元——性能可接受（9min 预算内）
+
 ## 滤波器内部排查①（12-21 18:10）：Joseph 形式协方差更新**已对齐**（filter.rs:4/144-168 实证）——排除。残余：①residual_test chi 拒绝细节行级对照（filter2_ 采收完——prefit 拒绝+chi-val 打印在 upstream filter2_:132-190）②TRD 重验证 pass（唯一确定未移植结构）③iono 耦合传播④varerr 更新内应用——下一周期开门即战 TRD pass 移植（最大确定缺口）。
 
 ## ★★★ 里程碑判决——测量链全面平反·战场终定于滤波器内部（12-21 18:00）
