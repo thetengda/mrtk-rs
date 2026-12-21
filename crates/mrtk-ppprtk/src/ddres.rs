@@ -232,6 +232,9 @@ pub fn ddres_single_channel(
                     if layout.ib(satj as usize, f) < nx {
                         hi[layout.ib(satj as usize, f)] = -lamj;
                     }
+                    if std::env::var("VDBG").is_ok() && v.abs() > 0.05 {
+                        eprintln!("vdbg sat{} f{} v={:.3}", satj, f, v);
+                    }
                     out.resc.push((satj, f, v));
                     out.ri
                         .push(varerr_fn(obs[ii].sys, obs[ii].azel[1], 0, f as i32));
