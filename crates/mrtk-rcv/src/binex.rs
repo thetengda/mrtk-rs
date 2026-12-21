@@ -539,6 +539,17 @@ fn pri_of(sys: u8, idx: u8) -> u8 {
 /// resolved per-slot channel for a satellite — slot0=L1/E1, slot1=L5/E5a preferred
 /// else L2 (dual-frequency CLAS lane semantics).
 pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 2] {
+    // legacy two-slot lane retained for callers that only consume L1+L5/L2-fallback
+    let three = resolve_slots3(so);
+    [three[0], three[1]]
+}
+
+/// three-slot lane with per-system obsdef positions. fidelity: upstream uses
+/// QZSS as L1+L2 dual-frequency — the L5 channel is NOT part of the upstream
+/// QZSS chain (trace evidence: $SAT J02 5X rows fix=0 lock=-5, 12-25), so it is
+/// suppressed here; the earlier two-slot lane instead kept L5 and dropped L2,
+/// the zenith vertical-lane root cause.
+pub fn resolve_slots3(so: &BnxSatObs) -> [Option<BnxChan>; 3] {
     if std::env::var("CHANDBG").is_ok() && (so.prn == 8 || so.prn == 97) {
         let inv: Vec<String> = so
             .chans
@@ -553,20 +564,39 @@ pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 2] {
             inv.join(",")
         );
     }
-    let mut out: [Option<BnxChan>; 2] = [None, None];
-    let mut best = [0u8; 2];
+    let mut out: [Option<BnxChan>; 3] = [None, None, None];
+    let mut best = [0u8; 3];
     for c in so.chans.iter().take(so.nchan) {
         let band = band_of(so.sys, c.code_idx);
+        // upstream QZSS chain is L1+L2 — the L5 channel is suppressed (see fn doc)
+        if so.sys == 5 && band == 5 {
+            continue;
+        }
+        // per-system obsdef-compacted slot positions (upstream layouts):
+        // GPS/SBS idx0=L1 idx1=L2 idx2=L5 — QZSS idx0=L1 idx1=L5 idx2=L2 —
+        // GAL idx0=E1 idx1=E5a idx2=E5b(E5b rarely present in CLAS data)
         let slot = match band {
             1 => 0,
-            5 | 2 => 1, // L5/E5a preferred; L2 fallback — refined below
+            5 => {
+                if so.sys == 0 || so.sys == 2 {
+                    2
+                } else {
+                    1
+                }
+            }
+            2 => {
+                if so.sys == 0 || so.sys == 2 {
+                    1
+                } else {
+                    2
+                }
+            }
+            7 => 2,
             _ => continue,
         };
-        let pri = pri_of(so.sys, c.code_idx) + if band == 5 { 100 } else { 0 };
-        // L5 always outranks L2 for slot1 when both present
+        let pri = pri_of(so.sys, c.code_idx);
         let cur_best = best[slot];
         if out[slot].is_none() || pri > cur_best {
-            // don't let L2 evict an already-selected L5 (the +100 handles it)
             out[slot] = Some(*c);
             best[slot] = pri;
         }
