@@ -127,3 +127,15 @@ if (sys & SYS_GAL) {
 3. corrmeas 偏差槽位语义对齐——验证：BIASDBG Galileo pb 结构与上游 OSRRES 逐值一致（pb1 invalid/pb2=-1.372）
 4. benchmark 双数据集全量——精度判决
 **纪律**：全链相干前不合 master——分支推进——utest 保持绿
+
+
+## nf 贯通点定位（12-23 06:00——手术地图完备）
+
+**nf=2 硬编码点**：harness:377·filter.rs:230——其余经 DdresOpt/nf 参数传递——ddres 循环 nf 驱动（generic 利好）
+**手术执行序**（下一周期机械推进）：
+1. filter.rs:230 nf 三槽化——状态维度涟漪（模糊度/电离层状态 per-freq——滤波器最深层·最谨慎段）
+2. harness:377 nf: 3——yv/lam/lock/slip 向量宽度对齐（已三槽宽——接线即可）
+3. ddmat 配对/参考星逻辑三槽验证——ilonosphere-free/组合假设审计
+4. corrmeas pb 结构对照（验收门）
+**分支**：devin/nfreq3——master 绿不动——全链相干后回归合并评审
+**窗口状态**：语境枯竭——蓝图/规格/地图全固化——后续窗口纯机械执行
