@@ -2128,7 +2128,7 @@ fn main() {
                     let mut rows: Vec<(usize, f64)> = Vec::new();
                     for si in 0..eng.ssat.len() {
                         if eng.ssat[si].vsat.iter().any(|&v| v) || eng.ssat[si].el > 0.0 {
-                            let ii = layout.ii(si);
+                            let ii = layout.ii(si + 1);
                             if ii < eng.x.len() {
                                 rows.push((si + 1, eng.x[ii]));
                             }
@@ -2136,7 +2136,7 @@ fn main() {
                     }
                     rows.sort_by_key(|(sat, _)| *sat);
                     for (sat, val) in rows {
-                        eprintln!("ionoest t{sec} sat{} {:.4}", sat, val);
+                        eprintln!("ionoest t{sec} sat{} {:.6}", sat, val);
                     }
                 }
             }
