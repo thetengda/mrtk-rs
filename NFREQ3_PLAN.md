@@ -1292,3 +1292,15 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **开门首查**：freq_idx2freq_num 实现语义——若 obsdef 直读即定罪——正确实现应经语义→紧凑翻译或上游同构语义表——**修复后 QZSS L1+L2 重试序列**:①语义频率表修正 ②L5抑制+L2恢复重实施 ③验证 fixed 恢复+垂直收敛
 **baseline 状态**：分支已回退 3389 等价（验证在跑）——全部实验证据固化
 **窗口终态**：推送·master 绿
+
+
+## ★★★ 终端架构密钥——claslib 语义布局 upstream 实证（12-26 02:30）
+
+**铁证**（mrtk_options.c:863-908）：upstream CLAS 模式调用 `apply_claslib_ppprtk_obsdef` 重写 sigplan——**"the slot of a band is fixed (L5/E5a in slot 2)"**——**upstream 频率槽位即语义布局**（0=L1/1=L2/2=L5 全系统统一）——$SAT J02 freq2=2X 实证（slot1=L2）——我方 slot_map 翻译系功能等价发明但 **sigplan 本体未重写**——freq_idx2freq_num 直读 compacted 默认表——**语义/紧凑索引混淆确证**
+**正确实施架构（开门蓝图）**：
+1. **apply_claslib_ppprtk_obsdef 移植**——sigplan 行重写为语义布局（QZSS [L1,L2,L5]·GAL [E1,E5b?,E5a]——按 upstream 行级）
+2. **slot_map 翻译层废除**——harness/消费侧统一语义索引
+3. **binex 输入车道**：通道按频段落语义槽（L1→0/L2→1/L5→2 全系统统一）——resolve_slots3 简化
+4. QZSS L5 抑制（upstream 双频实证）
+**预期**：架构对齐后 QZSS L2 行正确形成——zenith 固定——垂直收敛——战役终局
+**窗口终态**：推送·master 绿·baseline 3389 恢复验证在跑
