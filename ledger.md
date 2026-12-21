@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 阶段 1 启动——binex 直通解码器落地（12-22 01:30——用户裁决三阶段路线）
+
+**用户裁决**：按推荐三阶段推进——binex 直通先行（brainstorming 计划正式批准）
+**已落地**：mrtk-rcv::binex 0x7f-05 obs 解码器（帧机已有——补 obs 块走查/码表/槽位解析）+golden 测试（E13 idx4/idx9 cnr44+ 连续验证一次通过）+harness BNX_FILE 直通输入路径（101764 obs/3600 历元加载实证——含 dataset 前 26s 前覆盖段）
+**验证中**：直通+COMBO 门控全量 benchmark——对照 convbin 链（不劣化即阶段 1 验收）
+**阶段 2 预备**：星历 0x01 子记录全系统解码（Galileo 0x01-02/03 在案——ephemeris 到达时序原生载体）+L6 流 replay 对齐语义考古
+
 ## 口径终审+双数据集裁决通过（12-22 00:40）
 
 **上游时间线校正版**（$POS stat 列义终核——SOLQ: 1=fix/2=float/5=single）：+0-34 stat=5（single——位置输出存在但非星历驱动？存疑在案）·+35 stat=2 float·**+40 stat=1 首 fix**——"上游+35s"校为**+40s**
