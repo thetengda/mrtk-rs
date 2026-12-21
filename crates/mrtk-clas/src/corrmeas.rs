@@ -94,6 +94,15 @@ pub fn corrmeas_assemble(
             out.pbias[i] = ssr.pbias[(smode - 1) as usize];
             out.cbias[i] = ssr.cbias[(smode - 1) as usize];
         }
+        if std::env::var("BANKDBG").is_ok() && sat == 85 {
+            eprintln!(
+                "bankdbg sat85 pb11={:.3} pb25={:.3} cb11={:.3} cb25={:.3}",
+                ssr.pbias.get(11).copied().unwrap_or(-99999.0),
+                ssr.pbias.get(25).copied().unwrap_or(-99999.0),
+                ssr.cbias.get(11).copied().unwrap_or(-99999.0),
+                ssr.cbias.get(25).copied().unwrap_or(-99999.0),
+            );
+        }
         if std::env::var("SMODEDBG").is_ok() && (sat == 85 || sat == 86) {
             eprintln!(
                 "smodedbg sat{} row={:?}",
