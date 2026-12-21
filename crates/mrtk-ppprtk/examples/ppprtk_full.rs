@@ -344,7 +344,7 @@ fn main() {
     let iono_flag = std::env::var("NO_IONO_EST").is_err();
     // fidelity: upstream claslib lane is kinematic (dynamics=true) — 9-state
     // position block with velocity/acceleration propagation + accel process noise
-    let mut eng = PppRtkEngine::new_dyn(2, std::env::var("DYN").is_ok(), iono_flag, 1);
+    let mut eng = PppRtkEngine::new_dyn(3, std::env::var("DYN").is_ok(), iono_flag, 1);
     let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
     // fidelity: upstream claslib rtkrcv.toml [kalman_filter] — iono init std
     // 0.01m (STEC-pinned), process noise 0.001 with max 0.05, iono_time_const
