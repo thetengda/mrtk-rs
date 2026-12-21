@@ -51,3 +51,12 @@
 2. freq_num2freq_idx 实现（mrtk_obs.c——extern 定义点未定位——grep 精确）
 3. 若上游 plan 确实压缩序——则空槽 1 源于**运行时信号可用性**（E5b 未跟踪→该槽天然空）——则我方压缩结构**本就等价**——NFREQ 判决需重审——**慎：开工前必先解此矛盾**
 **纪律**：若开门证据推翻 NFREQ 病因——立即回报用户重裁决——不盲目手术
+
+
+## 机制链终采（12-23 03:00——手术门前最后一环）
+
+**sigplan 构建机制全解**：
+- `mrtk_sigcfg_to_obsdef`：conf signals 按系统过滤+**按清单序**构建 freq_nums→`set_obsdef` 按数组序赋槽
+- Galileo 清单序 E1C/E5Q/E7Q→freq_nums=[1,5,7]→**slot0=E1/slot1=E5a/slot2=E5b——压缩序**——与运行时实证（slot1 空/5X 在 slot2）**矛盾未解**
+**矛盾破解最后候选——freq pair 架构**：corrmeas/zdres 的 f 槽非 plan 槽——**osr_siglist/selfreqpair 频率配对结构**——L1+L2/L1+L5 配对选择性填充——f1 或为 E5b 配对位（无数据→invalid）·f2=E5a——**下一周期开门：clas_osr selfreqpair/siglist 全行读**（mrtk_clas_osr.c:312-557 段已部分在手）
+**手术门槛纪律**：pair 架构读懂前不动刀——若证实槽位=pair 驱动非 plan 压缩——改造方案重设计（pair 结构移植优先于 NFREQ 扩容）
