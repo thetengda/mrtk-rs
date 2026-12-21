@@ -1112,3 +1112,14 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **开门正确路径**：我方 post-fit 残差=ddres 内 v 行（y 差减状态后）——out.resp/resc DD 残余已存在——**upstream 对照需将 upstream ZD 差分化为 DD 或我方 DD 集成为 ZD**——最简单同构对照：upstream resp 对参考星差分 vs 我方 DD resp——探针植入点 ddres.rs:249 既有——RESPDBG 门输出（sat,f,v）三元组
 **关键 upstream QZSS 事实在案**：J02 zenith resp 0.000 完美固定——我方 J02(sat97/98)若车道错即垂直主源——zdy 原始值 sat97 f0 +140cyc/f2 +305cyc 量级异常大（其他星 20-100——待状态减除后重判）
 **窗口终态**：推送·master 绿——资产：zdy.out 全量原始残差·upstream $SAT 全列语义采收完毕
+
+
+## ★★ post-fit 残差谱对照落地（12-25 12:30——正确层数据终采）
+
+**我方 tow505000 DD 相位残差谱**（与 upstream $SAT resp 同层）：
+- **sat7(G07) f1 +1.232** vs upstream G07 f1 resp **+1.092**——**双方同携 1 周级残余**——G07-L2 系数据/源流固有问题非我方 bug——上游容错运行实证
+- 主体 ±0.1-0.3——与上游分布同构——sat98(zenith QZSS) -0.094/+0.195 vs upstream J02 **精确 0.000**——zenith 微小非零在案
+- sat27 缺席系参考星（DD 结构正常）
+**判决**：垂直 +0.3 非单星巨错——谱系弥散——残余精确度差（upstream 近零星在我方 0.1-0.2 游走）——**改正流应用精度/状态收敛质量微差**——战役进入亚周精细对齐阶段
+**开门路径**：①逐星 resp 差分谱（upstream resp 参考差分化 vs 我方——同参考帧算术——饱和对照）②sat97/98 zenith 链精细审计（QZSS 偏差/相位绕卷）③239Q 复测（水平战果确认）
+**窗口终态**：推送·master 绿·clippy 零
