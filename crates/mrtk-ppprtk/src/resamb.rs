@@ -90,7 +90,6 @@ pub fn ddmat(
             continue;
         }
         for f in 0..nf {
-            let before = ind_i.len();
             // find the reference satellite for this system-freq
             let mut iref: Option<usize> = None;
             for (si, ss) in ssat.iter().enumerate() {
