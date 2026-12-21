@@ -901,3 +901,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 3. **nx 维度爆炸**——NFREQ3 空槽模糊度状态未清理累积——nx 轨迹探针
 **资产**：/tmp/pf.data perf 样本·rot1 冻结进程样本——rotation PAR 移植已推送
 **环境**：perf 需 `echo 0|sudo tee /proc/sys/kernel/perf_event_paranoid`——gdb ptrace 被拒
+
+
+## ⚠ rot1 全程终完——双重判决（12-24 17:40）
+
+**判决 1（覆盖回归）**：rotation PAR 版 fixed **2067**（前版 3512）——旋转单候选/历元固定机会骤减——覆盖回归实证——需 upstream arfilter/posvar 守卫配套或混合策略
+**判决 2（性能悬案翻案）**：rot1 全程 ~25min——rotation 后仍慢——**PAR 子集搜索非性能病根**——真嫌疑未定—— EPHTIME 重放交互已排除（仅 per-obs 门控非重处理）——filter2_update 55% 系症状非病因——**开门首查：chi 门移除本身系性能回归源假说**（验证成功→hold 激活→hold 伪测量行→滤波成本结构改变）+nx 维度轨迹探针+逐历元计时探针
+**环境**：par.log"6min"系未实测假设——历史 6min 系 pre-chi-removal 时代——时间账全部重审在案
+**资产**：rot1.log 全程样本——positions 3574 历元在 /tmp/ppprtk_full.pos（rotation 版）——推送完毕
