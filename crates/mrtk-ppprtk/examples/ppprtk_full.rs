@@ -153,7 +153,10 @@ fn main() {
         maxout: 5,
         minlock: 5, // fidelity: upstream lock_count=5
         prn0: 1e-3, // fidelity: upstream conf process_noise bias=0.001
-        std0: std::env::var("STD0").ok().and_then(|v| v.parse().ok()).unwrap_or(10.0),
+        std0: std::env::var("STD0")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10.0),
         modear_inst: false,
         ionoopt_iflc: false,
     };
@@ -1584,7 +1587,10 @@ fn main() {
             varerr: &varerr,
             udion_params,
             udbias_params,
-            std2_trop: std::env::var("STD2TROP").ok().and_then(|v| v.parse().ok()).unwrap_or(0.3),
+            std2_trop: std::env::var("STD2TROP")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.3),
             prn2_trop: 1e-4,
             trop_estg: false,
             // fidelity: upstream conf157 iono_time_const=10.0 — the fast decay
