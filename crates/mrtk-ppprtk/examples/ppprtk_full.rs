@@ -5,7 +5,6 @@
 //! lane: broadcast orbits + CLAS atmospheric/bias corrections, single-channel,
 //! GPS-first. tracked simplifications in ledger.md.
 
-use std::sync::Mutex;
 use mrtk_clas::corrmeas::{corrmeas_assemble, GridCtx, SsrSatState};
 use mrtk_clas::dispatch::{feed_byte, ChannelState};
 use mrtk_clas::gridsel::{calc_3points_weight, find_grid_surround, pickup_candidates, GridInfo};
@@ -21,6 +20,7 @@ use mrtk_ppprtk::ddres::{DdresObs, DdresOpt};
 use mrtk_ppprtk::engine::{ppp_rtk_epoch, EpochInput, PppRtkEngine, SOLQ_FIX, SOLQ_FLOAT};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Mutex;
 
 const CLIGHT: f64 = 299_792_458.0;
 
