@@ -681,6 +681,15 @@ fn main() {
                         t - inp.t0[1]
                     );
                 }
+                // fidelity: upstream satpos_ssr — when the SSR correction is
+                // rejected (age/iod/magnitude), the satellite is EXCLUDED from
+                // positioning, never used with raw broadcast orbits (metre-level
+                // systematic poison otherwise)
+                if std::env::var("KEEP_BROADCAST_FALLBACK").is_err()
+                    && mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_geo).is_none()
+                {
+                    continue;
+                }
                 if let Some((_orb_los, clk_m)) =
                     mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_geo)
                 {
