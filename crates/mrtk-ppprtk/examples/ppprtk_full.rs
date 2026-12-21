@@ -2119,7 +2119,9 @@ fn main() {
         // target epoch for the upstream $ION comparison (12-24 vertical audit)
         if let Ok(w) = std::env::var("IONO_T") {
             if let Ok(t0) = w.parse::<f64>() {
-                if (sec as f64 - t0).abs() < 0.5 {
+                if (sec as f64 - t0).abs() < 0.5
+                    || (w == "scan" && sec % 300 == 0)
+                {
                     let layout = &eng.layout;
                     let mut rows: Vec<(usize, f64)> = Vec::new();
                     for si in 0..eng.ssat.len() {
@@ -2132,7 +2134,7 @@ fn main() {
                     }
                     rows.sort_by_key(|(sat, _)| *sat);
                     for (sat, val) in rows {
-                        eprintln!("ionoest sat{} {:.4}", sat, val);
+                        eprintln!("ionoest t{sec} sat{} {:.4}", sat, val);
                     }
                 }
             }
