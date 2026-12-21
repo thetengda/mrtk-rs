@@ -119,11 +119,7 @@ pub fn corrmeas_assemble(
         if std::env::var("BIASDBG").is_ok() && sat == 85 {
             eprintln!(
                 "biasdbg sat85 f{} code={} smode={} pb={:.4} cb={:.4}",
-                i,
-                code,
-                smode,
-                out.pbias[i],
-                out.cbias[i]
+                i, code, smode, out.pbias[i], out.cbias[i]
             );
         }
     }

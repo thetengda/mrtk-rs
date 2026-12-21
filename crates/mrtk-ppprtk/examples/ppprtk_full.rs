@@ -62,7 +62,10 @@ static ISBTBL: std::sync::OnceLock<Option<mrtk_clas::isb::IsbTable>> = std::sync
 fn isb_table() -> &'static Option<mrtk_clas::isb::IsbTable> {
     ISBTBL.get_or_init(|| {
         let path = std::env::var("ISB_FILE").unwrap_or_else(|_| {
-            format!("{}/isb.tbl", std::env::var("DATA_DIR").unwrap_or_else(|_| "/tmp".into()))
+            format!(
+                "{}/isb.tbl",
+                std::env::var("DATA_DIR").unwrap_or_else(|_| "/tmp".into())
+            )
         });
         let r = std::fs::read_to_string(&path)
             .ok()
