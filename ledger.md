@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## REFGATE 攻坚现场——时序异常精确定义（12-22 14:00）
+
+**实证链**：
+1. lock 记账链工作（incdbg：sat8f0 单调递增 44→47·lockdbg 同 t 读 [47,47]）
+2. **ddres 内 gatedbg 读 lock=-5**——同历元引擎侧 47 vs ddres 侧 -5——**装饰传递时序异常**
+3. 嫌疑窄化：udbias 复位（init x[ib]==0 哨兵碰撞——居中模糊度近零星每历元重复初始化+复位——上游同构但量纲/数值分布异）vs 双 pass 装饰覆盖（reassemble obs2 lock=vec![0] 未装饰）
+**残案精确规格**（下一周期开门）：①引擎逐历元 lock 轨迹全 dump（udbias 前/装饰点/记账后三采样点）定位复位源②x[ib]==0 哨兵碰撞检验（打印复位触发频次分布）③obs2 装饰补齐（平凡修复）
+**临时状态**：REFGATE 默认关——上游结构已移植——行为分歧上述三点定界——其余结构修复（test_sys/vsat 语义）全部转正——测试 335+ 绿·CI 绿
+
 ## lock 链攻坚战决算（12-22 13:00——结构修复与开放悬案）
 
 **落地转正**：①test_sys 分组全对齐（QZSS=m4/BDS=m3/SBS 入 m0/GPS-L2X 组五+qzsmodear 门）②vsat zdres 层语义（有效改正测量在场——非观测presence非成对结果）③lock/outc 记账迁移残差驱动（上游 line-3149 实证）

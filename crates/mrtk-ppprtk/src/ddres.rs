@@ -160,6 +160,16 @@ pub fn ddres_single_channel(
                         || (o.slip.get(f % nf).copied().unwrap_or(0) & 2) != 0
                         || o.azel[1] < opt.elmaskar)
                 {
+                    if std::env::var("GATEDBG").is_ok() && m == 0 && f == 0 {
+                        eprintln!(
+                            "gatedbg sat{} lock={} slip={} el={:.3} mask={:.3}",
+                            o.sat,
+                            o.lock.get(f % nf).copied().unwrap_or(0),
+                            o.slip.get(f % nf).copied().unwrap_or(0),
+                            o.azel[1],
+                            opt.elmaskar
+                        );
+                    }
                     continue;
                 }
                 if iref.is_none() || o.azel[1] >= obs[iref.unwrap()].azel[1] {
