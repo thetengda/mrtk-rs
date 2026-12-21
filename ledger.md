@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 银行层机制采收——终案最后一公里规格（12-22 20:40）
+
+**上游 set_cssr_bank_pbias 机制**（mrtk_clas.c:833-885 全采）：
+- 网络索引银行+槽位压缩（get_bias_save_point）+**discnt 有效性位域**（CLAS_DISC_VALID/NET/GLB 编码）+bflag 0x02 相位清除逻辑
+- 检索侧按位域门控有效性——**E5a INVALID 或源于：①discnt 位域检索门（我方端口缺失/错位）②get_bias_save_point 压缩错位③网络成员资格在检索层的应用**
+**下一周期开门三行级对照**（全部资产在手——纯审计无运行）：①我方银行端口 discnt/有效性位域 vs 上游②get_bias_save_point 移植保真③检索层 corrmeas 取值路径（corr.pbias 填充链——bank.rs 端口全审）
+**本窗口总结**（12-22 全天战役）：binex 直通链落地·暖机机理彻底结案（星历到达=纳入时序逐星一致）·结构修复链 6 项转正·双数据集覆盖 95%/100.1%·**精度病根压缩至 Galileo E5a 偏差有效性——银行层三对照点精锁**——全部推送 CI 绿 clippy 零 测试 335+绿
+
 ## 终案压缩——网络成员/槽位对齐（12-22 20:10——终极开门规格）
 
 **排除链完备**：信号表双侧逐字一致（GAL 12 项全同）·OBSCODES 编号一致·smode 索引机制一致·pbias 非零初始化假说死（-3.434 系实解码值）
