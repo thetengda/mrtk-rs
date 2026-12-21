@@ -1110,13 +1110,7 @@ fn main() {
                 // QZS obsdef: idx0=L1 idx1=L5 idx2=L2 — semantic L2 at obs2,
                 // L5 at obs1. NO_QZSL2 experiment legacy: disabling L2 shifts
                 // QZSS to L1+L5-only (slot1 empty)
-                NavSys::Qzs => {
-                    if std::env::var("NO_QZSL2").is_err() {
-                        [0, 2, 1]
-                    } else {
-                        [0, 2, 1]
-                    }
-                }
+                NavSys::Qzs => [0, 2, 1],
                 // GAL obsdef: idx0=E1 idx1=E5a idx2=E5b — E5b (L2-class) has
                 // no data, E5a sits at the L5-semantic slot via obs1
                 NavSys::Gal => [0, 2, 1],
