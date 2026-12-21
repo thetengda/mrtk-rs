@@ -926,3 +926,12 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **性能账终审**：nx=1204 系上游同构静态分配——非错误——运行时长 5-25min 系固有成本×环境——**精度对齐优先性能优化降级**——后续若需提速正确路径：状态压缩（活性卫星紧凑布局——上游不压缩系保真分歧需裁决）或 BLAS 链接（系统 lapack——mrtklib 同路径）
 **回归在案**：rotation PAR 覆盖 2067 系激进度差——upstream mindropsats 条件门未移植——开门修复项
 **窗口终态**：推送·master 绿·clippy 零
+
+
+## 下一窗口开门队列（12-24 20:00 精锁——优先级序）
+
+1. **rotation PAR 正确性验证**：单进程独占运行——positions vs upstream 差分——判决旋转移植是否保持/改善对齐（覆盖回归 2067 系污染样本存疑——需干净复测）
+2. **upstream mindropsats/arfilter/posvar 三件套补全**——rotation 完整保真——rtkpos.c:1889-1935
+3. **首 fix ratio 偏高终审**（终端精度线）：AR_T0 探针采收首 fix 窗 ratio/thres 序列 vs 上游 2.00/2.59/3.03→5.31——covariance 过自信定罪即水平车道错根除
+4. 性能降级项：运行时长容忍（精度优先）——如需提速：状态压缩保真裁决或系统 BLAS 链接
+**窗口终态**：推送·master 绿·clippy 零·utest 绿——全部资产/证据/规格固化
