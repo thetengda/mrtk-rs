@@ -1312,6 +1312,15 @@ fn main() {
                         t, o.sat, f, trop_corr, antr_f, osr.cbias[f], osr.pbias[f], wup_l, osr.comp_l[f],
                         corr.time[(o.sat - 1) as usize][5], cm.cpc, cm.prc, iono_c
                     );
+                    // yP终审探针: code residual without ambiguity — the complete
+                    // measurement+model chain exposed (meas identical both sides,
+                    // so differences isolate the model: geometry/clock/corrections)
+                    {
+                        let meas_p = cp_pr[f].1;
+                        let modl_p = r - CLIGHT * dts_c + cm.prc;
+                        let yp = meas_p - modl_p;
+                        eprintln!("ypcmp t{:.0} sat{} f{} yP={:.4}", t, o.sat, f, yp);
+                    }
                     eprintln!(
                         "ycomp-code sat{} f{} code={} smode0={} smode1={}",
                         o.sat,
