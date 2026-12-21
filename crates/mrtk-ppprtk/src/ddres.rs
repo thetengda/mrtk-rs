@@ -64,15 +64,21 @@ fn test_sys(sys: i32, m: usize, qzsmodear: i32, code: i32) -> bool {
     // swapped 3/4 with group 5 missing — inert on L2X-free data, live otherwise)
     const CODE_L2X: i32 = 15; // packed-index of L2X in the internal table
     let base = match m {
-        0 => (sys == 1 && code != CODE_L2X) || sys == 0x20, // GPS without L2X + SBS
-        1 => sys == 2,                                      // GLO
-        2 => sys == 4,                                      // GAL
-        3 => sys == 0x10,                                   // BDS/CMP
-        4 => sys == 8,                                      // QZS
+        // sys values follow the pipeline bitmask encoding (navsys_code):
+        // GPS=0x01 GLO=0x04 GAL=0x08 QZS=0x10 CMP=0x20 SBS=0x40 — 12-23: the
+        // table had been written against a shifted small-int encoding while the
+        // harness emits bitmasks, permuting GAL into the QZS group and QZS into
+        // the BDS group — pairing still self-grouped consistently, but the
+        // qzsmodear gate and group-4 skip logic hit the wrong constellation
+        0 => (sys == 1 && code != CODE_L2X) || sys == 0x40, // GPS without L2X + SBS
+        1 => sys == 4,                                      // GLO
+        2 => sys == 8,                                      // GAL
+        3 => sys == 0x20,                                   // BDS/CMP
+        4 => sys == 0x10,                                   // QZS
         5 => sys == 1 && code == CODE_L2X,                  // GPS L2X subgroup
         _ => false,
     };
-    base || (m == 4 && qzsmodear == 2 && sys == 1) || (m == 0 && qzsmodear == 2 && sys == 8)
+    base || (m == 4 && qzsmodear == 2 && sys == 1) || (m == 0 && qzsmodear == 2 && sys == 0x10)
 }
 
 // fidelity: validobs — both phase and code rows valid for the slot
@@ -134,7 +140,14 @@ pub fn ddres_single_channel(
             continue;
         }
         // frequency loop: phase slots then code slots
+        let nof2 = std::env::var("NO_F2").is_ok();
         for f in 0..nf * 2 {
+            if nof2 && (f % nf) == 2 {
+                continue;
+            }
+            if std::env::var("NO_L2").is_ok() && (f % nf) == 1 {
+                continue;
+            }
             let block_start = out.v.len();
             // reference selection — highest elevation valid satellite
             let mut iref: Option<usize> = None;
@@ -221,6 +234,12 @@ pub fn ddres_single_channel(
                     }
                     if layout.ib(satj as usize, f) < nx {
                         hi[layout.ib(satj as usize, f)] = -lamj;
+                    }
+                    if std::env::var("VDBG").is_ok() && v.abs() > 0.05 {
+                        eprintln!("vdbg sat{} f{} v={:.3}", satj, f, v);
+                    }
+                    if std::env::var("VDBG2").is_ok() {
+                        eprintln!("vdbg2 sat{} f{} sys{} v={:.3}", satj, f, obs[ii].sys, v);
                     }
                     out.resc.push((satj, f, v));
                     out.ri

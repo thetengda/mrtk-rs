@@ -517,13 +517,20 @@ pub fn band_of(sys: u8, idx: u8) -> u8 {
 /// then W/P/Y/M, then plain C/A/B. fidelity direction: upstream getcodepri.
 fn pri_of(sys: u8, idx: u8) -> u8 {
     match (sys, idx) {
-        (0, 9) | (0, 15) => 30,           // L1X/L2X
-        (0, 3) | (0, 10) | (0, 16) => 25, // L1W/L2W
-        (0, 2) => 20,                     // L1P
-        (3, 4) | (3, 6) | (3, 9) => 30,   // E1X/E5X variants
-        (3, 3) => 20,                     // E1C
-        (5, 4) | (5, 13) | (5, 16) => 30, // QZS X codes
-        (5, 2) | (5, 3) => 25,            // QZS L1S/L1L
+        // fidelity: upstream resolves GPS L2 to the W-semantics lane for the
+        // CLAS correction chain (conf signals declare G2W; the L2W/L2P(Y)
+        // biases are the stream's reference). X-combined tracking still wins
+        // for L1 where no W alternative exists in the correction plan.
+        // (12-23: X-first resolution picked the 2X bias entry, diverging
+        // 0.081 cycles from upstream's L2W value and biasing f1 ambiguities)
+        (0, 9) => 30,                               // L1X
+        (0, 3) | (0, 10) | (0, 16) | (0, 17) => 28, // L1W/L2W — idx17=L2W per upstream codes_gps table
+        (0, 15) => 25,                              // L2X below L2W
+        (0, 2) => 26,                               // L1P
+        (3, 4) | (3, 6) | (3, 9) => 30,             // E1X/E5X variants
+        (3, 3) => 20,                               // E1C
+        (5, 4) | (5, 13) | (5, 16) => 30,           // QZS X codes
+        (5, 2) | (5, 3) => 25,                      // QZS L1S/L1L
         (_, i) if i % 3 == 0 => 15,
         _ => 10,
     }
@@ -531,21 +538,48 @@ fn pri_of(sys: u8, idx: u8) -> u8 {
 
 /// resolved per-slot channel for a satellite — slot0=L1/E1, slot1=L5/E5a preferred
 /// else L2 (dual-frequency CLAS lane semantics).
-pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 2] {
-    let mut out: [Option<BnxChan>; 2] = [None, None];
-    let mut best = [0u8; 2];
+/// semantic three-slot lane — slot0=L1/E1, slot1=L2-class, slot2=L5/E5a.
+/// fidelity: upstream claslib layout (apply_claslib_ppprtk_obsdef — L5/E5a fixed
+/// in slot 2, GAL slot1 empty, QZSS L1/L2/L5). the legacy two-slot lane preferred
+/// L5 and discarded L2 whenever both were present — the QZSS L2 observations never
+/// entered the chain (zenith vertical-lane root cause, 12-25). upstream uses QZSS
+/// as L1+L2 dual-frequency, so the QZSS L5 channel is suppressed (trace evidence:
+/// $SAT J02 5X fix=0 lock=-5).
+pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 3] {
+    if std::env::var("CHANDBG").is_ok() && (so.prn == 8 || so.prn == 97) {
+        let inv: Vec<String> = so
+            .chans
+            .iter()
+            .take(so.nchan)
+            .map(|c| format!("{}(b{})", c.code_idx, band_of(so.sys, c.code_idx)))
+            .collect();
+        eprintln!(
+            "chandbg sys{} prn{} chans={}",
+            so.sys,
+            so.prn,
+            inv.join(",")
+        );
+    }
+    let mut out: [Option<BnxChan>; 3] = [None, None, None];
+    let mut best = [0u8; 3];
     for c in so.chans.iter().take(so.nchan) {
         let band = band_of(so.sys, c.code_idx);
+        // upstream QZSS chain is L1+L2 — L5 suppressed (see fn doc)
+        if so.sys == 5 && band == 5 {
+            continue;
+        }
+        // semantic slots: band1->0, L2-class->1, L5/E5a->2
+        // (binex bands: 1=L1/E1, 2=L2, 5=L5/E5a, 7=E5b — E5b has no upstream
+        // CLAS usage in the data, dropped)
         let slot = match band {
             1 => 0,
-            5 | 2 => 1, // L5/E5a preferred; L2 fallback — refined below
+            2 => 1,
+            5 => 2,
             _ => continue,
         };
-        let pri = pri_of(so.sys, c.code_idx) + if band == 5 { 100 } else { 0 };
-        // L5 always outranks L2 for slot1 when both present
+        let pri = pri_of(so.sys, c.code_idx);
         let cur_best = best[slot];
         if out[slot].is_none() || pri > cur_best {
-            // don't let L2 evict an already-selected L5 (the +100 handles it)
             out[slot] = Some(*c);
             best[slot] = pri;
         }

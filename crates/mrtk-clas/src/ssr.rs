@@ -277,6 +277,13 @@ pub fn decode_cssr_cb(l6: &mut L6Buf, dec: &mut [DecSsr], c: &BiasCtx, i0: usize
             i += 11;
             ssr.smode[j] = s as i32;
         }
+        if std::env::var("DECDBG").is_ok() && sat == 8 {
+            eprintln!(
+                "decpb sat8 pb0={:.3} pb17={:.3} pb19={:.3} pb25={:.3} cb0={:.3} cb17={:.3} cb19={:.3}",
+                ssr.pbias[0], ssr.pbias[17], ssr.pbias[19], ssr.pbias[25],
+                ssr.cbias[0], ssr.cbias[17], ssr.cbias[19]
+            );
+        }
         ssr.nsig = nsig[k] as i32;
     }
     l6.nbit = i as i32;
@@ -428,6 +435,9 @@ pub fn decode_cssr_bias(
             ssr.iod[5] = iod_mask;
             ssr.update_pb = true;
             ssr.update = true;
+        }
+        if std::env::var("SIGDBG").is_ok() && (sat == 8 || sat == 97) && pbflag {
+            eprintln!("sigdbg sat{} sig={:?}", sat, &sig[k][..nsig[k].min(8)]);
         }
         for j in 0..nsig[k] {
             let s = sig[k][j] as usize;

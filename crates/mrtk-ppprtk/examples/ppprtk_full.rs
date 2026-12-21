@@ -50,9 +50,9 @@ struct ReasmSat {
     sys: i32,
     rs: [f64; 6],
     dts: f64,
-    prc: [f64; 2],
-    cpc: [f64; 2],
-    cp_pr: [(f64, f64); 2],
+    prc: [f64; 3],
+    cpc: [f64; 3],
+    cp_pr: [(f64, f64); 3],
     lam: Vec<f64>,
 }
 
@@ -212,7 +212,9 @@ fn main() {
                                         (NavSys::Gps, 2) => b"1P",
                                         (NavSys::Gps, 3) => b"1W",
                                         (NavSys::Gps, 9) => b"1X",
-                                        (NavSys::Gps, 10) | (NavSys::Gps, 16) => b"2W",
+                                        (NavSys::Gps, 10)
+                                        | (NavSys::Gps, 16)
+                                        | (NavSys::Gps, 17) => b"2W",
                                         (NavSys::Gps, 15) => b"2X",
                                         (NavSys::Gps, 12) => b"2P",
                                         (NavSys::Gps, 23) | (NavSys::Gps, 25) => b"5X",
@@ -289,17 +291,27 @@ fn main() {
             }
         })
         .and_then(|p| mrtk_models::tides::read_blq(&p));
+    // fidelity: conf157 [antenna.rover] type="TRM59800.80 NONE" — the NetR9's
+    // actual antenna. (12-24 root cause: TRM55971 lookup corrected with the
+    // wrong antenna entirely — wrong PCV magnitudes and frequency splits,
+    // dataset-dependent compensation errors in the evidence matrix)
     let rcv_pcv = pcvs
         .iter()
-        .find(|p| p.atype.starts_with("TRM55971"))
+        .find(|p| p.atype.starts_with("TRM59800"))
+        .or_else(|| pcvs.iter().find(|p| p.atype.starts_with("TRM55971")))
         .or_else(|| pcvs.iter().find(|p| p.atype.starts_with("TRM")));
     if rcv_pcv.is_none() {
         eprintln!("warn: no receiver pcv found — antr correction disabled");
     }
-    let plan = SigPlan::default_layout();
+    // fidelity: upstream CLAS mode builds the semantic claslib layout
+    // (apply_claslib_ppprtk_obsdef) — L5/E5a fixed in slot 2, GAL slot1 empty,
+    // QZSS L1/L2/L5. The default physical-band layout misplaces QZSS L2.
+    let mut plan = SigPlan::default_layout();
+    mrtk_io::sigplan::apply_claslib_ppprtk_obsdef(&mut plan);
 
     let mut epochs: BTreeMap<i64, Vec<_>> = BTreeMap::new();
     for o in &obs {
+            if std::env::var("NO_SAT").map(|v| v.parse::<i32>().unwrap_or(0) == o.sat).unwrap_or(false) { continue; }
         if o.p[0] == 0.0 {
             continue;
         }
@@ -344,7 +356,11 @@ fn main() {
     let iono_flag = std::env::var("NO_IONO_EST").is_err();
     // fidelity: upstream claslib lane is kinematic (dynamics=true) — 9-state
     // position block with velocity/acceleration propagation + accel process noise
-    let mut eng = PppRtkEngine::new_dyn(2, std::env::var("DYN").is_ok(), iono_flag, 1);
+    // fidelity: upstream conf157 troposphere="off" (tropopt=0) — NO residual
+    // trop state estimation; the tropospheric delay arrives fully corrected
+    // through the CLAS grid OSR. TROP_EST=1 re-enables the legacy estimate.
+    let trop_est = if std::env::var("TROP_EST").is_ok() { 1 } else { 0 };
+    let mut eng = PppRtkEngine::new_dyn(3, std::env::var("DYN").is_ok(), iono_flag, trop_est);
     let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
     // fidelity: upstream claslib rtkrcv.toml [kalman_filter] — iono init std
     // 0.01m (STEC-pinned), process noise 0.001 with max 0.05, iono_time_const
@@ -374,7 +390,7 @@ fn main() {
         ionoopt_iflc: false,
     };
     let ddopt = DdresOpt {
-        nf: 2,
+        nf: 3,
         iono_est: iono_flag,
         trop_est: false, // fidelity: upstream tropopt=off — zero trop states
         trop_estg: false,
@@ -445,7 +461,16 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(usize::MAX);
+    let t0_run = std::time::Instant::now();
     for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
+        if std::env::var("TIMEPROBE").is_ok() && idx % 100 == 0 && idx > 0 {
+            eprintln!(
+                "timeprobe idx={} elapsed={:.1}s nx={}",
+                idx,
+                t0_run.elapsed().as_secs_f64(),
+                eng.layout.nx()
+            );
+        }
         if idx >= maxep {
             break;
         }
@@ -838,7 +863,7 @@ fn main() {
         let time = Gtime { sec, frac: 0.0 };
         let mut ddobs: Vec<DdresObs> = Vec::new();
         let mut reasm: Vec<ReasmSat> = Vec::new();
-        let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 2];
+        let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 3];
         let mut slip_obs: Vec<mrtk_ppprtk::detslp::SlipObs> = Vec::new();
         for o in epobs.iter() {
             let Some((sys, _)) = mrtk_io::sig::satno2sysprn(o.sat) else {
@@ -1082,11 +1107,11 @@ fn main() {
             }
             // signal codes per frequency slot — slot resolution by freq index
             let mut codes = [0i32; 5];
-            let mut lams = vec![0.0f64; 2];
-            let mut yv = vec![0.0f64; 4];
-            let mut cm_prc = [0.0f64; 2];
-            let mut cm_cpc = [0.0f64; 2];
-            let mut cp_pr = [(0.0f64, 0.0f64); 2];
+            let mut lams = vec![0.0f64; 3];
+            let mut yv = vec![0.0f64; 6];
+            let mut cm_prc = [0.0f64; 3];
+            let mut cm_cpc = [0.0f64; 3];
+            let mut cp_pr = [(0.0f64, 0.0f64); 3];
             // fidelity: the upstream golden lane runs GPS on L1+L2W (conf
             // signals G1C+G2W) — frequency index 1 maps to the L2 slot. the L5
             // lane stays behind L5_LANE for experiment; its bias resolution
@@ -1099,20 +1124,18 @@ fn main() {
             // fidelity: upstream gps_frequency=l1+l2 covers gps AND qzs — QZSS
             // must pair L1+L2 (obsdef_qzs default layout has L5 at index1, L2
             // at index2); Galileo pairs E1+E5a which is already index1 there
-            let base_map: [usize; 2] = if std::env::var("L5_LANE").is_ok() {
-                [0, 2]
-            } else {
-                [0, 1]
-            };
-            let slot_map: [usize; 2] = if sys == NavSys::Qzs
-                && std::env::var("L5_LANE").is_err()
-                && std::env::var("NO_QZSL2").is_err()
-            {
-                [0, 2] // QZSS L1+L2 (L2 at obsdef index2)
-            } else {
-                base_map
-            };
-            for f in 0..2usize {
+            // fidelity: upstream pair-semantic frequency slots — the engine
+            // frequency index is a SEMANTIC position (0=L1-class, 1=L2-class,
+            // 2=L5-class), not the compacted obsdef index. selfreqpair returns
+            // bitmask 2 for Galileo (E5a lives at the L5-semantic slot); slot1
+            // is the L2-class position, naturally empty for Galileo (no E5b
+            // in the data). obs slots stay obsdef-compacted; this map is the
+            // engine-freq -> obs-slot translation per system.
+            // fidelity: with the claslib semantic plan (12-26 architecture fix)
+            // the input lane places channels directly in semantic slots
+            // (0=L1-class, 1=L2-class, 2=L5/E5a) — the translation is identity.
+            let slot_map: [usize; 3] = [0, 1, 2];
+            for f in 0..3usize {
                 let slot = slot_map[f];
                 let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
                 if fnum <= 0 {
@@ -1133,7 +1156,7 @@ fn main() {
                 // (meters); only nonzero entries exist for QZSS code in the
                 // NetR9 table (J1P −4.37ns, J2P −11.34ns); frequency number is
                 // the RINEX band of the slot
-                if p != 0.0 {
+                if p != 0.0 && std::env::var("NO_ISB").is_err() {
                     if let Some(tbl) = isb_table() {
                         let (syl, fnum) = match (sys, slot) {
                             (NavSys::Qzs, 0) => ('J', 1u8),
@@ -1168,7 +1191,12 @@ fn main() {
                 }
                 let two = [(packed >> 8) as u8 as char, (packed & 0xFF) as u8 as char];
                 let label: String = two.iter().collect();
-                codes[f] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
+                // fidelity: corrmeas iterates codes in obsdef-compacted order
+                // (obs-slot positions) — writing at the semantic engine index f
+                // misplaced Galileo/QZSS L5-class codes, so bias_smode never
+                // matched them and the L5 corrections stayed invalid (12-23
+                // root cause of the f2 residual poisoning)
+                codes[slot] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
             }
             if std::env::var("SLOT_DEBUG").is_ok() && n_epochs == 100 {
                 eprintln!(
@@ -1292,6 +1320,9 @@ fn main() {
             };
             let trop_corr =
                 mrtk_clas::zdres::prectrop_apply(ztd_ratio, zwd_ratio, tdv_u, twv_u, m_d, m_w);
+            if std::env::var("TROPDBG").is_ok() && o.sat == 8 {
+                println!("tropdbg t={t:.0} corr={trop_corr:.3}");
+            }
             if n_epochs == 0 && o.sat == 26 {
                 println!("tropprobe: ztdr={ztd_ratio:.3} zwdr={zwd_ratio:.3} md={m_d:.2} mw={m_w:.2} wsum={wsum:.2}");
             }
@@ -1419,18 +1450,26 @@ fn main() {
                 }
             }
             // assemble corrections per freq → y vector (phase m, code m)
-            for f in 0..2usize {
+            for f in 0..3usize {
                 if cp_pr[f].1 == 0.0 {
                     continue;
                 }
-                // fidelity: clas_osr_zdres — upstream unconditionally skips the
-                // Galileo second-frequency slot in residual formation
-                // ("Keep CLAS PPP-RTK Galileo slots aligned with upstream:
-                // slot 1 is not used") — Galileo enters single-frequency
-                if sys == NavSys::Gal && f == 1 {
+                // fidelity: clas_osr_zdres — upstream skips the Galileo L2-class
+                // slot only because its slot is naturally empty; where E5b data
+                // exists (conf carries E7Q) upstream processes it — the 12-23
+                // armor created an init/formation mismatch (rows without
+                // ambiguity states, millions-scale residuals) and is removed;
+                // the bias-validity guard below is the upstream-consistency gate
+                if std::env::var("GALF1_OFF").is_ok() && sys == NavSys::Gal && f == 1 {
                     continue;
                 }
-                if osr.pbias[f] <= -9000.0 || osr.cbias[f] <= -9000.0 {
+                // fidelity: correction arrays are obsdef-compacted (obs-slot
+                // order) while f is the engine semantic slot — translate via
+                // slot_map (12-23: reading them unmapped cross-wired Galileo
+                // and QZSS slot1/slot2 corrections, the millions-scale residual
+                // chain)
+                let fc = slot_map[f];
+                if osr.pbias[fc] <= -9000.0 || osr.cbias[fc] <= -9000.0 {
                     continue;
                 }
                 let fi = lams[f] / lams[0];
@@ -1444,7 +1483,12 @@ fn main() {
                 // dataset-specific errors, not the root cause. suspect: L2
                 // compact-slot-4 fallback or PCV projection sign. investigation
                 // gates: ANT_ON enables, FLIP_ANT flips (ledger exception).
-                let antr_f = if std::env::var("ANT_ON").is_err() {
+                // 12-24 verdict: antr values bit-aligned with upstream OSRRES
+                // (sat8 f0 -0.0723 vs -0.072) — upstream applies the correction
+                // unconditionally, so parity requires default-on. The residual
+                // horizontal regression is independent lane-error exposure,
+                // not antenna error (evidence matrix in NFREQ3_PLAN.md).
+                let antr_f = if std::env::var("ANT_OFF").is_ok() {
                     0.0
                 } else {
                     match rcv_pcv {
@@ -1462,10 +1506,20 @@ fn main() {
                             // back to the compact slot-4 entry when present
                             // (upstream reader ignores constellation prefixes;
                             // multi-GNSS ANTEX entries compact L2 there)
-                            if ai == 1 && !pcv.var[4].iter().all(|&v| v == 0.0) {
+                            // 12-24 verdict: our ANTEX parser stores G02 at
+                            // slot1 (verified bit-exact against the file) —
+                            // the upstream compact-table fallback misdirects
+                            // L2 to slot4, whose content is the multi-GNSS
+                            // compaction lane, NOT the G02 row (var5 -0.00140
+                            // vs true -0.00178). NO_ANTFB gate isolates the
+                            // fallback for the A/B verdict.
+                            if std::env::var("NO_ANTFB").is_err()
+                                && ai == 1
+                                && !pcv.var[4].iter().all(|&v| v == 0.0)
+                            {
                                 ai = 4;
                             }
-                            if std::env::var("ANT_DEBUG").is_ok() && n_epochs == 30 && f == 0 {
+                            if std::env::var("ANT_DEBUG").is_ok() && n_epochs == 5 {
                                 eprintln!(
                                     "antdbg sat{} ai={} off={:?}",
                                     o.sat,
@@ -1570,7 +1624,7 @@ fn main() {
                 {
                     0.0
                 } else {
-                    osr.cbias[f]
+                    osr.cbias[fc]
                 };
                 // fidelity: shapiro relativistic correction (upstream posopt[7]
                 // relativity gate — the clas conf enables it)
@@ -1592,15 +1646,39 @@ fn main() {
                         iono_c,
                         fi,
                         cb_use,
-                        osr.pbias[f],
+                        osr.pbias[fc],
                         wup_l,
-                        osr.comp_l[f],
+                        osr.comp_l[fc],
                     )
                 };
+                if std::env::var("IONODBG").is_ok() && o.sat == 8 {
+                    println!("ionodbg t={t:.0} iono={:.4}", osr.iono);
+                }
+                if std::env::var("ANTRDBG").is_ok() && o.sat == 8 {
+                    println!(
+                        "antrdbg t={t:.0} antr=({:.4},{:.4},{:.4})",
+                        osr.antr[0],
+                        osr.antr[1],
+                        osr.antr.get(2).copied().unwrap_or(0.0)
+                    );
+                }
                 if std::env::var("CPCSERIES_DEBUG").is_ok() && o.sat == 29 {
                     eprintln!(
                         "cpcseries t={:.0} pb0={:.3} pb1={:.3} cb0={:.3} iono={:.3}",
                         t, osr.pbias[0], osr.pbias[1], osr.cbias[0], osr.iono
+                    );
+                }
+                if std::env::var("PBDBG").is_ok() {
+                    eprintln!(
+                        "pb t{:.0} sat{} pb=({:.3},{:.3},{:.3}) cb=({:.3},{:.3},{:.3})",
+                        t,
+                        o.sat,
+                        osr.pbias[0],
+                        osr.pbias[1],
+                        osr.pbias.get(2).copied().unwrap_or(-99999.0),
+                        osr.cbias[0],
+                        osr.cbias[1],
+                        osr.cbias.get(2).copied().unwrap_or(-99999.0)
                     );
                 }
                 if std::env::var("YCOMP_DEBUG").is_ok() && (n_epochs % 300 == 100) {
@@ -1646,7 +1724,7 @@ fn main() {
                 // corrected measurements); ddres differences them and the
                 // filter states carry the post-correction residual iono/trop/amb
                 yv[f] = cp_pr[f].0 * lams[f] - modl_ph;
-                yv[2 + f] = cp_pr[f].1 - modl_pr;
+                yv[3 + f] = cp_pr[f].1 - modl_pr;
                 cm_prc[f] = cm.prc;
                 cm_cpc[f] = cm.cpc;
                 if std::env::var("ZDY_SERIES").is_ok() {
@@ -1656,7 +1734,7 @@ fn main() {
                         o.sat,
                         f,
                         yv[f],
-                        yv[2 + f]
+                        yv[3 + f]
                     );
                 }
                 if std::env::var("ZDY_DEBUG").is_ok() && (1566922200.0 - t).abs() < 0.5 {
@@ -1665,7 +1743,7 @@ fn main() {
                         o.sat,
                         f,
                         yv[f],
-                        yv[2 + f]
+                        yv[3 + f]
                     );
                 }
                 if std::env::var("CODE_ONLY").is_ok() {
@@ -1675,10 +1753,11 @@ fn main() {
             }
             slip_obs.push(mrtk_ppprtk::detslp::SlipObs {
                 sat: o.sat,
-                l: vec![cp_pr[0].0, cp_pr[1].0],
+                l: vec![cp_pr[0].0, cp_pr[1].0, cp_pr[2].0],
                 lli: vec![
                     o.lli.first().copied().unwrap_or(0),
                     o.lli.get(1).copied().unwrap_or(0),
+                    o.lli.get(2).copied().unwrap_or(0),
                 ],
                 lam: lams.clone(),
             });
@@ -1689,8 +1768,8 @@ fn main() {
                 e,
                 azel: [azel[0], azel[1]],
                 lam: lams,
-                lock: vec![0; 2],
-                slip: vec![0; 2],
+                lock: vec![0; 3],
+                slip: vec![0; 3],
             });
             // reassembly capture: per-satellite geometric inputs for the
             // upstream SND-pass re-linearization (reassemble with updated rr)
@@ -1794,11 +1873,12 @@ fn main() {
                 );
             }
         }
-        if std::env::var("BISOBS_DEBUG").is_ok() && (1566921639.0 - t).abs() < 0.5 {
+        if std::env::var("BISOBS_DEBUG").is_ok() {
             eprintln!(
-                "bisobs f0={} f1={}",
+                "bisobs f0={} f1={} f2={}",
                 bias_obs[0].len(),
-                bias_obs.get(1).map(|v| v.len()).unwrap_or(0)
+                bias_obs.get(1).map(|v| v.len()).unwrap_or(0),
+                bias_obs.get(2).map(|v| v.len()).unwrap_or(0)
             );
         }
         // upstream SND-pass reassembly closure: rebuild residuals with the
@@ -1824,11 +1904,33 @@ fn main() {
                 if az2.1[1] <= 0.0 {
                     continue;
                 }
-                let mut yv2 = vec![0.0f64; 4];
-                for f in 0..2usize {
+                // fidelity: reassembly must preserve first-pass validity — a
+                // slot whose measurement never entered the residual chain
+                // (cp_pr zero) must stay zero in yv2; writing the bare
+                // geometric base there produced nonzero ~20M-meter rows that
+                // validobs then accepted, forming the millions-scale residual
+                // chain that poisoned chi and stalled ratio convergence
+                // (12-23). width widened to the 3-slot layout.
+                if std::env::var("REASMDBG").is_ok() {
+                    eprintln!(
+                        "reasm sat{} cp=({:.1},{:.1})|({:.1},{:.1})|({:.1},{:.1})",
+                        rsat.sat,
+                        rsat.cp_pr[0].0,
+                        rsat.cp_pr[0].1,
+                        rsat.cp_pr[1].0,
+                        rsat.cp_pr[1].1,
+                        rsat.cp_pr[2].0,
+                        rsat.cp_pr[2].1
+                    );
+                }
+                let mut yv2 = vec![0.0f64; 6];
+                for f in 0..3usize {
+                    if rsat.cp_pr[f].0 == 0.0 && rsat.cp_pr[f].1 == 0.0 {
+                        continue;
+                    }
                     let base = r2 - mrtk_clas::zdres::CLIGHT * rsat.dts;
                     yv2[f] = rsat.cp_pr[f].0 * rsat.lam[f] - (base + rsat.cpc[f]);
-                    yv2[2 + f] = rsat.cp_pr[f].1 - (base + rsat.prc[f]);
+                    yv2[3 + f] = rsat.cp_pr[f].1 - (base + rsat.prc[f]);
                 }
                 out.push(DdresObs {
                     sat: rsat.sat,
@@ -1837,8 +1939,8 @@ fn main() {
                     e: e2,
                     azel: [az2.1[0], az2.1[1]],
                     lam: rsat.lam.clone(),
-                    lock: vec![0; 2],
-                    slip: vec![0; 2],
+                    lock: vec![0; 3],
+                    slip: vec![0; 3],
                 });
             }
             out
@@ -2006,6 +2108,42 @@ fn main() {
                 "epoch dbg t={sec} nobs={nobs} pre_x0={pre_x0:.2} pre_p0={pre_p0:.3e} stat={} ns={} nx={nx_dbg}",
                 eng.sol.stat, eng.sol.ns
             );
+        }
+        // IONO_T=<unix>: dump slant iono estimation states per satellite at the
+        // target epoch for the upstream $ION comparison (12-24 vertical audit)
+        if let Ok(w) = std::env::var("IONO_T") {
+            let scan_mode = w == "scan";
+            let t0 = w.parse::<f64>().unwrap_or(f64::NAN);
+            if scan_mode || t0.is_finite() {
+                if (sec as f64 - t0).abs() < 0.5
+                    || (scan_mode && sec % 300 == 0)
+                {
+                    let layout = &eng.layout;
+                    let mut rows: Vec<(usize, f64)> = Vec::new();
+                    for si in 0..eng.ssat.len() {
+                        if eng.ssat[si].vsat.iter().any(|&v| v) || eng.ssat[si].el > 0.0 {
+                            let ii = layout.ii(si + 1);
+                            if ii < eng.x.len() {
+                                rows.push((si + 1, eng.x[ii]));
+                            }
+                        }
+                    }
+                    rows.sort_by_key(|(sat, _)| *sat);
+                    for (sat, val) in rows {
+                        eprintln!("ionoest t{sec} sat{} {:.6}", sat, val);
+                    }
+                    // fix-flag spectrum — upstream $SAT fix column comparison
+                    for (si, ss) in eng.ssat.iter().enumerate() {
+                        if ss.vsat.iter().any(|&v| v) {
+                            eprintln!(
+                                "fixflags t{sec} sat{} f{}",
+                                si + 1,
+                                ss.fix.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("")
+                            );
+                        }
+                    }
+                }
+            }
         }
         if std::env::var("COV_DEBUG").is_ok() && n_epochs.is_multiple_of(20) {
             let layout = &eng.layout;

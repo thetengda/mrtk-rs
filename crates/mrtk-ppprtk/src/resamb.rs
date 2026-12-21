@@ -126,6 +126,9 @@ pub fn ddmat(
                 {
                     ind_i.push(layout.ib(ri + 1, f) - na);
                     ind_j.push(layout.ib(sj + 1, f) - na);
+                    if std::env::var("PAIRDBG").is_ok() {
+                        eprintln!("pair m={} f={} ref={} mem={}", m, f, ri + 1, sj + 1);
+                    }
                 }
             }
         }
@@ -138,12 +141,13 @@ pub fn ddmat(
 }
 
 fn ssys_match(sys: i32, m: usize) -> bool {
+    // bitmask encoding aligned with test_sys/navsys_code (12-23 fix)
     match m {
-        0 => sys == 1,
-        1 => sys == 2,
-        2 => sys == 4,
-        3 => sys == 0x10,
-        4 => sys == 8,
+        0 => sys == 1 || sys == 0x40,
+        1 => sys == 4,
+        2 => sys == 8,
+        3 => sys == 0x20,
+        4 => sys == 0x10,
         // m=5 GPS-L2C group requires per-signal code discrimination upstream
         // (test_sys checks the L2C code) — not separable in the simplified port
         5 => false,
@@ -265,7 +269,23 @@ pub fn resamb_validate(
         bias_fixed: Vec::new(),
         pairs_used,
     };
-    if s[0] <= 0.0 || ratio < thres || nb == 0 {
+    // fidelity: upstream F-test — thres=qf[alpha][nb-1] with alpha=5 (10% per
+    // conf ambiguity_resolution.thresholds alpha="10%"); the fixed-3.0 gate had
+    // rejected upstream-passing ratios 2.0-2.6, blocking early fixes (12-23)
+    // fidelity: upstream effective thresholds are the qf row-4 values —
+    // trace evidence: nb=8 thres=2.59, nb=6 thres=3.05 match qf[4][dof]
+    // exactly (12-24 terminal audit). the row-5 recompute made validation
+    // ~25% more lenient than upstream: wrong-lane fixes passed at ratios
+    // 1.7-2.1 that upstream rejects (ratio 1.70 @nb12 passed vs upstream
+    // gate 2.15). use the caller-passed row-4 threshold.
+    let thres_eff = if nb >= 2 && thres > 0.0 {
+        thres
+    } else if nb >= 2 && nb - 1 < 60 {
+        QF[4][nb - 1]
+    } else {
+        1.5
+    };
+    if s[0] <= 0.0 || ratio < thres_eff || nb == 0 {
         return out;
     }
     let (mut y, mut qb, qab) = resamb_assemble(x, p, layout, pairs, nx);
@@ -391,12 +411,12 @@ mod tests {
         for _ in 0..300 {
             ssat.push(SsatAr {
                 sys: 0,
-                lock: vec![0, 0],
+                lock: vec![0, 0, 0],
                 slip: vec![0, 0],
                 vsat: vec![false, false],
                 el: 0.0,
                 fix: vec![0, 0],
-                outc: vec![0, 0],
+                outc: vec![0, 0, 0],
             });
         }
         for s in 1..=3usize {

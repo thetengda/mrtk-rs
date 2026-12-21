@@ -56,6 +56,9 @@ pub struct PppRtkEngine {
     pub sol: Solution,
     /// float-persistence counter (fidelity: prtk_ctx.float_count)
     pub float_count: usize,
+    /// rotating partial-AR exclusion state — the last satellite excluded by
+    /// the rotation (fidelity: rtk_t.excsat in manage_amb_LAMBDA)
+    pub excsat: i32,
     pub prev_time: f64,
 }
 
@@ -86,12 +89,12 @@ impl PppRtkEngine {
             ssat: (0..300)
                 .map(|_| crate::resamb::SsatAr {
                     sys: 0,
-                    lock: vec![0; nf.max(2)],
-                    slip: vec![0; nf.max(2)],
-                    vsat: vec![false; nf.max(2)],
+                    lock: vec![0; nf.max(3)],
+                    slip: vec![0; nf.max(3)],
+                    vsat: vec![false; nf.max(3)],
                     el: 0.0,
                     fix: vec![0; nf.max(2)],
-                    outc: vec![0u32; nf.max(2)],
+                    outc: vec![0u32; nf.max(3)],
                 })
                 .collect(),
             sol: Solution {
@@ -103,6 +106,7 @@ impl PppRtkEngine {
                 refid: 0,
             },
             float_count: 0,
+            excsat: 0,
             prev_time: 0.0,
         }
     }
@@ -310,6 +314,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             inp.time_gps_s, eng.ssat[7].lock
         );
     }
+    if std::env::var("XIBDBG").is_ok() {
+        for f in 0..3usize {
+            let ib = eng.layout.ib(68, f);
+            eprintln!(
+                "xib sat68 f{} x={:.3}",
+                f,
+                eng.x.get(ib).copied().unwrap_or(-999.0)
+            );
+        }
+    }
     udbias(
         &mut eng.x,
         &mut eng.p,
@@ -505,6 +519,24 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     if kacc == 0 {
         eng.sol.stat = SOLQ_NONE;
         return;
+    }
+    if std::env::var("ROWSCAN").is_ok() {
+        // per-satellite DD row participation — decisive iono-freeze audit:
+        // count rows in which each satellite's iono coefficient is nonzero
+        let mut counts: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let layout = &eng.layout;
+        for row in 0..kacc {
+            for si in 0..60usize {
+                let ii = layout.ii(si + 1);
+                if ii < nx && h_acc[ii + row * nx].abs() > 1e-12 {
+                    *counts.entry(si + 1).or_insert(0) += 1;
+                }
+            }
+        }
+        let mut keys: Vec<usize> = counts.keys().copied().collect();
+        keys.sort();
+        let dump: Vec<String> = keys.iter().map(|k| format!("s{}:{}", k, counts[k])).collect();
+        eprintln!("rowscan t={:.0} {}", inp.time_gps_s, dump.join(" "));
     }
     let upd = match filter2_update(&eng.x, &eng.p, &h_acc, &v_acc, &r_acc, nx, kacc) {
         Some(u) => u,
@@ -1092,7 +1124,13 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 }
                 eprintln!();
             }
+            if std::env::var("STAGE").is_ok() {
+                eprintln!("stage pre-lambda nb={}", pairs.nb);
+            }
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
+            if std::env::var("STAGE").is_ok() {
+                eprintln!("stage post-lambda info={}", info);
+            }
             if info == 0 {
                 let b: Vec<f64> = f_out[..pairs.nb].to_vec();
                 // fidelity: upstream thres=qf[alphaar][nb-1] — F-test table
@@ -1112,6 +1150,18 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         "ar validate ratio={:.2} fixed={} chisq={:.2}",
                         res.ratio, res.fixed, eng.chisq
                     );
+                }
+                if let Ok(w) = std::env::var("AR_T0") {
+                    // first-fix window probe: AR_T0=<unix epoch start> prints
+                    // ratio/thres/nb per validation for 150s from the anchor
+                    if let Ok(t0) = w.parse::<f64>() {
+                        if (t0..t0 + 150.0).contains(&inp.time_gps_s) {
+                            eprintln!(
+                                "arval t={:.0} ratio={:.2} thres={:.2} nb={} fixed={}",
+                                inp.time_gps_s, res.ratio, thres, pairs.nb, res.fixed
+                            );
+                        }
+                    }
                 }
                 eng.sol.ratio = res.ratio;
                 // fidelity: upstream validates the fix by POST-fix chi-square —
@@ -1245,12 +1295,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // the cascade that motivated the single-round default was an
                     // artifact of the Galileo-poisoned ignition window, not the
                     // mechanism itself (GALDELAY experiment: +136/3433/0.092)
-                    let par_rounds = if std::env::var("NO_PARPERM").is_ok() {
-                        1
-                    } else {
-                        4
-                    };
+                    // fidelity: upstream ppp_rtk PAR is the subset search
+                    // (mrtk_ppp_rtk.c:3195-3235): armaxdelsat=4 compounding
+                    // rounds, each trialling every elevation-sorted candidate;
+                    // the manage_amb_LAMBDA rotation belongs to the legacy RTK
+                    // lane, not this one (12-24 reversal)
+                    let par_rounds = 4;
                     for _round in 0..par_rounds {
+                        if std::env::var("STAGE").is_ok() {
+                            eprintln!("stage par-round");
+                        }
                         if fixed_final {
                             break;
                         }
@@ -1333,10 +1387,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                     if std::env::var("AR_DEBUG").is_ok() {
                                         eprintln!("par chi2={:.2} ratio={:.2}", chi2, res2.ratio);
                                     }
+                                    eng.excsat = si as i32 + 1;
+                                    // fidelity: upstream PAR validation is the ratio test
+                                    // alone — no chi gate on this path. the constant-valued
+                                    // postfix chi (182569 across all trials) was a constructive
+                                    // deadlock: it evaluated epoch-level accumulators, not the
+                                    // fixed-solution postfit. PFCHI_GATE re-enables the legacy gate.
                                     if res2.fixed
-                                        && (chi2 < inp.thres_fix.max(1.0)
-                                            || std::env::var("CHI_OFF").is_ok()
-                                            || std::env::var("NO_PFCHI_GATE").is_ok())
+                                        && (std::env::var("PFCHI_GATE").is_err()
+                                            || chi2 < inp.thres_fix.max(1.0)
+                                            || std::env::var("CHI_OFF").is_ok())
                                     {
                                         if std::env::var("AR_DEBUG").is_ok() {
                                             eprintln!(
