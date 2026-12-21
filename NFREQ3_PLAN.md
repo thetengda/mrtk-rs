@@ -424,3 +424,11 @@ if (sys & SYS_GAL) {
 **新嫌疑**：sat97(QZSS) codes=[12,26,0]——**idx2(L2 位)=0 缺失**——QZSS L2 码写入路径断裂（2X 应落 idx2）——且 idx1=26 系 L5 正确——**L2 观测/写入链审计为开门首查**（l1=0 快照期 L5 相位亦零——数据有效性时点结构待分解）
 **精度回退重估**：Galileo 精确匹配后改正正确——0.340 回退或系 QZSS L2 改正缺失致 L2 行带错改正——**L2 链修复后预期双收**
 **窗口终态**：分支推送·master 绿·utest 绿
+
+
+## obsdef 布局终审——slot_map 设计正确确认（12-23 20:50）
+
+**实查**：默认布局 GPS[1,2,5]·GAL[E1,E5a,E5b]·QZS[L1,L5,L2]——slot_map 翻译设计正确——**但 upstream claslib obsdef 系语义位布局（GAL idx1 空/QZS idx1=L2 idx2=L5）**——上游真架构=claslib obsdef+恒等映射——我方=默认 obsdef+slot_map 翻译——**功能等价路径差在案**——远期统一方向：迁移 claslib obsdef（mrtk-opt legacy.rs:2493 已应用于 opt 链——harness 未同步——**架构一致性债**）
+**QZSS L2 码 idx2=0 快照待分解**（时点 artifact vs 写入断裂——pairdbg 证据倾向时点）
+**精度 0.340 回退攻坚下一周期开门**：逐星逐槽稳态残差谱复核（修复后 VDBG2 重测——f2 是否仍 14.7m——若改善则精度回退另有生源——若依旧则改正仍未到位）——一发决胜
+**窗口终态**：首 fix +125/覆盖 3459·分支推送·master 绿·utest 绿
