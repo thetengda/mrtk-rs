@@ -272,10 +272,16 @@ pub fn resamb_validate(
     // fidelity: upstream F-test — thres=qf[alpha][nb-1] with alpha=5 (10% per
     // conf ambiguity_resolution.thresholds alpha="10%"); the fixed-3.0 gate had
     // rejected upstream-passing ratios 2.0-2.6, blocking early fixes (12-23)
-    let thres_eff = if std::env::var("THRESAR_FIXED").is_ok() {
+    // fidelity: upstream effective thresholds are the qf row-4 values —
+    // trace evidence: nb=8 thres=2.59, nb=6 thres=3.05 match qf[4][dof]
+    // exactly (12-24 terminal audit). the row-5 recompute made validation
+    // ~25% more lenient than upstream: wrong-lane fixes passed at ratios
+    // 1.7-2.1 that upstream rejects (ratio 1.70 @nb12 passed vs upstream
+    // gate 2.15). use the caller-passed row-4 threshold.
+    let thres_eff = if nb >= 2 && thres > 0.0 {
         thres
     } else if nb >= 2 && nb - 1 < 60 {
-        QF[5][nb - 1]
+        QF[4][nb - 1]
     } else {
         1.5
     };
