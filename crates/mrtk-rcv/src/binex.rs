@@ -538,7 +538,14 @@ fn pri_of(sys: u8, idx: u8) -> u8 {
 
 /// resolved per-slot channel for a satellite — slot0=L1/E1, slot1=L5/E5a preferred
 /// else L2 (dual-frequency CLAS lane semantics).
-pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 2] {
+/// semantic three-slot lane — slot0=L1/E1, slot1=L2-class, slot2=L5/E5a.
+/// fidelity: upstream claslib layout (apply_claslib_ppprtk_obsdef — L5/E5a fixed
+/// in slot 2, GAL slot1 empty, QZSS L1/L2/L5). the legacy two-slot lane preferred
+/// L5 and discarded L2 whenever both were present — the QZSS L2 observations never
+/// entered the chain (zenith vertical-lane root cause, 12-25). upstream uses QZSS
+/// as L1+L2 dual-frequency, so the QZSS L5 channel is suppressed (trace evidence:
+/// $SAT J02 5X fix=0 lock=-5).
+pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 3] {
     if std::env::var("CHANDBG").is_ok() && (so.prn == 8 || so.prn == 97) {
         let inv: Vec<String> = so
             .chans
@@ -553,20 +560,26 @@ pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 2] {
             inv.join(",")
         );
     }
-    let mut out: [Option<BnxChan>; 2] = [None, None];
-    let mut best = [0u8; 2];
+    let mut out: [Option<BnxChan>; 3] = [None, None, None];
+    let mut best = [0u8; 3];
     for c in so.chans.iter().take(so.nchan) {
         let band = band_of(so.sys, c.code_idx);
+        // upstream QZSS chain is L1+L2 — L5 suppressed (see fn doc)
+        if so.sys == 5 && band == 5 {
+            continue;
+        }
+        // semantic slots: band1->0, L2-class->1, L5/E5a->2
+        // (binex bands: 1=L1/E1, 2=L2, 5=L5/E5a, 7=E5b — E5b has no upstream
+        // CLAS usage in the data, dropped)
         let slot = match band {
             1 => 0,
-            5 | 2 => 1, // L5/E5a preferred; L2 fallback — refined below
+            2 => 1,
+            5 => 2,
             _ => continue,
         };
-        let pri = pri_of(so.sys, c.code_idx) + if band == 5 { 100 } else { 0 };
-        // L5 always outranks L2 for slot1 when both present
+        let pri = pri_of(so.sys, c.code_idx);
         let cur_best = best[slot];
         if out[slot].is_none() || pri > cur_best {
-            // don't let L2 evict an already-selected L5 (the +100 handles it)
             out[slot] = Some(*c);
             best[slot] = pri;
         }

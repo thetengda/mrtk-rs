@@ -303,7 +303,11 @@ fn main() {
     if rcv_pcv.is_none() {
         eprintln!("warn: no receiver pcv found — antr correction disabled");
     }
-    let plan = SigPlan::default_layout();
+    // fidelity: upstream CLAS mode builds the semantic claslib layout
+    // (apply_claslib_ppprtk_obsdef) — L5/E5a fixed in slot 2, GAL slot1 empty,
+    // QZSS L1/L2/L5. The default physical-band layout misplaces QZSS L2.
+    let mut plan = SigPlan::default_layout();
+    mrtk_io::sigplan::apply_claslib_ppprtk_obsdef(&mut plan);
 
     let mut epochs: BTreeMap<i64, Vec<_>> = BTreeMap::new();
     for o in &obs {
@@ -1127,24 +1131,10 @@ fn main() {
             // is the L2-class position, naturally empty for Galileo (no E5b
             // in the data). obs slots stay obsdef-compacted; this map is the
             // engine-freq -> obs-slot translation per system.
-            let slot_map: [usize; 3] = match sys {
-                // QZS obsdef: idx0=L1 idx1=L5 idx2=L2 — semantic L2 at obs2,
-                // L5 at obs1. NO_QZSL2 experiment legacy: disabling L2 shifts
-                // QZSS to L1+L5-only (slot1 empty)
-                NavSys::Qzs => [0, 2, 1],
-                // GAL obsdef: idx0=E1 idx1=E5a idx2=E5b — E5b (L2-class) has
-                // no data, E5a sits at the L5-semantic slot via obs1
-                // GALCPT experiment: compacted fallback isolating slot mechanics
-                NavSys::Gal => {
-                    if std::env::var("GALCPT").is_ok() {
-                        [0, 1, 2]
-                    } else {
-                        [0, 2, 1]
-                    }
-                }
-                // GPS/SBS obsdef already semantic-aligned (idx0=L1 idx1=L2 idx2=L5)
-                _ => [0, 1, 2],
-            };
+            // fidelity: with the claslib semantic plan (12-26 architecture fix)
+            // the input lane places channels directly in semantic slots
+            // (0=L1-class, 1=L2-class, 2=L5/E5a) — the translation is identity.
+            let slot_map: [usize; 3] = [0, 1, 2];
             for f in 0..3usize {
                 let slot = slot_map[f];
                 let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
