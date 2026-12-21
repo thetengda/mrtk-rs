@@ -1123,6 +1123,18 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         res.ratio, res.fixed, eng.chisq
                     );
                 }
+                if let Ok(w) = std::env::var("AR_T0") {
+                    // first-fix window probe: AR_T0=<unix epoch start> prints
+                    // ratio/thres/nb per validation for 150s from the anchor
+                    if let Ok(t0) = w.parse::<f64>() {
+                        if (t0..t0 + 150.0).contains(&inp.time_gps_s) {
+                            eprintln!(
+                                "arval t={:.0} ratio={:.2} thres={:.2} nb={} fixed={}",
+                                inp.time_gps_s, res.ratio, thres, pairs.nb, res.fixed
+                            );
+                        }
+                    }
+                }
                 eng.sol.ratio = res.ratio;
                 // fidelity: upstream validates the fix by POST-fix chi-square —
                 // residuals recomputed against the fixed solution (linear
