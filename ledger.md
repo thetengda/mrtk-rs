@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## vintage 悬案激活为终案（12-21 19:45——排查收敛终点）
+
+**排除收官**：corrmeas 六道闸行级全对齐（bias 年龄/smode/STEC 可用/stec-pbias[0,30)/stec-orbit±30/pbias-cbias[-30,0]）·无效星丢弃链存在——**闸门无罪**
+**终局嫌疑唯一化**：nb18 vs nb8 分歧只剩**改正可用性时序**——vintage 检索语义（AUDIT item 3 考古悬案——全程唯一未决项升级为终案）——我方 bank 检索提前放行改正（上游按到达时序逐星解锁）
+**判决实验设计（下一周期开门零成本）**：CORR/probe 提取我方逐星改正首次可用时刻 vs 上游纳入时间表（E09/E13+39·E26+45·E21+54·E04+57·E23+60·E33+63·E06+752）——提前即定罪——随后行级对照 bank 检索（vintage 语义——上游 clas_osr.c corr 选取行级考古为最终实施规格）
+**顺带发现待核**：lock 初值语义（upstream -minlock 起计 vs 我方 engine.rs:783 直接+1——6 历元纳入提前量——次级分歧在案）
+
 ## ★★★ 点火机制定罪闭环——vsat/lock 语义为病根（12-21 19:30）
 
 **决定性定量对照**：收敛窗我方 DD 集 **nb=18** vs 上游同窗 **nb=8**——covariance 对照探针（qbdiag）落地即破案
