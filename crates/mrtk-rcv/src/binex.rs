@@ -539,16 +539,6 @@ fn pri_of(sys: u8, idx: u8) -> u8 {
 /// resolved per-slot channel for a satellite — slot0=L1/E1, slot1=L5/E5a preferred
 /// else L2 (dual-frequency CLAS lane semantics).
 pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 2] {
-    // legacy two-slot lane retained for callers that only consume L1+L5/L2-fallback
-    let three = resolve_slots3(so);
-    [three[0], three[1]]
-}
-
-/// three-slot lane — slot0=L1/E1, slot1=L5/E5a, slot2=L2. fidelity: upstream
-/// streams QZSS as L1+L5+L2 (obsdef L1L5L2) and pairs L1+L2 for AR; the legacy
-/// two-slot lane discarded the L2 channel whenever L5 was present, which dropped
-/// the QZSS L2 observations at input (zenith J02 vertical-lane root cause, 12-25).
-pub fn resolve_slots3(so: &BnxSatObs) -> [Option<BnxChan>; 3] {
     if std::env::var("CHANDBG").is_ok() && (so.prn == 8 || so.prn == 97) {
         let inv: Vec<String> = so
             .chans
@@ -563,35 +553,20 @@ pub fn resolve_slots3(so: &BnxSatObs) -> [Option<BnxChan>; 3] {
             inv.join(",")
         );
     }
-    let mut out: [Option<BnxChan>; 3] = [None, None, None];
-    let mut best = [0u8; 3];
+    let mut out: [Option<BnxChan>; 2] = [None, None];
+    let mut best = [0u8; 2];
     for c in so.chans.iter().take(so.nchan) {
         let band = band_of(so.sys, c.code_idx);
-        // per-system obsdef-compacted slot positions (upstream layouts):
-        // GPS/SBS idx0=L1 idx1=L2 idx2=L5 — QZSS idx0=L1 idx1=L5 idx2=L2 —
-        // GAL idx0=E1 idx1=E5a idx2=E5b(E5b rarely present in CLAS data)
         let slot = match band {
             1 => 0,
-            5 => {
-                if so.sys == 0 || so.sys == 2 {
-                    2 // GPS/SBS: L5 at obsdef idx2
-                } else {
-                    1 // QZSS/GAL: L5/E5a at obsdef idx1
-                }
-            }
-            2 => {
-                if so.sys == 0 || so.sys == 2 {
-                    1 // GPS/SBS: L2 at obsdef idx1
-                } else {
-                    2 // QZSS: L2 at obsdef idx2
-                }
-            }
-            7 => 2, // GAL E5b
+            5 | 2 => 1, // L5/E5a preferred; L2 fallback — refined below
             _ => continue,
         };
-        let pri = pri_of(so.sys, c.code_idx);
+        let pri = pri_of(so.sys, c.code_idx) + if band == 5 { 100 } else { 0 };
+        // L5 always outranks L2 for slot1 when both present
         let cur_best = best[slot];
         if out[slot].is_none() || pri > cur_best {
+            // don't let L2 evict an already-selected L5 (the +100 handles it)
             out[slot] = Some(*c);
             best[slot] = pri;
         }
