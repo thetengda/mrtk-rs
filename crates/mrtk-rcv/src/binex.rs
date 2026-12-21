@@ -228,8 +228,8 @@ pub fn input_bnx(raw: &mut Raw, data: u8) -> i32 {
  * per-system binex code index tables (upstream verbatim)
  * -------------------------------------------------------------------------*/
 pub const CODES_GPS: [u8; 32] = [
-    1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 10, 17, 18, 19, 0, 0, 22, 23, 24, 25, 0, 0,
-    0, 0, 0,
+    1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 10, 17, 18, 19, 0, 0, 22, 23, 24, 25,
+    0, 0, 0, 0, 0,
 ];
 // NOTE: values above are placeholder slots rewritten below — upstream CODE_L*
 // enum is not 1:1 with our packed u16 representation; tables use dedicated
@@ -297,7 +297,11 @@ fn decode_obs_block(p: &[u8], nobs: usize, out: &mut BnxSatObs) -> Option<usize>
             fl = (f2 & 0x80) as u32;
             nj += 1;
         }
-        let acc = if flags[0] & 0x20 != 0 { 0.0001 } else { 0.00002 };
+        let acc = if flags[0] & 0x20 != 0 {
+            0.0001
+        } else {
+            0.00002
+        };
         if q >= p.len() {
             return None;
         }
@@ -492,19 +496,19 @@ mod tests {
 /// band of a binex code index per system: 1=L1/E1, 2=L2, 5=L5/E5a, 0=other/unsupported
 pub fn band_of(sys: u8, idx: u8) -> u8 {
     match (sys, idx) {
-        (0, 0..=9) => 1,          // GPS L1 family
-        (0, 10..=19) => 2,        // GPS L2 family
-        (0, 22..=25) => 5,        // GPS L5
-        (3, 0..=5) => 1,          // GAL E1
-        (3, 6..=9) => 5,          // GAL E5a
-        (3, 10..=13) => 7,        // GAL E5b
-        (3, 18..=23) => 6,        // GAL E6
-        (5, 0..=4) | (5, 30..=31) => 1, // QZS L1
-        (5, 7..=10) => 2,         // QZS L2
+        (0, 0..=9) => 1,                  // GPS L1 family
+        (0, 10..=19) => 2,                // GPS L2 family
+        (0, 22..=25) => 5,                // GPS L5
+        (3, 0..=5) => 1,                  // GAL E1
+        (3, 6..=9) => 5,                  // GAL E5a
+        (3, 10..=13) => 7,                // GAL E5b
+        (3, 18..=23) => 6,                // GAL E6
+        (5, 0..=4) | (5, 30..=31) => 1,   // QZS L1
+        (5, 7..=10) => 2,                 // QZS L2
         (5, 13..=16) | (5, 25..=27) => 5, // QZS L5
-        (5, 18..=24) => 6,        // QZS L6
-        (1, 0..=2) => 1,          // GLO G1
-        (1, 10..=12) => 2,        // GLO G2
+        (5, 18..=24) => 6,                // QZS L6
+        (1, 0..=2) => 1,                  // GLO G1
+        (1, 10..=12) => 2,                // GLO G2
         _ => 0,
     }
 }
@@ -513,13 +517,13 @@ pub fn band_of(sys: u8, idx: u8) -> u8 {
 /// then W/P/Y/M, then plain C/A/B. fidelity direction: upstream getcodepri.
 fn pri_of(sys: u8, idx: u8) -> u8 {
     match (sys, idx) {
-        (0, 9) | (0, 15) => 30,   // L1X/L2X
+        (0, 9) | (0, 15) => 30,           // L1X/L2X
         (0, 3) | (0, 10) | (0, 16) => 25, // L1W/L2W
-        (0, 2) => 20,             // L1P
-        (3, 4) | (3, 6) | (3, 9) => 30, // E1X/E5X variants
-        (3, 3) => 20,             // E1C
+        (0, 2) => 20,                     // L1P
+        (3, 4) | (3, 6) | (3, 9) => 30,   // E1X/E5X variants
+        (3, 3) => 20,                     // E1C
         (5, 4) | (5, 13) | (5, 16) => 30, // QZS X codes
-        (5, 2) | (5, 3) => 25,    // QZS L1S/L1L
+        (5, 2) | (5, 3) => 25,            // QZS L1S/L1L
         (_, i) if i % 3 == 0 => 15,
         _ => 10,
     }

@@ -58,7 +58,8 @@ struct ReasmSat {
 
 static T0_ANCHOR: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
 static T0EPH: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
-static EPHTBL: std::sync::OnceLock<std::collections::HashMap<i32, f64>> = std::sync::OnceLock::new();
+static EPHTBL: std::sync::OnceLock<std::collections::HashMap<i32, f64>> =
+    std::sync::OnceLock::new();
 
 /// prescan the binex stream: per-satellite ephemeris-record arrival time,
 /// keyed in the same continuous scale as the obs lane. fidelity: upstream
@@ -76,7 +77,8 @@ fn prescan_eph_arrivals(raw: &[u8]) -> std::collections::HashMap<i32, f64> {
                 let body = &raw[i + 2 + lenh..end];
                 if body.len() >= 7 {
                     if raw[i + 1] == 0x7f && body[0] == 0x05 {
-                        let minute = u32::from_be_bytes([body[1], body[2], body[3], body[4]]) as f64;
+                        let minute =
+                            u32::from_be_bytes([body[1], body[2], body[3], body[4]]) as f64;
                         cur_t = minute * 60.0;
                     } else if raw[i + 1] == 0x01 {
                         let sub = body[0];
@@ -122,7 +124,8 @@ fn main() {
                 let (lenh, rlen) = mrtk_rcv::binex::getbnxi_pub(&raw[i + 2..]);
                 let end = i + 2 + lenh + rlen as usize;
                 if end < raw.len() {
-                    if let Some(ep) = mrtk_rcv::binex::parse_bnx_obs_record(&raw[i + 2 + lenh..end]) {
+                    if let Some(ep) = mrtk_rcv::binex::parse_bnx_obs_record(&raw[i + 2 + lenh..end])
+                    {
                         // continuous-scale keying identical to the RINEX lane —
                         // cross-correlation verdict: zero leap adjustment (the
                         // Gtime scale is continuous unix-anchored throughout)
@@ -144,10 +147,7 @@ fn main() {
                                 continue;
                             }
                             let mut o = mrtk_io::rinex_obs::Obs::default();
-                            o.time = mrtk_core::time::Gtime {
-                                sec,
-                                frac: 0.0,
-                            };
+                            o.time = mrtk_core::time::Gtime { sec, frac: 0.0 };
                             o.sat = sat;
                             for (f, sl) in slots.iter().enumerate() {
                                 if let Some(c) = sl {
@@ -226,10 +226,8 @@ fn main() {
         if std::env::var("EPHTIME").is_ok() {
             let tbl = prescan_eph_arrivals(&raw);
             // rebase availability times to the obs-lane key scale
-            let rebased: std::collections::HashMap<i32, f64> = tbl
-                .into_iter()
-                .map(|(k, v)| (k, 315964800.0 + v))
-                .collect();
+            let rebased: std::collections::HashMap<i32, f64> =
+                tbl.into_iter().map(|(k, v)| (k, 315964800.0 + v)).collect();
             eprintln!("ephtime: {} sats gated", rebased.len());
             let _ = EPHTBL.set(rebased);
         }
