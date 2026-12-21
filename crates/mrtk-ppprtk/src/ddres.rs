@@ -50,6 +50,10 @@ pub struct DdresOut {
     /// resc/resp per sat-freq for residual statistics
     pub resc: Vec<(i32, usize, f64)>,
     pub resp: Vec<(i32, usize, f64)>,
+    /// (sat, freq) slots that formed DD residuals this epoch — upstream vsat
+    /// semantics: lock/outc bookkeeping keys off residual formation, not mere
+    /// observation presence (12-22 upstream line-3149 evidence)
+    pub vsat: Vec<(i32, usize)>,
 }
 
 // fidelity: test_sys — system selector bitmask mapping of the m loop index
@@ -98,6 +102,7 @@ pub fn ddres_single_channel(
         nb: Vec::new(),
         resc: Vec::new(),
         resp: Vec::new(),
+        vsat: Vec::new(),
     };
     // per-obs iono mapping + trop partials
     let pos_llh = crate::ddres::ecef2pos_min(x);
@@ -205,6 +210,7 @@ pub fn ddres_single_channel(
                     out.rj.push(varerr_fn(o.sys, o.azel[1], 0, f as i32));
                 } else {
                     out.resp.push((satj, f - nf, v));
+                    out.vsat.push((satj, f - nf));
                     out.ri.push(varerr_fn(
                         obs[ii].sys,
                         obs[ii].azel[1],
@@ -225,6 +231,12 @@ pub fn ddres_single_channel(
             }
             // fidelity: ddcov blocks — one per (system,freq) sharing the reference
             let cnt = out.v.len() - block_start;
+            if cnt > 0 {
+                if let Some(ii) = iref {
+                    let fr = if f >= nf { f - nf } else { f };
+                    out.vsat.push((obs[ii].sat, fr));
+                }
+            }
             if cnt > 0 {
                 out.nb.push(cnt);
             }

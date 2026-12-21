@@ -334,6 +334,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             o.slip = eng.ssat[si].slip.clone();
         }
     }
+    if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
+        for o in obs_decorated.iter().take(6) {
+            let si = (o.sat - 1) as usize;
+            eprintln!(
+                "lockdbg t={:.0} sat{} lock={:?} slip={:?}",
+                inp.time_gps_s, o.sat, eng.ssat[si].lock, eng.ssat[si].slip
+            );
+        }
+    }
     // ---- measurement update (single refinement pass of the upstream niter loop)
     let out = ddres_single_channel(
         &eng.layout,
@@ -787,13 +796,21 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     distinct.sort();
     distinct.dedup();
     eng.sol.ns = distinct.len();
+    // fidelity: upstream ppp_rtk line ~3149 — lock/outc/vsat update ONLY for
+    // satellites with formed DD residuals (correction-valid), never for mere
+    // observation presence; outc resets here, not in the presence scan
+    for &(sat, f) in &out.vsat {
+        let si = (sat - 1) as usize;
+        if si < eng.ssat.len() && f < eng.ssat[si].vsat.len() {
+            eng.ssat[si].vsat[f] = true;
+            eng.ssat[si].lock[f] += 1;
+            eng.ssat[si].outc[f] = 0;
+        }
+    }
     for &sat in &distinct {
         let si = (sat - 1) as usize;
         if si < eng.ssat.len() {
-            for f in 0..eng.ssat[si].vsat.len() {
-                eng.ssat[si].vsat[f] = true;
-                eng.ssat[si].lock[f] += 1;
-            }
+            let _ = si;
             if std::env::var("LOCK_DEBUG").is_ok()
                 && (1566921620.0..=1566921640.0).contains(&inp.time_gps_s)
             {
