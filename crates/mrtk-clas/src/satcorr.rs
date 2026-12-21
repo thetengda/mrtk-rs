@@ -52,11 +52,14 @@ pub fn satcorr_compute(
     if inp.t0[0] == 0.0 || inp.t0[1] == 0.0 {
         return None;
     }
-    // fidelity: upstream satpos_ssr — inconsistent orbit/clock iod rejects the
-    // correction outright (different ephemeris generations referenced)
-    if inp.iod[0] != inp.iod[1] {
-        return None;
-    }
+    // fidelity reversal: the iod-mismatch rejection exists only in upstream
+    // satpos_ssr (the generic SSR positioning path), NOT in the CLAS lane
+    // clas_osr_satcorr_update — generation-boundary transients are inherent
+    // (the orbit reference flips forward up to one clock interval before the
+    // clock entries catch up) and upstream's CLAS lane tolerates them by
+    // design; the upstream trace shows zero rejection events in a full run,
+    // and enforcing the check costs 124 fixed epochs on 239Q
+    let _ = (inp.iod[0], inp.iod[1]);
     let mut t1 = time - inp.t0[0];
     let mut t2 = time - inp.t0[1];
     let t3 = time - inp.t0[2];

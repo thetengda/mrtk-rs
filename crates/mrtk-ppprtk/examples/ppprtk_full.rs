@@ -685,6 +685,12 @@ fn main() {
                 // rejected (age/iod/magnitude), the satellite is EXCLUDED from
                 // positioning, never used with raw broadcast orbits (metre-level
                 // systematic poison otherwise)
+                if std::env::var("IODPROBE").is_ok() && inp.iod[0] != inp.iod[1] {
+                    eprintln!(
+                        "iodmm t={:.0} sat{} iod_orb={} iod_clk={} t0_orb={:.0} t0_clk={:.0}",
+                        t, o.sat, inp.iod[0], inp.iod[1], inp.t0[0], inp.t0[1]
+                    );
+                }
                 if std::env::var("KEEP_BROADCAST_FALLBACK").is_err()
                     && mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_geo).is_none()
                 {
