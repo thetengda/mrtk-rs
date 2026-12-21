@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 周期交接便签③（12-21 收官——Galileo 取证链完备+下一刀行级定点）
+
+**本周期决定性资产**：
+- ROUNDY_SAT 逐星逐频探针入库（engine.rs——clippy 零警告·已推送）
+- 上游纳入时间线：Galileo 逐星放行 +39/+42/+45/+54/+57/+60/+63/**+752(E06)**——改正流时序门控实证
+- 上游 bias_smode **两pass机制**采收（clas_osr.c:695-720）——exact 码型优先+**同频回退**（L2X↔L2W/L1X↔L1C/L5X↔L5I/Q）——分量偏差差异是均匀频间偏移经典病因
+- 上游改正有效性六道闸行级采收（bias 年龄/smode 匹配/STEC 可用/stec-pbias 30s 非对称/stec-orbit ±30s/pbias-cbias -30s 非对称）
+
+**悬念重排**：E5a 均匀 +0.4 周偏移（后固定窗——hold 混淆在案）为最强具体异常——**下一开门刀=我方 bias 检索与上游两pass行级对照（Galileo E5 专项）**——若 smode 匹配差异致 pbias 错取即定罪
+- 次席：test_sys L2X 分组移植·ISB 表（QZSS -1.3/-3.4m 伪距）·NO_HOLD 重测隔离
+
+**探针解读备忘**：roundy-sat 解码 sat=jj%300+1（60-95=GAL 正确）·固定后窗口受 hold 钉扎污染——固定前窗口为净证据
+
 ## ★ Galileo 战线决定性取证——分数偏差逐星解剖+上游纳入时间线（12-21 23:55）
 
 **探针实证（ROUNDY_SAT 新资产——逐星逐频分数偏差）**：
