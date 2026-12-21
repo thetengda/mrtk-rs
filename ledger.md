@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## bias 路径对照进展（12-22 08:40——下一周期深挖起点）
+
+**已对照**：bias_smode 两 pass 结构双侧一致——唯一签名差：上游 code_on_same_freq 带 sigplan 第 4 参（freq_num2freq_idx 经 plan 映射）vs 我方静态表——静态范围表粗核：E5a 码 24-26→freq5 同组——表层面正确
+**未决深挖点**（精锁）：①内部整数码 ↔ CLAS sigplan smode 编号一致性——观测码打包 RINEX→内部整数的转换链路与 smode 行语义的交叉验证②freq_num2freq_idx 的 plan 依赖行为（E5a 在 Galileo 的索引位）③上游 corrmeas 实际取用的 pbias 行号 vs 我方——逐星逐频 dump 对照（资产：两边均可插桩）
+**状态锚**：全部推送·CI 绿·clippy 零·窗口收官
+
 ## ★ Galileo 偏差指纹终证——常值系统偏移实锤（12-22 08:10——阶段 3 靶标精锁）
 
 **精化链逐星谱**（n61-73 大样本）：
