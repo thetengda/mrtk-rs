@@ -1,0 +1,42 @@
+# NFREQ=3 改造实施计划（用户批准 12-22 20:39）
+
+## 终审病因（证据链 ledger）
+上游 Galileo 三槽：slot0=1X(有效)/slot1=空/slot2=5X(有效 pb=-1.372)——我方双槽压缩失真——精度病根。
+
+## 架构现状（利好）
+- sigplan 抽象已移植（freq_idx2freq_num/freq_num2freq_idx——plan 驱动槽位布局）
+- 手术=将硬编码 2 槽处改为 plan 驱动 3 槽
+
+## 上游架构关键点（采收）
+- `nf = osr_nsig(opt,corr,sat)`——**逐星动态**——卫星 CSSR 信号数封顶 NFREQ
+- `ent[NFREQ+NEXOBS]`——逐星观测槽位索引（sigplan resolve）
+- 上游硬编码：`f==1 && SYS_GAL continue`（对空槽 no-op——三槽下天然正确）
+- Galileo 计划布局：E1=slot0/E5b=slot1/E5a=slot2（频号 1/7/5——待验证）
+
+## 手术范围（勘查计数）
+- ppprtk harness：`0..2usize` 循环 4 处·`[f64;2]` 类数组 14 处
+- ddres.rs/engine.rs/resamb.rs：频率维数组+配对逻辑
+- sigplan：Galileo 布局扩展为 1/7/5
+- corrmeas/osr：pbias/cbias 槽位对齐
+
+## 分阶段实施（每阶段测试绿+benchmark 验证）
+### 阶段 A——槽位常量化（ groundwork ）
+1. 引入 NF=3 常量贯穿 ppprtk crate——数组维度 2→3
+2. sigplan Galileo 布局改 1/7/5（E5b 空槽）——freq_idx2freq_num 验证测试
+3. 观测读取：binex/RINEX 观测按 sigplan 填入正确槽位（E5a→slot2——中间空槽自然形成）
+验收：编译绿+utest 绿——行为不变（空槽无观测自然跳过）
+
+### 阶段 B——残差/滤波器三槽化
+4. yv/zdres 残差形成 0..nf 循环（逐星动态 nf=osr_nsig 等价）
+5. ddres 配对/组合逻辑三槽适配
+6. 滤波器状态维（模糊度/电离层状态按频率）
+验收：benchmark 157U/239Q 运行——预期 Galileo E5a 改正正确寻址——精度跃升
+
+### 阶段 C——验证收尾
+7. 双数据集全量验证（目标：157U 精度 cm 级+覆盖保持·239Q 保持）
+8. 激活延期项评估（三频电离层/全频周跳）
+9. AUDIT/ledger 终案归档
+
+## 风险
+- ddres 配对逻辑频率假设深埋——逐段验证
+- 观测槽位填充依赖 binex 码表映射正确性（已验证——但三槽下需重排）
