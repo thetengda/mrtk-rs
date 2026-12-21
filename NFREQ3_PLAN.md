@@ -377,3 +377,11 @@ if (sys & SYS_GAL) {
 **机理候选**（开门序）：①f2 偏差改正值错配（corrmeas smode 匹配——对照上游 OSRRES pb 值逐星——资产在案）②L5 电离层放大链（(f1/f5)² 系数应用）③comp_l 色散补偿 f2 分量错配④波长/频率数映射（freq_num2freq L5 通道）
 **开门第一查（最便宜）**：上游 OSRRES trace  Galileo/QZSS pb 逐值 vs 我方 corrmeas 输出 dump 同点对照——偏差值直接判决——探针资产 CPCSERIES_DEBUG 已在案
 **窗口终态**：分支推送·master 绿·utest 绿
+
+
+## 上游 OSRRES 基准值采收（12-23 18:50——f2 对照资产）
+
+**格式解码**：`OSRRES,ch,tow,sys,prn,pb0,pb1,pb2,cb0,cb1,cb2,trop,iono,antr0...`（mrtk_clas_osr.c:1667）
+**基准值**：QZSS prn194 pb=(0.690,0.811,**0.842**)·prn195 pb=(-0.153,-0.323,-0.333)——**上游 QZSS 三槽全有效含 f2**——GPS 部分星 pb2=-10000 invalid（sat2/7）部分有效（sat8/9）——**星别差异结构在案**
+**下一周期开门第一查**：我方 corrmeas 同星同时刻 pb 值 dump 对照——CPCSERIES_DEBUG/新探针——**f2 值直接判决**：若我方 f2 偏差缺失/错号/量级错即定罪——修复后预期 f2 残差 14.7m→cm 级→chi 正常化→ratio 速升→三线齐收
+**窗口终态**：分支推送·master 绿·utest 绿
