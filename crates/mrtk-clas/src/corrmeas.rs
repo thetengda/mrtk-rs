@@ -94,6 +94,13 @@ pub fn corrmeas_assemble(
             out.pbias[i] = ssr.pbias[(smode - 1) as usize];
             out.cbias[i] = ssr.cbias[(smode - 1) as usize];
         }
+        if std::env::var("SMODEDBG").is_ok() && (sat == 85 || sat == 86) {
+            eprintln!(
+                "smodedbg sat{} row={:?}",
+                sat,
+                &corr.smode[(sat - 1) as usize][..12]
+            );
+        }
         if std::env::var("BIASDBG").is_ok() && sat == 85 {
             eprintln!(
                 "biasdbg sat85 f{} code={} smode={} pb={:.4} cb={:.4}",
