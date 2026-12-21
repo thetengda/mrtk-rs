@@ -1,5 +1,21 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 周期交接便签②（12-21 23:00——Galileo 战线重定型）
+
+**本周期排除链新增**（全部实证）：
+- Galileo 测量 conv↔legacy **逐星完全无差**（C1X/L1X 8 星零偏移——GPS 的 1m 级偏移系码型选择差异非转换噪声——conv 转换对 Galileo 无损）
+- EFACT 常数表与我方逐项一致（GAL=1.0 等）
+- 星历流/类型/内容/相位偏移头全部平反（见上条翻案）
+
+**Galileo 残余嫌疑收敛**：
+1. **binex 流内原始分量 vs convbin 合成 X 码**——上游直读 binex（C1B/C1C/C5I/C5Q 分量），我方经 convbin 合成（C1X/L1X）——唯一的测量流残余分歧——**根治=binex obs 记录解码实现**（审查提升为并列主线——mrtk_rcv_binex.c 1973 行，bnxprobe 骨架已在 crates/mrtk-rcv/examples/）
+2. NL 分数偏差系统间差异（frac 探针加 sys 列——规格旧案在 ledger）
+3. 上游 trace 全残差直比终审（3.3GB 资产在）
+
+**纪律新增**：benchmark 分析脚本须独立复核——本周期的"塌缩"冤案即单脚本定罪所致
+
+**下一周期开门刀**：binex obs 解码实现（0x7E/0x7F 记录族——先采格式规格入 ledger 再动手——或先行 NL frac 逐系统探针热身）
+
 ## ★ conv2 塌缩翻案——分析脚本 bug 实证·星历流假说证伪（12-21 22:40）
 
 - **翻案**："conv nav 换装 total=0"系分析脚本元组比较错误——复核原始 pos 文件：conv2 nav 实验实为 fixed=2600/+963s **与 test nav 基线完全一致**——**星历输入流无罪**（双类型 106 条 vs 单类型 53 条行为不变）
