@@ -1284,3 +1284,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **开门决胜路径**：ROWSCAN/行级探针对照——修复前后 QZSS 行结构（参考星/系数/残差量级）——**先单行正确性后结构**——探针规格：ddres 行输出 sat97/98 逐行 v/H 系数
 **baseline 状态**：分支当前 = L5抑制+L2恢复实验态（fixed 4）——**须先回退至 3389 baseline**——revert 在开门首步
 **窗口终态**：推送·master 绿
+
+
+## ★ freq_idx2freq_num 语义/紧凑索引混淆嫌疑（12-26 02:00——开门首查）
+
+**结构事实**：OBSDEF_QZS=[L1,L5,L2,L6]——`sat_lambda(sys,slot)` 传紧凑 slot ✓正确——但 **`freq_idx2freq_num(sys,f)` 传语义 f**——若内部直读 obsdef[f]——semantic f1(L2)→obsdef[1]=**L5** 错配——f2(L5semantic)→obsdef[2]=L2 错配——**修复前 L5 行即被当 L2 频率处理仍"工作"**——上行频维一致性系误会性对齐——**此混淆可能正是 f1 行填充崩溃根**（错误频率数驱动 iono 系数/配对/初始化连锁）
+**开门首查**：freq_idx2freq_num 实现语义——若 obsdef 直读即定罪——正确实现应经语义→紧凑翻译或上游同构语义表——**修复后 QZSS L1+L2 重试序列**:①语义频率表修正 ②L5抑制+L2恢复重实施 ③验证 fixed 恢复+垂直收敛
+**baseline 状态**：分支已回退 3389 等价（验证在跑）——全部实验证据固化
+**窗口终态**：推送·master 绿
