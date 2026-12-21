@@ -1489,10 +1489,14 @@ fn main() {
             std2_trop: 0.3,
             prn2_trop: 1e-4,
             trop_estg: false,
+            // fidelity: upstream conf157 iono_time_const=10.0 — the fast decay
+            // keeps iono-state covariance self-refreshing (the mechanism that
+            // makes upstream's zero-reset operation possible); the former 1800
+            // default masked systematic error via slow absorption (ledger)
             stats_tconstiono: std::env::var("TCONST")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(1800.0),
+                .unwrap_or(10.0),
             thresslip: if std::env::var("NO_SLIP").is_ok() {
                 1e9
             } else {
@@ -1647,8 +1651,16 @@ fn main() {
         } else if eng.sol.stat == SOLQ_FIX {
             float_count = 0;
         }
-        let no_reset = std::env::var("NO_WATCHDOG").is_ok();
-        if !no_reset && (float_count >= 15 || eng.sol.stat == 0) {
+        // fidelity: upstream's floatcnt option never loads (trace: unknown
+        // legacy key misc-floatcnt) — opt->floatcnt stays 0 and the 15-float
+        // reset never fires upstream. default therefore OFF; WATCHDOG=1
+        // re-enables the cascade for ablation only. SOLQ_NONE failure reset
+        // remains upstream-faithful below
+        let no_reset = std::env::var("WATCHDOG").is_err();
+        // fidelity split: SOLQ_NONE failure reset is upstream-real (dynamics
+        // zeroes x on failed epochs); float_count>=15 is the non-existent
+        // upstream cascade — gated off by default
+        if (!no_reset && float_count >= 15) || eng.sol.stat == 0 {
             // fidelity: upstream zeroes x only — the covariance stays; states
             // re-initialize through the x==0 detection paths (udpos/udbias/
             // udiono) which set both value and variance
