@@ -383,13 +383,6 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         inp.varerr,
     );
     if std::env::var("RESID_DEBUG").is_ok() && (inp.time_gps_s - 1566922200.0).abs() < 1.5 {
-        if std::env::var("RESPDBG").is_ok() {
-            // post-fit DD residual harvest — upstream $SAT resp comparison layer:
-            // reference-differenced, state-subtracted residuals per sat/freq
-            for &(sat, f, r) in out.resp.iter() {
-                eprintln!("respdbg t{:.0} sat{} f{} {:+.4}", inp.time_gps_s, sat, f, r);
-            }
-        }
         for &(sat, f, r) in out.resp.iter().chain(out.resc.iter()) {
             eprintln!("resid231000 sat{} f{} r={:.4}", sat, f, r);
         }
