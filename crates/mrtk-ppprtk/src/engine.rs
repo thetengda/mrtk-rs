@@ -304,6 +304,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             pbreset: vec![false; nf],
         })
         .collect();
+    if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240053.0).contains(&inp.time_gps_s) {
+        eprintln!("preud t={:.0} sat8 lock={:?}", inp.time_gps_s, eng.ssat[7].lock);
+    }
     udbias(
         &mut eng.x,
         &mut eng.p,
@@ -315,6 +318,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         &mut ssat_bias,
         &inp.udbias_params,
     );
+    if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240053.0).contains(&inp.time_gps_s) {
+        eprintln!("postud t={:.0} sat8 lock={:?}", inp.time_gps_s, ssat_bias[7].lock);
+    }
     for (i, sb) in ssat_bias.iter().enumerate() {
         eng.ssat[i].lock = sb.lock.clone();
         eng.ssat[i].outc = sb.outc.clone();
@@ -1497,6 +1503,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 }
             }
         }
+    }
+    if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240053.0).contains(&inp.time_gps_s) {
+        eprintln!("endep t={:.0} sat8 lock={:?}", inp.time_gps_s, eng.ssat[7].lock);
     }
     eng.prev_time = inp.time_gps_s;
 }
