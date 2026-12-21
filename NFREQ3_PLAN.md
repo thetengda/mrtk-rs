@@ -494,3 +494,11 @@ if (sys & SYS_GAL) {
 **嫌疑终锁**：值-槽错位残余唯一机理=**decode 读取顺序**——bitstream 值依 sig 序列顺序读出——若我方 sig 排序（升序）与上游 mask 位迭代序（MSB/LSB 方向）不一致——值落错槽——**与症状完全吻合**（值有效但错配·部分槽缺失）
 **开门决胜（下一周期第一发）**：DECDBG sat8 全槽 dump（pbias[0]/[17]/[19]/[25] 四值）——与上游 OSRRES 对照值反推正确归属——比特序判决一行实锤——修复（迭代序反转/排序对齐）即终局
 **窗口终态**：分支推送·master 绿·utest 绿
+
+
+## decode 直值决胜——L5 解码存在·bank 层断链定罪（12-23 23:50）
+
+**铁证**：decode 层 sat8 全槽有值——pb25=**0.744 存在**（GPS L5 decode 无恙！）·pb17=0.691/pb19=0.681 双 L2 值并存——**decode 层无罪**——断链在**下游**：bank 合成/discnt 有效性/corrmeas 检索三层之一丢失 L5+错选 L2
+**注意**：raw 值系 network delta——终值经 base+delta 合成（bank.rs 在案）——cb19=1.080 与上游 cb 一致佐证合成链部分正确
+**下一周期开门（精锁序）**：①bank.rs add_base_value 对 L5 槽处理——槽位覆盖/有效性位（discnt）审计②corrmeas 检索——sat8 slot1 最终取 2X(17)还是2W(19)——**upstream 应取 2W fallback 链——我方 exact-match 取 2X**——bias_smode 行级行为差异最终决胜点
+**窗口终态**：分支推送·master 绿·utest 绿
