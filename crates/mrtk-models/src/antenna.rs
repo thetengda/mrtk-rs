@@ -30,43 +30,41 @@ pub struct Pcv {
 /// fidelity: freq_num2ant_idx default-sigplan layout. simplified static mapping pending
 /// the sigplan milestone (ledger): GPS L1/L2/L5=0/1/2, GAL E1/E5a/E5b/E6/E5ab=0/1/2/3/4,
 /// QZS L1/L5/L2/L6=0/1/2/3, BDS B1I/B3/B2b/B1C/B2a=0/1/2/3/4, GLO G1/G2=0/1.
+// fidelity: mrtklib mrtk_nav.c:729 — upstream compaction shares slots across
+// constellations by frequency number (f1→0 for GPS/GAL/QZS/SBS/CMP/BD2 alike),
+// NOT the RTKLIB-standard per-system layout. this governs BOTH the ANTEX
+// reader storage and the correction lookup, so a wrong mapping scrambles the
+// whole receiver-PCV table (the root cause of the antenna evidence matrix).
 pub fn freq_num2ant_idx(sys: NavSys, freq_num: i32) -> i32 {
-    match sys {
-        NavSys::Gps => match freq_num {
-            1 => 0,
-            2 => 1,
-            5 => 2,
-            _ => -1,
-        },
-        NavSys::Gal => match freq_num {
-            1 => 0,
-            5 => 1,
-            7 => 2,
-            6 => 3,
-            8 => 4,
-            _ => -1,
-        },
-        NavSys::Qzs => match freq_num {
-            1 => 0,
-            5 => 1,
-            2 => 2,
-            6 => 3,
-            _ => -1,
-        },
-        NavSys::Cmp => match freq_num {
-            2 => 0,
-            6 => 1,
-            7 => 2,
-            1 => 3,
-            5 => 4,
-            _ => -1,
-        },
-        NavSys::Glo => match freq_num {
-            1 => 0,
-            2 => 1,
-            _ => -1,
-        },
-        _ => -1,
+    use NavSys::*;
+    let anyf1 = matches!(sys, Gps | Gal | Qzs | Sbs | Cmp);
+    let anyf5 = anyf1;
+    if anyf1 && freq_num == 1 {
+        0
+    } else if matches!(sys, Gps | Qzs) && freq_num == 2 {
+        1
+    } else if anyf5 && freq_num == 5 {
+        2
+    } else if sys == Glo && (freq_num == 1 || freq_num == 4) {
+        3
+    } else if matches!(sys, Cmp) && freq_num == 2 {
+        4
+    } else if matches!(sys, Gal | Qzs) && freq_num == 6 {
+        5
+    } else if matches!(sys, Cmp) && freq_num == 6 {
+        6
+    } else if sys == Glo && (freq_num == 2 || freq_num == 6) {
+        7
+    } else if matches!(sys, Cmp) && freq_num == 7 {
+        8
+    } else if sys == Glo && freq_num == 3 {
+        9
+    } else if matches!(sys, Gal | Cmp) && freq_num == 7 {
+        8
+    } else if matches!(sys, Gal | Cmp) && freq_num == 8 {
+        10
+    } else {
+        -1
     }
 }
 
