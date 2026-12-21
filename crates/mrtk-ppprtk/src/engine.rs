@@ -310,6 +310,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             inp.time_gps_s, eng.ssat[7].lock
         );
     }
+    if std::env::var("XIBDBG").is_ok() {
+        for f in 0..3usize {
+            let ib = eng.layout.ib(68, f);
+            eprintln!(
+                "xib sat68 f{} x={:.3}",
+                f,
+                eng.x.get(ib).copied().unwrap_or(-999.0)
+            );
+        }
+    }
     udbias(
         &mut eng.x,
         &mut eng.p,

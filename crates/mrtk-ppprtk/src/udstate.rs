@@ -475,6 +475,16 @@ pub fn udbias(
                 cnt += 1;
             }
         }
+        if std::env::var("UBDBG").is_ok() {
+            let sats: Vec<String> = obsf.iter().map(|e| format!("{}({:.0},{:.0})", e.0, e.1, e.2)).collect();
+            eprintln!(
+                "ub f{} obslen={} cnt={} sats={}",
+                f,
+                obsf.len(),
+                cnt,
+                sats.join(",")
+            );
+        }
         let com_bias = if cnt > 0 { offset / cnt as f64 } else { 0.0 };
         for (k, &(sat, _, _, lami)) in obsf.iter().enumerate() {
             if bias[k] == 0.0 {

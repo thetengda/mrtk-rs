@@ -1435,11 +1435,13 @@ fn main() {
                 if cp_pr[f].1 == 0.0 {
                     continue;
                 }
-                // fidelity: clas_osr_zdres — upstream unconditionally skips the
-                // Galileo L2-class slot (f==1); with the semantic slot map the
-                // slot carries no observation for Galileo so the cp_pr zero
-                // check already skips it — the explicit gate stays as armor
-                if sys == NavSys::Gal && f == 1 {
+                // fidelity: clas_osr_zdres — upstream skips the Galileo L2-class
+                // slot only because its slot is naturally empty; where E5b data
+                // exists (conf carries E7Q) upstream processes it — the 12-23
+                // armor created an init/formation mismatch (rows without
+                // ambiguity states, millions-scale residuals) and is removed;
+                // the bias-validity guard below is the upstream-consistency gate
+                if std::env::var("GALF1_OFF").is_ok() && sys == NavSys::Gal && f == 1 {
                     continue;
                 }
                 if osr.pbias[f] <= -9000.0 || osr.cbias[f] <= -9000.0 {
@@ -1807,11 +1809,12 @@ fn main() {
                 );
             }
         }
-        if std::env::var("BISOBS_DEBUG").is_ok() && (1566921639.0 - t).abs() < 0.5 {
+        if std::env::var("BISOBS_DEBUG").is_ok() {
             eprintln!(
-                "bisobs f0={} f1={}",
+                "bisobs f0={} f1={} f2={}",
                 bias_obs[0].len(),
-                bias_obs.get(1).map(|v| v.len()).unwrap_or(0)
+                bias_obs.get(1).map(|v| v.len()).unwrap_or(0),
+                bias_obs.get(2).map(|v| v.len()).unwrap_or(0)
             );
         }
         // upstream SND-pass reassembly closure: rebuild residuals with the
