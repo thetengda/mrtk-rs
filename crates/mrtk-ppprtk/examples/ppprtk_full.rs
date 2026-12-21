@@ -534,10 +534,27 @@ fn main() {
             drop_grid += 1;
             continue;
         }
-        let sel: Vec<GridInfo> = sel_idx.iter().take(3).map(|&i| cands[i].clone()).collect();
-        // fidelity: calc_3points_weight works in degrees — grid positions are
-        // degree-valued; pos_llh from ecef2pos is radians
-        let weights = calc_3points_weight([pos_llh[0].to_degrees(), pos_llh[1].to_degrees()], &sel);
+        // fidelity: upstream uses ALL surround points — 4 when the rectangle
+        // corner exists (take(3) truncation dropped the 4th grid and skewed the
+        // interpolation direction-dependently)
+        let sel: Vec<GridInfo> = sel_idx.iter().map(|&i| cands[i].clone()).collect();
+        // fidelity: calc_grid_weight dispatch — n==4 (or any non-3) uses
+        // inverse-distance normalized weights over gridinfo->weight (the
+        // distance); only n==3 uses the barycentric calc_3points_weight
+        let weights: Vec<f64> = if sel.len() == 3 {
+            calc_3points_weight([pos_llh[0].to_degrees(), pos_llh[1].to_degrees()], &sel).to_vec()
+        } else {
+            let sum: f64 = sel.iter().map(|g| 1.0 / g.weight).sum();
+            sel.iter().map(|g| 1.0 / (g.weight * sum)).collect()
+        };
+        // fidelity: n==4 upstream interpolates with the bilinear polynomial
+        // (Gmat=inverse of the lattice basis, Emat=user-position basis) — NOT
+        // the inverse-distance weights; the weighted path is the fallback only
+        let bilin = mrtk_clas::gridsel::bilinear_gmat_emat(
+            &sel,
+            pos_llh[0].to_degrees(),
+            pos_llh[1].to_degrees(),
+        );
         // convert corr.stec grid series into StecSeries vector aligned to sel
         let mut series: Vec<StecSeries> = Vec::new();
         let mut index: Vec<usize> = Vec::new();
@@ -571,8 +588,8 @@ fn main() {
             stec_series: &series,
             index: &index,
             weight: &wvec,
-            gmat: None,
-            emat: None,
+            gmat: bilin.as_ref().map(|(g, _)| g),
+            emat: bilin.as_ref().map(|(_, e)| &e[..]),
         };
 
         // per-satellite measurement construction
@@ -892,6 +909,9 @@ fn main() {
             // ratios interpolated across the surrounding grid points, scaled
             // by user-location seasonal meteorology, applied through dry/wet
             // mappings at the satellite elevation
+            let mut zr_grid = [0.0f64; 4];
+            let mut wr_grid = [0.0f64; 4];
+            let mut zvalid = [false; 4];
             let mut ztd_r_acc = 0.0;
             let mut zwd_r_acc = 0.0;
             let mut wsum = 0.0;
@@ -929,11 +949,41 @@ fn main() {
                             ztd_r_acc += zr * w;
                             zwd_r_acc += wr * w;
                             wsum += w;
+                            if k < 4 {
+                                zr_grid[k] = zr;
+                                wr_grid[k] = wr;
+                                zvalid[k] = true;
+                            }
                         }
                     }
                 }
             }
-            let (ztd_ratio, zwd_ratio) = if wsum > 0.0 {
+            // fidelity: n==4 upstream interpolates the ratios with the bilinear
+            // polynomial (Gmat blend then Emat evaluation), not the weighted
+            // average — same mechanism as the stec path
+            let (ztd_ratio, zwd_ratio) = if let (Some(g), Some(e)) = (gridctx.gmat, gridctx.emat) {
+                if zvalid.iter().all(|&v| v) {
+                    let mut zr_ = [0.0f64; 4];
+                    let mut wr_ = [0.0f64; 4];
+                    for i in 0..4 {
+                        for j in 0..4 {
+                            zr_[i] += g[i][j] * zr_grid[j];
+                            wr_[i] += g[i][j] * wr_grid[j];
+                        }
+                    }
+                    let mut ztd = 0.0;
+                    let mut zwd = 0.0;
+                    for i in 0..4 {
+                        ztd += e[i] * zr_[i];
+                        zwd += e[i] * wr_[i];
+                    }
+                    (ztd, zwd)
+                } else if wsum > 0.0 {
+                    (ztd_r_acc / wsum, zwd_r_acc / wsum)
+                } else {
+                    (0.0, 0.0)
+                }
+            } else if wsum > 0.0 {
                 (ztd_r_acc / wsum, zwd_r_acc / wsum)
             } else {
                 (0.0, 0.0)
@@ -959,8 +1009,8 @@ fn main() {
                 stec_series: gridctx.stec_series,
                 index: gridctx.index,
                 weight: gridctx.weight,
-                gmat: None,
-                emat: None,
+                gmat: gridctx.gmat,
+                emat: gridctx.emat,
             };
             let mut osr = match corrmeas_assemble(&corr, &g2, &ssr, o.sat, t, sysc, &codes) {
                 Ok(v) => {
@@ -1245,9 +1295,9 @@ fn main() {
                         o.sat, f, cm.cpc, cm.prc, iono_c
                     );
                     eprintln!(
-                        "ycomp-det t{:.0} sat{} f{} trop={:.3} antr={:.4} cbias={:.3} pbias={:.3} wup={:.4} comp={:.4} pbt={:.0}",
+                        "ycomp-det t{:.0} sat{} f{} trop={:.3} antr={:.4} cbias={:.3} pbias={:.3} wup={:.4} comp={:.4} pbt={:.0} cpc={:.3} prc={:.3} iono={:.3}",
                         t, o.sat, f, trop_corr, antr_f, osr.cbias[f], osr.pbias[f], wup_l, osr.comp_l[f],
-                        corr.time[(o.sat - 1) as usize][5]
+                        corr.time[(o.sat - 1) as usize][5], cm.cpc, cm.prc, iono_c
                     );
                     eprintln!(
                         "ycomp-code sat{} f{} code={} smode0={} smode1={}",

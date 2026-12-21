@@ -174,3 +174,80 @@ pub fn calc_3points_weight(pos_llh_deg: [f64; 2], sel: &[GridInfo]) -> [f64; 3] 
     let dd1 = (-u10 * e0 + u00 * e1) / det;
     [1.0 - dd0 - dd1, dd0, dd1]
 }
+
+// fidelity: mrtk_clas_grid.c — bilinear interpolation matrix construction.
+// U rows per grid relative to grid0: [dlat, dlon, dlat*dlon, 1] (degrees);
+// Gmat = inverse(U); Emat = same basis at the user position. returns None on
+// singular geometry.
+pub fn bilinear_gmat_emat(
+    sel: &[GridInfo],
+    user_lat_deg: f64,
+    user_lon_deg: f64,
+) -> Option<(Vec<Vec<f64>>, [f64; 4])> {
+    if sel.len() != 4 {
+        return None;
+    }
+    let mut u = [[0.0f64; 4]; 4];
+    for (i, g) in sel.iter().enumerate() {
+        let dlat = g.pos[0] - sel[0].pos[0];
+        let dlon = g.pos[1] - sel[0].pos[1];
+        u[0][i] = dlat;
+        u[1][i] = dlon;
+        u[2][i] = dlat * dlon;
+        u[3][i] = 1.0;
+    }
+    // fidelity: upstream Gmat equals the inverse of the per-grid-rows basis
+    // matrix M (verified against trace Gmat values) — i.e. the transpose of
+    // the basis-rows layout; build M directly and invert
+    let mut m = [[0.0f64; 4]; 4];
+    for j in 0..4 {
+        for r in 0..4 {
+            m[j][r] = u[r][j];
+        }
+    }
+    let inv = matinv4(m)?;
+    let dlat = user_lat_deg - sel[0].pos[0];
+    let dlon = user_lon_deg - sel[0].pos[1];
+    let emat = [dlat, dlon, dlat * dlon, 1.0];
+    Some((inv, emat))
+}
+
+// 4x4 inverse by Gauss-Jordan with partial pivoting — matches matinv semantics
+// closely enough at this size (f64, well-conditioned lattice geometry)
+fn matinv4(mut a: [[f64; 4]; 4]) -> Option<Vec<Vec<f64>>> {
+    let mut inv = [[0.0f64; 4]; 4];
+    for i in 0..4 {
+        inv[i][i] = 1.0;
+    }
+    for col in 0..4 {
+        let mut piv = col;
+        for r in (col + 1)..4 {
+            if a[r][col].abs() > a[piv][col].abs() {
+                piv = r;
+            }
+        }
+        if a[piv][col].abs() < 1e-14 {
+            return None;
+        }
+        if piv != col {
+            a.swap(piv, col);
+            inv.swap(piv, col);
+        }
+        let d = a[col][col];
+        for j in 0..4 {
+            a[col][j] /= d;
+            inv[col][j] /= d;
+        }
+        for r in 0..4 {
+            if r == col {
+                continue;
+            }
+            let f = a[r][col];
+            for j in 0..4 {
+                a[r][j] -= f * a[col][j];
+                inv[r][j] -= f * inv[col][j];
+            }
+        }
+    }
+    Some(inv.iter().map(|row| row.to_vec()).collect())
+}
