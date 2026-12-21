@@ -291,9 +291,14 @@ fn main() {
             }
         })
         .and_then(|p| mrtk_models::tides::read_blq(&p));
+    // fidelity: conf157 [antenna.rover] type="TRM59800.80 NONE" — the NetR9's
+    // actual antenna. (12-24 root cause: TRM55971 lookup corrected with the
+    // wrong antenna entirely — wrong PCV magnitudes and frequency splits,
+    // dataset-dependent compensation errors in the evidence matrix)
     let rcv_pcv = pcvs
         .iter()
-        .find(|p| p.atype.starts_with("TRM55971"))
+        .find(|p| p.atype.starts_with("TRM59800"))
+        .or_else(|| pcvs.iter().find(|p| p.atype.starts_with("TRM55971")))
         .or_else(|| pcvs.iter().find(|p| p.atype.starts_with("TRM")));
     if rcv_pcv.is_none() {
         eprintln!("warn: no receiver pcv found — antr correction disabled");
@@ -1492,7 +1497,17 @@ fn main() {
                             // back to the compact slot-4 entry when present
                             // (upstream reader ignores constellation prefixes;
                             // multi-GNSS ANTEX entries compact L2 there)
-                            if ai == 1 && !pcv.var[4].iter().all(|&v| v == 0.0) {
+                            // 12-24 verdict: our ANTEX parser stores G02 at
+                            // slot1 (verified bit-exact against the file) —
+                            // the upstream compact-table fallback misdirects
+                            // L2 to slot4, whose content is the multi-GNSS
+                            // compaction lane, NOT the G02 row (var5 -0.00140
+                            // vs true -0.00178). NO_ANTFB gate isolates the
+                            // fallback for the A/B verdict.
+                            if std::env::var("NO_ANTFB").is_err()
+                                && ai == 1
+                                && !pcv.var[4].iter().all(|&v| v == 0.0)
+                            {
                                 ai = 4;
                             }
                             if std::env::var("ANT_DEBUG").is_ok() && n_epochs == 5 {
