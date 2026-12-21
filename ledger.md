@@ -1,5 +1,10 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 探针状态备查（12-22 05:45——下一周期开门即查）
+
+**roundy-sat 空白定因线索**：roundy `t=` 行先于反演打印（全有）·roundy-sys/roundy-sat 在 inv_ok 分支内（全无）——**qb 反演失败**——奇异或病态——本身即诊断信号（协方差结构异常嫌疑）——下一周期首查 matinv_cm 失败条件+qb 对角量级
+**资产**：/tmp/ddsat.err·ddcmp.err roundy 轨迹 +31~89 meanabsfrac 0.20-0.29 钉扎全谱
+
 ## roundy 分数偏差轨迹（12-22 05:25——阶段 3 入口证据）
 
 **EPHTIME 链 +60-75s meanabsfrac 钉 0.20-0.24 不降**——分数偏差常值化=系统性测量模型误差指纹——与 Galileo +0.4 周旧证互证——**阶段 3 精度战役的直接靶标**——ISB/test_sys/偏差对齐微细结构在案
