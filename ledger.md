@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★ conv2 塌缩翻案——分析脚本 bug 实证·星历流假说证伪（12-21 22:40）
+
+- **翻案**："conv nav 换装 total=0"系分析脚本元组比较错误——复核原始 pos 文件：conv2 nav 实验实为 fixed=2600/+963s **与 test nav 基线完全一致**——**星历输入流无罪**（双类型 106 条 vs 单类型 53 条行为不变）
+- 连带实证：INAV-only 过滤版输出与双类型版**字节级一致**——我方 seleph 类型过滤（bit9 要求）正确工作
+- 内容核验：conv2 的 INAV 记录与 test nav 53/53 全字段一致（af0/轨道/tgd/toc/toe/ttr/iode 零差异）·GPS/QZS 全同
+- 证据链纪律：③号证据"混合毒性反证"作废——审阅报告警告应验在案
+- Galileo 病根重新开放——已排除：波长/改正值/CPC 组成/观测装配/星历流类型与内容/相位偏移头（conv obs 全零）
+- 残余嫌疑排序：①**Galileo 测量流本身**（与 GPS 同类——binex 原始分量 C1B/C1C vs convbin 合成 X 码——conv 转换的 Galileo 观测或与上游流内分歧）②NL 分数偏差系统间差异③上游 trace 全残差直比终审
+- 方法论遗产：**benchmark 输出分析脚本必须用独立复核路径验证**——单脚本报表禁止定罪（继单数据集禁令后第二条分析纪律）
+
 ## 周期交接便签（12-21 20:30——上下文饱和）
 
 - 进行中线索：测试 nav Galileo 类型位解析未遂（版式字段错位——勿 rabbit-hole）——**直接走实证路线**：①上游 seleph eph_sel[2] 默认值考古（mrtk_eph.c:503）②binex 0x01-02/03 Galileo 星历解码实现（解码器仅有 0x01-01 GPS——子系统缺口连带）③或捷径：conv2.nav 去重过滤实验（每星每历元单类型）验证混合毒性
