@@ -1102,7 +1102,13 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 }
                 eprintln!();
             }
+            if std::env::var("STAGE").is_ok() {
+                eprintln!("stage pre-lambda nb={}", pairs.nb);
+            }
             let info = lambda_search(pairs.nb, &y, &mut qb, &mut f_out, &mut s_out);
+            if std::env::var("STAGE").is_ok() {
+                eprintln!("stage post-lambda info={}", info);
+            }
             if info == 0 {
                 let b: Vec<f64> = f_out[..pairs.nb].to_vec();
                 // fidelity: upstream thres=qf[alphaar][nb-1] — F-test table
@@ -1273,6 +1279,9 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         4
                     };
                     for _round in 0..par_rounds {
+                        if std::env::var("STAGE").is_ok() {
+                            eprintln!("stage par-round");
+                        }
                         if fixed_final {
                             break;
                         }
