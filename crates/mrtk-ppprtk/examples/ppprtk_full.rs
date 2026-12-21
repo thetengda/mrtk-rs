@@ -57,6 +57,55 @@ struct ReasmSat {
 }
 
 static T0_ANCHOR: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
+static T0EPH: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
+static EPHTBL: std::sync::OnceLock<std::collections::HashMap<i32, f64>> = std::sync::OnceLock::new();
+
+/// prescan the binex stream: per-satellite ephemeris-record arrival time,
+/// keyed in the same continuous scale as the obs lane. fidelity: upstream
+/// realtime replay semantics — a satellite is usable only after its ephemeris
+/// record has been fed through the stream pump.
+fn prescan_eph_arrivals(raw: &[u8]) -> std::collections::HashMap<i32, f64> {
+    let mut tbl = std::collections::HashMap::new();
+    let mut cur_t = 0.0f64;
+    let mut i = 0usize;
+    while i + 16 < raw.len() {
+        if (raw[i] == 0xC2 || raw[i] == 0xE2) && (raw[i + 1] == 0x01 || raw[i + 1] == 0x7f) {
+            let (lenh, rlen) = mrtk_rcv::binex::getbnxi_pub(&raw[i + 2..]);
+            let end = i + 2 + lenh + rlen as usize;
+            if end < raw.len() {
+                let body = &raw[i + 2 + lenh..end];
+                if body.len() >= 7 {
+                    if raw[i + 1] == 0x7f && body[0] == 0x05 {
+                        let minute = u32::from_be_bytes([body[1], body[2], body[3], body[4]]) as f64;
+                        cur_t = minute * 60.0;
+                    } else if raw[i + 1] == 0x01 {
+                        let sub = body[0];
+                        let prn = body[1] as i32 + 1;
+                        let sys = match sub {
+                            0x01 => Some(NavSys::Gps),
+                            0x02 => Some(NavSys::Glo),
+                            0x14 => Some(NavSys::Gal),
+                            0x04 | 0x06 => Some(NavSys::Qzs),
+                            _ => None,
+                        };
+                        if let Some(sys) = sys {
+                            let sat = mrtk_io::sig::satno(sys, prn);
+                            if sat > 0 && cur_t > 0.0 {
+                                // availability keyed to the NEXT obs epoch after
+                                // the record — the pump has fed it by then
+                                tbl.entry(sat).or_insert(cur_t + 1.0);
+                            }
+                        }
+                    }
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    tbl
+}
 fn main() {
     let dir = std::env::var("DATA_DIR")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests").to_string());
@@ -173,6 +222,16 @@ fn main() {
                 }
             }
             i += 1;
+        }
+        if std::env::var("EPHTIME").is_ok() {
+            let tbl = prescan_eph_arrivals(&raw);
+            // rebase availability times to the obs-lane key scale
+            let rebased: std::collections::HashMap<i32, f64> = tbl
+                .into_iter()
+                .map(|(k, v)| (k, 315964800.0 + v))
+                .collect();
+            eprintln!("ephtime: {} sats gated", rebased.len());
+            let _ = EPHTBL.set(rebased);
         }
         out.sort_by_key(|o| (o.time.sec, o.sat));
         out
@@ -765,6 +824,16 @@ fn main() {
             // (conf systems) — Galileo uses the E1/-/E5a slot layout
             if sys != NavSys::Gps && sys != NavSys::Qzs && sys != NavSys::Gal {
                 continue;
+            }
+            // EPHTIME: native ephemeris-arrival gating — availability table
+            // prescanned from the stream (gate key: internal sat no, value:
+            // absolute obs-time key when the ephemeris record has been fed)
+            if let Some(tbl) = EPHTBL.get() {
+                if let Some(&avail) = tbl.get(&o.sat) {
+                    if t < avail {
+                        continue;
+                    }
+                }
             }
             if std::env::var("EPHWARM").is_ok() {
                 let warm: f64 = std::env::var("EPHWARM").unwrap().parse().unwrap_or(35.0);
