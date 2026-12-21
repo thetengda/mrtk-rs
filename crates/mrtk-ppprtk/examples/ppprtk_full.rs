@@ -82,13 +82,15 @@ fn prescan_eph_arrivals(raw: &[u8]) -> std::collections::HashMap<i32, f64> {
                         cur_t = minute * 60.0 + msec / 1000.0;
                     } else if raw[i + 1] == 0x01 {
                         let sub = body[0];
-                        let prn = body[1] as i32 + 1;
-                        let sys = match sub {
-                            0x01 => Some(NavSys::Gps),
-                            0x02 => Some(NavSys::Glo),
-                            0x14 => Some(NavSys::Gal),
-                            0x04 | 0x06 => Some(NavSys::Qzs),
-                            _ => None,
+                        // fidelity: binex subrecord system assignment + prn
+                        // base — 01-04 is LEGACY Galileo (not QZSS!); 01-06
+                        // QZSS uses the raw byte (193+=QZS1..) without +1
+                        let (sys, prn) = match sub {
+                            0x01 => (Some(NavSys::Gps), body[1] as i32 + 1),
+                            0x02 => (Some(NavSys::Glo), body[1] as i32 + 1),
+                            0x04 | 0x14 => (Some(NavSys::Gal), body[1] as i32 + 1),
+                            0x06 => (Some(NavSys::Qzs), body[1] as i32),
+                            _ => (None, 0),
                         };
                         if let Some(sys) = sys {
                             let sat = mrtk_io::sig::satno(sys, prn);
