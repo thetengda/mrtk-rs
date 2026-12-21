@@ -98,3 +98,20 @@ if (sys & SYS_GAL) {
 - 三槽数组化（nf=3·空槽无观测自然跳过）
 - 验证标准：corrmeas pb 结构与上游 OSRRES 逐值一致（Galileo pb1 invalid/pb2=-1.372）
 **下一周期开门即实施——蓝图完备零勘查**
+
+
+## ★ 实施规格终版（12-23 05:00——机械执行级）
+
+**语义位映射表**（engine-freq → obs-slot——唯一核心变换）：
+| 系统 | f0(L1位) | f1(L2位) | f2(L5位) |
+| --- | --- | --- | --- |
+| GPS | obs0 | obs1 | obs2 |
+| QZS | obs0 | **obs2** | **obs1** |
+| GAL | obs0 | **obs2**(E5b 无数据自然空) | **obs1**(E5a) |
+
+**替换点**（现状行级）：
+1. harness ppprtk_full.rs:1101-1115 slot_map——`[usize;2]`→`[usize;3]` 按上表——循环 0..2→0..3（1116/1419/1818 等 4 处）
+2. corrmeas/osr pbias/cbias 槽位索引——engine f 语义位对齐（偏差解法 smode 检索后按语义位落槽——上游 osr->pbias[f] f=语义位实证）
+3. ddres/filter 频率维数组 2→3——空槽零观测自然跳过（zdres meas=0 机制已有）
+**验证序列**：①编译绿+utest 绿②BIASDBG 对照上游 OSRRES（Galileo pb1 invalid/pb2=-1.372 逐值）③157U/239Q benchmark 全量
+**风险点**：cp_pr/lams 数组维·iono 项 fi 计算·ddres 配对——逐段验证纪律
