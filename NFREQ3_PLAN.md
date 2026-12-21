@@ -502,3 +502,11 @@ if (sys & SYS_GAL) {
 **注意**：raw 值系 network delta——终值经 base+delta 合成（bank.rs 在案）——cb19=1.080 与上游 cb 一致佐证合成链部分正确
 **下一周期开门（精锁序）**：①bank.rs add_base_value 对 L5 槽处理——槽位覆盖/有效性位（discnt）审计②corrmeas 检索——sat8 slot1 最终取 2X(17)还是2W(19)——**upstream 应取 2W fallback 链——我方 exact-match 取 2X**——bias_smode 行级行为差异最终决胜点
 **窗口终态**：分支推送·master 绿·utest 绿
+
+
+## bank 合成层审计（12-23 末——机制通用性确认·嫌疑压缩）
+
+**实查**：add_base_value 合成逻辑槽位通用（mode 匹配+sentinel 传播）——机制无恙——**嫌疑终压缩两点**：
+1. **bank SAVE 路径**——L5 值入 bank 时槽位分配（corr_bias_slot exact/empty 逻辑对 L5 mode 的容纳——smode 数组填充序）
+2. **corrmeas 检索 exact-vs-fallback 行为差**——我方 exact 2X 命中即返 vs 上游 exact-invalid-then-fallback 2W——**上游 2X 条目 invalid 的根因=save 路径选择性填充**——两点同源——**开门首查：bank 填充时各 mode 的有效性标记（sflag/discnt）逐槽 dump vs upstream trace OSRRES 反推**
+**窗口终态**：分支推送·master 绿·utest 绿
