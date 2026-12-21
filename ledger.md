@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## NO_GAL 消融异常（12-22 09:00——新线索·窗口终点固化）
+
+**EPHTIME+NO_GAL**：3574 历元输出但**零固定**——GPS+QZS 独立链不固定——双重读法：①Galileo 非独家罪魁（G/Q 自身亦不收敛——与逐星谱 GPS ±0.1-0.2 游走互证）②QZSS 星历门控或分类错位嫌疑（0x01-04/06 记录 prn 异常实证在案——真 QZSS 星历或在未映射 subrecord）
+**下一周期开门清单**（优先级序）：
+1. QZSS 星历 subrecord 类型定验（upstream binex.c dispatch 表逐案对照）
+2. G/Q-only 链 nb/分数偏差谱——GPS 本真收敛性隔离验证
+3. pbias 行取用 dump 对照（编号一致性深挖）
+**窗口终态**：全部推送·CI 绿·clippy 零·证据链完备
+
 ## bias 路径对照进展（12-22 08:40——下一周期深挖起点）
 
 **已对照**：bias_smode 两 pass 结构双侧一致——唯一签名差：上游 code_on_same_freq 带 sigplan 第 4 参（freq_num2freq_idx 经 plan 映射）vs 我方静态表——静态范围表粗核：E5a 码 24-26→freq5 同组——表层面正确
