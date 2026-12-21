@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 银行 base+delta 结构终审（12-22 21:50——机制图完备）
+
+**上游偏差有效期机制全解**：bias 值=**30s 基准纪元基值+增量累加**（add_base_value_to_pbias——basetime 30s 取整）——E5a 恒无效=**基值从未到达**——流内 Galileo E5a 相位偏差基值不存在（或未以成员身份下发）——上游忠实——我方端口 base+delta 逻辑存在（bank.rs:680-715 同构）但**无效化传播差异**：上游基值缺席则全无效 vs 我方或有增量单独生效（无基值增量累加于零/初始——编造数值实锤机理！）
+**终案最后对照**（下一周期开门即中）：我方合并层**基值缺失时增量处理**——若无基值时增量仍生效=伪造偏差实锤——修复=上游同构（无基值全无效）——一行级审计定案
+**机制图完备度**：decode→bank→base/delta merge→ssr_ch→corrmeas——全链行级在手——战役终案在即
+**状态**：全部推送·CI 绿——本窗口战果：直通链+暖机闭环+结构修复链+E5a 病根压缩至单行审计点
+
 ## 终案审计进展——ssr_ch 填充链定位（12-22 21:20）
 
 **上游链全图**：decode→bank（网络索引+discnt 位域）→merge corr 快照→clas_update_global 写 nav->ssr_ch（t0/udi/iod/discnt——**pbias/cbias 数组写入点未在本段——另处**）→corrmeas `pbias[smode-1]` 直读
