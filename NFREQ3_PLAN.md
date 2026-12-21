@@ -721,3 +721,12 @@ tropprobe 门 `n_epochs==0 && sat==26`——sat26 首历元不在场——开门
 
 ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON benchmark 改善实证反证 pcv 加载成功——探针时序伪影——**开门首查不变：pcv.off/var 槽位 dump（直接小测试程序读解析器——绕开 harness 时序——最干净路径）**
 **战役终局账全部固化**：antr 解析层为精度终局唯一工程——修复预期 median→cm·双数据集齐收
+
+
+## ★ antr 案决胜——slot4 fallback 错值定罪（12-24 12:00）
+
+**证据链终审**：
+1. **解析层平反**：细粒度 dump——slot0 var5=-0.00148=文件 G01 -1.48mm 逐位·slot1=-0.00178=G02 -1.78 逐位——**频率分裂完整保留**
+2. **查表路径定罪**：L2 触发 `ai==1→4` fallback——**slot4 var5=-0.00140 ≠ slot1 的 G02 真值 -0.00178**——slot4 系多系统压缩表的其他填充——**fallback 将 L2 导向错误槽位**——upstream claslib 压缩语义与我方解析布局错位——**修复=按我方实际布局重判 fallback 条件（或禁用 fallback 直用 slot1——对照 upstream antr 值验证）**
+**开门一行修复**：`ai=4`  fallback 门改——对照 sat8 antr 值与 upstream -0.072/-0.097 决胜——修复后双数据集 benchmark——**战役精度终局在望**
+**窗口终态**：分支推送·master 绿·clippy 零·utest 绿
