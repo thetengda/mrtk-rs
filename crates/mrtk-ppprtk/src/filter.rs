@@ -24,6 +24,9 @@ fn matmul(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
 
 /// c = a'·b — a:(k,n) b:(k,m) → c:(n,m)
 fn matmul_tn(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
+    // c = a'·b — column-major. a^T is n×k with row stride k... expressed
+    // directly through dgemm strides: (a^T) row i col l = a[l + i*k] —
+    // treat a^T as n×k matrix with row stride k, col stride 1
     let mut c = vec![0.0; n * m];
     for i in 0..n {
         for j in 0..m {
@@ -144,6 +147,8 @@ pub fn filter2_update(
     // Pp = A·P·A' + K·R·K'
     let ap = matmul(&amat, p, n, n, n);
     // (A·P)·A' — c[:,j] = sum_l ap[:,l]·amat[j,l]
+    // perf-note: matrixmultiply dgemm measured slower than these naive loops
+    // in the VM environment (12-24 experiment) — keep the scalar form
     let mut pp = vec![0.0f64; n * n];
     for j in 0..n {
         for l in 0..n {

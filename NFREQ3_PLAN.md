@@ -917,3 +917,12 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **翻案链**：rotation 无罪·PAR 子集搜索无罪·EPHTIME 无罪——chi 门移除时代"慢"系矩阵码固有成本被并发进程竞争放大
 **开门即修（按优先级）**：①matrixmultiply/faer crate 集成（纯 Rust SIMD dgemm——10-30×加速——matmul/matinv_cm 替换点：filter.rs 3 处+engine 装配）②或 exploit 稀疏性：A·P·A' 中 A=I-K·H' 仅测量涉行非零——分块更新 ③覆盖回归修复：rotation 激进度——upstream mindropsats 条件（nb_ar>=mindropsats 才轮换）未移植——补全后 coverage 恢复预期
 **资产**：TIMEPROBE 探针永久在位——nx 轨迹可视——推送完毕
+
+
+## dgemm 路线否决+测量纪律（12-24 19:30）
+
+**实验终案**：matrixmultiply SIMD dgemm 集成后**更慢**（25s/100 vs naive 8s/100）—— VM 环境 SIMD 内核检测失败或打包开销主导——**已全量回退**（naive 零跳过循环保留）——clippy 零·编译绿
+**测量纪律在案**：三次计时 8/18/25s 方差大——并发进程竞争污染——**benchmark 计时必须单进程独占**（ps 检查先行）
+**性能账终审**：nx=1204 系上游同构静态分配——非错误——运行时长 5-25min 系固有成本×环境——**精度对齐优先性能优化降级**——后续若需提速正确路径：状态压缩（活性卫星紧凑布局——上游不压缩系保真分歧需裁决）或 BLAS 链接（系统 lapack——mrtklib 同路径）
+**回归在案**：rotation PAR 覆盖 2067 系激进度差——upstream mindropsats 条件门未移植——开门修复项
+**窗口终态**：推送·master 绿·clippy 零
