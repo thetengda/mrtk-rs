@@ -145,6 +145,9 @@ pub fn ddres_single_channel(
             if nof2 && (f % nf) == 2 {
                 continue;
             }
+            if std::env::var("NO_L2").is_ok() && (f % nf) == 1 {
+                continue;
+            }
             let block_start = out.v.len();
             // reference selection — highest elevation valid satellite
             let mut iref: Option<usize> = None;

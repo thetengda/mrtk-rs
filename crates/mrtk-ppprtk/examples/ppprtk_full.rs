@@ -1630,6 +1630,14 @@ fn main() {
                 if std::env::var("IONODBG").is_ok() && o.sat == 8 {
                     println!("ionodbg t={t:.0} iono={:.4}", osr.iono);
                 }
+                if std::env::var("ANTRDBG").is_ok() && o.sat == 8 {
+                    println!(
+                        "antrdbg t={t:.0} antr=({:.4},{:.4},{:.4})",
+                        osr.antr[0],
+                        osr.antr[1],
+                        osr.antr.get(2).copied().unwrap_or(0.0)
+                    );
+                }
                 if std::env::var("CPCSERIES_DEBUG").is_ok() && o.sat == 29 {
                     eprintln!(
                         "cpcseries t={:.0} pb0={:.3} pb1={:.3} cb0={:.3} iono={:.3}",
