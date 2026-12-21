@@ -453,7 +453,16 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(usize::MAX);
+    let t0_run = std::time::Instant::now();
     for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
+        if std::env::var("TIMEPROBE").is_ok() && idx % 100 == 0 && idx > 0 {
+            eprintln!(
+                "timeprobe idx={} elapsed={:.1}s nx={}",
+                idx,
+                t0_run.elapsed().as_secs_f64(),
+                eng.layout.nx()
+            );
+        }
         if idx >= maxep {
             break;
         }

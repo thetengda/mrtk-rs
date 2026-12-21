@@ -909,3 +909,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **判决 2（性能悬案翻案）**：rot1 全程 ~25min——rotation 后仍慢——**PAR 子集搜索非性能病根**——真嫌疑未定—— EPHTIME 重放交互已排除（仅 per-obs 门控非重处理）——filter2_update 55% 系症状非病因——**开门首查：chi 门移除本身系性能回归源假说**（验证成功→hold 激活→hold 伪测量行→滤波成本结构改变）+nx 维度轨迹探针+逐历元计时探针
 **环境**：par.log"6min"系未实测假设——历史 6min 系 pre-chi-removal 时代——时间账全部重审在案
 **资产**：rot1.log 全程样本——positions 3574 历元在 /tmp/ppprtk_full.pos（rotation 版）——推送完毕
+
+
+## ★★★ 性能病根终审——nx=1204 静态维度×朴素矩阵码 vs 上游 BLAS（12-24 18:30——定案）
+
+**铁证链**：①TIMEPROBE：nx=**1204** 恒定（静态分配）·~8s/100 历元 ②结构分解：nx=np(3)+ni(MAXSAT~300 电离层)+nt+MAXSAT×nf(300×3 模糊度)——上游 RTKLIB 同构静态分配（MAXSAT 编译期）③成本账：A·P·A' 稠密 O(n³)=1.7G flops/历元×数次——朴素三重循环 ~0.3-1Gflops vs **上游链接 LAPACK/BLAS 10-50Gflops**——20-50× 常数差——**性能差系矩阵库常数非架构错**
+**翻案链**：rotation 无罪·PAR 子集搜索无罪·EPHTIME 无罪——chi 门移除时代"慢"系矩阵码固有成本被并发进程竞争放大
+**开门即修（按优先级）**：①matrixmultiply/faer crate 集成（纯 Rust SIMD dgemm——10-30×加速——matmul/matinv_cm 替换点：filter.rs 3 处+engine 装配）②或 exploit 稀疏性：A·P·A' 中 A=I-K·H' 仅测量涉行非零——分块更新 ③覆盖回归修复：rotation 激进度——upstream mindropsats 条件（nb_ar>=mindropsats 才轮换）未移植——补全后 coverage 恢复预期
+**资产**：TIMEPROBE 探针永久在位——nx 轨迹可视——推送完毕
