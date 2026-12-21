@@ -889,3 +889,15 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **悬案再审**：rot1 运行 8min+ 未竟——stderr 33 行（validation 未达）——**卡顿在首次验证前的滤波段非 PAR**——原"组合爆炸"定罪部分翻案：①chi-removed 二进制曾 6min 完成（含全子集 PAR）②STAGE 循环系单历元内但现 rotation 后仍慢——**真嫌疑转向 EPHTIME 重放交互/早期滤波段重计算**
 **开门首查**：①无 EPHTIME 对照运行（隔离重放交互）②历元进度探针（每 100 历元一行——而非依赖 laneprobe 30 历元门控）③rot1 样本持续观察是否终完
 **环境纪律**：pkill -f ppprtk 会匹配 shell 自身自杀——用 `ps aux|grep 'examples/ppp'|awk xargs` 模式
+
+
+## ★ perf 栈采样——filter2_update 55% 定罪+成本账悖论（12-24 17:00）
+
+**铁证**：perf record 采样——filter2_update 55%（self 33%）·ppp_rtk_epoch 16%——卡顿在滤波测量更新非 PAR 非 LAMBDA
+**悖论**：filter2_update 系直线矩阵码（无内部循环）——O(n³) n~150 应毫秒级——分钟级耗时无法用单次调用解释——**必然系调用频次爆炸或维度爆炸**
+**嫌疑排序**（开门即决胜）：
+1. **EPHTIME 重放交互**：星历到达触发历史历元重处理——O(E²)——epoch30=首轮星历到达=卡顿点精确吻合——harness epoch 循环审计（"re-anchors positions each epoch"注释在案）
+2. **每历元 filter2_update 调用频次**——niter 迭代或逐测量序贯调用——计数探针决胜
+3. **nx 维度爆炸**——NFREQ3 空槽模糊度状态未清理累积——nx 轨迹探针
+**资产**：/tmp/pf.data perf 样本·rot1 冻结进程样本——rotation PAR 移植已推送
+**环境**：perf 需 `echo 0|sudo tee /proc/sys/kernel/perf_event_paranoid`——gdb ptrace 被拒
