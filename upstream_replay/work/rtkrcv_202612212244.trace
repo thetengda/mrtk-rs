@@ -1,0 +1,503 @@
+3     0.000: rtksvrinit:
+rtkinit :
+3     0.001: strinit:
+3     0.001: strinit:
+3     0.001: strinit:
+3     0.001: strinit:
+3     0.001: strinit:
+3     0.001: strinit:
+3     0.001: strinit:
+3     0.001: strinit:
+3     0.001: strinit:
+resetsysopts:
+loadopts: file=conf_trace239.toml
+loadopts_toml: file=conf_trace239.toml
+searchopt: name=pos1-posmode
+loadopts_toml: unknown legacy key pos1-posmode
+searchopt: name=pos1-soltype
+loadopts_toml: unknown legacy key pos1-soltype
+searchopt: name=pos1-elmask
+loadopts_toml: unknown legacy key pos1-elmask
+searchopt: name=pos1-dynamics
+loadopts_toml: unknown legacy key pos1-dynamics
+searchopt: name=pos1-sateph
+loadopts_toml: unknown legacy key pos1-sateph
+searchopt: name=pos1-exclsats
+loadopts_toml: unknown legacy key pos1-exclsats
+searchopt: name=pos1-signals
+loadopts_toml: unknown legacy key pos1-signals
+searchopt: name=pos1-gridsel
+loadopts_toml: unknown legacy key pos1-gridsel
+searchopt: name=pos1-rectype
+loadopts_toml: unknown legacy key pos1-rectype
+searchopt: name=pos1-snrmask_r
+loadopts_toml: unknown legacy key pos1-snrmask_r
+searchopt: name=pos1-snrmask_b
+loadopts_toml: unknown legacy key pos1-snrmask_b
+searchopt: name=pos1-snrmask_L1
+loadopts_toml: unknown legacy key pos1-snrmask_L1
+searchopt: name=pos1-snrmask_L2
+loadopts_toml: unknown legacy key pos1-snrmask_L2
+searchopt: name=pos1-snrmask_L5
+loadopts_toml: unknown legacy key pos1-snrmask_L5
+searchopt: name=pos1-posopt1
+loadopts_toml: unknown legacy key pos1-posopt1
+searchopt: name=pos1-posopt2
+loadopts_toml: unknown legacy key pos1-posopt2
+searchopt: name=pos1-posopt3
+loadopts_toml: unknown legacy key pos1-posopt3
+searchopt: name=pos1-posopt4
+loadopts_toml: unknown legacy key pos1-posopt4
+searchopt: name=pos1-posopt5
+loadopts_toml: unknown legacy key pos1-posopt5
+searchopt: name=pos1-posopt6
+loadopts_toml: unknown legacy key pos1-posopt6
+searchopt: name=pos1-posopt7
+loadopts_toml: unknown legacy key pos1-posopt7
+searchopt: name=pos1-posopt8
+loadopts_toml: unknown legacy key pos1-posopt8
+searchopt: name=pos1-posopt10
+loadopts_toml: unknown legacy key pos1-posopt10
+searchopt: name=pos1-tidecorr
+loadopts_toml: unknown legacy key pos1-tidecorr
+searchopt: name=pos1-ionoopt
+loadopts_toml: unknown legacy key pos1-ionoopt
+searchopt: name=pos1-tropopt
+loadopts_toml: unknown legacy key pos1-tropopt
+searchopt: name=pos2-armode
+loadopts_toml: unknown legacy key pos2-armode
+searchopt: name=pos2-qzsarmode
+loadopts_toml: unknown legacy key pos2-qzsarmode
+searchopt: name=pos2-aralpha
+loadopts_toml: unknown legacy key pos2-aralpha
+searchopt: name=pos2-arelmask
+loadopts_toml: unknown legacy key pos2-arelmask
+searchopt: name=pos2-elmaskhold
+loadopts_toml: unknown legacy key pos2-elmaskhold
+searchopt: name=pos2-arlockcnt
+loadopts_toml: unknown legacy key pos2-arlockcnt
+searchopt: name=pos2-arminfix
+loadopts_toml: unknown legacy key pos2-arminfix
+searchopt: name=pos2-aroutcnt
+loadopts_toml: unknown legacy key pos2-aroutcnt
+searchopt: name=pos2-arminamb
+loadopts_toml: unknown legacy key pos2-arminamb
+searchopt: name=pos2-armaxdelsat
+loadopts_toml: unknown legacy key pos2-armaxdelsat
+searchopt: name=pos2-varholdamb
+loadopts_toml: unknown legacy key pos2-varholdamb
+searchopt: name=pos2-rejionno1
+loadopts_toml: unknown legacy key pos2-rejionno1
+searchopt: name=pos2-rejionno2
+loadopts_toml: unknown legacy key pos2-rejionno2
+searchopt: name=pos2-rejionno3
+loadopts_toml: unknown legacy key pos2-rejionno3
+searchopt: name=pos2-rejionno4
+loadopts_toml: unknown legacy key pos2-rejionno4
+searchopt: name=pos2-rejionno5
+loadopts_toml: unknown legacy key pos2-rejionno5
+searchopt: name=pos2-rejdiffpse
+loadopts_toml: unknown legacy key pos2-rejdiffpse
+searchopt: name=pos2-poserrcnt
+loadopts_toml: unknown legacy key pos2-poserrcnt
+searchopt: name=pos2-slipthres
+loadopts_toml: unknown legacy key pos2-slipthres
+searchopt: name=pos2-niter
+loadopts_toml: unknown legacy key pos2-niter
+searchopt: name=stats-eratio1
+loadopts_toml: unknown legacy key stats-eratio1
+searchopt: name=stats-errphase
+loadopts_toml: unknown legacy key stats-errphase
+searchopt: name=stats-errphaseel
+loadopts_toml: unknown legacy key stats-errphaseel
+searchopt: name=stats-errphasebl
+loadopts_toml: unknown legacy key stats-errphasebl
+searchopt: name=stats-errdoppler
+loadopts_toml: unknown legacy key stats-errdoppler
+searchopt: name=stats-stdbias
+loadopts_toml: unknown legacy key stats-stdbias
+searchopt: name=stats-stdiono
+loadopts_toml: unknown legacy key stats-stdiono
+searchopt: name=stats-stdtrop
+loadopts_toml: unknown legacy key stats-stdtrop
+searchopt: name=stats-prnbias
+loadopts_toml: unknown legacy key stats-prnbias
+searchopt: name=stats-prniono
+loadopts_toml: unknown legacy key stats-prniono
+searchopt: name=stats-prnionomax
+loadopts_toml: unknown legacy key stats-prnionomax
+searchopt: name=stats-prntrop
+loadopts_toml: unknown legacy key stats-prntrop
+searchopt: name=stats-prnaccelh
+loadopts_toml: unknown legacy key stats-prnaccelh
+searchopt: name=stats-prnaccelv
+loadopts_toml: unknown legacy key stats-prnaccelv
+searchopt: name=stats-prnposith
+loadopts_toml: unknown legacy key stats-prnposith
+searchopt: name=stats-prnpositv
+loadopts_toml: unknown legacy key stats-prnpositv
+searchopt: name=stats-tconstiono
+loadopts_toml: unknown legacy key stats-tconstiono
+searchopt: name=stats-clkstab
+loadopts_toml: unknown legacy key stats-clkstab
+searchopt: name=pos2-prnadpt
+loadopts_toml: unknown legacy key pos2-prnadpt
+searchopt: name=pos2-forgetion
+loadopts_toml: unknown legacy key pos2-forgetion
+searchopt: name=pos2-afgainion
+loadopts_toml: unknown legacy key pos2-afgainion
+searchopt: name=pos2-forgetpva
+loadopts_toml: unknown legacy key pos2-forgetpva
+searchopt: name=pos2-afgainpva
+loadopts_toml: unknown legacy key pos2-afgainpva
+searchopt: name=pos2-phasshft
+loadopts_toml: unknown legacy key pos2-phasshft
+searchopt: name=pos2-isb
+loadopts_toml: unknown legacy key pos2-isb
+searchopt: name=pos2-rectype
+loadopts_toml: unknown legacy key pos2-rectype
+searchopt: name=misc-maxobsloss
+loadopts_toml: unknown legacy key misc-maxobsloss
+searchopt: name=misc-floatcnt
+loadopts_toml: unknown legacy key misc-floatcnt
+searchopt: name=pos2-maxage
+loadopts_toml: unknown legacy key pos2-maxage
+searchopt: name=pos2-baselen
+loadopts_toml: unknown legacy key pos2-baselen
+searchopt: name=pos2-basesig
+loadopts_toml: unknown legacy key pos2-basesig
+searchopt: name=misc-timeinterp
+loadopts_toml: unknown legacy key misc-timeinterp
+searchopt: name=ant1-postype
+loadopts_toml: unknown legacy key ant1-postype
+searchopt: name=ant1-anttype
+loadopts_toml: unknown legacy key ant1-anttype
+searchopt: name=ant1-antdele
+loadopts_toml: unknown legacy key ant1-antdele
+searchopt: name=ant1-antdeln
+loadopts_toml: unknown legacy key ant1-antdeln
+searchopt: name=ant1-antdelu
+loadopts_toml: unknown legacy key ant1-antdelu
+searchopt: name=ant2-postype
+loadopts_toml: unknown legacy key ant2-postype
+searchopt: name=ant2-pos1
+loadopts_toml: unknown legacy key ant2-pos1
+searchopt: name=ant2-pos2
+loadopts_toml: unknown legacy key ant2-pos2
+searchopt: name=ant2-pos3
+loadopts_toml: unknown legacy key ant2-pos3
+searchopt: name=ant2-anttype
+loadopts_toml: unknown legacy key ant2-anttype
+searchopt: name=ant2-antdele
+loadopts_toml: unknown legacy key ant2-antdele
+searchopt: name=ant2-antdeln
+loadopts_toml: unknown legacy key ant2-antdeln
+searchopt: name=ant2-antdelu
+loadopts_toml: unknown legacy key ant2-antdelu
+searchopt: name=ant2-maxaveep
+loadopts_toml: unknown legacy key ant2-maxaveep
+searchopt: name=ant2-initrst
+loadopts_toml: unknown legacy key ant2-initrst
+searchopt: name=out-solformat
+loadopts_toml: unknown legacy key out-solformat
+searchopt: name=out-outhead
+loadopts_toml: unknown legacy key out-outhead
+searchopt: name=out-outopt
+loadopts_toml: unknown legacy key out-outopt
+searchopt: name=out-outvel
+loadopts_toml: unknown legacy key out-outvel
+searchopt: name=out-timesys
+loadopts_toml: unknown legacy key out-timesys
+searchopt: name=out-timeform
+loadopts_toml: unknown legacy key out-timeform
+searchopt: name=out-timendec
+loadopts_toml: unknown legacy key out-timendec
+searchopt: name=out-degform
+loadopts_toml: unknown legacy key out-degform
+searchopt: name=out-fieldsep
+loadopts_toml: unknown legacy key out-fieldsep
+searchopt: name=out-outsingle
+loadopts_toml: unknown legacy key out-outsingle
+searchopt: name=out-maxsolstd
+loadopts_toml: unknown legacy key out-maxsolstd
+searchopt: name=out-height
+loadopts_toml: unknown legacy key out-height
+searchopt: name=out-geoid
+loadopts_toml: unknown legacy key out-geoid
+searchopt: name=out-solstatic
+loadopts_toml: unknown legacy key out-solstatic
+searchopt: name=out-nmeaintv1
+loadopts_toml: unknown legacy key out-nmeaintv1
+searchopt: name=out-nmeaintv2
+loadopts_toml: unknown legacy key out-nmeaintv2
+searchopt: name=out-outstat
+loadopts_toml: unknown legacy key out-outstat
+searchopt: name=file-satantfile
+loadopts_toml: unknown legacy key file-satantfile
+searchopt: name=file-rcvantfile
+loadopts_toml: unknown legacy key file-rcvantfile
+searchopt: name=file-staposfile
+loadopts_toml: unknown legacy key file-staposfile
+searchopt: name=file-geoidfile
+loadopts_toml: unknown legacy key file-geoidfile
+searchopt: name=file-dcbfile
+loadopts_toml: unknown legacy key file-dcbfile
+searchopt: name=file-eopfile
+loadopts_toml: unknown legacy key file-eopfile
+searchopt: name=file-blqfile
+loadopts_toml: unknown legacy key file-blqfile
+searchopt: name=file-tempdir
+loadopts_toml: unknown legacy key file-tempdir
+searchopt: name=file-tracefile
+loadopts_toml: unknown legacy key file-tracefile
+searchopt: name=file-cssrgridfile
+loadopts_toml: unknown legacy key file-cssrgridfile
+searchopt: name=file-isbfile
+loadopts_toml: unknown legacy key file-isbfile
+searchopt: name=file-phacycfile
+loadopts_toml: unknown legacy key file-phacycfile
+searchopt: name=misc-svrcycle
+searchopt: name=misc-timeout
+searchopt: name=misc-reconnect
+searchopt: name=misc-nmeacycle
+searchopt: name=misc-buffsize
+searchopt: name=misc-navmsgsel
+searchopt: name=misc-proxyaddr
+searchopt: name=misc-fswapmargin
+searchopt: name=inpstr1-type
+searchopt: name=inpstr1-path
+searchopt: name=inpstr1-format
+searchopt: name=inpstr2-type
+searchopt: name=inpstr2-path
+searchopt: name=inpstr2-format
+searchopt: name=inpstr2-nmeareq
+searchopt: name=inpstr2-nmealat
+searchopt: name=inpstr2-nmealon
+searchopt: name=inpstr3-type
+searchopt: name=inpstr3-path
+searchopt: name=inpstr3-format
+searchopt: name=outstr1-type
+searchopt: name=outstr1-path
+searchopt: name=outstr1-format
+searchopt: name=outstr2-type
+searchopt: name=outstr2-path
+searchopt: name=outstr2-format
+searchopt: name=logstr1-type
+searchopt: name=logstr1-path
+searchopt: name=logstr2-type
+searchopt: name=logstr2-path
+searchopt: name=logstr3-type
+searchopt: name=logstr3-path
+searchopt: name=console-passwd
+searchopt: name=console-timetype
+searchopt: name=console-soltype
+searchopt: name=console-solflag
+searchopt: name=pos1-navsys
+searchopt: name=pos1-exclsats
+loadopts_toml: loaded 36 options from conf_trace239.toml
+loadopts: file=conf_trace239.toml
+loadopts_toml: file=conf_trace239.toml
+searchopt: name=pos1-posmode
+searchopt: name=pos1-soltype
+searchopt: name=pos1-elmask
+searchopt: name=pos1-dynamics
+searchopt: name=pos1-sateph
+searchopt: name=pos1-exclsats
+searchopt: name=pos1-signals
+searchopt: name=pos1-gridsel
+searchopt: name=pos1-rectype
+searchopt: name=pos1-snrmask_r
+searchopt: name=pos1-snrmask_b
+searchopt: name=pos1-snrmask_L1
+searchopt: name=pos1-snrmask_L2
+searchopt: name=pos1-snrmask_L5
+searchopt: name=pos1-posopt1
+searchopt: name=pos1-posopt2
+searchopt: name=pos1-posopt3
+searchopt: name=pos1-posopt4
+searchopt: name=pos1-posopt5
+searchopt: name=pos1-posopt6
+searchopt: name=pos1-posopt7
+searchopt: name=pos1-posopt8
+searchopt: name=pos1-posopt10
+searchopt: name=pos1-tidecorr
+searchopt: name=pos1-ionoopt
+searchopt: name=pos1-tropopt
+searchopt: name=pos2-armode
+searchopt: name=pos2-qzsarmode
+searchopt: name=pos2-aralpha
+searchopt: name=pos2-arelmask
+searchopt: name=pos2-elmaskhold
+searchopt: name=pos2-arlockcnt
+searchopt: name=pos2-arminfix
+searchopt: name=pos2-aroutcnt
+searchopt: name=pos2-arminamb
+searchopt: name=pos2-armaxdelsat
+searchopt: name=pos2-varholdamb
+searchopt: name=pos2-rejionno1
+searchopt: name=pos2-rejionno2
+searchopt: name=pos2-rejionno3
+searchopt: name=pos2-rejionno4
+searchopt: name=pos2-rejionno5
+searchopt: name=pos2-rejdiffpse
+searchopt: name=pos2-poserrcnt
+searchopt: name=pos2-slipthres
+searchopt: name=pos2-niter
+searchopt: name=stats-eratio1
+searchopt: name=stats-errphase
+searchopt: name=stats-errphaseel
+searchopt: name=stats-errphasebl
+searchopt: name=stats-errdoppler
+searchopt: name=stats-stdbias
+searchopt: name=stats-stdiono
+searchopt: name=stats-stdtrop
+searchopt: name=stats-prnbias
+searchopt: name=stats-prniono
+searchopt: name=stats-prnionomax
+searchopt: name=stats-prntrop
+searchopt: name=stats-prnaccelh
+searchopt: name=stats-prnaccelv
+searchopt: name=stats-prnposith
+searchopt: name=stats-prnpositv
+searchopt: name=stats-tconstiono
+searchopt: name=stats-clkstab
+searchopt: name=pos2-prnadpt
+searchopt: name=pos2-forgetion
+searchopt: name=pos2-afgainion
+searchopt: name=pos2-forgetpva
+searchopt: name=pos2-afgainpva
+searchopt: name=pos2-phasshft
+searchopt: name=pos2-isb
+searchopt: name=pos2-rectype
+searchopt: name=misc-maxobsloss
+searchopt: name=misc-floatcnt
+searchopt: name=pos2-maxage
+searchopt: name=pos2-baselen
+searchopt: name=pos2-basesig
+searchopt: name=misc-timeinterp
+searchopt: name=ant1-postype
+searchopt: name=ant1-anttype
+searchopt: name=ant1-antdele
+searchopt: name=ant1-antdeln
+searchopt: name=ant1-antdelu
+searchopt: name=ant2-postype
+searchopt: name=ant2-pos1
+searchopt: name=ant2-pos2
+searchopt: name=ant2-pos3
+searchopt: name=ant2-anttype
+searchopt: name=ant2-antdele
+searchopt: name=ant2-antdeln
+searchopt: name=ant2-antdelu
+searchopt: name=ant2-maxaveep
+searchopt: name=ant2-initrst
+searchopt: name=out-solformat
+searchopt: name=out-outhead
+searchopt: name=out-outopt
+searchopt: name=out-outvel
+searchopt: name=out-timesys
+searchopt: name=out-timeform
+searchopt: name=out-timendec
+searchopt: name=out-degform
+searchopt: name=out-fieldsep
+searchopt: name=out-outsingle
+searchopt: name=out-maxsolstd
+searchopt: name=out-height
+searchopt: name=out-geoid
+searchopt: name=out-solstatic
+searchopt: name=out-nmeaintv1
+searchopt: name=out-nmeaintv2
+searchopt: name=out-outstat
+searchopt: name=file-satantfile
+searchopt: name=file-rcvantfile
+searchopt: name=file-staposfile
+searchopt: name=file-geoidfile
+searchopt: name=file-dcbfile
+searchopt: name=file-eopfile
+searchopt: name=file-blqfile
+searchopt: name=file-tempdir
+searchopt: name=file-tracefile
+searchopt: name=file-cssrgridfile
+searchopt: name=file-isbfile
+searchopt: name=file-phacycfile
+searchopt: name=misc-svrcycle
+loadopts_toml: unknown legacy key misc-svrcycle
+searchopt: name=misc-timeout
+loadopts_toml: unknown legacy key misc-timeout
+searchopt: name=misc-reconnect
+loadopts_toml: unknown legacy key misc-reconnect
+searchopt: name=misc-nmeacycle
+loadopts_toml: unknown legacy key misc-nmeacycle
+searchopt: name=misc-buffsize
+loadopts_toml: unknown legacy key misc-buffsize
+searchopt: name=misc-navmsgsel
+loadopts_toml: unknown legacy key misc-navmsgsel
+searchopt: name=misc-proxyaddr
+loadopts_toml: unknown legacy key misc-proxyaddr
+searchopt: name=misc-fswapmargin
+loadopts_toml: unknown legacy key misc-fswapmargin
+searchopt: name=inpstr1-type
+loadopts_toml: unknown legacy key inpstr1-type
+searchopt: name=inpstr1-path
+loadopts_toml: unknown legacy key inpstr1-path
+searchopt: name=inpstr1-format
+loadopts_toml: unknown legacy key inpstr1-format
+searchopt: name=inpstr2-type
+loadopts_toml: unknown legacy key inpstr2-type
+searchopt: name=inpstr2-path
+loadopts_toml: unknown legacy key inpstr2-path
+searchopt: name=inpstr2-format
+loadopts_toml: unknown legacy key inpstr2-format
+searchopt: name=inpstr2-nmeareq
+loadopts_toml: unknown legacy key inpstr2-nmeareq
+searchopt: name=inpstr2-nmealat
+loadopts_toml: unknown legacy key inpstr2-nmealat
+searchopt: name=inpstr2-nmealon
+loadopts_toml: unknown legacy key inpstr2-nmealon
+searchopt: name=inpstr3-type
+loadopts_toml: unknown legacy key inpstr3-type
+searchopt: name=inpstr3-path
+loadopts_toml: unknown legacy key inpstr3-path
+searchopt: name=inpstr3-format
+loadopts_toml: unknown legacy key inpstr3-format
+searchopt: name=outstr1-type
+loadopts_toml: unknown legacy key outstr1-type
+searchopt: name=outstr1-path
+loadopts_toml: unknown legacy key outstr1-path
+searchopt: name=outstr1-format
+loadopts_toml: unknown legacy key outstr1-format
+searchopt: name=outstr2-type
+loadopts_toml: unknown legacy key outstr2-type
+searchopt: name=outstr2-path
+loadopts_toml: unknown legacy key outstr2-path
+searchopt: name=outstr2-format
+loadopts_toml: unknown legacy key outstr2-format
+searchopt: name=logstr1-type
+loadopts_toml: unknown legacy key logstr1-type
+searchopt: name=logstr1-path
+loadopts_toml: unknown legacy key logstr1-path
+searchopt: name=logstr2-type
+loadopts_toml: unknown legacy key logstr2-type
+searchopt: name=logstr2-path
+loadopts_toml: unknown legacy key logstr2-path
+searchopt: name=logstr3-type
+loadopts_toml: unknown legacy key logstr3-type
+searchopt: name=logstr3-path
+loadopts_toml: unknown legacy key logstr3-path
+searchopt: name=console-passwd
+loadopts_toml: unknown legacy key console-passwd
+searchopt: name=console-timetype
+loadopts_toml: unknown legacy key console-timetype
+searchopt: name=console-soltype
+loadopts_toml: unknown legacy key console-soltype
+searchopt: name=console-solflag
+loadopts_toml: unknown legacy key console-solflag
+searchopt: name=pos1-navsys
+searchopt: name=pos1-exclsats
+loadopts_toml: loaded 122 options from conf_trace239.toml
+getsysopts:
+buff2sysopts: signals configured (8 signals, nf=3)
+loadnav: file=rtkrcv.nav
+rtkopenstat: file=rtkrcv_%Y%m%d%h%M.stat level=2
+open_sock: port=18953
+rtkclosestat:
+rtkfree :
