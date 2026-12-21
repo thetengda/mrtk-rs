@@ -642,7 +642,8 @@ fn main() {
                 // availability timeline (+39..63s progressive, simplified to a
                 // single delay) — verifies inclusion timing is the ignition root
                 let dly: f64 = std::env::var("GALDELAY").unwrap().parse().unwrap_or(0.0);
-                if t - 1749240026.0 < dly {
+                let t0m = T0_ANCHOR.get_or_init(|| Mutex::new(t));
+                if t - *t0m.lock().unwrap() < dly {
                     continue;
                 }
             }
