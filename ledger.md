@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## TRD 批判性重估+判别实验重设计（12-21 18:25——方法论纪律）
+
+**重估**：postfix chi 线性近似 v−H·dx 对厘米级位移数学上近似等价（DD 残差对接收机位置依赖已被 H 线性化·二阶项 mm 级）——TRD 重算的实际差异仅在**大位移收敛期**与 covariance 细节——**非确定银弹**——实施优先级下调一档
+
+**决胜判别实验（下一周期开门刀·零移植成本）**：
+- 上游 trace 含逐历元 chi-val 打印（filter2_ "chi-val=%5.3f"）——提取上游 chi 分布时间序列
+- 我方 postfix_chi 分布同窗对照（CHI_DEBUG 已备）
+- **若我方 chi 系统性偏高**→验证语义/协方差分歧实锤→TRD/拒绝环移植正当化·**若相当**→chi 链平反→战场终定于状态传播/拒绝动态细节
+
+**候选实验矩阵（按成本排）**：①chi 分布直比（1 次上游 trace grep+1 次 9min 探针）②residual_test 拒绝事件频度对照③iono 耦合块传播细节行级审计④TRD 移植（仅在①支持时）
+
+**本窗口总账**：测量链平反里程碑·PARPERM/NO_HOLD/NO_QZS/init-cov 四实验判决链·ISB/L2C/prnadpt/迭代环排除·上游残差基线+残差 dump 双资产·CI 全绿
+
 ## TRD pass 移植实施规格（12-21 18:15——开门即执行）
 
 **上游行级序列**（mrtk_ppp_rtk.c:3266-3300 采收）：
