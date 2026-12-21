@@ -1113,7 +1113,14 @@ fn main() {
                 NavSys::Qzs => [0, 2, 1],
                 // GAL obsdef: idx0=E1 idx1=E5a idx2=E5b — E5b (L2-class) has
                 // no data, E5a sits at the L5-semantic slot via obs1
-                NavSys::Gal => [0, 2, 1],
+                // GALCPT experiment: compacted fallback isolating slot mechanics
+                NavSys::Gal => {
+                    if std::env::var("GALCPT").is_ok() {
+                        [0, 1, 2]
+                    } else {
+                        [0, 2, 1]
+                    }
+                }
                 // GPS/SBS obsdef already semantic-aligned (idx0=L1 idx1=L2 idx2=L5)
                 _ => [0, 1, 2],
             };
