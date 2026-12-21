@@ -1249,3 +1249,15 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 2. bias_smode exact/fallback 对 code=0 结构性失败（code_freq_idx(0)=-1）——若 1 成立即修复点
 **伴生发现**：ISB J2P 修正缺失——(Qzs,2) 槽位无匹配（line 1173-1178 仅覆盖 slot 0/1——compacted L2 在 slot2）——码测量 3.4m 级修正遗漏——保真 bug 独立修复项
 **窗口终态**：推送·master 绿
+
+
+## ★ 3-slot 修复灾难性回退+归因分析（12-25 23:30——分支隔离保护）
+
+**回退实锤**：fixed 3389→**35**——3-slot 输入恢复引发全链崩溃——master 不受影响（分支隔离）
+**归因候选（按序）**：
+1. **配对结构相变**：QZSS 配对从 L1+L5（修复前事实）转 L1+L2——DD 行结构/参考星/模糊度态初始化连锁——新行形态错误即全滤波器中毒
+2. **QZSS L5 行存续问题**：upstream $SAT 实证 **QZSS L5 未用**（5X fix0 lock-5）——我方修复前一直用 L5 且工作——修复后 L5+L2 双行并存——upstream 行为系 L1+L2 仅——**L5 行须抑制**
+3. bias 无效行 gate 跳过应中性——非元凶嫌疑低
+**在跑**：NO_SAT=97 归因实验（zenith 排除——fixed 恢复即 QZSS L2 数据毒性实锤）
+**开门路径**：①ns97 判决 ②QZSS 配对审计（selfreqpair 对 L1+L2 的形成逻辑—— bitmask/参考选择）③upstream QZSS L5 抑制对齐——修复方向正确但配对链须同构
+**窗口终态**：推送·master 绿——分支回退态在案
