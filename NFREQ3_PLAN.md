@@ -881,3 +881,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **上游对照终审**：上游旋转排除=每历元**一次** LAMBDA+excsat 持续态——O(1) vs 我方 O(4N)——架构级成本差——**subset-search PAR 替换为旋转排除系终端必须**（性能+行为双对齐）
 **开门即修（规格行级）**：engine.rs PAR 块重构——①excsat 引擎态字段 ②ratio 失败时轮换下一颗（vsat/lock 标记排除）③posvar 守卫 ④arfilter 新锁星延迟——上游 rtkpos.c:1889-1935 逐行移植——验证：运行时长回 6min 级+par ok 行为保留+首 fix ratio 序列采收（AR_T0 探针已就位）
 **状态**：stg.err 53KB 增长样本在案——全部推送
+
+
+## ⚠ 旋转排除移植落地+性能悬案再审（12-24 16:00）
+
+**已落地**：旋转排除移植（单候选/历元+excsat 引擎态+轮次塌缩为 1）——上游 manage_amb_LAMBDA 架构同构——编译绿已推送
+**悬案再审**：rot1 运行 8min+ 未竟——stderr 33 行（validation 未达）——**卡顿在首次验证前的滤波段非 PAR**——原"组合爆炸"定罪部分翻案：①chi-removed 二进制曾 6min 完成（含全子集 PAR）②STAGE 循环系单历元内但现 rotation 后仍慢——**真嫌疑转向 EPHTIME 重放交互/早期滤波段重计算**
+**开门首查**：①无 EPHTIME 对照运行（隔离重放交互）②历元进度探针（每 100 历元一行——而非依赖 laneprobe 30 历元门控）③rot1 样本持续观察是否终完
+**环境纪律**：pkill -f ppprtk 会匹配 shell 自身自杀——用 `ps aux|grep 'examples/ppp'|awk xargs` 模式
