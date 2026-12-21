@@ -694,3 +694,10 @@ tropprobe 门 `n_epochs==0 && sat==26`——sat26 首历元不在场——开门
 4. 结构审计：claslib_pcv_slot/freq_num2ant_idx/antmodel posopt 全部与上游对齐——**残余嫌疑：ANTEX 解析频率专属性丢失或 antmodel 投影细节**
 **判决**：antr 实施 bug 为精度终局最大残余——修复后预期 median→cm 级双数据集齐收——**开门首查：ANTEX 解析后 pcv.var/off 矩阵 dump——G01/G02 频率行差异是否存在于内存表——若合并则解析层定罪**
 **窗口终态**：分支推送·master 绿·clippy 零·utest 绿
+
+
+## ANTEX 源数据验证（12-24 09:40——文件层无罪）
+
+**实查**：TRM55971 块——G01/G02/G05 频率行齐全——PCV 变化 cm 级随仰角/方位——UP 偏移 64.19mm——**源数据丰富正确**——分歧在解析/查表计算层——**开门首查：antmodel 计算逐量 dump（输入 az/el+输出 dant[0]/[1]/[4]）vs upstream 同输入手算——投影/插值细节决胜**
+**战役终局账**：157U ANT_ON 0.095/3499/+42（方向性正确）·239Q 回归在案——antr 修复=精度终局最后工程
+**窗口终态**：分支推送·master 绿·clippy 零·utest 绿
