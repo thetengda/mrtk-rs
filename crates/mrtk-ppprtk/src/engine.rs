@@ -1277,10 +1277,12 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // the cascade that motivated the single-round default was an
                     // artifact of the Galileo-poisoned ignition window, not the
                     // mechanism itself (GALDELAY experiment: +136/3433/0.092)
-                    // fidelity: upstream rotation performs a single exclusion
-                    // trial per epoch — compounding rounds are an artifact of
-                    // the subset-search design the rotation replaces
-                    let par_rounds = 1;
+                    // fidelity: upstream ppp_rtk PAR is the subset search
+                    // (mrtk_ppp_rtk.c:3195-3235): armaxdelsat=4 compounding
+                    // rounds, each trialling every elevation-sorted candidate;
+                    // the manage_amb_LAMBDA rotation belongs to the legacy RTK
+                    // lane, not this one (12-24 reversal)
+                    let par_rounds = 4;
                     for _round in 0..par_rounds {
                         if std::env::var("STAGE").is_ok() {
                             eprintln!("stage par-round");
@@ -1290,37 +1292,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                         }
                         let mut exsat: i32 = 0;
                         let mut best_ratio = 0.0f64;
-                        let mut rot_idx: Option<usize> = None;
-                        {
-                            // fidelity: upstream rotating exclusion — ONE candidate
-                            // per epoch (manage_amb_LAMBDA excsat rotation), not a
-                            // subset search; the rotation advances past the satellite
-                            // excluded in the previous failed epoch
-                            let start = order
-                                .iter()
-                                .position(|&s| s as i32 + 1 == eng.excsat)
-                                .map(|pp| pp + 1)
-                                .unwrap_or(0);
-                            for k in 0..order.len() {
-                                let si2 = order[(start + k) % order.len()];
-                                if eng.ssat[si2].el <= inp.elmaskar {
-                                    continue;
-                                }
-                                let mut miss2 = 0;
-                                for f in 0..nf {
-                                    if !eng.ssat[si2].vsat[f] || eng.ssat[si2].lock[f] <= 0 {
-                                        miss2 += 1;
-                                    }
-                                }
-                                if miss2 > 1 {
-                                    continue;
-                                }
-                                rot_idx = Some(si2);
-                                break;
-                            }
-                        }
-                        let trial_list: Vec<usize> = rot_idx.iter().copied().collect();
-                        'trials: for &si in &trial_list {
+                        'trials: for &si in &order {
                             if eng.ssat[si].el <= inp.elmaskar {
                                 continue;
                             }

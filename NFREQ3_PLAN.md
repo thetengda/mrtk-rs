@@ -935,3 +935,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 3. **首 fix ratio 偏高终审**（终端精度线）：AR_T0 探针采收首 fix 窗 ratio/thres 序列 vs 上游 2.00/2.59/3.03→5.31——covariance 过自信定罪即水平车道错根除
 4. 性能降级项：运行时长容忍（精度优先）——如需提速：状态压缩保真裁决或系统 BLAS 链接
 **窗口终态**：推送·master 绿·clippy 零·utest 绿——全部资产/证据/规格固化
+
+
+## ★★ 架构翻案——subset-search 平反复归（12-24 21:00——重大纠偏）
+
+**终审**：上游 PPP-RTK PAR **就是子集搜索**（mrtk_ppp_rtk.c:3195-3235——armaxdelsat=4 轮×仰角序全候选——与原实现同构）——manage_amb_LAMBDA 旋转系 legacy RTK 车道非本车道——**rotation 移植系错误上游参照已全量回退**
+**mindropsats 定案**：conf 未设 min_drop_sats——静态零初始化——上游旋转条件 `mindropsats>0` 恒假——该路径本就死码
+**上游真细节采收（移植项）**：①PAR 进入条件 `nb<=1` ②posvar 门（thresar[1]——AR 整体跳过）③maxpdopar 门 ④elsort 仰角序 ⑤试验失败时 best-ratio 追踪+轮末永久排除——与我方实现对照审计项
+**开门首查**：干净单进程复测——subset-search+chi 门移除组合——coverage/精度双指标 vs 基线 3512/+41/差分
