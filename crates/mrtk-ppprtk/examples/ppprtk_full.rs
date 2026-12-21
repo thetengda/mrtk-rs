@@ -2118,9 +2118,11 @@ fn main() {
         // IONO_T=<unix>: dump slant iono estimation states per satellite at the
         // target epoch for the upstream $ION comparison (12-24 vertical audit)
         if let Ok(w) = std::env::var("IONO_T") {
-            if let Ok(t0) = w.parse::<f64>() {
+            let scan_mode = w == "scan";
+            let t0 = w.parse::<f64>().unwrap_or(f64::NAN);
+            if scan_mode || t0.is_finite() {
                 if (sec as f64 - t0).abs() < 0.5
-                    || (w == "scan" && sec % 300 == 0)
+                    || (scan_mode && sec % 300 == 0)
                 {
                     let layout = &eng.layout;
                     let mut rows: Vec<(usize, f64)> = Vec::new();
