@@ -5,6 +5,7 @@
 //! lane: broadcast orbits + CLAS atmospheric/bias corrections, single-channel,
 //! GPS-first. tracked simplifications in ledger.md.
 
+use std::sync::Mutex;
 use mrtk_clas::corrmeas::{corrmeas_assemble, GridCtx, SsrSatState};
 use mrtk_clas::dispatch::{feed_byte, ChannelState};
 use mrtk_clas::gridsel::{calc_3points_weight, find_grid_surround, pickup_candidates, GridInfo};
@@ -55,6 +56,7 @@ struct ReasmSat {
     lam: Vec<f64>,
 }
 
+static T0_ANCHOR: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
 fn main() {
     let dir = std::env::var("DATA_DIR")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests").to_string());
@@ -630,7 +632,8 @@ fn main() {
             }
             if std::env::var("EPHWARM").is_ok() {
                 let warm: f64 = std::env::var("EPHWARM").unwrap().parse().unwrap_or(35.0);
-                if t - 1749240026.0 < warm {
+                let t0m = T0_ANCHOR.get_or_init(|| Mutex::new(t));
+                if t - *t0m.lock().unwrap() < warm {
                     continue;
                 }
             }
