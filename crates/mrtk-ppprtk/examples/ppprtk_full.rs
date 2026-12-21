@@ -57,7 +57,6 @@ struct ReasmSat {
 }
 
 static T0_ANCHOR: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
-static T0EPH: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
 static EPHTBL: std::sync::OnceLock<std::collections::HashMap<i32, f64>> =
     std::sync::OnceLock::new();
 
@@ -146,6 +145,8 @@ fn main() {
                             if slots[0].is_none() {
                                 continue;
                             }
+                            // reassignment is clearer than a 20-field literal here
+                            #[allow(clippy::field_reassign_with_default)]
                             let mut o = mrtk_io::rinex_obs::Obs::default();
                             o.time = mrtk_core::time::Gtime { sec, frac: 0.0 };
                             o.sat = sat;
