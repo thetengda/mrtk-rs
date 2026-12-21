@@ -440,6 +440,15 @@ pub fn decode_cssr_bias(
                 i += 15;
                 ssr.discnt[s - 1] = getbitu(&l6.buff, i, 2) as i32;
                 i += 2;
+                if std::env::var("DECDBG").is_ok() && sat == 85 && s == 26 {
+                    eprintln!(
+                        "decdbg sat85 slot26 val={:.3} net={} tow={} cbflag={}",
+                        ssr.pbias[s - 1],
+                        network,
+                        h.tow,
+                        cbflag
+                    );
+                }
             }
             ssr.smode[j] = s as i32;
         }
