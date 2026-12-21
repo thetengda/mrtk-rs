@@ -156,7 +156,7 @@ fn main() {
         std0: std::env::var("STD0")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(10.0),
+            .unwrap_or(100.0),
         modear_inst: false,
         ionoopt_iflc: false,
     };
@@ -627,6 +627,15 @@ fn main() {
             // (conf systems) — Galileo uses the E1/-/E5a slot layout
             if sys != NavSys::Gps && sys != NavSys::Qzs && sys != NavSys::Gal {
                 continue;
+            }
+            if std::env::var("GALDELAY").is_ok() && sys == NavSys::Gal {
+                // causal-direction validation: mask Galileo before the upstream
+                // availability timeline (+39..63s progressive, simplified to a
+                // single delay) — verifies inclusion timing is the ignition root
+                let dly: f64 = std::env::var("GALDELAY").unwrap().parse().unwrap_or(0.0);
+                if t - 1749240026.0 < dly {
+                    continue;
+                }
             }
             if std::env::var("NO_GAL").is_ok() && sys == NavSys::Gal {
                 continue;
@@ -1601,7 +1610,7 @@ fn main() {
             std2_trop: std::env::var("STD2TROP")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(0.3),
+                .unwrap_or(0.005),
             prn2_trop: 1e-4,
             trop_estg: false,
             // fidelity: upstream conf157 iono_time_const=10.0 — the fast decay
@@ -1611,7 +1620,7 @@ fn main() {
             stats_tconstiono: std::env::var("TCONST")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(10.0),
+                .unwrap_or(100.0),
             thresslip: if std::env::var("NO_SLIP").is_ok() {
                 1e9
             } else {

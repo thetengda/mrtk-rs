@@ -1179,10 +1179,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // 2160→3218) but cascade into the hold pinning chain and
                     // double fixed-epoch deviation — gated behind PARPERM until
                     // the hold-chi semantics align with upstream
-                    let par_rounds = if std::env::var("PARPERM").is_ok() {
-                        4
-                    } else {
+                    // fidelity: upstream partial_ar runs the full armaxdelsat=4
+                    // compounding rounds unconditionally (conf partial_ar=true) —
+                    // the cascade that motivated the single-round default was an
+                    // artifact of the Galileo-poisoned ignition window, not the
+                    // mechanism itself (GALDELAY experiment: +136/3433/0.092)
+                    let par_rounds = if std::env::var("NO_PARPERM").is_ok() {
                         1
+                    } else {
+                        4
                     };
                     for _round in 0..par_rounds {
                         if fixed_final {
