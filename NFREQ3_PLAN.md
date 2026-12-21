@@ -794,3 +794,9 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - **PAR OK: excluded sat=8 el=46.2**——上游首 fix 排除高仰角 GPS sat8——PAR 机制实质运作实证
 **开门首查**：restamb/xb 逐星固定整数采收 vs 我方同点——车道错位星即终局坐标——井对 PAR 排除选择机制对照（我方 PAR 效度差在案）
 **窗口终态**：分支推送·master 绿·clippy 零·utest 绿
+
+
+## restamb 内容审计（12-24 04:00——整数值格式定位残案）
+
+**实查**：upstream trace=5 restamb 行系标记性——固定整数向量非显式 dump——ratio/nb/PAR 排除结构已采收——**开门备选**：①trace 中 ddres/postfit 逐星行间接定罪（固定后残差谱——错车道星相位残差异常）②我方同格式探针对照③上游源码 resamb trace 点增补重打（最彻底——mrtklib 侧一行 trace 补丁——成本可控）
+**战役终态**：trace=5 资产永久化——终端战役弹药库就位——分支推送·master 绿
