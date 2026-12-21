@@ -894,7 +894,10 @@ fn main() {
                             g.pos[0].to_radians(),
                             g.pos[1].to_radians(),
                         ]);
-                        let (tdv_g, twv_g) = mrtk_clas::interp::get_sttv(doy, glat, g.pos[2], gh)
+                        // fidelity: upstream trop_data passes hs=0.0 (NOT the
+                        // grid height) to get_stTv — a quirk that shifts tdvd/
+                        // twvd by the vertical profile at negative elevation
+                        let (tdv_g, twv_g) = mrtk_clas::interp::get_sttv(doy, glat, 0.0, gh)
                             .unwrap_or((2.3, 0.15));
                         if let Some((zr, wr)) = mrtk_clas::interp::trop_data_ratio(
                             zd.ztd as f64,
@@ -1654,6 +1657,12 @@ fn main() {
             }
             float_count = 0;
             n_resets += 1;
+        }
+        if std::env::var("ARTL_DEBUG").is_ok() {
+            eprintln!(
+                "artl t={:.0} stat={} ratio={:.2} fc={} resets={}",
+                t, eng.sol.stat, eng.sol.ratio, float_count, n_resets
+            );
         }
         n_epochs += 1;
         match eng.sol.stat {
