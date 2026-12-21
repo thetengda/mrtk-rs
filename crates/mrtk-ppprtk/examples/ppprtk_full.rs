@@ -628,6 +628,12 @@ fn main() {
             if sys != NavSys::Gps && sys != NavSys::Qzs && sys != NavSys::Gal {
                 continue;
             }
+            if std::env::var("EPHWARM").is_ok() {
+                let warm: f64 = std::env::var("EPHWARM").unwrap().parse().unwrap_or(35.0);
+                if t - 1749240026.0 < warm {
+                    continue;
+                }
+            }
             if std::env::var("GALDELAY").is_ok() && sys == NavSys::Gal {
                 // causal-direction validation: mask Galileo before the upstream
                 // availability timeline (+39..63s progressive, simplified to a
