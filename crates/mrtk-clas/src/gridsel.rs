@@ -216,8 +216,8 @@ pub fn bilinear_gmat_emat(
 // closely enough at this size (f64, well-conditioned lattice geometry)
 fn matinv4(mut a: [[f64; 4]; 4]) -> Option<Vec<Vec<f64>>> {
     let mut inv = [[0.0f64; 4]; 4];
-    for i in 0..4 {
-        inv[i][i] = 1.0;
+    for (i, row) in inv.iter_mut().enumerate() {
+        row[i] = 1.0;
     }
     for col in 0..4 {
         let mut piv = col;
