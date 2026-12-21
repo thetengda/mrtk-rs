@@ -1,5 +1,10 @@
 # mrtk-rs M0+M1 execution ledger
 
+## roundy 分数偏差轨迹（12-22 05:25——阶段 3 入口证据）
+
+**EPHTIME 链 +60-75s meanabsfrac 钉 0.20-0.24 不降**——分数偏差常值化=系统性测量模型误差指纹——与 Galileo +0.4 周旧证互证——**阶段 3 精度战役的直接靶标**——ISB/test_sys/偏差对齐微细结构在案
+**注**：meanabsfrac 不判别固定能力（paradigm reversal——ratio 协方差驱动）——但常值不收敛指示偏差未建模分量存在
+
 ## 周期交接便签⑦（12-22 05:10——DD 对照实验门口）
 
 **新数据**：EPHTIME 链 roundy +31s 即 AR 尝试（meanabsfrac 0.24-0.29 未收敛——与上游 paradigm 一致）——但**+31 早起疑窦**：上游 +35 前全黑场——我方 EPHTIME 门控粒度下部分 GPS 早期可用（prn4 byte6874 属早期记录）——门控保真微调项在案
