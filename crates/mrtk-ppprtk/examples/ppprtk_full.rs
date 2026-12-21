@@ -165,7 +165,7 @@ fn main() {
                             if sat == 0 {
                                 continue;
                             }
-                            let slots = mrtk_rcv::binex::resolve_slots(so);
+                            let slots = mrtk_rcv::binex::resolve_slots3(so);
                             if slots[0].is_none() {
                                 continue;
                             }
