@@ -1082,8 +1082,8 @@ fn main() {
             }
             // signal codes per frequency slot — slot resolution by freq index
             let mut codes = [0i32; 5];
-            let mut lams = vec![0.0f64; 2];
-            let mut yv = vec![0.0f64; 4];
+            let mut lams = vec![0.0f64; 3];
+            let mut yv = vec![0.0f64; 6];
             let mut cm_prc = [0.0f64; 2];
             let mut cm_cpc = [0.0f64; 2];
             let mut cp_pr = [(0.0f64, 0.0f64); 3];
@@ -1430,14 +1430,14 @@ fn main() {
                 }
             }
             // assemble corrections per freq → y vector (phase m, code m)
-            for f in 0..2usize {
+            for f in 0..3usize {
                 if cp_pr[f].1 == 0.0 {
                     continue;
                 }
                 // fidelity: clas_osr_zdres — upstream unconditionally skips the
-                // Galileo second-frequency slot in residual formation
-                // ("Keep CLAS PPP-RTK Galileo slots aligned with upstream:
-                // slot 1 is not used") — Galileo enters single-frequency
+                // Galileo L2-class slot (f==1); with the semantic slot map the
+                // slot carries no observation for Galileo so the cp_pr zero
+                // check already skips it — the explicit gate stays as armor
                 if sys == NavSys::Gal && f == 1 {
                     continue;
                 }
