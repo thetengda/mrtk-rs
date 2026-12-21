@@ -701,3 +701,10 @@ tropprobe 门 `n_epochs==0 && sat==26`——sat26 首历元不在场——开门
 **实查**：TRM55971 块——G01/G02/G05 频率行齐全——PCV 变化 cm 级随仰角/方位——UP 偏移 64.19mm——**源数据丰富正确**——分歧在解析/查表计算层——**开门首查：antmodel 计算逐量 dump（输入 az/el+输出 dant[0]/[1]/[4]）vs upstream 同输入手算——投影/插值细节决胜**
 **战役终局账**：157U ANT_ON 0.095/3499/+42（方向性正确）·239Q 回归在案——antr 修复=精度终局最后工程
 **窗口终态**：分支推送·master 绿·clippy 零·utest 绿
+
+
+## antmodel 对照——方位依赖嫌疑落网（12-24 10:00）
+
+**实查**：我方 antmodel 用 NOAZI 单行 interpvar——**ANTEX 文件含 DAZI=5.0 方位依赖行（实测 TRM55971 多方位行在案）**——upstream claslib 若方位插值则量级/符号细节分歧——**开门首查：upstream antmodel/claslib 方位处理原文（mrtk_clas_osr.c 或 antenna.c——azimuth 关键词）——若上游方位插值则移植即修复**
+**附：频率分裂丢失独立嫌疑**——ai 映射/pcv.var 槽位填充（NFREQPCV=5 槽——G01→0/G02→1 或 4/G05→2——解析填充顺序审计）
+**窗口终态**：分支推送·master 绿·clippy 零·utest 绿
