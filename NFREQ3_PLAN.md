@@ -77,3 +77,10 @@ if (sys & SYS_GAL) {
 **手术方案确认**：NFREQ=3+带位固定布局——Galileo slot 映射 0=E1/1=E5b(空)/2=E5a——GPS 0=L1/1=L2/2=L5——QZSS 同 GPS
 **实施第一刀**（下一周期开门）：①sigplan OBSDEF 表槽序改带位固定（GAL: 1/7/5 序→slot0=1/slot1=7/slot2=5）②binex 观测填充按带位槽（E5a→slot2）③harness 循环 0..2→0..3 逐处——每步测试绿
 **资产**：上游全部行级蓝图在手——无需再勘查——开门即手术
+
+
+## 槽位序末审（12-23 04:00——实施注意）
+
+**现状表**（mrtk-io/sigplan.rs）：GPS 1/2/5 已带位正确·**GAL 1/5/7/6/8（E5a@slot1 压缩——待改 1/7/5）**·QZS 1/5/2/6（E5a@slot1——QZSS 槽序上游待验——conf J1C/J5Q/J2X 暗示 1/5/2 但带位固定或要求 1/2/5）
+**未决矛盾备忘**：conf 清单序 vs 带位固定——若上游确实按清单序则 Galileo slot1=E5a 与实证矛盾——**实证优先**（OSRRES pb1 invalid/pb2 valid——引擎运行时事实）——实施以实证为准：GAL slot0=E1/slot1=E5b/slot2=E5a——验证标准：corrmeas pb 结构与上游 OSRRES 逐值一致
+**QZSS 验证资产**：上游 OSRRES sys16 行——pb 结构对照（下一周期开门一并查）
