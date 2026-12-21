@@ -486,3 +486,11 @@ if (sys & SYS_GAL) {
 
 **实查**：`ssr.pbias[s-1]` 索引=sig[k][j] 信号 id——**上游 CSSR 信号 id 与 OBSCODES 索引的翻译层为关键**——sig 表构建在 mask 解码（decode.rs cellmask/sigmask 链在案）——**下一周期开门：sig 表逐值 dump（sat8 的 sig[k][j] 序列）vs 上游 mask 解码对照——若 sig id 错位则 decode 全链错位实锤——修复即终局**
 **窗口终态**：首 fix +125/覆盖 3459·残差 cm 级·分支推送·master 绿·utest 绿
+
+
+## sig 表判决——正确翻案·decode 值序终嫌疑（12-23 23:30）
+
+**证据**：sig 表 dump——sat8 [1,18,20,26]·sat97 [1,18,26]——**与 smode 逐位一致·信号 id 正确**——decode 写入槽位正确
+**嫌疑终锁**：值-槽错位残余唯一机理=**decode 读取顺序**——bitstream 值依 sig 序列顺序读出——若我方 sig 排序（升序）与上游 mask 位迭代序（MSB/LSB 方向）不一致——值落错槽——**与症状完全吻合**（值有效但错配·部分槽缺失）
+**开门决胜（下一周期第一发）**：DECDBG sat8 全槽 dump（pbias[0]/[17]/[19]/[25] 四值）——与上游 OSRRES 对照值反推正确归属——比特序判决一行实锤——修复（迭代序反转/排序对齐）即终局
+**窗口终态**：分支推送·master 绿·utest 绿

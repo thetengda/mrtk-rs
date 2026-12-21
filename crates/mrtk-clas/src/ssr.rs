@@ -429,6 +429,9 @@ pub fn decode_cssr_bias(
             ssr.update_pb = true;
             ssr.update = true;
         }
+        if std::env::var("SIGDBG").is_ok() && (sat == 8 || sat == 97) && pbflag {
+            eprintln!("sigdbg sat{} sig={:?}", sat, &sig[k][..nsig[k].min(8)]);
+        }
         for j in 0..nsig[k] {
             let s = sig[k][j] as usize;
             if cbflag {

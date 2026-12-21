@@ -226,7 +226,6 @@ pub struct ResambResult {
     pub bias_fixed: Vec<f64>,
 }
 
-
 // fidelity: ratio-test + fixed solution transform. b = integer candidates
 // from lambda (column 0), s = residuals [best, second]. alpha/qf thresholding
 // uses the simplified 1.5 floor when outside the table range.

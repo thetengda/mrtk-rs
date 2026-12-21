@@ -1631,9 +1631,14 @@ fn main() {
                 if std::env::var("PBDBG").is_ok() {
                     eprintln!(
                         "pb t{:.0} sat{} pb=({:.3},{:.3},{:.3}) cb=({:.3},{:.3},{:.3})",
-                        t, o.sat,
-                        osr.pbias[0], osr.pbias[1], osr.pbias.get(2).copied().unwrap_or(-99999.0),
-                        osr.cbias[0], osr.cbias[1], osr.cbias.get(2).copied().unwrap_or(-99999.0)
+                        t,
+                        o.sat,
+                        osr.pbias[0],
+                        osr.pbias[1],
+                        osr.pbias.get(2).copied().unwrap_or(-99999.0),
+                        osr.cbias[0],
+                        osr.cbias[1],
+                        osr.cbias.get(2).copied().unwrap_or(-99999.0)
                     );
                 }
                 if std::env::var("YCOMP_DEBUG").is_ok() && (n_epochs % 300 == 100) {
@@ -1870,9 +1875,12 @@ fn main() {
                     eprintln!(
                         "reasm sat{} cp=({:.1},{:.1})|({:.1},{:.1})|({:.1},{:.1})",
                         rsat.sat,
-                        rsat.cp_pr[0].0, rsat.cp_pr[0].1,
-                        rsat.cp_pr[1].0, rsat.cp_pr[1].1,
-                        rsat.cp_pr[2].0, rsat.cp_pr[2].1
+                        rsat.cp_pr[0].0,
+                        rsat.cp_pr[0].1,
+                        rsat.cp_pr[1].0,
+                        rsat.cp_pr[1].1,
+                        rsat.cp_pr[2].0,
+                        rsat.cp_pr[2].1
                     );
                 }
                 let mut yv2 = vec![0.0f64; 6];
