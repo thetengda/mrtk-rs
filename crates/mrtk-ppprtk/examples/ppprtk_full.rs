@@ -145,10 +145,10 @@ fn main() {
                             if slots[0].is_none() {
                                 continue;
                             }
-                            // reassignment is clearer than a 20-field literal here
-                            #[allow(clippy::field_reassign_with_default)]
-                            let mut o = mrtk_io::rinex_obs::Obs::default();
-                            o.time = mrtk_core::time::Gtime { sec, frac: 0.0 };
+                            let mut o = mrtk_io::rinex_obs::Obs {
+                                time: mrtk_core::time::Gtime { sec, frac: 0.0 },
+                                ..Default::default()
+                            };
                             o.sat = sat;
                             for (f, sl) in slots.iter().enumerate() {
                                 if let Some(c) = sl {
