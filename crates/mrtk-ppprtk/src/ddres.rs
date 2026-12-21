@@ -134,7 +134,11 @@ pub fn ddres_single_channel(
             continue;
         }
         // frequency loop: phase slots then code slots
+        let nof2 = std::env::var("NO_F2").is_ok();
         for f in 0..nf * 2 {
+            if nof2 && (f % nf) == 2 {
+                continue;
+            }
             let block_start = out.v.len();
             // reference selection — highest elevation valid satellite
             let mut iref: Option<usize> = None;
