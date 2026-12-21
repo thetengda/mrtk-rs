@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## binex 格式采收（12-21 23:10——obs 解码实现前置规格）
+
+- 同步字节族：0xC2/0xE2/0xC8/0xE8（正序）+0xD2/F2/D8/F8（反序）——小端/大端×regular/enhanced crc
+- 记录 0x01=星历族（子类型 00 GPS 星历/01-07,14 各系统）——**已实现**
+- 记录 0x7f=观测族：子类型 00 JPL/01 COSMIC/02 4700/03 NetRS 均 unsupported——**实质观测在 04/05**（NetR9/Alloy 代——本数据流所用）
+- 上游分发结构 mrtk_rcv_binex.c:1524 附近 switch——0x7d/0x7e unsupported
+- 下一周期：读 decode_bnx_7f_04/05 函数体（记录 04/05 实现行号待采收）+对照 conv obs 逐星验证 Galileo 分量合成差异
+
 ## 周期交接便签②（12-21 23:00——Galileo 战线重定型）
 
 **本周期排除链新增**（全部实证）：
