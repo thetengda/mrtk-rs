@@ -352,7 +352,11 @@ fn main() {
     let iono_flag = std::env::var("NO_IONO_EST").is_err();
     // fidelity: upstream claslib lane is kinematic (dynamics=true) — 9-state
     // position block with velocity/acceleration propagation + accel process noise
-    let mut eng = PppRtkEngine::new_dyn(3, std::env::var("DYN").is_ok(), iono_flag, 1);
+    // fidelity: upstream conf157 troposphere="off" (tropopt=0) — NO residual
+    // trop state estimation; the tropospheric delay arrives fully corrected
+    // through the CLAS grid OSR. TROP_EST=1 re-enables the legacy estimate.
+    let trop_est = if std::env::var("TROP_EST").is_ok() { 1 } else { 0 };
+    let mut eng = PppRtkEngine::new_dyn(3, std::env::var("DYN").is_ok(), iono_flag, trop_est);
     let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
     // fidelity: upstream claslib rtkrcv.toml [kalman_filter] — iono init std
     // 0.01m (STEC-pinned), process noise 0.001 with max 0.05, iono_time_const
