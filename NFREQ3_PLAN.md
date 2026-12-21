@@ -40,3 +40,14 @@
 ## 风险
 - ddres 配对逻辑频率假设深埋——逐段验证
 - 观测槽位填充依赖 binex 码表映射正确性（已验证——但三槽下需重排）
+
+
+## 勘查增补（12-23 02:30——关键矛盾与开门点）
+
+**矛盾**：上游解码器 obsdef Galileo=E1/E5a/E5b/E6/E5ab（压缩序——与我方同）——但运行时实证 slot1 空 slot2=5X——**槽位序不由 obsdef 决定**——而在 sigplan freq_num 表（conf signals 构建）
+**关键行**（mrtk_obs.c）："the decoders place each code at its obsdef slot, and the plan is that same layout"——注释称 plan=obsdef 同布局——与实证矛盾——**存疑待解**
+**下一周期开门（精锁）**：
+1. 上游 sigplan 构建：conf `signals=[G1C,G2W,E1C,E5Q,E7Q,J1C,J5Q,J2X]`→freq_num 表内容——`mrtk_sigplan` 构建函数（src/data/ 或 src/opt/——`sigplan` grep）——**E5a/E5b 在表中的槽位序=终极答案**
+2. freq_num2freq_idx 实现（mrtk_obs.c——extern 定义点未定位——grep 精确）
+3. 若上游 plan 确实压缩序——则空槽 1 源于**运行时信号可用性**（E5b 未跟踪→该槽天然空）——则我方压缩结构**本就等价**——NFREQ 判决需重审——**慎：开工前必先解此矛盾**
+**纪律**：若开门证据推翻 NFREQ 病因——立即回报用户重裁决——不盲目手术
