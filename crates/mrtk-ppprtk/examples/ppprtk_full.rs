@@ -1495,7 +1495,7 @@ fn main() {
                             if ai == 1 && !pcv.var[4].iter().all(|&v| v == 0.0) {
                                 ai = 4;
                             }
-                            if std::env::var("ANT_DEBUG").is_ok() && n_epochs == 30 && f == 0 {
+                            if std::env::var("ANT_DEBUG").is_ok() && n_epochs == 5 {
                                 eprintln!(
                                     "antdbg sat{} ai={} off={:?}",
                                     o.sat,
