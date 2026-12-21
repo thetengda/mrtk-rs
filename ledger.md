@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## binex 直通裸验证——阶段 1 新基线（12-22 02:20）
+
+**BNX 直通（无门控·PARPERM+真配置默认）**：首 fix +187s·fixed 3392（95.4%）·median-fixed 0.259——对照 conv 裸链 +34（毒化虚假点火）/3342/0.386——**精度改善 33%·覆盖提升·点火延后系去掉 convbin 美化后的真实表现**
+**链路修复史**：①code 语义错配定罪（binex 索引 vs RINEX 打包码——bias/smode 匹配全灭——码表映射修复）②时基互相关判决零闰秒调整（连续尺度全链一致）③MAXEP 快速迭代机制
+**新发现**：bnx 流前有 26s 前覆盖段（convbin 同含）·流内星历记录渐进到达实证（0x01-01 GPS@byte1570·0x01-02 GLO·0x01-14 Galileo I/FNAV 可选·0x01-04/06 QZSS）——阶段 2 原生时序载体实锤
+**验证中**：BNX+COMBO 对照 convCOMBO——阶段 1 验收判决
+
 ## 阶段 1 启动——binex 直通解码器落地（12-22 01:30——用户裁决三阶段路线）
 
 **用户裁决**：按推荐三阶段推进——binex 直通先行（brainstorming 计划正式批准）
