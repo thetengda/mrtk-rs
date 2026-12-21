@@ -391,12 +391,12 @@ mod tests {
         for _ in 0..300 {
             ssat.push(SsatAr {
                 sys: 0,
-                lock: vec![0, 0],
+                lock: vec![0, 0, 0],
                 slip: vec![0, 0],
                 vsat: vec![false, false],
                 el: 0.0,
                 fix: vec![0, 0],
-                outc: vec![0, 0],
+                outc: vec![0, 0, 0],
             });
         }
         for s in 1..=3usize {

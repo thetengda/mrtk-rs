@@ -227,7 +227,7 @@ pub fn residual_test(
     // FIRST — inter-frequency inconsistency (iono modeling error) kills both
     // frequencies of the satellite before individual gating. conf: l1_l2=2.0
     // dispersive=3.0 non_dispersive=3.0 (maxinno_ext 1/2)
-    let nf = 2usize;
+    let nf = 3usize;
     let mut resc = vec![0.0f64; 300 * nf];
     let mut resp = vec![0.0f64; 300 * nf];
     for i in 0..m {

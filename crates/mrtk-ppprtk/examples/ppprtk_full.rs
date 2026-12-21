@@ -50,8 +50,8 @@ struct ReasmSat {
     sys: i32,
     rs: [f64; 6],
     dts: f64,
-    prc: [f64; 2],
-    cpc: [f64; 2],
+    prc: [f64; 3],
+    cpc: [f64; 3],
     cp_pr: [(f64, f64); 3],
     lam: Vec<f64>,
 }
@@ -374,7 +374,7 @@ fn main() {
         ionoopt_iflc: false,
     };
     let ddopt = DdresOpt {
-        nf: 2,
+        nf: 3,
         iono_est: iono_flag,
         trop_est: false, // fidelity: upstream tropopt=off — zero trop states
         trop_estg: false,
@@ -838,7 +838,7 @@ fn main() {
         let time = Gtime { sec, frac: 0.0 };
         let mut ddobs: Vec<DdresObs> = Vec::new();
         let mut reasm: Vec<ReasmSat> = Vec::new();
-        let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 2];
+        let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 3];
         let mut slip_obs: Vec<mrtk_ppprtk::detslp::SlipObs> = Vec::new();
         for o in epobs.iter() {
             let Some((sys, _)) = mrtk_io::sig::satno2sysprn(o.sat) else {
@@ -1084,8 +1084,8 @@ fn main() {
             let mut codes = [0i32; 5];
             let mut lams = vec![0.0f64; 3];
             let mut yv = vec![0.0f64; 6];
-            let mut cm_prc = [0.0f64; 2];
-            let mut cm_cpc = [0.0f64; 2];
+            let mut cm_prc = [0.0f64; 3];
+            let mut cm_cpc = [0.0f64; 3];
             let mut cp_pr = [(0.0f64, 0.0f64); 3];
             // fidelity: the upstream golden lane runs GPS on L1+L2W (conf
             // signals G1C+G2W) — frequency index 1 maps to the L2 slot. the L5
@@ -1657,7 +1657,7 @@ fn main() {
                 // corrected measurements); ddres differences them and the
                 // filter states carry the post-correction residual iono/trop/amb
                 yv[f] = cp_pr[f].0 * lams[f] - modl_ph;
-                yv[2 + f] = cp_pr[f].1 - modl_pr;
+                yv[3 + f] = cp_pr[f].1 - modl_pr;
                 cm_prc[f] = cm.prc;
                 cm_cpc[f] = cm.cpc;
                 if std::env::var("ZDY_SERIES").is_ok() {
@@ -1667,7 +1667,7 @@ fn main() {
                         o.sat,
                         f,
                         yv[f],
-                        yv[2 + f]
+                        yv[3 + f]
                     );
                 }
                 if std::env::var("ZDY_DEBUG").is_ok() && (1566922200.0 - t).abs() < 0.5 {
@@ -1676,7 +1676,7 @@ fn main() {
                         o.sat,
                         f,
                         yv[f],
-                        yv[2 + f]
+                        yv[3 + f]
                     );
                 }
                 if std::env::var("CODE_ONLY").is_ok() {
@@ -1686,10 +1686,11 @@ fn main() {
             }
             slip_obs.push(mrtk_ppprtk::detslp::SlipObs {
                 sat: o.sat,
-                l: vec![cp_pr[0].0, cp_pr[1].0],
+                l: vec![cp_pr[0].0, cp_pr[1].0, cp_pr[2].0],
                 lli: vec![
                     o.lli.first().copied().unwrap_or(0),
                     o.lli.get(1).copied().unwrap_or(0),
+                    o.lli.get(2).copied().unwrap_or(0),
                 ],
                 lam: lams.clone(),
             });
@@ -1700,8 +1701,8 @@ fn main() {
                 e,
                 azel: [azel[0], azel[1]],
                 lam: lams,
-                lock: vec![0; 2],
-                slip: vec![0; 2],
+                lock: vec![0; 3],
+                slip: vec![0; 3],
             });
             // reassembly capture: per-satellite geometric inputs for the
             // upstream SND-pass re-linearization (reassemble with updated rr)
@@ -1848,8 +1849,8 @@ fn main() {
                     e: e2,
                     azel: [az2.1[0], az2.1[1]],
                     lam: rsat.lam.clone(),
-                    lock: vec![0; 2],
-                    slip: vec![0; 2],
+                    lock: vec![0; 3],
+                    slip: vec![0; 3],
                 });
             }
             out

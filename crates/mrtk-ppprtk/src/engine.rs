@@ -86,12 +86,12 @@ impl PppRtkEngine {
             ssat: (0..300)
                 .map(|_| crate::resamb::SsatAr {
                     sys: 0,
-                    lock: vec![0; nf.max(2)],
-                    slip: vec![0; nf.max(2)],
-                    vsat: vec![false; nf.max(2)],
+                    lock: vec![0; nf.max(3)],
+                    slip: vec![0; nf.max(3)],
+                    vsat: vec![false; nf.max(3)],
                     el: 0.0,
                     fix: vec![0; nf.max(2)],
-                    outc: vec![0u32; nf.max(2)],
+                    outc: vec![0u32; nf.max(3)],
                 })
                 .collect(),
             sol: Solution {
