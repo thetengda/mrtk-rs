@@ -217,7 +217,7 @@ fn main() {
     let mut drop_nsat = 0usize;
     let mut n_fixed = 0usize;
     let mut n_float = 0usize;
-    let tropmapf_base = vec![0.3f64; 64];
+    let _tropmapf_base = vec![0.3f64; 64];
 
     // gps week derived from the first observation epoch — the stream
     // timebase must match the dataset (hardcoding broke cross-year datasets)
@@ -268,7 +268,7 @@ fn main() {
                     sats.iter().map(|s| s.0).collect::<Vec<i32>>()
                 );
             }
-            if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx % 300 == 0 {
+            if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx.is_multiple_of(300) {
                 let n7: Vec<f64> = ch
                     .bank
                     .trop
@@ -291,10 +291,10 @@ fn main() {
                     all.iter().copied().fold(f64::MAX, f64::min).min(0.0)
                 );
             }
-            if std::env::var("IOD_DEBUG").is_ok() && frame_idx % 200 == 0 {
+            if std::env::var("IOD_DEBUG").is_ok() && frame_idx.is_multiple_of(200) {
                 eprintln!("iod frame{} ch.iod={}", frame_idx, ch.iod);
             }
-            if std::env::var("DISP_STATS").is_ok() && frame_idx % 400 == 0 {
+            if std::env::var("DISP_STATS").is_ok() && frame_idx.is_multiple_of(400) {
                 eprintln!(
                     "disp f{} att8={}/{} att9={}/{} att6={}/{} att2={}/{} att3={}/{}",
                     frame_idx,
@@ -310,7 +310,7 @@ fn main() {
                     ch.attempts[3]
                 );
             }
-            if std::env::var("NMSG_DEBUG").is_ok() && frame_idx % 400 == 0 {
+            if std::env::var("NMSG_DEBUG").is_ok() && frame_idx.is_multiple_of(400) {
                 eprintln!(
                     "nmsg frame{} st8={} st9={} st12={} tropbank={} tmin_trop={:.0}",
                     frame_idx,
@@ -398,8 +398,8 @@ fn main() {
                         wsum += w;
                     }
                     if wsum > 0.0 {
-                        for c in 0..3 {
-                            denu[c] /= wsum;
+                        for v in denu.iter_mut() {
+                            *v /= wsum;
                         }
                         // ENU → ECEF rotation
                         let slat = pos_llh0[0].sin();
@@ -499,7 +499,7 @@ fn main() {
                     ch.bank.trop.iter().filter(|e| e.in_use).count()
                 );
             }
-            if std::env::var("TROPBANK_DEBUG").is_ok() && n_epochs % 200 == 0 {
+            if std::env::var("TROPBANK_DEBUG").is_ok() && n_epochs.is_multiple_of(200) {
                 let mut tt: Vec<f64> = ch
                     .bank
                     .trop
@@ -542,7 +542,7 @@ fn main() {
         // fidelity: upstream uses ALL surround points — 4 when the rectangle
         // corner exists (take(3) truncation dropped the 4th grid and skewed the
         // interpolation direction-dependently)
-        let sel: Vec<GridInfo> = sel_idx.iter().map(|&i| cands[i].clone()).collect();
+        let sel: Vec<GridInfo> = sel_idx.iter().map(|&i| cands[i]).collect();
         // fidelity: calc_grid_weight dispatch — n==4 (or any non-3) uses
         // inverse-distance normalized weights over gridinfo->weight (the
         // distance); only n==3 uses the barycentric calc_3points_weight
@@ -696,7 +696,7 @@ fn main() {
                     ddeph: [0.0; 3],
                     dclk: [corr.c0[si], 0.0, 0.0],
                     hrclk: 0.0,
-                    iod: [corr.iod[si][0] as i32, corr.iod[si][1] as i32, 0],
+                    iod: [corr.iod[si][0], corr.iod[si][1], 0],
                 };
                 if std::env::var("DEPH_DEBUG").is_ok()
                     && (20..40).contains(&n_epochs)
@@ -707,7 +707,8 @@ fn main() {
                         o.sat, inp.deph[0], inp.deph[1], inp.deph[2], inp.dclk[0], ciode
                     );
                 }
-                if std::env::var("AGE_DEBUG").is_ok() && o.sat == 26 && n_epochs % 20 == 0 {
+                if std::env::var("AGE_DEBUG").is_ok() && o.sat == 26 && n_epochs.is_multiple_of(20)
+                {
                     println!(
                         "age ep{} t={:.0} orb_age={:.1} clk_age={:.1}",
                         n_epochs,
@@ -852,7 +853,7 @@ fn main() {
             } else {
                 [0, 1]
             };
-            let SLOT_MAP: [usize; 2] = if sys == NavSys::Qzs
+            let slot_map: [usize; 2] = if sys == NavSys::Qzs
                 && std::env::var("L5_LANE").is_err()
                 && std::env::var("NO_QZSL2").is_err()
             {
@@ -861,7 +862,7 @@ fn main() {
                 base_map
             };
             for f in 0..2usize {
-                let slot = SLOT_MAP[f];
+                let slot = slot_map[f];
                 let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
                 if fnum <= 0 {
                     continue;
@@ -1116,9 +1117,7 @@ fn main() {
                     sysc,
                     &smode_row,
                 );
-                for f in 0..2 {
-                    osr.comp_l[f] = cl[f];
-                }
+                osr.comp_l[..2].copy_from_slice(&cl[..2]);
                 if std::env::var("COMP_DUMP").is_ok() && cl.iter().any(|&c| c != 0.0) {
                     eprintln!("compd t={:.0} sat{} cl={:?}", t, o.sat, cl);
                 }
@@ -1704,7 +1703,7 @@ fn main() {
                 eng.sol.stat, eng.sol.ns
             );
         }
-        if std::env::var("COV_DEBUG").is_ok() && n_epochs % 20 == 0 {
+        if std::env::var("COV_DEBUG").is_ok() && n_epochs.is_multiple_of(20) {
             let layout = &eng.layout;
             let ib = layout.ib(25, 0); // sat26 f0
             let ii = layout.ii(25); // sat26 iono slot
