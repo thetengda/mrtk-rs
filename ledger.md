@@ -1,5 +1,20 @@
 # mrtk-rs M0+M1 execution ledger
 
+## ★★★★★ 战役机理完全闭环（12-21 22:30——终审定罪链完整）
+
+**终极冒烟枪**（上游 .stat code 字段）：E13 +30-34s **code 字段空**——`code2freq_idx` 映射失败——测量在流但无法入槽——+35s 起 code=1X 出现
+**机理全链**：
+1. 上游 replay 实时流——**sigplan 群体化依赖星历/导航消息流内到达**（mrtk_rcv_binex.c:1789 raw.nav.sigplan=nav->sigplan——nav 侧注册时序驱动）
+2. 首颗 Galileo 星历解码前——Galileo 信号映射全灭——全部 Galileo 测量不可用（非质量原因——结构性未注册）
+3. 之后逐星随星历可用渐进纳入（+39~+63）——E06 最晚（+752——星历/改正一致性最后解析）
+4. **我方 harness 全量 nav 预载+convbin 离线转换**——sigplan 自始至终完备——Galileo t+0 全纳入投毒点火——nb18 vs nb8 全结构差根因
+**定性**：上游行为系**真实实时接收机暖机行为**（非 bug）——benchmark 对齐即复现可用性时序语义
+**实施规格（战役收官工程·序列）**：
+1. binex 星历记录时间戳提取——逐星可用时刻表（0x01 子记录解码——规格：binex ephemeris subrecord 结构采收）
+2. harness 星历/sigplan 可用性时序化——seleph/sigplan_resolve 按到达时刻门控
+3. 验收：DD 组成时序逐星对齐上游（+39/+45/+54/+57/+60/+63/+752）·首 fix ≈+35·精度无损——三线收官
+**证据资产**：本报告全部数据行级固化·上游 stat 列义校正版在案（vsat=f9/snr=f10/lock=f13/code=f17）
+
 ## ★★★★ 战役决定性突破+连锁翻案（12-21 22:00——三重奏达成）
 
 **★ 决定性实验（GALDELAY=65+PARPERM+真配置）**：**首 fix +136s·fixed 3433（上游 96.5%）·median-fixed 0.092 精度无损**——因果方向终审确认：点火窗 Galileo 清白是上游快速正确收敛的结构性原因——PARPERM 复合排异在干净点火窗下正常发挥
