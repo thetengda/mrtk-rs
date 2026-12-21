@@ -1444,7 +1444,13 @@ fn main() {
                 if std::env::var("GALF1_OFF").is_ok() && sys == NavSys::Gal && f == 1 {
                     continue;
                 }
-                if osr.pbias[f] <= -9000.0 || osr.cbias[f] <= -9000.0 {
+                // fidelity: correction arrays are obsdef-compacted (obs-slot
+                // order) while f is the engine semantic slot — translate via
+                // slot_map (12-23: reading them unmapped cross-wired Galileo
+                // and QZSS slot1/slot2 corrections, the millions-scale residual
+                // chain)
+                let fc = slot_map[f];
+                if osr.pbias[fc] <= -9000.0 || osr.cbias[fc] <= -9000.0 {
                     continue;
                 }
                 let fi = lams[f] / lams[0];
@@ -1584,7 +1590,7 @@ fn main() {
                 {
                     0.0
                 } else {
-                    osr.cbias[f]
+                    osr.cbias[fc]
                 };
                 // fidelity: shapiro relativistic correction (upstream posopt[7]
                 // relativity gate — the clas conf enables it)
@@ -1606,9 +1612,9 @@ fn main() {
                         iono_c,
                         fi,
                         cb_use,
-                        osr.pbias[f],
+                        osr.pbias[fc],
                         wup_l,
-                        osr.comp_l[f],
+                        osr.comp_l[fc],
                     )
                 };
                 if std::env::var("CPCSERIES_DEBUG").is_ok() && o.sat == 29 {
