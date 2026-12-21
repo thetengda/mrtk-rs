@@ -520,6 +520,24 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         eng.sol.stat = SOLQ_NONE;
         return;
     }
+    if std::env::var("ROWSCAN").is_ok() {
+        // per-satellite DD row participation — decisive iono-freeze audit:
+        // count rows in which each satellite's iono coefficient is nonzero
+        let mut counts: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let layout = &eng.layout;
+        for row in 0..kacc {
+            for si in 0..60usize {
+                let ii = layout.ii(si + 1);
+                if ii < nx && h_acc[ii + row * nx].abs() > 1e-12 {
+                    *counts.entry(si + 1).or_insert(0) += 1;
+                }
+            }
+        }
+        let mut keys: Vec<usize> = counts.keys().copied().collect();
+        keys.sort();
+        let dump: Vec<String> = keys.iter().map(|k| format!("s{}:{}", k, counts[k])).collect();
+        eprintln!("rowscan t={:.0} {}", inp.time_gps_s, dump.join(" "));
+    }
     let upd = match filter2_update(&eng.x, &eng.p, &h_acc, &v_acc, &r_acc, nx, kacc) {
         Some(u) => u,
         None => {
