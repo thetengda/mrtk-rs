@@ -1,5 +1,7 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 滤波器内部排查①（12-21 18:10）：Joseph 形式协方差更新**已对齐**（filter.rs:4/144-168 实证）——排除。残余：①residual_test chi 拒绝细节行级对照（filter2_ 采收完——prefit 拒绝+chi-val 打印在 upstream filter2_:132-190）②TRD 重验证 pass（唯一确定未移植结构）③iono 耦合传播④varerr 更新内应用——下一周期开门即战 TRD pass 移植（最大确定缺口）。
+
 ## ★★★ 里程碑判决——测量链全面平反·战场终定于滤波器内部（12-21 18:00）
 
 **决胜对照（respdump_conv157.log vs upstat_baseline.txt——稳态窗逐星逐频）**：
