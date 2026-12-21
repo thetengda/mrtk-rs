@@ -943,3 +943,16 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **mindropsats 定案**：conf 未设 min_drop_sats——静态零初始化——上游旋转条件 `mindropsats>0` 恒假——该路径本就死码
 **上游真细节采收（移植项）**：①PAR 进入条件 `nb<=1` ②posvar 门（thresar[1]——AR 整体跳过）③maxpdopar 门 ④elsort 仰角序 ⑤试验失败时 best-ratio 追踪+轮末永久排除——与我方实现对照审计项
 **开门首查**：干净单进程复测——subset-search+chi 门移除组合——coverage/精度双指标 vs 基线 3512/+41/差分
+
+
+## ★★★ 上游 post-fix 验证架构采收（12-24 21:30——chi 验证正确位置终审）
+
+**铁证**（ppp_rtk.c:3268-3290）：上游固定后验证链——①xa 固定解重算 zdres ②post-fix DD 残差 ③`filter2(xp,Pp,H,v,R,nx,nv,vflg,2)` ④chi 门 **thres_hold=0.5/thres_fix=5.0**（conf hold_chi_square/fix_chi_square 精确对应）——**chi 验证存在且系 post-fix 残差重算**——我方 PAR 路径 182569 常值系 epoch 累加器误用实锤——正确实现已在主路径但 PAR 分支用错对象
+**arfilter 在 ppp_rtk 同在**：AR 持续失败时新锁星（lock==0）逐颗 delay 递增排除重解——我方未移植——开门项
+**永久排除逻辑同构确认**：轮末 best-ratio 永久排除——我方实现一致
+**开门队列终版**：
+1. rv2 干净复测采收（subset+chi 移除组合——运行中）
+2. PAR 分支 postfix chi 修正对象（xa 重算——主路径逻辑复用）
+3. arfilter 移植（新锁星排除重解）
+4. posvar/maxpdopar 门审计
+5. 终端：首 fix ratio 序列 vs 上游
