@@ -480,3 +480,9 @@ if (sys & SYS_GAL) {
 **实验**：binex L2 优先级 W 优先调整——**pb1 仍 -1.518 无变化**——优先级非根因（流内或仅 X 通道）——**机理终推**：upstream pass1 条件 `exact && pbias[exact-1] != INVALID`——**上游流内 2X 条目 INVALID→fallback 2W(-1.599)·我方 decode 将 2X 填为有效(-1.518)**——**SSR bias decode 槽位映射分歧终定罪**——并发铁证：GPS L5 条目（slot25）上游有效我方 -10000——decode 完整性双重破裂
 **下一周期开门（精锁·修复终点）**：decode_cssr_bias 行级对照上游 `decode_cssr` 原文——信号槽位写入索引逐个核对——DECDBG 探针资产在案——修复后 pb1=-1.599+pb2=-1.496 双收→f1 分数偏差归零→整数车道正确→**三线齐收终局**
 **窗口终态**：首 fix +125/覆盖 3459·残差 cm 级·分支推送·master 绿·utest 绿
+
+
+## decode 链审计 narrowing（12-23 23:10——sig 表构建定位）
+
+**实查**：`ssr.pbias[s-1]` 索引=sig[k][j] 信号 id——**上游 CSSR 信号 id 与 OBSCODES 索引的翻译层为关键**——sig 表构建在 mask 解码（decode.rs cellmask/sigmask 链在案）——**下一周期开门：sig 表逐值 dump（sat8 的 sig[k][j] 序列）vs 上游 mask 解码对照——若 sig id 错位则 decode 全链错位实锤——修复即终局**
+**窗口终态**：首 fix +125/覆盖 3459·残差 cm 级·分支推送·master 绿·utest 绿
