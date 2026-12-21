@@ -784,3 +784,13 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 
 **采收**：61 历元稳定谱——idx0-7 零均值干净——**idx8=+0.063·idx9=+0.073 系统性常值**——两对携带弥散偏差——量级 0.07 周（~1.3cm 对级别）——几何放大复合可至 cm 级但不足以单独解释 23cm 水平偏移——**残余大源仍在逃**——开门序：①idx8/9 卫星身份映射（PAIRDBG 配对顺序对照）②upstream trace=5 重打终极对照（最彻底——推荐优先）
 **战役全景终态**：垂直治愈·覆盖 98.6%/100.7%·点火平价——残余唯一：水平整数车道/弥散偏差复合——分支推送·master 绿
+
+
+## ★ upstream trace=5 资产落地（12-24 03:30——终局对照基础设施永久化）
+
+**资产**：`upstream_replay/work157/rtkrcv_202612202306.trace`（3.3GB·trace=5）——重打管线走通（work157 原位+conf_trace.toml+`-t 5`）
+**首批金矿**：
+- fix 序列：nb=8 ratio=2.00 fail→nb=6 ratio=2.59 fail→ratio=3.03 fail→**nb=6 ratio=5.31 过门**
+- **PAR OK: excluded sat=8 el=46.2**——上游首 fix 排除高仰角 GPS sat8——PAR 机制实质运作实证
+**开门首查**：restamb/xb 逐星固定整数采收 vs 我方同点——车道错位星即终局坐标——井对 PAR 排除选择机制对照（我方 PAR 效度差在案）
+**窗口终态**：分支推送·master 绿·clippy 零·utest 绿
