@@ -633,3 +633,10 @@ tropprobe 门 `n_epochs==0 && sat==26`——sat26 首历元不在场——开门
 3. **相位绕卷/半周标记**——L2P(Y) 半周模糊度处理链
 **开门决胜法**：VDBG2 逐星 f1 残差常值谱——常值偏移星 vs 干净星分组——与 Galileo/GPS/QZSS 系统归属交叉——一行定罪系统层归属
 **窗口终态**：分支推送·master 绿·clippy 零·utest 绿
+
+
+## GPS f1 残差谱采收（12-24 04:50——残差路径排除·init 路径嫌疑）
+
+**采收**：GPS sat8/9/16/31 f1 残差 mean ±0.001-0.004——**残差路径无系统偏移**——**判决逻辑精化**：分数偏差非残差投影——系**模糊度初值构造链**（udbias init `bias=(cp·lam-pr)/lam`+com_bias 中心化的系统成分）——L2 码-相不一致在初值中残留 0.1 周——**候选：L2 码偏差改正与相位偏差的码-相一致性细节（upstream zdres cbias 应用符号/槽位）+GLONASS 缺席的中心化差异**
+**开门首查**：udbias init 时逐星 `(cp·lam-pr)/lam` raw 值 vs 上游 udbias trace 行（upstream trace 含 udbias 输出在案）——初值差分即定罪
+**窗口终态**：分支推送·master 绿·clippy 零·utest 绿
