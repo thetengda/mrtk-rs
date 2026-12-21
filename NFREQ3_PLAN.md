@@ -839,3 +839,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 4. 实证序列：excluded sat=8→31→31…——坏星轮换命中即过门——trace `manage_amb_LAMBDA: exclude sat N` 行在案
 **我方差距**：PAR 实现系子集尝试结构——从未验证成功——**架构级分歧非参数差**
 **开门首查（终端主线实锤）**：移植旋转排除+excsat 持续态+posvar 守卫+arfilter 四件套——resamb.rs 改造——验证靶：PAR OK 行出现+首 fix 前移+N/U 残余收敛
+
+
+## ★★★★★ PAR 死刑判决——chi 门构造性坏死定罪（12-24 08:00——终端单根）
+
+**铁证**（ar3.err 25290 行）：`par chi2=182569.95` **全试验全历元恒值**——postfix_chi_sq 用历元级累加器（v/h/r_acc）——排除试验间天然无差异——且量级 18 万=chi 爆炸签名——**PAR 门构造性恒败非卫星问题**
+**机理链**：chi 门系 12-23 防错整数加固（TRD-pass 近似）——但实现位置错误：应评 fixed-solution postfit 而非历元累加器——主 fix 路径不经过此门故主路径幸存
+**判决**：PAR 从未验证成功的唯一根因——非 ratio 不够（ratio 1.15-2.06 本有过门潜力）——修复=chi 门重构或移除（上游 PAR 路径无此门——line 1116 主路径对照）
+**开门即修**：postfix_chi_sq 调用链审计——正确实现=对 xa 固定解重算 postfit 残差 vs R——或直接移除（上游同构）——预期 PAR 激活→车道错星自动排除→N/U 残余收敛终局
