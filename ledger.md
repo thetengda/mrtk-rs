@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## 上游跨时段质心自差+修复集图谱（12-21 09:50）
+
+- **datum 噪声底实锤**：上游 157U vs 239Q 同站固定态质心自差 **5.8cm**——改正流 datum 随时段变化固有——跨时段绝对坐标不可比；同时段内 mutual offset 分析仍有效
+- **上游 157U 稳态修复集**：GPS 5 星全固定（G02/07/08/16/27）+Galileo 6 星（E13/21/23/26/31/33）+QZS 2 星（J02/J03）——**Galileo 是上游解的第一支柱**——**G26/J07/G10 全程在场从未固定**（上游 PAR 弃星指纹）——我方修复集对照为下一决胜实验（RESP_DUMP 重采）
+- 频率对配置证完：上游 gps_frequency 默认 L1+L2（GPS+QZS）、GAL E1+E5a——全双频 nf=2——车道与我方一致（ledger 早期 nf=3 注记作废）
+- trop="off" 一致性在案（zdres 改正流 trop 另层，上行已验）
+- /tmp 随机器重启清空——RESP_DUMP 等探针数据需重采——基准位置文件随 bench 重生在案
+
 ## Galileo 残差膨胀实证（12-21 14:40）
 
 - 我方 157U 稳态相位残差按星座：GAL med 0.030/p90 0.063 vs GPS 0.020/0.053 vs QZS 0.019/0.035——**Galileo 膨胀 50%**——与 NO_GAL 覆盖悖论互证——但注意上游 stat 同样 Galileo 偏噪（E13 0.24 vs GPS 0.18——部分固有）——我方相对膨胀率待同口径校准（单位差异——cycles vs m——需上游 $SAT 同频段换算）
