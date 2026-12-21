@@ -2115,6 +2115,28 @@ fn main() {
                 eng.sol.stat, eng.sol.ns
             );
         }
+        // IONO_T=<unix>: dump slant iono estimation states per satellite at the
+        // target epoch for the upstream $ION comparison (12-24 vertical audit)
+        if let Ok(w) = std::env::var("IONO_T") {
+            if let Ok(t0) = w.parse::<f64>() {
+                if (sec as f64 - t0).abs() < 0.5 {
+                    let layout = &eng.layout;
+                    let mut rows: Vec<(usize, f64)> = Vec::new();
+                    for si in 0..eng.ssat.len() {
+                        if eng.ssat[si].vsat.iter().any(|&v| v) || eng.ssat[si].el > 0.0 {
+                            let ii = layout.ii(si);
+                            if ii < eng.x.len() {
+                                rows.push((si + 1, eng.x[ii]));
+                            }
+                        }
+                    }
+                    rows.sort_by_key(|(sat, _)| *sat);
+                    for (sat, val) in rows {
+                        eprintln!("ionoest sat{} {:.4}", sat, val);
+                    }
+                }
+            }
+        }
         if std::env::var("COV_DEBUG").is_ok() && n_epochs.is_multiple_of(20) {
             let layout = &eng.layout;
             let ib = layout.ib(25, 0); // sat26 f0
