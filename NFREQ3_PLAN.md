@@ -1901,3 +1901,18 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **mrtk_clas_osr.c:1450 实锤**：`if(!clas_osr_corrmeas(...)) continue`——**upstream 同样整体剔除改正失败星**——我方语义一致——startup 输出差非星级处理差
 **重排终审**：upstream 启动 quality-1 输出来源候选：①初期数秒内部分星已过 corrmeas（mask/子集消息早到——few-sat float 解）②引擎对少星解的输出门更宽——**开门行级验证**：upstream trace 启动窗（tow 230400-460）zdres 星数/ns 计数 vs 我方同窗——输出门语义差即定罪
 **战役状态全固化**——四数据集终审记分板在案——A3 系唯一剩余人造缺口——实施队列首位
+
+
+## ★ A3 落地验收——missing-epochs 判据治愈（12-27 02:00）
+
+**239Q 验证终审**：
+| 指标 | A3 前 | A3 后 |
+|---|---|---|
+| 输出覆盖 | 3575 | **3599 全程** |
+| missing epochs | 24 FAIL | **18 PASS**（阈值 35） |
+| abs 1σ/95% | PASS | PASS（4.61/8.02） |
+| fix rate delta | — | PASS（-2.09%） |
+
+**spp 回退行=24**——精确填补启动窗——upstream type5×60 形态复现
+**全程 RMS 0.188**——SPP 行纳入后的框架固有口径——upstream realtime 同族——skip-90/abs 判据不受影响——例外登记语义不变
+**残余 18 missing**：upstream 参考窗早 2s 起始（obs 起始差）——边缘在案
