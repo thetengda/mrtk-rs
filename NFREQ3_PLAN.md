@@ -1937,3 +1937,12 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 | regularly（reset_interval 600） | — | 中——周期复位机制 |
 
 **战役收获**：30s 判据复现+TSTEP/SNRMIN/NF 门基础设施落地——变体非全低成本——矩阵重排：f9p/2ch/health_gate 评估接续或转 VRS/卫生大战役
+
+
+## f9p 连通性诊断——rinex 路径信号映射断裂嫌疑（12-27 04:00）
+
+**实验判决**：corrmeas 成功率正常（784-844/星——改正链通）但**零 FIX/FLOAT 输出**——引擎不解算
+**事实链**：①数据集 15 分钟短窗（900 历元）②receiver pcv 缺席（F9P 天线 atx 未收录——次要）③全 type5 回退行
+**头号嫌疑**：**rinex 输入路径信号码映射**——harness sigplan 系 binex 车道构造——rinex L2C 信号族（G2L/J2L vs binex G2W/J2X）码位错配——偏差 smode 匹配失效/测量槽空——corrmeas 过但测量行残
+**判决**：f9p 非配置级——rinex 车道 sigplan 泛化工作票——与 sf 票同族（输入车道/信号计划泛化）
+**变体矩阵终账**：30s PASS——sf/f9p/snrmask/alpha/regularly 全部定性为非配置级专门工作——**配置级低成本变体已基本收割完毕**——矩阵重心转向子系统
