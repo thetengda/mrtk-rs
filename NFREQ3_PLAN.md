@@ -1570,3 +1570,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 3. 终嫌疑精锁：**iono-pbias 一致性窗口 [0,30) 语义**——STEC 时间须落后 pbias 0-30s——旋转交互致首个一致配对 +60——**我方门已移植但时序不产同效**——**bank 时间戳语义差**（消息参考历元 vs 接收时刻——系统性平移 validity 时序）系行级终查
 **开门首查**：bank 时间戳写入语义对照（ours set_bank_clock/bias vs upstream）——t0[5]/stec.time 来源行级——一处平移差即全机理闭环
 **窗口终态**：推送·master 绿
+
+
+## 时间戳语义对照——平反（12-26 09:50——窗口终态）
+
+**bank 时间戳双方一致**：upstream `t0[5]=l6->time`（接收侧帧时）vs 我方 `base+week+tow_last`（同语义）——**时间戳非分歧源**
+**收窄终态**：消息 stream-31 已真实到达（值逐位一致实证）·时间戳语义一致——**upstream +60 启用延迟的残余嫌疑**：①SSR 解码完整性门（upstream 或需 update 标志/iod 切换一致性——`ssr->update_pb=1` 行在案）②具体 subtype 消息覆盖节奏（ST1 掩码分发——掩码本身旋转）③我方 decode 对某些消息类型的提前合成
+**开门**：upstream trace 中 update_pb/iod 行采收——对照我方 decode 完成时点
+**窗口终态**：推送·master 绿
