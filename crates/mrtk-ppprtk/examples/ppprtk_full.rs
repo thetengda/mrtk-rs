@@ -325,8 +325,22 @@ fn main() {
     // receiver antenna pcv — upstream conf receiver_type="Trimble NetR9" whose
     // antenna is the TRM55971 family; antr corrects the elevation-dependent
     // phase center variation that otherwise maps into the vertical position
-    let antx_path = std::env::var("ATX_PATH")
-        .unwrap_or_else(|_| "upstream_replay/igs14_L5copy.atx".to_string());
+    // path fallback chain: the harness runs from varying cwds — the data cache
+    // copy is the stable resolution (missing file previously degraded to an
+    // empty pcv list with only a stderr warning — silent loss of the entire
+    // receiver-antenna correction lane, 12-27)
+    let antx_path = std::env::var("ATX_PATH").unwrap_or_else(|_| {
+        for cand in [
+            "upstream_replay/igs14_L5copy.atx".to_string(),
+            format!("{}/igs14_L5copy.atx", std::env::var("DATA_DIR").unwrap_or_default()),
+            "/home/ubuntu/repos/mrtk-rs/upstream_replay/igs14_L5copy.atx".to_string(),
+        ] {
+            if std::path::Path::new(&cand).exists() {
+                return cand;
+            }
+        }
+        "upstream_replay/igs14_L5copy.atx".to_string()
+    });
     let pcvs =
         mrtk_models::antenna::read_antex(std::path::Path::new(&antx_path)).unwrap_or_default();
     // fidelity: upstream tidal_correction solid+otl-clasgrid+pole — the OTL
@@ -336,12 +350,19 @@ fn main() {
         .map(std::path::PathBuf::from)
         .ok()
         .or_else(|| {
-            let p = std::path::PathBuf::from("upstream_replay/clas_grid.blq");
-            if p.exists() {
-                Some(p)
-            } else {
-                None
+            for cand in [
+                std::path::PathBuf::from("upstream_replay/clas_grid.blq"),
+                std::path::PathBuf::from(format!(
+                    "{}/clas_grid.blq",
+                    std::env::var("DATA_DIR").unwrap_or_default()
+                )),
+                std::path::PathBuf::from("/home/ubuntu/repos/mrtk-rs/upstream_replay/clas_grid.blq"),
+            ] {
+                if cand.exists() {
+                    return Some(cand);
+                }
             }
+            None
         })
         .and_then(|p| mrtk_models::tides::read_blq(&p));
     // fidelity: conf157 [antenna.rover] type="TRM59800.80 NONE" — the NetR9's

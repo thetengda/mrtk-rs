@@ -2229,3 +2229,13 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - 回归安全性论证：binex 车道 frac 硬编码 0（line 173）·239Q rinex 历元整秒——修复对双车道均系 no-op——f9p 特异激活
 **残余症候**：①垂直 45cm 系统——receiver-PCV/OTL/trop 垂直链候选（upstream config TRM55971.00 PCV 启用在案）②收敛速度 vs upstream ③vs ref nmea RMS 0.81 含收敛段——abs 判据 skip-150 对照待定
 **战役宣告**：f9p 零产出→fixed 589/844 水平 cm——**同根治愈覆盖 sf/f9p/车道降级三症**——sigplan 泛化票主病灶根除
+
+
+## ★★ PCV 路径修复+双车道终审全 PASS（12-27 14:30）
+
+**修复**：atx/blq 路径回退链（cwd 无关——DATA_DIR 缓存为主）——此前全战役 PCV 静默缺失（warning-only 降级——12-21 证据矩阵的 ANT 实验系在有文件环境下做的——档案歧义在案）
+**终审记分板更新**：
+- 239Q binex 0.0963 PASS（回归净——frac no-op 实证）
+- **239Q rinex 0.0686 PASS**（0.127→0.069——PCV 激活红利——**超越 binex 车道**——车道降级病灶愈合）
+- 239Q abs 判据待复测——f9p PCV 验证在跑
+**PCV 量级实采**：TRM55971 PCO U 64mm·PCV max 6.9mm——cm 级修正——非 f9p 垂直 43cm 主因（垂直残余独立攻坚在案）
