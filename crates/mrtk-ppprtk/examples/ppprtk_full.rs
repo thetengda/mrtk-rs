@@ -450,7 +450,7 @@ fn main() {
     // trop state estimation; the tropospheric delay arrives fully corrected
     // through the CLAS grid OSR. TROP_EST=1 re-enables the legacy estimate.
     let trop_est = if std::env::var("TROP_EST").is_ok() { 1 } else { 0 };
-    let mut eng = PppRtkEngine::new_dyn(3, std::env::var("DYN").is_ok(), iono_flag, trop_est);
+    let mut eng = PppRtkEngine::new_dyn(3, false, iono_flag, trop_est);
     let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
     // fidelity: upstream claslib rtkrcv.toml [kalman_filter] — iono init std
     // 0.01m (STEC-pinned), process noise 0.001 with max 0.05, iono_time_const
@@ -511,12 +511,7 @@ fn main() {
         // fidelity: upstream state-error terms c²/d² — stats_erriono/
         // stats_errtrop are NOT set by the clas conf and default to zero in
         // mrtklib (no explicit initialization) — the term is upstream-zero
-        // for this configuration; the ERRIONO env remains for ablation
-        let c: f64 = std::env::var("ERRIONO")
-            .ok()
-            .and_then(|x| x.parse().ok())
-            .unwrap_or(0.0);
-        v += c * c;
+        // for this configuration
         v
     };
 
@@ -2138,10 +2133,7 @@ fn main() {
             adaptive_iono: std::env::var("ADPT").is_ok(), // implemented but hurts fix-rate as-ported — semantics under review; tropoff-only is the better interim
             forgetion: 0.3,
             afgainion: 3.0,
-            varholdamb: std::env::var("HOLDVAR")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0.001),
+            varholdamb: 0.001,
             dynamics: true,
             time_gps_s: t,
             // fidelity: upstream passes rtk->sol.rr — the CURRENT best position
@@ -2199,10 +2191,7 @@ fn main() {
             thres_fix: 5.0,
             posvar_ar_gate: 0.0,
             maxinno: 30.0,
-            minamb: std::env::var("MINAMB")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(4),
+            minamb: 4,
             reassemble: if std::env::var("NO_SNDPASS").is_ok() {
                 None
             } else {
