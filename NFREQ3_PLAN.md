@@ -2108,3 +2108,21 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **upstream 收敛速度实锤**：minute-1 lat/lon 已抵真值 1mm 级——height 64→59.85 收敛中——改正内容自始正确
 **关键在案差异**：upstream n=19 星/历元（我方显著更少——Galileo E1-only 全员在列系重大嫌疑）·OTL 警告 "no otl parameters: sta=F9P0"（upstream 回退行为待查）
 **下窗口开门**（决胜对照）：我方 CORRPROBE 同时段逐星改正采收 vs upstream OSRRES——逐项（trop/iono/pbias/cbias/CPC/PRC）差谱——一项定位——probe 规格：n_epochs==60 打印全星 trop/iono/pbias/cbias/comp
+
+
+## ★★★ f9p 反转性突破——改正值全对上·嫌疑域重排（12-27 09:40）
+
+**逐项对照终审**（tow432060·我方 CORR_SERIES vs upstream OSRRES——mm/cm 级一致）：
+| sat | iono 我/up | trop 我/up | pbias 我/up |
+|---|---|---|---|
+| G07 | 5.897/5.897 | 4.046/4.052 | -0.183/-0.183 |
+| G08 | 7.495/7.495 | 3.058/3.063 | 0.417/0.417 |
+| G10 | 11.294/11.294 | 7.883/7.895 | 0.781/0.781 |
+| G27 | 10.969/10.97 | 5.354/5.36 | 2.009/2.009 |
+| Q194/195 | 一致 | 一致 | 一致 |
+**改正值正确实锤**——trop/iono/pbias/cbias 全部 mm-cm 级一致——**米级发散不在改正值**
+**嫌疑域重排**（按优先序）：
+- ①**轨道/钟差链**——SSR 轨道钟差应用/星历代际配对（OSRRES orb/clk 项未对照——唯一未验证的改正分量）——satellite position 本身错米级即全因解释
+- ②**测量构造/模型项**——rinex 车道几何/天线/相对论/相位缠绕应用层（239Q binex 过但 rinex 车道降 0.127 同族）
+- ③Galileo E1-only 星缺席致几何弱化（upstream n=19 含 Galileo E1-only 全员·我方缺失——非主因但降精度）
+**下窗口开门**：①我方 orb/clk+卫星位置采收 vs upstream OSRRES orb/clk+trace satpos——一项定位②若轨道对——测量构造层 modl 逐项对照
