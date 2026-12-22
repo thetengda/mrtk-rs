@@ -5,7 +5,7 @@
 use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_nav::satpos::NavSys;
 use mrtk_io::rinex_nav::read_rinex_nav;
-use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
+use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, NX};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -91,14 +91,16 @@ fn main() {
             } else {
                 nflt += 1;
             }
+            let posvar = (rtk.p[0] + rtk.p[1 + NX] + rtk.p[2 + 2 * NX]) / 3.0;
             out.push_str(&format!(
-                "{:.3} {:.4} {:.4} {:.4} {} {:.2}\n",
+                "{:.3} {:.4} {:.4} {:.4} {} {:.2} {:.4}\n",
                 time.sec as f64 + time.frac,
                 rr[0],
                 rr[1],
                 rr[2],
                 if fixed { 1 } else { 2 },
-                rtk.ratio
+                rtk.ratio,
+                posvar
             ));
         }
     }

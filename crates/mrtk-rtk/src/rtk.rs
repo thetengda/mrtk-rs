@@ -1247,10 +1247,14 @@ pub fn process_epoch(
             frac: time.frac,
         })
     };
-    // fidelity: udpos RTK kinematic no-dynamics — position states reset from the
-    // per-epoch spp solution every epoch regardless of prior state
-    for k in 0..3 {
-        initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+    // fidelity: upstream udpos — position states initialize ONLY when zero
+    // (norm(x,3)<=0, mrtk_rtkpos.c:559); per-epoch resets destroy all accumulated
+    // position information — the covariance can never collapse (observed: posvar
+    // pinned at 300-600 m² for 39 minutes, AR blocked by the posvar gate, 12-27)
+    if rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0 {
+        for k in 0..3 {
+            initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+        }
     }
     // store rover azel in ssat and increment lock counters for tracked sats
     for i in 0..ns {

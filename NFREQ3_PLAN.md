@@ -2330,3 +2330,11 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - 已排除：配对对齐·AR 本体·posvar 门语义·误差模型——残余嫌疑：**初始位置/速度状态结构·动力学耦合·时间更新传播·测量使用率（低仰角/SNR 门缺席）**
 - upstream vrs 全配置已采收（rnx2rtkp_vrs.toml 全文——base 真值 36.103633/140.086318/69.77042 在案——注意与 header APPROX 差异待核）
 - **下窗口开门**：①posvar 时序剖面采收（什么分量主导方差——位置/模糊度耦合）②上游 rtk trace 对照（-x 5 rtk 模式）③动力学/时间更新链逐行
+
+
+## ★★ VRS 根因决胜——udpos 重置 bug（12-27 20:50）
+
+- **根因**：process_epoch 每历元 initx 重置位置状态/协方差——滤波器永不积累——posvar 恒 300-600 钉死 39min——upstream mrtk_rtkpos.c:559 仅 norm(x)==0 初始化——**我方 fidelity 注释错误声称 upstream 语义**
+- **修复验证**：fixed 1271→**3400/3563（95.3%）**——late 窗（t+1800+）med3d **0.092**·meanE -0.002——RMS 1.39→0.32（skip-90）
+- **跨引擎垂直家族三次复现**：vrs +9.6cm·f9p +25-33cm·（st12 时代已治愈系 NFREQ3 槽位修复）——**垂直系统差系全局第一优先嫌疑链**——共享层候选：iono/trop 映射·PCV·几何模型·时标
+- 残余：收敛速度（upstream 更快）+垂直系统差——分窗剖面在案
