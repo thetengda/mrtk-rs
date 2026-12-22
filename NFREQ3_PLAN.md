@@ -2068,3 +2068,17 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - ②对流层 prectrop 的网格数据区域语义
 - ③upstream trace 级对照（唯一未开采的地面真相源——$SAT/残差谱）
 **下窗口开门**：upstream f9p trace 采收（网格网络编号+逐星残差谱）——对照我方网络绑定+残差——一次定位
+
+
+## ★★ f9p 真值框架重置——战役级翻案（12-27 08:20）
+
+**地震级事实**：upstream 官方 f9p 测试存在（claslib_ppp_rtk_f9p+check+abs_check）——**真值 `--llh 35.666334193,139.792201653,59.8539`（tol 0.30 skip-150）**——rinex header APPROX 位置垂直错 15m（74.9 vs 真 59.85）——**upstream 自身也"偏离"header 15m 系正确收敛真值**——此前以 header 为真的全部误差评估框架作废
+**对照终审**：我方固定解 vs upstream 固定解 meanENU E-15.71/N+1.01/U+11.67（103 对齐历元全恒定）——分歧真实——且我方垂直通道近乎冻结于错误种子（header 74.9→我方 ~71.5 仅下移 3.4m·upstream 抵达 59.85）——**垂直收敛不良系核心症状**
+**upstream f9p 权威配置采收**（rnx2rtkp_f9p.toml——与我方 harness 差异清单）：
+- signals G1C/G2L/E1C/E7Q/J1C/J2L（显式 L2C 族）
+- receiver_antenna=**true**（TRM55971.00 PCV——我方默认 OFF 系 12-21 证据矩阵遗产）
+- raim_fde=**true**（trace 实证活跃——startup 期 sat10/30 大残差剔除）
+- partial_ar（trace 实证——PAR 排除 sat2 ratio 4.8 系常态）
+- snr_mask rover_enabled=true·tidal=solid+otl-clasgrid+pole·grid_selection_radius=1000·iono_time_const=10
+**分叉实验在跑**：RR0=真值种子——若收敛 upstream 则系收敛域/种子敏感问题·若仍偏则系改正内容差——判决后定点
+**下窗口开门**：①真值种子判决②upstream trace 逐星残差谱 vs 我方残差谱对照③vertical 收敛链审查（tides OTL/receiver PCV/trop 耦合）
