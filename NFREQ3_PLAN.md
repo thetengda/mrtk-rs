@@ -2672,3 +2672,9 @@ upstream vrs 状态空间 NX=NR+NB：
 3. **raim_fde=true**——RAIM 未移植
 4. frequency 选项语义：2=l1+l2/3=l1+l5（非 nf 计数——槽位选择）——upstream 默认待考
 5. 残余失败画像：ratio 1.1-1.6 边际不过（nvsat=9 posvar 0.0099 健康）——测量一致性精化系深水区
+
+## upstream nb=16/n=17 广度情报（2026-12-23 trace 对照）
+- upstream 首固定 ratio 10.76（nb=16）→次历元 2248——5 历元收敛实证
+- nb=16 分解：GPS 5×2+QZS 2×2+GAL 1×2——**Galileo 仅 E7/E27 双端共视**（rover 6 星但 base 仅 2）——边际收益 2 对
+- Galileo 扩展壁垒枚举：①sig.rs slot1=E5b 布局 vs 本数据 E1/E5a-only——需 sigplan 槽位定制（frequency 选项语义 l1+l5）②per-constellation 配对环加 msys=8 ③MAXSAT 编号覆盖（已 105 含）④星历解析 GAL 记录（nav 混合文件已含？——待核）
+- TTFF 5s 未解候选：初期测量一致性/电离层状态快速收敛/PAR 环细节——Galileo 广度非充分解释（仅 2 对）
