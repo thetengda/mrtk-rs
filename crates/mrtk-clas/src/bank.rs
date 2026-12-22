@@ -556,13 +556,7 @@ pub fn sub_get_close_cssr(
             return None;
         }
     };
-    let pbias_ref_t = if std::env::var("LATEST_BIAS").is_ok() {
-        time
-    } else if let Ok(v) = std::env::var("BIAS_SHIFT") {
-        bank.orbits[orbit].time_gps_s - v.parse::<f64>().unwrap_or(0.0)
-    } else {
-        bank.orbits[orbit].time_gps_s
-    };
+    let pbias_ref_t = bank.orbits[orbit].time_gps_s;
     let mut pbias = match get_close_net_pbias(bank, pbias_ref_t, network, 0.0) {
         Some(p) => p,
         None => {

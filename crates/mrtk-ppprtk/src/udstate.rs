@@ -197,14 +197,9 @@ pub fn udpos(
     // collapses monotonically, the gain vanishes and the filter can never
     // correct its initial error — the convergence-stall mechanism
     if dynamics && na >= 9 && tt.abs() > 0.0 {
-        let accel_h = std::env::var("ACCEL_H")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(0.2);
-        let accel_v = std::env::var("ACCEL_V")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(0.1);
+        // upstream conf values accel_h=0.2 accel_v=0.1
+        let accel_h = 0.2;
+        let accel_v = 0.1;
         // ENU diagonal covariance rotated to ECEF: Qv = E'·Q·E where E rows
         // are the east/north/up unit vectors at the receiver position
         let pos = mrtk_core::coord::ecef2pos(&[x[0], x[1], x[2]]);
