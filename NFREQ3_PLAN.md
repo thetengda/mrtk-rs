@@ -2082,3 +2082,14 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - snr_mask rover_enabled=true·tidal=solid+otl-clasgrid+pole·grid_selection_radius=1000·iono_time_const=10
 **分叉实验在跑**：RR0=真值种子——若收敛 upstream 则系收敛域/种子敏感问题·若仍偏则系改正内容差——判决后定点
 **下窗口开门**：①真值种子判决②upstream trace 逐星残差谱 vs 我方残差谱对照③vertical 收敛链审查（tides OTL/receiver PCV/trop 耦合）
+
+
+## ★★ 真值种子分叉判决——收敛域否决·改正内容定罪（12-27 08:45）
+
+**实验**：RR0=真值种子（-3961905.0427,3348993.7840,3698211.7969）——结果 fixed 108·tail60 vs 真值 meanENU E-15.49/N+1.25/U+11.70 |mean| 19.45m——**与原种子误差完全一致**
+**判决**：①收敛域/种子敏感假说**否决**——误差与种子无关②**改正内容本体携带系统误差**——滤波器自信收敛至自洽的错误位置（恒定 19.5m 偏移·全固定历元稳定）
+**机理约束**（恒定偏移+整周吸收后的残余形态）：改正误差须空间相关且量级达 15-20m——候选窄谱：
+- ①星历/钟差改正的代际错配在全星座尺度一致化（iode 链候选复活——ZERO_BASELINE 32m 同族形态）
+- ②2026 数据era的vintage hack 交互（TROP_SHIFT 等 default-on 仿真层在非标定数据集上的外溢——**最高优先排查：f9p 跑的 env 净态审计**）
+- ③网格绑定网络错选（grid_selection_radius=1000 语义未对照）
+**下窗口开门三件事**：①f9p 净态 env 审计（全部 default-on hack 枚举+逐个消融）②upstream trace 逐星残差谱采收对照③iode 配对命中率探针
