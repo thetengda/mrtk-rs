@@ -1760,3 +1760,12 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **相位窗假说**：一致性门 iono-pbias `dt=stec_t-pbias_t ∈ [0,30)`——pbias/stec 在 30s 轮换周期内**不同相位刷新**——pbias 刷新后 stec 旧值变负 dt——至 stec 再刷新前系拒绝窗——窗口长度=相位差——**18s/30s 缺口图案精确吻合**（18s 拒绝+12s 有效——相位差 18s 候选）
 **upstream 免疫机理待查**：①rotation 内消息排序使 pbias 总在 stec 后刷新（排序结构）②t0 配对语义差异（memset-invalidation 行为）③接收侧 vs 消息侧时标选择——**开门即验**：upstream trace 中 pb/stec 消息逐星时标序列对照我方——相位结构直接可见
 **若证实**：修复=配对检索语义对齐（非放松门——fidelity 义务）
+
+
+## 相位结构采收——strict 缺口假说数据在手（12-26 18:20）
+
+**upstream trace 轮换相位**：
+- pb/cb/oc：**30s 周期·相位 0**（tow≡0 mod 30 同步刷新）
+- stec：**5s 节奏**——但跨 network 轮换——单 network 内星级 stec 刷新更慢
+**分析**：pbias 刷新点 30k 后——stec 新值若同相位则 dt∈[0,30) 连续——**拒绝窗取决于逐 network stec 刷新相位**——下一跳：逐星/逐 network stec-pbias 相位差序列——若 upstream 同有窗则其 corrmeas 门语义必有差异（窗内容忍或检索回退）——开门深查点
+**窗口收官态**：全部推送·master 绿——关键路径（外推/相位语义）数据备齐
