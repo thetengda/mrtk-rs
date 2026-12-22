@@ -1831,3 +1831,18 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **下一层嫌疑**：①**decode 产出稀少**——subtype 消息解码失败率高（掩码/iod 失配）②条目覆写同槽——compact-SSR base/delta 结构在该流中不同（st12 系 compact 流候选——base 边界结构差异）③消息网络归属恒定 0
 **开门即验**：DECODE 层探针——2019349B.l6 subtype 解码计数（对照 2019239Q.l6 同尺）——若 decode 计数正常则覆写/归属层——若稀少则解码层（掩码位/信号表/iod 链）
 **资产**：全部探针基础设施（T0DBG/STECWHY/CHAIN_DEBUG/banknets）永久在树——证据链完整
+
+
+## ★★★ st12 复现决胜——双判据 PASS（12-26 23:20）
+
+**FEED_DELAY=3600 终审判决**：
+| 判据 | 结果 |
+|---|---|
+| compare_nmea_abs（tol 12cm） | **PASS**——1σ(2D) **4.571cm**·95%(2D) **8.665cm**·TTFF 60s·fix 97.79% |
+| compare_nmea skip-90（tol 0.15） | **PASS**——3D RMS **0.107** |
+| fix rate delta | PASS（-3.28%） |
+| fixed 覆盖 | 3496/3575（97.8%）·首 fix hour-2 内 +64s |
+
+**根因终审**：st12 全部症状（biasage/iono/usage 延迟/浮点）同根——**l6 流窗口与 obs 窗口非对齐数据集的索引对齐喂流缺陷**——FEED_DELAY 一剂全愈
+**残余在案**：全程 RMS 0.189 系启动瞬态（239Q 同族框架例外）·missing 44 vs 阈值 36 边缘（启动窗覆盖——upstream 参考窗早 18s 起始）
+**战役总账**：**239Q+st12 双数据集双判据 PASS·157U 三赢 upstream**——复现面收口至 022Q 终审+变体矩阵+广度子系统
