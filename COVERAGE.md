@@ -55,7 +55,7 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 - [x] **base 车道 selfreqpair 终审**（12-23 全小时）：RMS **0.0663** vs ref_L6（原 0.0686——改善 2mm）·fixed 3515 一致·fix delta +0.00%——fidelity 修复非但守恒且向上游参考收敛——TSTEP=30 探针 107-vs-116 差系小窗噪声（全小时无差异实证）
 - [x] **claslib_ppp_rtk_alpha PASS（逐字）**（12-23）：selfreqpair 移植后 nb 序列与 upstream 地面真相完全一致（14/16·thres 5.93/5.20 逐值符 QF[0] 行）——`grep -c "nb=14 thres=5.93"` = 55 ≥1——upstream 检查原样通过。复跑：`TS=2260 TE=2500 ALPHAAR=0 TRACEAR=1`，upstream 对照 `.nmea.trace` 同窗口 nb=14/16 实证
 - [x] **claslib_ppp_rtk_regularly PASS**（12-23）：5 resets fired·29 Single→3570 Float/Fixed recovered——check_regularly_reset.py 原样 PASS——REGULARLY=600 env 门移植（upstream opt->regularly 语义：全状态清零+Single 历元+跳测量更新+重收敛）
-- [~] **claslib_ppp_rtk_bnx**：binex 车道端到端 3514/3599 fixed——vs ref_L6_bnx RMS 0.142 FAIL（fix delta -0.03% PASS）——lane-vs-reference 分歧待隔离（base 车道同法对照在跑）
+- [~] **claslib_ppp_rtk_bnx——binex 输入链深水区立案**（12-23）：upstream 双参考互差 **1mm**（ref_L6 vs ref_L6_bnx——双链语义同一）——我方 rinex 0.066 vs binex 0.162·**双链互差 0.182**——binex 直解器引入系统差定罪。嫌疑面：信号槽位映射/码选择偏好/SNR 尺度/小数秒语义/相位处理。fixed 3515 一致——精度链非可用性：binex 车道端到端 3514/3599 fixed——vs ref_L6_bnx RMS 0.142 FAIL（fix delta -0.03% PASS）——lane-vs-reference 分歧待隔离（base 车道同法对照在跑）
 - [x] **sf 深水区 TCONST 假说终亡**：TCONST=10 半窗 RMS 17.8m 不变——Gauss-Markov decay 系 fidelity 必要非 sf 根因——sf 深水区独立机理在案
 
 ## QZSS L5 分歧——已破案已修复（selfreqpair，见 alpha 条目）；原始调查记录：
