@@ -1678,3 +1678,17 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **基础设施**：`scripts/pos2nmea.py` 桥接器（ECEF pos→NMEA GGA——geoid 语义修正后验收）——upstream compare 工具链直接可用——**对照基础设施永久化**
 **参考生成管线**：`mrtk post -k conf/claslib/rnx2rtkp.toml -ts <窗口> -te -ti 1 -o out.nmea <bnx> <nav> <l6>`——st12（349AB·正确窗 2019/12/15 01:00——此前 replay 窗口全错）+022Q（L1CL5 配置）在跑
 **022Q/349AB 定性翻案**：非 VRS-only——系 st12/l1cl5 正式集成测试数据集——replay 方法学错误导致的零固定误判作废
+
+
+## 349AB/st12 零产出定罪链终审（12-26 16:00）
+
+**证据链**：
+1. SEQ_DEBUG——解码层健康（subtype 1/3/2/4 与 239Q 同序列）
+2. NMSGDUMP 探针——catch-up 循环**单帧即停**（frame_idx=1）——newest_clock=1576371900 未来时标——追赶条件 `newest>=sec` 瞬时满足饿死解码
+3. **时基结构真相**：349AB 系 **2 小时捕获**——obs 起周界 tow22（00:00:22 UTC）·l6 改正流覆盖第二小时（01:00 起——upstream st12 测试窗精确对应）——首帧钟改正时标 01:00 系**真实流结构非解码错误**
+4. catch-up 前瞻在零改正期致命：future 时标阻喂——STRICTFEED 解码全类型恢复（nmsg 全型计数健康）
+5. **harness 硬编码 idx>3599 封顶**——恰好错过第二小时有效窗——IDXCAP env 化修复落地
+
+**判决**：非改正链缺陷——系**数据集窗口结构+harness 前瞻交互**——STRICTFEED+IDXCAP=7199 全程实验在跑
+**登记**：catch-up 前瞻零改正期饿死系 A1 lookahead 的新增罪状——AUDIT 更新队列
+**022Q 对照**：上游参考验收（3595 fixed·RMS 0.040 PASS）——我方复跑排队（POSOUT 串行）

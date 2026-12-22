@@ -495,7 +495,14 @@ fn main() {
             }
             println!("obssec={:.0} mod30={:.1}", sec, (sec as f64) % 30.0);
         }
-        if idx > 3599 {
+        // epoch cap — env-overridable: 239Q/157U/022Q are 1h sessions (3600)
+        // while 349AB/st12 is a 2h capture whose correction-valid window is
+        // the second hour (upstream tests window it explicitly)
+        let idxcap: usize = std::env::var("IDXCAP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3599);
+        if idx > idxcap {
             break;
         }
         // experiment gate STRICTFEED: wall-clock-strict stream replay — at obs
@@ -2294,6 +2301,19 @@ fn main() {
     }
     std::fs::write("/tmp/ppprtk_full.pos", &out).unwrap();
     println!("positions written: {} epochs", out.lines().count());
+    if std::env::var("NMSGDUMP").is_ok() {
+        eprintln!(
+            "nmsg: {:?} frame_idx={} newest_clock={:.0}",
+            ch.nmsg,
+            frame_idx,
+            ch.bank
+                .clocks
+                .iter()
+                .filter(|e| e.in_use)
+                .map(|e| e.time_gps_s)
+                .fold(0.0f64, f64::max)
+        );
+    }
 }
 
 fn ddopt_copy(d: &DdresOpt) -> DdresOpt {
