@@ -51,11 +51,12 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 4. reset_interval 周期重置——regularly
 5. vrs 变体矩阵启动（基线已 PASS——变体增量小）——**vrs beta=10 衰减移植落地**（mrtk_vrs.c:362-441·回归在跑）
 
+- [x] **claslib_ppp_rtk_alpha PASS（逐字）**（12-23）：selfreqpair 移植后 nb 序列与 upstream 地面真相完全一致（14/16·thres 5.93/5.20 逐值符 QF[0] 行）——`grep -c "nb=14 thres=5.93"` = 55 ≥1——upstream 检查原样通过。复跑：`TS=2260 TE=2500 ALPHAAR=0 TRACEAR=1`，upstream 对照 `.nmea.trace` 同窗口 nb=14/16 实证
 - [x] **claslib_ppp_rtk_regularly PASS**（12-23）：5 resets fired·29 Single→3570 Float/Fixed recovered——check_regularly_reset.py 原样 PASS——REGULARLY=600 env 门移植（upstream opt->regularly 语义：全状态清零+Single 历元+跳测量更新+重收敛）
 - [~] **claslib_ppp_rtk_bnx**：binex 车道端到端 3514/3599 fixed——vs ref_L6_bnx RMS 0.142 FAIL（fix delta -0.03% PASS）——lane-vs-reference 分歧待隔离（base 车道同法对照在跑）
 - [x] **sf 深水区 TCONST 假说终亡**：TCONST=10 半窗 RMS 17.8m 不变——Gauss-Markov decay 系 fidelity 必要非 sf 根因——sf 深水区独立机理在案
 
-## 开放调查：QZSS L2 改正链分歧（12-23 qzs_ar_off 复测采收）
+## QZSS L5 分歧——已破案已修复（selfreqpair，见 alpha 条目）；原始调查记录：
 - 实证：我方 freq3（L2 槽）valid 记录 1780——upstream 判据期望 0
 - 数据侧：rinex J 含 L2X 观测——数据存在
 - 机理疑链：sf-doc 2.1——CLAS 偏差无效的频率被丢弃（upstream L2 或无匹配偏差）——我方或错误应用偏差/或偏差匹配语义分歧——**影响 base 车道测量内容**——高优先调查项
