@@ -206,3 +206,16 @@ comp E5a 跳过·Galileo seleph I/NAV·stec0/stec 双轨·bias delta+base 合成
 - 探针纪律：索引基准/精度位数须先验证——off-by-one 假根因教训两立在案
 - 例外三级制：语言特性/上游 bug/其他可推敲——全部附证据在案
 - /tmp 易失纪律：数据资产 ~/.cache/mrtk-rs-data/——pos 产出即收
+
+
+## 附录 G——env 门卫生战役工作清单（12-27 审计实测 240 门）
+
+| 类别 | 数量 | 处置 |
+|---|---|---|
+| 现役配置门 | 18 | **转 harness config struct**——EPHTIME/FEED_DELAY/CORRMAT_T/TSTEP/SNRMIN/NF/IDXCAP/MAXEP/DATA_DIR/*_FILE/STRICTFEED/ATX_PATH/OTL_PATH/ISB_FILE/EPHWARM |
+| debug/probe 探针门 | 105 | 保留但统一规约（feature-gate 或统一前缀）——战役取证价值持续 |
+| **死实验门（实锤 34）** | 34 | **删除**——SEED_WRONG/SEED_REF/FLIP_IONO/FLIP_ANT/GALE5AINV/GALE5AZERO/CHI_OFF/FREEZE_POS/HOLD_ALWAYS/CODE_ONLY/AR_L1ONLY/LATEST_BIAS/BIAS_SHIFT/FEEDALL/GALF1_OFF/KEEP_BROADCAST_FALLBACK/IONO_FREEZE/HOLDDXY/AR_T0/MIN_AR_T/GALDELAY/ERRIONO/IONO_T/IONO_PRN/ACCEL_H/ACCEL_V/ADPT/DYN/DISP_REJ/HOLDVAR/HOLD_RATIO/MINAMB/TROP_SHIFT/NO_VINTAGE⚠/BASE_COMPOSE |
+| NO_* ablation 门族 | ~40 | 战役故障隔离工具——取证价值已收割——评估删除/保留——**注意 NO_VINTAGE/TROP_SHIFT 系 vintage 机理调查在途物——缓删** |
+| PPP_* 族 | 若干 | PPP 战役残留——同评 |
+
+**战役纪律**：NO_VINTAGE/TROP_SHIFT 例外——vintage 机理终案前保留——其余死门删除系机械性低风险大批量工作票
