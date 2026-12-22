@@ -826,6 +826,17 @@ fn main() {
         // claslib_ppp_rtk_30s). off-grid epochs still advance the feed above but
         // produce no filter update and no output — the ambiguity must hold across
         // the propagation gap exactly as upstream's filter2 path requires
+        // variant gate TE: upstream -te end-time — epochs past the window end
+        // are skipped entirely (correction feed still advances above). value
+        // is seconds offset from the first epoch (e.g. TE=600 = 10min window)
+        if let Ok(v) = std::env::var("TE") {
+            if let Ok(span) = v.parse::<i64>() {
+                let first_sec = *epochs.keys().next().unwrap_or(&0);
+                if sec - first_sec >= span {
+                    continue;
+                }
+            }
+        }
         let tstep: i64 = std::env::var("TSTEP")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -1037,8 +1048,21 @@ fn main() {
             // below the mask are excluded before any processing
             if let Ok(v) = std::env::var("SNRMIN") {
                 if let Ok(thr) = v.parse::<f64>() {
-                    let s0 = o.snr[0];
-                    if s0 > 0.0 && s0 < thr {
+                    // fidelity: upstream testsnr per frequency — the snrmask_45
+                    // flat mask rejects a satellite when ANY populated slot is
+                    // below threshold (elevation interpolation degenerates to
+                    // the flat value); snr=0 (unknown) is never masked (#477)
+                    let mut masked = false;
+                    for f in 0..3usize {
+                        let s = o.snr.get(f).copied().unwrap_or(0.0);
+                        let has = o.p.get(f).copied().unwrap_or(0.0) != 0.0
+                            || o.l.get(f).copied().unwrap_or(0.0) != 0.0;
+                        if has && s > 0.0 && s < thr {
+                            masked = true;
+                            break;
+                        }
+                    }
+                    if masked {
                         continue;
                     }
                 }
@@ -2414,9 +2438,12 @@ fn main() {
             } else {
                 (last_valid[0], last_valid[1], last_valid[2])
             };
+            // column 7: satellite count — upstream GGA nsat semantics for the
+            // snrmask check family (additive: cmp_upstream/pos2nmea ignore or
+            // consume it optionally)
             out.push_str(&format!(
-                "{} {:.4} {:.4} {:.4} {} {:.2}\n",
-                sec, ox, oy, oz, eng.sol.stat, eng.sol.ratio
+                "{} {:.4} {:.4} {:.4} {} {:.2} {}\n",
+                sec, ox, oy, oz, eng.sol.stat, eng.sol.ratio, eng.sol.ns
             ));
             // fidelity: upstream $SAT solution-status records (mrtk_rtkpos.c
             // fp_stat) — the check_vrs_qzs_freq.py family reads id/freq/vsat/fix

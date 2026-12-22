@@ -7,6 +7,13 @@
   - 决胜四连：per-constellation 配对（v1 跨系统混对 ISB 污染定罪）+逐星电离层状态移植+std[1]=0.01+**resamb 返回语义定罪**（DD 对数 vs 布尔——PAR 覆盖首通之 bug）
 - 157U：三赢 upstream·022Q 主判据 PASS
 
+## 变体矩阵进展（2026-12-23 窗口——COVERAGE.md 全档）
+- **30s：PASS**——TSTEP=30 复现 116/120 fixed（upstream gate ≥100）——filter2_ 协方差语义验证
+- **alpha：机制级 PASS**——ALPHAAR 移植+row0 阈值逐位精确（nb17→4.92/nb20→4.29=QF[0]）；nb=14 精确串系 upstream 配对计数特异（NFREQ3 差异在案）
+- **.stat 输出落地**——$SAT 记录+check_vrs_qzs_freq.py 端到端兼容验证——qzs_ar_off/vrs 频率族解锁
+- **snrmask 复现链就位**——SNRMIN 全频率 testsnr 语义+nsat 列+TE 窗口门——测量在跑
+- sf：NF=1 测量在跑——深水区档案对照
+
 ## 队列（价值序）
 1. rtksvr/stream 子系统（~100 测试——最大剩余面）
 2. claslib 变体矩阵（sf/alpha/snrmask/30s/2ch）

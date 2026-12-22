@@ -40,8 +40,9 @@ def main(inp, outp):
         # into msl + separation so both interpretations reconstruct correctly
         # (constant separation 38.037 matches the test area to mm level)
         geoid = 38.037
-        line = '$GPGGA,%09.2f,%s,%s,%s,%s,%d,12,1.0,%.3f,M,%.3f,M,1.0,' % (
-            tod, latstr, ns, lonstr, ew, q, h - geoid, geoid)
+        nsat = int(p[6]) if len(p) > 6 else 12
+        line = '$GPGGA,%09.2f,%s,%s,%s,%s,%d,%d,1.0,%.3f,M,%.3f,M,1.0,' % (
+            tod, latstr, ns, lonstr, ew, q, nsat, h - geoid, geoid)
         cks = 0
         for ch in line[1:]:
             cks ^= ord(ch)
