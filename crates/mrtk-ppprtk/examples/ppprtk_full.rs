@@ -268,7 +268,53 @@ fn main() {
         out.sort_by_key(|o| (o.time.sec, o.sat));
         out
     } else {
-        read_rinex_obs(Path::new(&format!("{dir}/{obs_name}"))).unwrap()
+        let mut robs = read_rinex_obs(Path::new(&format!("{dir}/{obs_name}"))).unwrap();
+        // fidelity: semantic slot remap — the rinex loader assigns slots by the
+        // default sigplan layout (QZSS L2 at index 2, per obsdef_qzs), but the
+        // engine lane expects pair-semantic positions (0=L1-class, 1=L2-class,
+        // 2=L5-class) exactly as the binex resolve_slots lane produces. without
+        // this remap QZSS L2 observations carried L5 wavelengths and every
+        // phase row was poisoned (f9p SOLQ_NONE root cause, 12-27)
+        for o in robs.iter_mut() {
+            let mut nl = [0.0f64; mrtk_io::rinex_obs::NOBSSLOT];
+            let mut np = [0.0f64; mrtk_io::rinex_obs::NOBSSLOT];
+            let mut nd = [0.0f64; mrtk_io::rinex_obs::NOBSSLOT];
+            let mut nsnr = [0.0f64; mrtk_io::rinex_obs::NOBSSLOT];
+            let mut nlli = [0u8; mrtk_io::rinex_obs::NOBSSLOT];
+            let mut ncode = [0u16; mrtk_io::rinex_obs::NOBSSLOT];
+            for slot in 0..mrtk_io::rinex_obs::NOBSSLOT {
+                let packed = o.code[slot];
+                if packed == 0 {
+                    continue;
+                }
+                let two = [(packed >> 8) as u8 as char, (packed & 0xFF) as u8 as char];
+                let label: String = two.iter().collect();
+                let c = mrtk_io::sigplan::obs2code(label.trim());
+                if c == 0 {
+                    continue;
+                }
+                let band = mrtk_io::sigplan::code2freq_num(c);
+                let dst = match band {
+                    1 => 0usize,
+                    2 => 1,
+                    5 | 7 => 2,
+                    _ => continue,
+                };
+                nl[dst] = o.l[slot];
+                np[dst] = o.p[slot];
+                nd[dst] = o.d[slot];
+                nsnr[dst] = o.snr[slot];
+                nlli[dst] = o.lli[slot];
+                ncode[dst] = o.code[slot];
+            }
+            o.l = nl;
+            o.p = np;
+            o.d = nd;
+            o.snr = nsnr;
+            o.lli = nlli;
+            o.code = ncode;
+        }
+        robs
     };
     let nav_name = std::env::var("NAV_FILE").unwrap_or_else(|_| "sept_2019239.nav".to_string());
     let nav = read_rinex_nav(Path::new(&format!("{dir}/{nav_name}"))).unwrap();
@@ -1287,6 +1333,13 @@ fn main() {
                 // matched them and the L5 corrections stayed invalid (12-23
                 // root cause of the f2 residual poisoning)
                 codes[slot] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
+            }
+            if std::env::var("ROWDBG").is_ok() && n_epochs % 60 == 30 {
+                let nph = lams.iter().zip(cp_pr.iter()).filter(|(&la, &(l, _))| la > 0.0 && l != 0.0).count();
+                eprintln!(
+                    "rowdbg ep{} sat{} sys{:?} nph={} codes={:?} lams={:?}",
+                    n_epochs, o.sat, sys, nph, codes, lams
+                );
             }
             if std::env::var("SLOT_DEBUG").is_ok() && n_epochs == 100 {
                 eprintln!(
