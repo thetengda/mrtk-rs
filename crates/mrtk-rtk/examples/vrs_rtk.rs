@@ -47,6 +47,7 @@ fn main() {
     let mut opts = RtkOptions::default();
     opts.dynamics = true; // upstream rnx2rtkp_vrs.toml dynamics=true
     opts.alphaar = 4; // upstream alpha=10% row — nb-dependent F-table validation
+    opts.armaxdelsat = 4; // upstream partial_ar max_excluded_sats=4
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;
     }

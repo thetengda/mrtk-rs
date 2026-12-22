@@ -71,6 +71,10 @@ pub struct RtkOptions {
     /// alphaar_qf is true the nb-dependent table replaces the fixed arthres
     /// (upstream vrs/rtk validation semantics)
     pub alphaar: usize,
+    /// fidelity: upstream armaxdelsat — partial-AR satellite-exclusion trials:
+    /// when the full-set fix fails, retry with satellites excluded one at a time
+    /// (lowest elevation first) up to this many; 0 disables
+    pub armaxdelsat: usize,
     /// fidelity: prcopt thresar[1] — posvar gate: AR skipped when mean position variance
     /// exceeds this (default 0.9999 upstream); <=0 disables the gate
     pub thresar1: f64,
@@ -107,6 +111,7 @@ impl Default for RtkOptions {
             prn: [1e-4, 1e-3, 1e-4],
             arthres: 3.0,
             alphaar: 6,
+            armaxdelsat: 0,
             thresar1: 0.9999,
             maxout: 5,
             maxinno: 30.0,
@@ -1446,7 +1451,46 @@ pub fn process_epoch(
     posvar /= 3.0;
     let armode_on = rtk.opt.arthres >= 1.0;
     let nbfix = if armode_on && (rtk.opt.thresar1 <= 0.0 || posvar <= rtk.opt.thresar1) {
-        resamb_lambda(rtk)
+        let nb0 = resamb_lambda(rtk);
+        if nb0 > 1 || rtk.opt.armaxdelsat == 0 {
+            nb0
+        } else {
+            // fidelity: upstream PAR — exclude satellites one at a time (lowest
+            // elevation first) and retry; the vsat flags are restored after each
+            // failed trial (mrtk_vrs.c:2430 #413 restore semantics). calpdop
+            // gating is not ported (simplification on record)
+            let mut cands: Vec<usize> = (0..MAXSAT)
+                .filter(|&si| {
+                    rtk.ssat[si].vsat.iter().any(|&v| v != 0)
+                        && rtk.ssat[si].azel[1] >= rtk.opt.elmaskar.max(rtk.opt.elmin)
+                })
+                .collect();
+            cands.sort_by(|&a, &b| {
+                rtk.ssat[a]
+                    .azel[1]
+                    .partial_cmp(&rtk.ssat[b].azel[1])
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let mut result = nb0;
+            'outer: for _l in 0..rtk.opt.armaxdelsat {
+                for &si in &cands {
+                    let saved: Vec<u8> = rtk.ssat[si].vsat.to_vec();
+                    for v in rtk.ssat[si].vsat.iter_mut() {
+                        *v = 0;
+                    }
+                    let nb = resamb_lambda(rtk);
+                    if nb > 1 {
+                        result = nb;
+                        break 'outer;
+                    }
+                    for (v, s0) in rtk.ssat[si].vsat.iter_mut().zip(saved.iter()) {
+                        *v = *s0;
+                    }
+                }
+                break;
+            }
+            result
+        }
     } else {
         rtk.ratio = 0.0;
         0

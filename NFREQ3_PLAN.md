@@ -2393,3 +2393,10 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - upstream 验证机制实锤：**F 分布表 qfrtk[alpha][nb-1]——nb 相关阈值非固定 3.0**——移植落地（6 行×60 列全表·alphaar 行选——vrs alpha=10% row4）
 - 验证：fixed 3400→3313（大 nb 阈值更严——方向正确）——但 skip-90 RMS 0.32 不变——**错误巷固定非 ratio 门能挡——PAR 卫星排除试炼（mrtk_vrs.c:2430 elsort/armaxdelsat 逐星排除重试链）系唯一缺失防线**——实证在案
 - 下一开门：PAR 机制移植（upstream 蓝本行级已采收——含 calpdop 门/vsat 试炼状态恢复/#413 语义）
+
+
+## PAR 移植+机理再排——验证层系真正缺口（12-27 22:20）
+
+- PAR 试炼环落地（单级排除·vsat 恢复·低仰角优先——多级+pdop 门简化在案）——**fixed 不变 3313**
+- **机理再排实锤**：PAR 仅在 resamb **失败**时重试——我方病灶系 resamb **错误成功**——PAR 逻辑上无法触发——**真正缺口系固定解 chi-square 验证**（upstream fix_chi_square=5.0——固定解残差一致性检验——错误整数巷产生大残差被门拒）
+- 下一开门：固定解 chi 验证实施——ddres 残差 v/h 已在手——v'(HQH')v 或简化 v'v/σ² 检验——upstream vrs_chisq 机制行级（mrtk_vrs.c:185 模块级 chisq 变量——验证点在 relpos 固定解接受处）
