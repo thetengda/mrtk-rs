@@ -1,5 +1,27 @@
-# TASKS — 当前快照（2026-12-23 ★★★ vrs 车道双判据全 PASS 战役收割）
+# TASKS — 当前快照（2026-12-23 ★★★ selfreqpair fidelity 突破——变体矩阵 6 PASS）
 
+## 本日战果（12-23 selfreqpair 窗口——全推送 master 绿）
+- **alpha 逐字 PASS**——nb 序列与 upstream 地面真相一致（14/16）——selfreqpair 移植直证
+- **qzs_ar_off 全四项逐字 PASS**——freq3 归零——upstream 脚本原样
+- **regularly PASS**——REGULARLY=600 周期重置移植
+- **base 车道 RMS 0.0663**（改善）·fixed 3515 守恒——selfreqpair 非但无损且向上游收敛
+- **selfreqpair 机制移植**：GPS/QZS 默认 L1+L2·GAL slot0+2——频率对可配置化（GPS_FREQ/QZS_FREQ）
+- vrs beta=10 双判据 PASS——Gauss-Markov 衰减 fidelity 对齐
+- TCONST=10 终审否决（对照实证）——默认 100·decay 实现差配在案
+
+## 深水区台账
+- **binex 输入链**：同数据双链差 0.182（upstream 1mm 同一）——常值平移指纹——SNR 舍入混沌放大嫌疑——测量值/时间戳/GLONASS 已平反
+- **sf 单频**：17.8m 垂直系统差——TCONST 假说终亡——独立机理
+- **f9p 垂直**：+25cm 族——iono 状态移植经验可迁移
+
+## 队列（价值序）
+1. 022 l1cl5 全小时终审（在跑——2025 数据集首个变体）
+2. vrs 变体矩阵（qzs_l1l5/gps_l1l5——rtk 引擎频率对配置）
+3. binex SNR 舍入链精读
+4. rtksvr/stream 子系统（~100 测试——最大剩余面）
+5. ssr2obs 生成侧移植（规格在 NFREQ3_PLAN.md）
+
+## 历史战役总账（归档）
 ## 战役总账（upstream 判据终审）
 - **239Q：双 PASS**——abs 4.58/7.37cm（tol 9）·rel skip-90 0.096（tol 0.10）
 - **st12：双 PASS**——abs 4.57/8.67cm（tol 12）·rel skip-90 0.107（tol 0.15）
