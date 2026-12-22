@@ -1986,3 +1986,16 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - **残余嫌疑**：①轨道/钟差改正应用代际错配（iode 链 2026 数据集）②STEC/对流层网格在该区域的语义细节③L2C/L2W 替换残差结构
 
 **upstream 机制对照在案**：corrmeas 替换语义与我方全同（直读验证）——upstream f9p 固定 771/900——差距系我方特有风险
+
+
+## f9p Galileo 缺席调查——矛盾收窄（12-27 05:40）
+
+**事实矩阵**：
+- Galileo 观测数据充沛（6303 E 行）·星历存在（35 记录）·**CLAS Galileo 偏差表含 E5b（7I/7Q/7X）——我方 decode 表已含**——偏差侧无罪
+- corrmeas 成功计数含 Galileo 内号（71/75/84/95 各 784）——**Galileo 行能到 corrmeas**——但 rowdbg ep30 无 Galileo 打印——**历元依赖性缺席**（部分历元有/部分无）
+- upstream 参考 nsat 达 14——upstream 用 Galileo——我方缺失致几何/冗余减半
+
+**头号嫌疑精锁**：**iode 匹配星历选择**——`seleph(time, sat, ciode)` 严格匹配——2026 数据集星历世代与改正 iode 错位时 Galileo 整体缺席——GPS/QZSS 幸运命中——**开门实验：IODE_PROBE 扩展 Galileo+统计各星 seleph 失败率**
+**次嫌疑**：星历时间覆盖窗（nav 记录世代 vs obs 窗错位）
+
+**战役账目**：f9p 引擎复活（fixed 103）——残余三案：19.6m 系统差·Galileo 历元性缺席·覆盖率 103/844 vs upstream 771/900
