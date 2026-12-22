@@ -13,7 +13,9 @@ use mrtk_nav::satpos::satpos_eph;
 use mrtk_nav::Nav;
 
 pub const NFREQ: usize = 2;
-pub const MAXSAT: usize = 32; // v1 GPS-only
+pub const MAXSAT: usize = 105; // through QZSS — Galileo deferred (E5b frequency machinery distinct)
+/// highest GPS sat number — the v1 lane processes GPS+QZSS only
+pub const MAXSATGPS: usize = 32;
 pub const NP: usize = 9;
 // fidelity: upstream NP(opt) is 9 with dynamics, 3 without (mrtk_rtkpos.c:96).
 // we use the 9-slot pos/vel/acc layout unconditionally — in the dynamics-off
@@ -815,10 +817,12 @@ pub fn ddres_x(
             if f >= nf {
                 rtk.ssat[sat[i] as usize - 1].vsat[f % nf] = 1;
                 rtk.ssat[sat[j] as usize - 1].vsat[f % nf] = 1;
-                // v1 lane is GPS-only: sys=1 (SYS_GPS) — multi-GNSS lanes populate
-                // per-constellation when the satellite numbering expands past MAXSAT=32
-                rtk.ssat[sat[i] as usize - 1].sys = 1;
-                rtk.ssat[sat[j] as usize - 1].sys = 1;
+                // sys bitmask per constellation — fidelity: upstream satsys.
+                // GPS=1 QZSS=16 within this lane (mrtk sys bitmask convention)
+                let sysi = if sat[i] <= 32 { 1u8 } else { 16u8 };
+                let sysj = if sat[j] <= 32 { 1u8 } else { 16u8 };
+                rtk.ssat[sat[i] as usize - 1].sys = sysi;
+                rtk.ssat[sat[j] as usize - 1].sys = sysj;
             }
             v.push(vv);
             h.extend_from_slice(&row);
@@ -898,12 +902,14 @@ fn restamb(rtk: &Rtk, bias: &[f64], xa: &mut [f64]) {
 /// fidelity: test_sys — constellation group membership, exact-match semantics
 /// (m=0 GPS/SBS, 1 GLO, 2 GAL, 3 BDS, 4 QZS, 5 IRN)
 fn test_sys(sys: u8, m: usize) -> bool {
+    // fidelity: upstream bitmasks SYS_QZS=0x10 SYS_CMP=0x20 (mrtk_const.h) —
+    // the lane historically had CMP/QZS swapped (latent under the GPS-only v1)
     match sys {
         1 | 2 => m == 0, // SYS_GPS / SYS_SBS
         4 => m == 1,     // SYS_GLO
         8 => m == 2,     // SYS_GAL
-        16 => m == 3,    // SYS_CMP
-        32 => m == 4,    // SYS_QZS
+        32 => m == 3,    // SYS_CMP
+        16 => m == 4,    // SYS_QZS
         64 => m == 5,    // SYS_IRN
         _ => false,
     }
@@ -1209,12 +1215,19 @@ pub fn process_epoch(
     // the selsat merge-join requires ascending order; file-order input silently
     // dropped every satellite after the first descent (vrs lane kept only
     // 26/29/32 of 6 valid GPS sats, 12-23)
-    // v1 lane is GPS-only (MAXSAT=32 ssat/indexing structures) — multi-GNSS
-    // observations are dropped here rather than corrupting the state indexing;
-    // the multi-GNSS expansion ticket owns proper sys-aware handling
-    let mut rover_s: Vec<&Obs> = rover.iter().copied().filter(|o| o.sat >= 1 && o.sat <= MAXSAT as i32).collect();
+    // v1 lane processes GPS+QZSS (identical L1/L2 frequencies); Galileo needs
+    // the E5b frequency machinery — deferred to the Galileo expansion ticket.
+    // beyond-range sats would corrupt the ssat/state indexing
+    // QZSS expansion scaffolding landed but is opt-in: converged float
+    // ambiguities show systematic half-cycle-scale deviations (~±0.5cy on
+    // several DD pairs incl. GPS L1 when QZSS participates) — ratio 1.7 vs
+    // 5.2 GPS-only. upstream reference_type=CLAS/ISB handling of the
+    // semicodeless half-cycle states is the open investigation (12-23)
+    let qzs_on = std::env::var("VRS_QZS").is_ok();
+    let in_lane = |sat: i32| (1..=32).contains(&sat) || ((96..=105).contains(&sat) && qzs_on);
+    let mut rover_s: Vec<&Obs> = rover.iter().copied().filter(|o| in_lane(o.sat)).collect();
     rover_s.sort_by_key(|o| o.sat);
-    let mut base_s: Vec<&Obs> = base.iter().copied().filter(|o| o.sat >= 1 && o.sat <= MAXSAT as i32).collect();
+    let mut base_s: Vec<&Obs> = base.iter().copied().filter(|o| in_lane(o.sat)).collect();
     base_s.sort_by_key(|o| o.sat);
     let rover = rover_s.as_slice();
     let base = base_s.as_slice();
