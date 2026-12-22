@@ -2434,3 +2434,20 @@ upstream mrtk_vrs.c 机制行级：
 - **终态**：upstream kalman_filter 误差模型折叠为 harness 默认+fixchi=5.0 启用——fixed **3458/3580（97%）**·skip-90 RMS **0.32→0.27**——chi 防线端到端贯通
 - 分窗：late 窗 med3d 0.093 保持·mid 窗 0.36（被拒固定回退未收敛浮点——收敛深度系剩余主缺口·与 f9p TTFF 同族）
 - 下一开门：①浮点收敛深度（跨引擎公共病）②chi 门与 PAR/posvar 门协同调谐③240 历元中段 mid 窗reject 剖面
+
+
+## dynamics 9 状态动力学全规格存档+实施蓝本（12-23 03:00——深水区开门规格）
+
+**upstream mrtk_rtkpos.c:545-640 机制全链**：
+1. 首历元初始化：位置 i0-2（VAR_POS）+速度 i3-5（VAR_VEL）+加速度 i6-9（VAR_ACC=1E-6）
+2. 每历元方差检查：var=mean(P[0,0],P[1,1],P[2,2])/3——**var>VAR_POS 则全 9 状态重置**
+3. 否则传播：F 状态转移——F[i,i+3]=tt（i 0-5 位置←速度·速度←加速度耦合）——**加速度耦合仅当 var<thresar[1]（收敛后）才激活**——F[i,i+6]=±tt²/2
+4. x=Fx·P=FPF'+Q——过程噪声 Q 系 prn 加速度噪声（accel_h=0.2/accel_v=0.1 vrs 配置）
+5. ix 压缩：零值且零方差状态槽排除（前 9 槽必保）
+
+**移植蓝本**：
+- 我方现状：NR=3 编译期常量·无速度/加速度状态——NR 需运行时化（rtk.nr 字段 3|9——dynamics 选项驱动）——initx/ib()/解算输出全链路适配
+- 风险评估：状态布局系核心结构——手术面广（ib 索引/模糊度状态偏移/filter 维度/resamb Na）——**必须清醒态实施**——预估 1-2 满产能窗口
+- 静态接收机影响预判：传播噪声防过紧——vrs 收敛深度改善预期存在但量级未定——upstream vrs conf dynamics=true 系既定事实——fidelity 要求移植
+
+**备选验证路径**（低成本先行）：f9p mid 窗 chi 拒剖面+posvar 门/PAR 协同调谐——不需 9 状态手术亦可收割
