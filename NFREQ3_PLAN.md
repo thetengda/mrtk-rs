@@ -1595,3 +1595,10 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **终层嫌疑**：**逐星 STEC 覆盖节奏**——corrmeas iono 必需（iono error→reject）——STEC 逐星数据在网格消息内轮换——覆盖完成约 +60——iono-pbias [0,30) 配对后启用——**而我方 +30 即入行——STEC 可用性早熟**——系 decode 覆盖语义差或插值门宽松——行级对照点：`stec_grid_data` 逐星有效性时序
 **开门首查（完全精锁）**：strict 模式下我方逐星 STEC 首有效帧位 vs upstream 首入行时点——若我方早熟——stec_grid_data 覆盖/插值门终审
 **战役状态**：全推送·master 绿——勘探链完整至最深层——修复点预期单点化
+
+
+## STECWHY 探针发射（12-26 10:40——下窗口开门即采）
+
+**探针**：strict+STECWHY_DEBUG（/tmp/stec.err）——逐星 STEC 缺失原因（no-sat-in-series vs age）时序——**开门即对照 upstream +60 入行时点**——若我方 STEC 早熟——stec 覆盖语义终审——若同样晚熟——则 +30 入行系**他门宽松**
+**MAXAGESSR_IONO 平反**：120s 双方一致
+**窗口终态**：推送·master 绿
