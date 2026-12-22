@@ -942,10 +942,13 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         // the filter — partial-AR style), so fixation lotteries only run on mature
         // lanes. default 0 = disabled.
         {
+            // fidelity note: clock keys on correction validity (vsat), not pair
+            // formation — upstream's maturity emerges from correction availability
+            // (vsat jumps at rotation completion, fixation follows ~minlock later);
+            // pair presence would over-delay the gate by the lock-acquisition time
             let mut present = [false; 300];
-            for k in 0..pairs.nb {
-                present[pairs.ind_i[k] % 300] = true;
-                present[pairs.ind_j[k] % 300] = true;
+            for (si, ss) in eng.ssat.iter().enumerate().take(300) {
+                present[si] = ss.vsat.iter().any(|&v| v);
             }
             for (si, cs) in eng.corr_since.iter_mut().enumerate() {
                 if present[si] {
