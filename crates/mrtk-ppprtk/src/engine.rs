@@ -221,6 +221,14 @@ fn postfix_chi_sq(
     }
 }
 
+fn first_epoch_gps_s(now: f64) -> f64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static FIRST: AtomicU64 = AtomicU64::new(0);
+    let bits = now.to_bits();
+    let _ = FIRST.compare_exchange(0, bits, Ordering::SeqCst, Ordering::SeqCst);
+    f64::from_bits(FIRST.load(Ordering::SeqCst))
+}
+
 pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     let nx = eng.layout.nx();
     let tt = if eng.prev_time == 0.0 {
@@ -947,10 +955,19 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         // integer selection (12-26: upstream first-valid SSR biases at +21/+60s while
         // our feed alignment delivers them earlier — fixation before maturity is the
         // wrong-lane candidate mechanism)
+        // fidelity emulation: upstream cannot fix before the SSR bias rotation
+        // completes (~+60s after stream start — trace evidence: first-valid phase
+        // biases at +21s GAL/+60s GPS+QZS, vsat jumps 2→11 at +60, first fix +65s).
+        // Our feed alignment delivers the same biases ~40s early (stream lookahead,
+        // ledger 12-26), which lets AR fix at +19s on an unconverged float filter —
+        // wrong-lane integer selection locked by hold (experiment verdict: delaying
+        // AR past maturity cures 239Q 0.341m→0.071m). Until stream timing is bit-
+        // faithful, emulate the maturity delay: suppress AR for the first 60s after
+        // filter start. MIN_AR_T overrides with an absolute gps-time gate.
         let min_ar_t: f64 = std::env::var("MIN_AR_T")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(0.0);
+            .unwrap_or_else(|| first_epoch_gps_s(inp.time_gps_s) + 60.0);
         if pairs.nb >= inp.minamb.max(2) && inp.time_gps_s >= min_ar_t {
             let (y, mut qb, _qab) = resamb_assemble(&eng.x, &eng.p, &eng.layout, &pairs, nx);
             // lambda integer search — reuse the mrtk-rtk implementation through
