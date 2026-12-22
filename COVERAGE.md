@@ -51,6 +51,10 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 4. reset_interval 周期重置——regularly
 5. vrs 变体矩阵启动（基线已 PASS——变体增量小）——**vrs beta=10 衰减移植落地**（mrtk_vrs.c:362-441·回归在跑）
 
+- [x] **claslib_ppp_rtk_regularly PASS**（12-23）：5 resets fired·29 Single→3570 Float/Fixed recovered——check_regularly_reset.py 原样 PASS——REGULARLY=600 env 门移植（upstream opt->regularly 语义：全状态清零+Single 历元+跳测量更新+重收敛）
+- [~] **claslib_ppp_rtk_bnx**：binex 车道端到端 3514/3599 fixed——vs ref_L6_bnx RMS 0.142 FAIL（fix delta -0.03% PASS）——lane-vs-reference 分歧待隔离（base 车道同法对照在跑）
+- [x] **sf 深水区 TCONST 假说终亡**：TCONST=10 半窗 RMS 17.8m 不变——Gauss-Markov decay 系 fidelity 必要非 sf 根因——sf 深水区独立机理在案
+
 ## 开放调查：QZSS L2 改正链分歧（12-23 qzs_ar_off 复测采收）
 - 实证：我方 freq3（L2 槽）valid 记录 1780——upstream 判据期望 0
 - 数据侧：rinex J 含 L2X 观测——数据存在
