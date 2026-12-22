@@ -2591,3 +2591,16 @@ QZSS/半周深水区与 NFREQ3 工作票**汇合**：2 频率车道结构上无�
 ### NFREQ3 手术修订规格（基于彩排实证）
 - 前置依赖：①QZSS 测量链系统误差定罪（星历/钟差/信号分辨逐项对照 upstream）②per-frequency 误差模型对齐 ③L5 部分覆盖语义
 - 机械层已验证无恙——语义层三前置系关键路径
+
+## QZSS 频率转换根因定罪+修复（2026-12-23 窗——zres 层实证链）
+
+### 定罪链（全数值实证）
+1. ZDDBG 探针实锤：QZSS slot1 相位残差 -1.55e6 m（GPS ±20m 族）——逐星隔离
+2. 原始数据平反：rover J 9 列布局（含 SNR）数据健康——解析器提取数值正确
+3. **根因**：OBSDEF_QZS 上游语义布局 L1/L5/L2/L6——slot1=L5 而非 L2——我方 zdres_sat 频率硬编码 slot0=L1/slot1=L2 一刀切——QZSS L5 相位按 L2 波长转换——数值精确复现 155 万米残差
+4. **修复**：zdres_sat 改 per-satellite sigplan 频率分辨（freq_idx2freq_num+freq_num2freq）——GPS 路径数学恒等（no-op 论证）——修复后 QZSS slot1 残差落入 GPS 同族量级
+
+### 但书——AR 阻塞独立存续
+- DD 层对消效应：频率错转在双差中大部对消——修复后浮点模糊度分数谱**逐位不变**（Y 值前 10 位完全相同）——**±0.4-0.47cy 半周族偏差系独立病灶**
+- NF2+QZSS 现状：ratio 1.46·fixed 0·浮点 RMS 0.82（浮点精度系正常浮点族——真正阻塞唯 AR 分数谱）
+- 残余嫌疑谱：ISB/reference_type=CLAS 机制·码偏差系统·上游多频互补——下窗口自 upstream trace 级逐星 DD 残差对照续战

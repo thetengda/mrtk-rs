@@ -273,11 +273,28 @@ pub fn varerr_nf(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions, nf: usiz
 
 /// UD residuals per satellite per frequency. fidelity: zdres_sat (non-IFLC path)
 fn zdres_sat(r: f64, obs: &Obs, dant: &[f64; NFREQ], y: &mut [f64], freq: &mut [f64]) {
-    // v1: signal plan = slot i directly (L1 slot0, L2 slot1)
+    // fidelity: per-satellite slot frequencies via the sigplan obsdef —
+    // the v1 hardcode (slot0=L1/slot1=L2 for all sats) misconverted QZSS slot1,
+    // whose default band order is L1/L5/L2/L6 (upstream obsdef_t): the L5 phase
+    // was scaled at the L2 wavelength, a ~1.55e6 m residual per epoch that
+    // poisoned every QZSS double difference (12-23)
+    let sys: u32 = if (1..=32).contains(&obs.sat) {
+        0x01 // SYS_GPS
+    } else if (96..=105).contains(&obs.sat) {
+        0x10 // SYS_QZS
+    } else {
+        0x01
+    };
     for i in 0..NFREQ {
-        let f = match i {
-            0 => 1.57542e9,
-            _ => 1.2276e9,
+        let fnum = mrtk_io::sigplan::freq_idx2freq_num(sys, i, None);
+        let f = mrtk_io::sigplan::freq_num2freq(sys, fnum, 0, None);
+        let f = if f > 0.0 {
+            f
+        } else {
+            match i {
+                0 => 1.57542e9,
+                _ => 1.2276e9,
+            }
         };
         freq[i] = f;
         if obs.l[i] != 0.0 {
@@ -389,6 +406,26 @@ fn zdres(
             &mut y[i * NFREQ * 2..(i + 1) * NFREQ * 2],
             &mut freq[i * NFREQ..(i + 1) * NFREQ],
         );
+        if std::env::var("ZDDBG").is_ok() {
+            static mut ZC: usize = 0;
+            unsafe {
+                let zc = *std::ptr::addr_of!(ZC);
+                if zc == 600 || zc == 601 {
+                    eprintln!(
+                        "ZDDBG c{} sat={} el={:.1} L1={:.3} L2={:.3} P1={:.3}",
+                        zc,
+                        obs[i].sat,
+                        el.to_degrees(),
+                        y[i * NFREQ * 2],
+                        y[i * NFREQ * 2 + 1],
+                        y[i * NFREQ * 2 + NFREQ]
+                    );
+                }
+                if i == n - 1 {
+                    ZC += 1;
+                }
+            }
+        }
     }
     true
 }
