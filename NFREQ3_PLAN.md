@@ -2156,3 +2156,17 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - remap 层审计：槽位映射正确·码保留正确·E5b→slot2 波长错配无害（偏差门必弃——行为正确）
 - **终排收窄**：观测解释层平反后仅剩——①相位/伪距 rinex 提取原语（周/米单位/半周标记）②几何模型应用链（modl 构造 vs upstream zdres 的 meas/modl 装配——逐行对照未做）③ddres 引擎内 measurement 使用层
 - **下窗口开门**：upstream zdres meas/modl 装配逐行 vs 我方 harness 构造——重点 yaw/休止符：windup 符号·relativistic 符号·PCV 应用·iono 频率缩放（fi²·FREQ2/FREQ1 系数的频率语义——L2 vs L2C 载波频率是否一致处理）
+
+
+## SSR 应用链审查+元素级隔离矩阵（12-27 10:50）
+
+**SSR 轨道钟差应用链结构完整**（iode 匹配星历·satcorr_compute·RAC 负号轨道·钟差相加——与 upstream 同构·239Q cm 级实证）
+**元素级交叉矩阵——f9p 唯一特异元素精锁**：
+| 元素 | 239Q | f9p | 状态 |
+|---|---|---|---|
+| QZSS L2C(J2X/J2L) | ✓ 有 | ✓ 有 | 共有——非特异 |
+| GPS L2W(G2W) | ✓ | ✗ | — |
+| **GPS L2C(G2L)** | ✗ | ✓ | **f9p 唯一特异** |
+| Galileo E5a/E5b | E5a | E5b | NO_GAL 已排除为主因 |
+**GPS L2C 处理链系唯一未验证的 f9p 特异路径**——候选机理：①L2C 1/4 周相移（upstream phase_shift=off 配置在案但接收机实现依赖）②L2C 半周模糊接收机行为③L2C 专用偏差替换残差（2L→2W/2X 替换链——bias 值已验证一致 hmm——但注意改正值验证在 sat7/8/10/27——**sat2 的 L2 偏差 upstream 自己也是 -10000 无效**——L2C 偏差分辨本身可能部分失败——**偏差无效频率被弃→L1-only 退化——与 upstream 行为一致 hmm**）
+**下窗口开门**：①upstream trace 采收各 GPS 星的 f1 偏差有效率——L2C 偏差分辨成功率对照②若 upstream 同样大量无效——则 L2C 非病灶——病灶在施工①之外的观测/模型层——残差谱终对
