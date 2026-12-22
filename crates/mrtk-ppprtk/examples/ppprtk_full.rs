@@ -497,7 +497,8 @@ fn main() {
         // remains the catch-up loop (lookahead ledger 12-26) until the fallback
         // path lands.
         if std::env::var("STRICTFEED").is_ok() {
-            let target = (n_epochs + 3).min(frames); // frames 0..=n+2 inclusive
+            // frame budget keys on the outer epoch index not n_epochs — correction-less epochs must still advance the stream or the feed deadlocks
+            let target = (idx + 3).min(frames); // frames 0..=n+2 inclusive
             while frame_idx < target {
                 for &b in &l6[frame_idx * 250..(frame_idx + 1) * 250] {
                     feed_byte(&mut ch, b, week);
