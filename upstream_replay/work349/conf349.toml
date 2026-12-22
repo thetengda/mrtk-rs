@@ -170,7 +170,7 @@ swap_margin = 30
 
 [streams.input.rover]
 type = "file"                                      # (2:file)
-path = "./0627349AB.bnx::T::x10"
+path = "./0627349AB.bnx::x10"
 format = "binex"                                   # (10:binex) GNSS observations
 
 [streams.input.base]
@@ -183,7 +183,7 @@ nmealon = 0.0
 
 [streams.input.correction]
 type = "file"                                     # (2:file)
-path = "./2019349B.l6::T::x10"
+path = "./2019349B.l6::x10"
 format = "clas"                                   # (22:clas) CLAS L6 CSSR corrections
 
 [streams.output.stream1]
