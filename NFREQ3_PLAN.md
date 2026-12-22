@@ -2625,3 +2625,17 @@ upstream vrs 状态空间 NX=NR+NB：
 3. NFREQ3（机械层已验证——语义前置即上述状态空间）
 4. QZSS 激活（脚手架待命——上游 nb=14 含 QZSS 对实证其可固定）
 - 上游 conf 已恢复原状（trace 行——12-23 纪律）
+
+## 逐星电离层状态移植手术规格（2026-12-23 蓝本定稿——行级 upstream 依据）
+
+### upstream 机制三件套（mrtk_vrs.c）
+1. **状态布局**：II(s)=NP+s-1——逐星 L1 电离层延迟（米）——NR 动态化=9+MAXSAT(iono)+NT(trop)——模糊度基址随之后移（ib() 全部运行时化——与 9 状态手术同源合并）
+2. **udion（533-588）**：initx(1e-6, std[1]²)·过程噪声 prn[1]×cos(el)——EST_ADPT 有 Q 自适应钳制（prnionomax）·maxout 重置
+3. **zdres 因子（1211-1219）**：im=(ionmapf(posu)+ionmapf(posr))/2——双端映射函数均值
+4. **ddres 注入（1396-1408）**：fi=lami/lam[0]·didxi=(f<nf?-1:+1)×fi²×im——相位负/码正号——v-=didxi×x[II(sati)]-didxj×x[II(satj)]·H 置位
+5. **trop（udtrop/prectrop 链——TROPOPT_EST）**：ztd+梯度状态——dtdxu/dtdxr 偏导——可分期（iono 先行）
+
+### 实施分期
+- P1：NR 运行时化+iono 状态生命周期（udion/initx/过程噪声/maxout 重置）+ddres 注入——vrs 车道验证（ratio/fixed/float 整数对齐度三判据）
+- P2：trop 状态——P3：NFREQ3——P4：QZSS 激活
+- 验证锚点：upstream N(0) ±0.001 整数对齐·ratio 87747 族——我方目标 ratio>thres 稳定固定
