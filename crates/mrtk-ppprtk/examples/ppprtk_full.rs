@@ -532,7 +532,18 @@ fn main() {
                 frame_idx += 1;
             }
         } else {
-            while frame_idx < frames {
+            // experiment gate FEED_DELAY: offset the stream pacing by N seconds
+            // of obs time — required when the l6 recording window starts later
+            // than the obs window (st12: obs is a 2h capture from 00:00 but the
+            // 1h l6 stream covers 01:00-02:00; index-aligned feeding otherwise
+            // consumes the whole stream during the correction-less first hour
+            // and every bank entry is uselessly future-dated or overwritten)
+            let feed_delay: f64 = std::env::var("FEED_DELAY")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0);
+            let feed_open = (sec as f64) >= *epochs.keys().next().unwrap_or(&0) as f64 + feed_delay;
+            while feed_open && frame_idx < frames {
             let newest = ch
                 .bank
                 .clocks
