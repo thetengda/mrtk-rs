@@ -350,19 +350,16 @@ fn main() {
         .map(std::path::PathBuf::from)
         .ok()
         .or_else(|| {
-            for cand in [
+            [
                 std::path::PathBuf::from("upstream_replay/clas_grid.blq"),
                 std::path::PathBuf::from(format!(
                     "{}/clas_grid.blq",
                     std::env::var("DATA_DIR").unwrap_or_default()
                 )),
                 std::path::PathBuf::from("/home/ubuntu/repos/mrtk-rs/upstream_replay/clas_grid.blq"),
-            ] {
-                if cand.exists() {
-                    return Some(cand);
-                }
-            }
-            None
+            ]
+            .into_iter()
+            .find(|cand| cand.exists())
         })
         .and_then(|p| mrtk_models::tides::read_blq(&p));
     // fidelity: conf157 [antenna.rover] type="TRM59800.80 NONE" — the NetR9's
@@ -1067,16 +1064,6 @@ fn main() {
                     continue;
                 }
             }
-            if std::env::var("GALDELAY").is_ok() && sys == NavSys::Gal {
-                // causal-direction validation: mask Galileo before the upstream
-                // availability timeline (+39..63s progressive, simplified to a
-                // single delay) — verifies inclusion timing is the ignition root
-                let dly: f64 = std::env::var("GALDELAY").unwrap().parse().unwrap_or(0.0);
-                let t0m = T0_ANCHOR.get_or_init(|| Mutex::new(t));
-                if t - *t0m.lock().unwrap() < dly {
-                    continue;
-                }
-            }
             if std::env::var("NO_GAL").is_ok() && sys == NavSys::Gal {
                 continue;
             }
@@ -1179,9 +1166,7 @@ fn main() {
                         t, o.sat, inp.iod[0], inp.iod[1], inp.t0[0], inp.t0[1]
                     );
                 }
-                if std::env::var("KEEP_BROADCAST_FALLBACK").is_err()
-                    && mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_geo).is_none()
-                {
+                if mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_geo).is_none() {
                     continue;
                 }
                 if let Some((_orb_los, clk_m)) =
@@ -1324,11 +1309,7 @@ fn main() {
                     continue;
                 }
                 // obs slot mapping: slot index == frequency index in our reader
-                let l = if std::env::var("CODE_ONLY").is_ok() {
-                    0.0
-                } else {
-                    o.l.get(slot).copied().unwrap_or(0.0)
-                };
+                let l = o.l.get(slot).copied().unwrap_or(0.0);
                 let mut p = if std::env::var("NO_CODE").is_ok() {
                     0.0
                 } else {
