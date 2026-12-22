@@ -97,13 +97,32 @@
 
 ---
 
-## 五、测试对齐状态（12-26 终态）
+## 五、上游测试面全量盘点（12-26 新增——CTestTestfile.cmake 448 测试枚举）
 
-- **上游 57/57 utest 文件复现**——130 套件全绿·clippy 零警告
-- **benchmark 双数据集**（对位差分 vs upstream golden）：
-  - 239Q：dist median **0.019**·首 fix +62（upstream +65）·覆盖 3513（98.3% vs upstream 98.2% 平）
-  - 157U：dist median **0.012**·首 fix +84（upstream +40——A4 例外在案）·覆盖 3402（95.2% vs upstream 92.5% 胜）
-- **扩展集**：349AB/022Q 复现战役开幕（上游金标生成+我方 harness 双轨在跑）
+**复现目标完整清单**（上游 ctest 注册 448 测试——分类计数）：
+| 类别 | 数量 | 复现状态 |
+|---|---|---|
+| utest t_* 移植层 | 33 | ✅ **全量复现**（130 套件绿——含 claslib 侧 utest 合计 57 文件） |
+| utest 其他单元（nf_reject/pppiono/qzs_health 等） | 49 | 大部分复现——逐项核对队列 |
+| utest trace_sink | 13 | ❌ 未移植（trace 子系统——U 类空白） |
+| utest rcvcmd 事件 | 9 | ❌ 未移植（接收机命令事件——U1 依赖） |
+| utest rtksvr 生命周期 | 7 | ❌ 未移植（U1） |
+| utest stream 流层 | 3 | ❌ 未移植（U1） |
+| claslib PPP-RTK 集成（bnx/2ch/30s/alpha/f9p/l1cl5/ma10p/sf/slip0/snrmask/st12/regularly/2023/l6mrg/health_gate/l6_null_drop 等变体） | 44 | 🟡 主干复现（157U/239Q benchmark 精度收敛）——变体矩阵未逐项复现 |
+| claslib VRS-RTK 集成 | 38 | ❌ 未移植（U3 VRS 模式依赖） |
+| claslib ssr2obs/ssr2osr | 11 | ❌ 未移植（U3/U4 依赖） |
+| IGS PPP/PPP-AR 集成（gps/gal/glo/iflc/cqbias/isb/recvbias/ti120 等） | 36 | 🟡 PPP 主干复现（mean3d 0.019——12-21 战役）——变体矩阵未逐项 |
+| MADOCA 集成（mdc005 等） | 26 | ❌ 未移植（U2 MADOCA 整体空白） |
+| HAS 集成 | 11 | ❌ 未移植 |
+| BDS B2B 集成 | 5 | ❌ 未移植 |
+| post_handover/rtkrcv_handover（会话连续性） | 39 | ❌ 未移植（rtksvr 依赖） |
+| rtkrcv_rt/console/clas/lg290p/pvs 等实时集成 | ~40 | ❌ 未移植（U1 rtksvr 依赖） |
+| fuzz 格式解析回放（22 格式） | 23 | 🟡 解码器部分复现——回放 harness 未建 |
+| benchmark（gici/reliability） | 2 | ❌ 外部数据依赖 |
+
+**全景判决**：复现覆盖系**主干深精度+变体广度空白**结构——utest 层全量·benchmark 主干双数据集收敛——但448 测试面中 **rtksvr/stream/trace 基础设施族（~100+）·VRS 族（38）·MADOCA 族（26）·handover 族（39）系整体空白**——广度战役工程量重估：**集成变体矩阵+基础设施子系统系主要剩余面**
+
+**变体矩阵价值重估**：claslib_ppp_rtk 44 变体多为**配置排列**（snrmask/slip0/alpha/30s/2ch）——复现成本低于子系统移植——建议优先级：①claslib 变体矩阵（配置级低成本）②rtksvr/stream 基础设施（utest 解锁型）③VRS/MADOCA 子系统
 
 ## 审阅方法论备注
 - 行为门控 20+ 项全部有 ledger 取证链——多为 ablation 实验开关非分歧
