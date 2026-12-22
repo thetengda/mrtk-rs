@@ -294,10 +294,16 @@ fn main() {
                     continue;
                 }
                 let band = mrtk_io::sigplan::code2freq_num(c);
+                // fidelity: band5(E5a/L5)->slot2 ONLY — upstream has no CLAS
+                // usage for E5b/E5ab (bands 7/8 dropped, matching the binex
+                // resolve_slots lane). the earlier `5|7` merge let E5b
+                // overwrite E5a in 2025 data (both present) — Galileo L5
+                // corrections never matched the 7X code and the whole E5a
+                // frequency died invalid (12-23 l1cl5 root cause)
                 let dst = match band {
                     1 => 0usize,
                     2 => 1,
-                    5 | 7 => 2,
+                    5 => 2,
                     _ => continue,
                 };
                 nl[dst] = o.l[slot];
