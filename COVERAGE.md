@@ -52,6 +52,7 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 5. vrs 变体矩阵启动（基线已 PASS——变体增量小）——**vrs beta=10 衰减移植落地**（mrtk_vrs.c:362-441·回归在跑）
 
 - [x] **claslib_ppp_rtk_qzs_ar_off PASS（逐字·全四项）**（12-23）：J valid L1 1773·freq2 ratio 1.000·**freq3=0**·fix=0——check_vrs_qzs_freq.py --freqs 1,2 --no-fix 原样全过——selfreqpair 后 freq3 分歧闭合（原 1780→0 恰合 upstream）。复跑：`TE=600 NO_QZSAR=1`
+- [x] **base 车道 selfreqpair 终审**（12-23 全小时）：RMS **0.0663** vs ref_L6（原 0.0686——改善 2mm）·fixed 3515 一致·fix delta +0.00%——fidelity 修复非但守恒且向上游参考收敛——TSTEP=30 探针 107-vs-116 差系小窗噪声（全小时无差异实证）
 - [x] **claslib_ppp_rtk_alpha PASS（逐字）**（12-23）：selfreqpair 移植后 nb 序列与 upstream 地面真相完全一致（14/16·thres 5.93/5.20 逐值符 QF[0] 行）——`grep -c "nb=14 thres=5.93"` = 55 ≥1——upstream 检查原样通过。复跑：`TS=2260 TE=2500 ALPHAAR=0 TRACEAR=1`，upstream 对照 `.nmea.trace` 同窗口 nb=14/16 实证
 - [x] **claslib_ppp_rtk_regularly PASS**（12-23）：5 resets fired·29 Single→3570 Float/Fixed recovered——check_regularly_reset.py 原样 PASS——REGULARLY=600 env 门移植（upstream opt->regularly 语义：全状态清零+Single 历元+跳测量更新+重收敛）
 - [~] **claslib_ppp_rtk_bnx**：binex 车道端到端 3514/3599 fixed——vs ref_L6_bnx RMS 0.142 FAIL（fix delta -0.03% PASS）——lane-vs-reference 分歧待隔离（base 车道同法对照在跑）
