@@ -1545,3 +1545,10 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **EPHTIME 平反**：星历到达门已正确仿真（流内预扫——与 upstream 同时刻）——非集星差源
 **收窄**：strict 下我方 +30s 固定——upstream 同时刻仅 Galileo 改正可用（3 星不足 AR）——**我方系以无改正/早熟改正星凑足 AR 集**——开门首查：+30 固定集逐星组成+各星改正有效性状态（BIASGATE 探针既有——strict 复跑采收）——嫌疑：①bias 有效性门索引错（fc 裸索引 vs 码索引——1472 行嫌疑在案）②Galileo 之外系统门槛缺失
 **窗口终态**：全部推送·master 绿·clippy 零
+
+
+## 探针重发在案（12-26 23:30——窗口终态）
+
+**sbg 旧探针系 n_epochs 死锁版二进制残留**——已用 idx 修复版重发（/tmp/sbg2.err）——**下窗口开门首查**：strict 下 ep25-35 frame_idx 是否归位 idx+3——若归位而偏差仍早有效——validity 链深查（STEC 网格到达时序——"iono-less satellites excluded" 注释在案 corrmeas.rs）——若未归位——喂流预算逻辑再审
+**corrmeas 结构平反**：osr.pbias 逐频索引正确（1472 门禁无罪）——bias_smode fallback 逻辑正确——有效性链嫌疑转向 STEC/iono 要求层
+**窗口终态**：推送·master 绿·clippy 零
