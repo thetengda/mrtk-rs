@@ -15,6 +15,11 @@ use mrtk_nav::Nav;
 pub const NFREQ: usize = 2;
 pub const MAXSAT: usize = 32; // v1 GPS-only
 pub const NP: usize = 3;
+// fidelity NOTE: upstream uses a 9-slot pos/vel/acc block with ix-compression
+// excluding zero-variance states from the filter. Widening NR to 9 WITHOUT the
+// compression regressed vrs fixed 3458->1256 (zero-variance states corrupt
+// restamb matrix operations, 12-23 experiment) — the compression infrastructure
+// is a prerequisite for the 9-state dynamics ticket (NFREQ3_PLAN.md).
 pub const NR: usize = NP; // no iono/trop estimation states in v1
 pub const NX: usize = NR + MAXSAT * NFREQ;
 
@@ -78,7 +83,7 @@ pub struct RtkOptions {
     pub eratio: [f64; 3], // code/phase error ratio per freq
     pub err: [f64; 8],    // measurement error model params
     pub std: [f64; 3],    // initial phase bias std
-    pub prn: [f64; 3],    // process noise
+    pub prn: [f64; 5],    // process noise — [3]/[4]: accel horizontal/vertical
     pub arthres: f64,     // ratio test threshold (thresar[0])
     /// fidelity: prcopt alphaar — significance-level row into QFRTK; when
     /// alphaar_qf is true the nb-dependent table replaces the fixed arthres
@@ -126,7 +131,7 @@ impl Default for RtkOptions {
             eratio: [100.0, 100.0, 100.0],
             err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
             std: [30.0, 0.03, 30.0],
-            prn: [1e-4, 1e-3, 1e-4],
+            prn: [1e-4, 1e-3, 1e-4, 0.2, 0.1],
             arthres: 3.0,
             alphaar: 6,
             armaxdelsat: 0,
@@ -1341,6 +1346,11 @@ pub fn process_epoch(
                 initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
             }
         }
+        // NOTE: udpos_dyn propagation is implemented (udpos_dyn.rs) but NOT wired —
+        // wiring regressed fixed 3458->1256 with posvar pinned at 62-276 m²
+        // (12-23 experiment). Hypothesis leads: velocity states drag position when
+        // unconverged; upstream may depend on sol.rr velocity seeding or interact
+        // with the posvar gate differently. Needs full-capacity investigation.
     } else {
         for k in 0..3 {
             initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
@@ -1500,6 +1510,9 @@ pub fn process_epoch(
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             let mut result = nb0;
+            // single-level PAR trials only — the loop shape mirrors upstream's
+            // multi-level retry for future extension (simplification on record)
+            #[allow(clippy::never_loop)]
             'outer: for _l in 0..rtk.opt.armaxdelsat {
                 for &si in &cands {
                     let saved: Vec<u8> = rtk.ssat[si].vsat.to_vec();
