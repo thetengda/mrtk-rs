@@ -2093,3 +2093,18 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - ②2026 数据era的vintage hack 交互（TROP_SHIFT 等 default-on 仿真层在非标定数据集上的外溢——**最高优先排查：f9p 跑的 env 净态审计**）
 - ③网格绑定网络错选（grid_selection_radius=1000 语义未对照）
 **下窗口开门三件事**：①f9p 净态 env 审计（全部 default-on hack 枚举+逐个消融）②upstream trace 逐星残差谱采收对照③iode 配对命中率探针
+
+
+## ★★ f9p 战役三连判决+OSRRES 对照通道打通（12-27 09:10）
+
+**三连判决**：
+1. NO_VINTAGE **否决**——fixed 23/误差 25.9m 更糟——vintage hack 无罪且有益
+2. **浮点解本身发散 30+m**（E-23/N+18/U+33）——非 AR/车道问题——**改正内容米级错误实锤**——浮点滤波被改正拉离
+3. 误差与种子/vintage 均无关——恒定系统系改正本体
+
+**OSRRES 对照通道打通**（upstream trace level3 内建——逐星逐项改正全量）：
+格式 `OSRRES(ch),tow,sys,prn,pbias0-2,cbias0-2,trop,iono,antr0-2,relatv,wupL0-2,compL0-2,sis,CPC0-2,PRC0-2,orb,clk,lat,lon,h`
+实采样例（00:01:00）sat7: pbias[-0.02,-0.18,0] trop 4.05 iono 5.90 CPC[-0.63,-3.78] PRC[8.62,11.23] orb 0.77 clk 0.11
+**upstream 收敛速度实锤**：minute-1 lat/lon 已抵真值 1mm 级——height 64→59.85 收敛中——改正内容自始正确
+**关键在案差异**：upstream n=19 星/历元（我方显著更少——Galileo E1-only 全员在列系重大嫌疑）·OTL 警告 "no otl parameters: sta=F9P0"（upstream 回退行为待查）
+**下窗口开门**（决胜对照）：我方 CORRPROBE 同时段逐星改正采收 vs upstream OSRRES——逐项（trop/iono/pbias/cbias/CPC/PRC）差谱——一项定位——probe 规格：n_epochs==60 打印全星 trop/iono/pbias/cbias/comp
