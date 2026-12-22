@@ -1822,3 +1822,12 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **在跑探针**：bias 条目网络/时标直采——判决分支：①条目缺席（decode 层）②网络归属错位（net7 vs 0 分区/separation 掩码）③时标对齐断裂
 **旁证**：stec 路径工作正常（net 无关的 grid.index 路径）——iono 失败仅 sat64/84 系流内星表覆盖固有限制（upstream 同）——**非阻塞**
 **战役主战场判决**：239Q 双 PASS 后 st12 系下一复现面——pbias 层修复即解锁预期
+
+
+## st12 bank 定罪——bias 条目不积累（12-26 22:50）
+
+**bank 直采判决**：整个 bias bank 仅 **1 条目**（n0 t...71600）——orbit 同——**代际不积累**——检索任何时标必然失败
+**对照**：239Q 同代码路径 bank 持旋转多代——数据集特异性确凿
+**下一层嫌疑**：①**decode 产出稀少**——subtype 消息解码失败率高（掩码/iod 失配）②条目覆写同槽——compact-SSR base/delta 结构在该流中不同（st12 系 compact 流候选——base 边界结构差异）③消息网络归属恒定 0
+**开门即验**：DECODE 层探针——2019349B.l6 subtype 解码计数（对照 2019239Q.l6 同尺）——若 decode 计数正常则覆写/归属层——若稀少则解码层（掩码位/信号表/iod 链）
+**资产**：全部探针基础设施（T0DBG/STECWHY/CHAIN_DEBUG/banknets）永久在树——证据链完整
