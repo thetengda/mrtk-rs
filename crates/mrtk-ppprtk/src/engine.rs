@@ -439,13 +439,6 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     // experiment: freeze position states by zeroing their H columns — if
     // residuals then stay small the model is consistent and the fault is in
     // the gain/weighting chain; if they grow the model itself is inconsistent
-    if std::env::var("FREEZE_POS").is_ok() {
-        for row in 0..nv {
-            for k in 0..3usize {
-                h[k + row * nx] = 0.0;
-            }
-        }
-    }
     if std::env::var("V_TREND").is_ok() {
         let meanv: f64 = out.v.iter().map(|x| x.abs()).sum::<f64>() / out.v.len().max(1) as f64;
         eprintln!(
@@ -924,11 +917,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             &eng.x,
             &eng.layout,
             &eng.ssat,
-            if std::env::var("AR_L1ONLY").is_ok() {
-                1
-            } else {
-                nf
-            },
+            nf,
             inp.elmaskar,
             inp.glomodear,
             inp.qzsmodear,
@@ -1344,8 +1333,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 }
                 // fidelity: upstream validates the fix by post-fix chi-square
                 // (thres 5.0) — ratio alone passes wrong integers on noise
-                let mut fixed_final =
-                    res.fixed && (postfix_chi < 5.0 || std::env::var("CHI_OFF").is_ok());
+                let mut fixed_final = res.fixed && postfix_chi < 5.0;
                 let mut res_final = res;
                 // fidelity: the winning PAR trial's own chi gates the hold —
                 // upstream validates the fixed solution actually produced
@@ -1544,32 +1532,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     // fidelity: holdamb — pin fixed ambiguities as pseudo-
                     // measurements when the post-fix chi-square passes the
                     // stricter hold threshold (0.5)
-                    // fidelity-candidate: HOLDDXY gates on fixed-float position
-                    // consistency — a correct integer fix leaves the position
-                    // nearly unchanged; wrong integers shift it (chi proxy pending
-                    // the TRD-pass recompute)
-                    let dxy = {
-                        let dx = res_final.xa.first().copied().unwrap_or(0.0)
-                            - eng.x.first().copied().unwrap_or(0.0);
-                        let dy = res_final.xa.get(1).copied().unwrap_or(0.0)
-                            - eng.x.get(1).copied().unwrap_or(0.0);
-                        let dz = res_final.xa.get(2).copied().unwrap_or(0.0)
-                            - eng.x.get(2).copied().unwrap_or(0.0);
-                        (dx * dx + dy * dy + dz * dz).sqrt()
-                    };
-                    if std::env::var("NO_HOLD").is_err() && par_chi.unwrap_or(postfix_chi) < 0.5
-                        || std::env::var("HOLD_ALWAYS").is_ok()
-                        || dxy
-                            < std::env::var("HOLDDXY")
-                                .ok()
-                                .and_then(|v| v.parse::<f64>().ok())
-                                .unwrap_or(-1.0)
-                        || res_final.ratio
-                            >= std::env::var("HOLD_RATIO")
-                                .ok()
-                                .and_then(|v| v.parse::<f64>().ok())
-                                .unwrap_or(1e9)
-                    {
+                    if std::env::var("NO_HOLD").is_err() && par_chi.unwrap_or(postfix_chi) < 0.5 {
                         let xa_copy = eng.xa.clone();
                         let layout_ref = &eng.layout;
                         let nx_copy = eng.x.len();
