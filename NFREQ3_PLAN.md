@@ -1946,3 +1946,17 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **头号嫌疑**：**rinex 输入路径信号码映射**——harness sigplan 系 binex 车道构造——rinex L2C 信号族（G2L/J2L vs binex G2W/J2X）码位错配——偏差 smode 匹配失效/测量槽空——corrmeas 过但测量行残
 **判决**：f9p 非配置级——rinex 车道 sigplan 泛化工作票——与 sf 票同族（输入车道/信号计划泛化）
 **变体矩阵终账**：30s PASS——sf/f9p/snrmask/alpha/regularly 全部定性为非配置级专门工作——**配置级低成本变体已基本收割完毕**——矩阵重心转向子系统
+
+
+## sigplan 泛化工作票——实施规格锁定（12-27 04:15）
+
+**病灶定位终审**：rinex loader 槽位分配机制本身正确（upstream set_index 语义移植）——断裂在 **harness 主循环的硬编码车道假设**：
+1. bias smode 码匹配按 binex 车道信号族硬编码（1C/2W/5X 等）——f9p rinex 车道系 1C/2L/7Q 族——码不匹配→偏差无效/测量行残
+2. 频槽索引的波段语义绑定 binex resolve_slots 布局——rinex 车道布局系 header-driven——二者不一致时测量装配错位
+3. sf 单频同根——nf=1 时电离层因子/测量模型的频率索引假设断裂
+
+**实施规格**（下一窗口开工项）：
+- 信号计划驱动化：harness 车道装配改为按 obs.code 实际值匹配偏差 smode——upstream mrtk_sigcfg 机制参照（conf signals 列表→码映射表）
+- config 层落地：信号列表进 harness config（env 门 SIGS 或配置文件）——替代硬编码
+- 验证序列：f9p 零解修复→固定率对照 ref_F9P→sf 复测→022Q 尾部重估
+**规模评估**：harness 2400 行中车道装配段重构——半会话级——**优先级列 VRS 前**（sf/f9p/022Q 三数据集同根解锁）
