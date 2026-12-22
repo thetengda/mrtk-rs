@@ -960,10 +960,18 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 }
             }
         }
+        // 12-26 verdict: CORRMAT_T=60 is the default — the gate emulates upstream's
+        // emergent correction maturity (SSR bias rotation completes in ~60s; upstream
+        // vsat jumps at rotation completion and fixation follows ~minlock later).
+        // evidence: 239Q dist 0.341→0.019 median with first-fix +62 vs upstream +65;
+        // 157U dist 0.043→0.012, coverage still beating upstream both datasets.
+        // T=30/45 experiments cure the startup but lose late-rise satellite lotteries
+        // (terminal U -0.177) — 60s matches the physical rotation period.
+        // CORRMAT_T=0 disables (experiment path).
         let corrmat_t: f64 = std::env::var("CORRMAT_T")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(0.0);
+            .unwrap_or(60.0);
         let mut pairs = pairs;
         if corrmat_t > 0.0 {
             let mut fi = Vec::new();
