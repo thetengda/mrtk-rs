@@ -2400,3 +2400,12 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - PAR 试炼环落地（单级排除·vsat 恢复·低仰角优先——多级+pdop 门简化在案）——**fixed 不变 3313**
 - **机理再排实锤**：PAR 仅在 resamb **失败**时重试——我方病灶系 resamb **错误成功**——PAR 逻辑上无法触发——**真正缺口系固定解 chi-square 验证**（upstream fix_chi_square=5.0——固定解残差一致性检验——错误整数巷产生大残差被门拒）
 - 下一开门：固定解 chi 验证实施——ddres 残差 v/h 已在手——v'(HQH')v 或简化 v'v/σ² 检验——upstream vrs_chisq 机制行级（mrtk_vrs.c:185 模块级 chisq 变量——验证点在 relpos 固定解接受处）
+
+
+## chi 验证机制全档采收——实施蓝本（12-27 22:30）
+
+upstream mrtk_vrs.c 机制行级：
+1. **chi 计算**（ddres 内·line 2050）：`vv += v²/Q[i+i*m]` 每 L1/L2 载波残差——`vrs_chisq = vv / chisqr[cnt-NP-1]`（卡方表归一化——表在 line 108）——cnt<NP+1 时退化规则（cnt/cnt2<0.5→100）
+2. **固定解验证**（line 2485-2502）：固定后 zdres+ddres 以 xa 重算残差——filter2 TRD 通道——**`vrs_chisq < maxinno_ext[4]`（fix chi 5.0）才置 SOLQ_FIX**——`vrs_chisq < maxinno_ext[3]`（hold 0.5）才 holdamb
+3. 配置映射：maxinno_ext[3]=hold_chi_square=0.5·maxinno_ext[4]=fix_chi_square=5.0
+4. **实施要点**：我方需固定解后重算残差通道（relinearize at xa）——ddres_x 已有 TRD 语义基础——chi 归一化表移植——卡方表 line 108 采收备妥
