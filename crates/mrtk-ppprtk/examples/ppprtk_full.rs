@@ -510,7 +510,19 @@ fn main() {
         // started 2s before bnx — upstream consumes the same schedule). Default
         // remains the catch-up loop (lookahead ledger 12-26) until the fallback
         // path lands.
-        if std::env::var("STRICTFEED").is_ok() {
+        // experiment gate FEEDALL: post-mode emulation — decode the entire l6
+        // stream before processing any epoch (upstream post reads the file into
+        // assembled channel sequences, so correction availability keys on content
+        // time alone: no wall-clock pacing, no decode-completion spread). the
+        // catch-up/strict realtime artifacts all vanish in this frame
+        if std::env::var("FEEDALL").is_ok() {
+            while frame_idx < frames {
+                for &b in &l6[frame_idx * 250..(frame_idx + 1) * 250] {
+                    feed_byte(&mut ch, b, week);
+                }
+                frame_idx += 1;
+            }
+        } else if std::env::var("STRICTFEED").is_ok() {
             // frame budget keys on the outer epoch index not n_epochs — correction-less epochs must still advance the stream or the feed deadlocks
             let target = (idx + 3).min(frames); // frames 0..=n+2 inclusive
             while frame_idx < target {
