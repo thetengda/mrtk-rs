@@ -1010,6 +1010,7 @@ fn main() {
         let mut reasm: Vec<ReasmSat> = Vec::new();
         let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 3];
         let mut slip_obs: Vec<mrtk_ppprtk::detslp::SlipObs> = Vec::new();
+        let mut sysrows: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
         for o in epobs.iter() {
             let Some((sys, _)) = mrtk_io::sig::satno2sysprn(o.sat) else {
                 continue;
@@ -1243,7 +1244,7 @@ fn main() {
                 );
             }
             if std::env::var("BIASAGE_DEBUG").is_ok()
-                && (o.sat == 25 || o.sat == 26)
+                && (o.sat == 71 || o.sat == 75)
                 && n_epochs % 300 == 100
             {
                 let row: Vec<String> = corr.smode[si]
@@ -1505,6 +1506,15 @@ fn main() {
             let mut osr = match corrmeas_assemble(&corr, &g2, &ssr, o.sat, t, sysc, &codes) {
                 Ok(v) => {
                     *succ_map.entry(o.sat).or_insert(0) += 1;
+                    if std::env::var("SYSROWDBG").is_ok() {
+                        *sysrows.entry(format!("{:?}", sys)).or_insert(0) += 1;
+                    }
+                    if std::env::var("GALDBG").is_ok() && sys == NavSys::Gal && n_epochs % 200 == 100 {
+                        eprintln!(
+                            "galdbg ep{} sat{} codes={:?} pb={:?} cb={:?} iono={:.3}",
+                            n_epochs, o.sat, codes, v.pbias, v.cbias, v.iono
+                        );
+                    }
                     if std::env::var("CORR1ST").is_ok() {
                         use std::collections::HashSet;
                         static mut SEEN: Option<HashSet<i32>> = None;
@@ -2390,6 +2400,9 @@ fn main() {
                 "artl t={:.0} stat={} ratio={:.2} fc={} resets={}",
                 t, eng.sol.stat, eng.sol.ratio, float_count, n_resets
             );
+        }
+        if std::env::var("SYSROWDBG").is_ok() && n_epochs % 100 == 50 {
+            eprintln!("sysrow ep{} {:?}", n_epochs, sysrows);
         }
         n_epochs += 1;
         match eng.sol.stat {
