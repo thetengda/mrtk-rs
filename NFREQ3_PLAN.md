@@ -1609,3 +1609,10 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **三门语义逐值一致**：iono-pbias [0,30)✓·iono-orbit [-30,30]✓·pbias-cbias [-30,0]✓·MAXAGESSR_IONO 120✓——门本身无罪
 **收窄终点**：逻辑等价但**时序效果分歧**——残余唯一层：**t0 时间戳填充语义细节**（corr.time 数组逐位来源——decode 刷新节奏/掩码对齐）——开门首查：corr.time[si][4/5] 填充行级对照 upstream dec_ssr——probe 资产 /tmp/stec.err（stecwhy 时序）+upstream_replay/stec_probe_debug.log 备份
 **战役状态**：全推送·master 绿——勘探至单行级——修复点预期一触即发
+
+
+## 勘探绝对收官态——corr.time 填充链平反（12-26 11:20）
+
+**corr.time[4/5] 填充正确**（bank 接收侧时间戳——upstream 同构）——静态链全部平反——残余分歧系行为级（decode 填充节奏/get_close 检索细节）——静态分析极限到达
+**战略重定向在案**：startup 时序差系表象——车道彩票系本体——**逐星改正成熟度门**（minlock 精神延伸至 correction-age——upstream 涌现行为等价）系务实修复候选——157U 回归教训在案（粗门不可——细门设计规格待开门）
+**战役状态**：全推送·master 绿——勘探资产完备
