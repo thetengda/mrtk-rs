@@ -476,7 +476,6 @@ fn main() {
     let spp_opt = mrtk_spp::SppOptions::default();
     let ion_gps = nav.ion_gps;
     for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
-        let mut wrote_epoch = false;
         if std::env::var("TIMEPROBE").is_ok() && idx % 100 == 0 && idx > 0 {
             eprintln!(
                 "timeprobe idx={} elapsed={:.1}s nx={}",
@@ -2308,7 +2307,6 @@ fn main() {
                 "{} {:.4} {:.4} {:.4} {} {:.2}\n",
                 sec, ox, oy, oz, eng.sol.stat, eng.sol.ratio
             ));
-            wrote_epoch = true;
             if std::env::var("IONO_DUMP").is_ok() {
                 // iono state trajectory per satellite — unified-theory test:
                 // upstream residuals stay within ±0.01m all run
