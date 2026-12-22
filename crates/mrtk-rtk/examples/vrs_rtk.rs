@@ -55,6 +55,11 @@ fn main() {
     // innovation covariance is the remaining work; upstream covariance chain in
     // filter2. Mechanism verified end-to-end otherwise (NFREQ3_PLAN.md 12-23).
     opts.fixchi = 5.0; // upstream fix_chi_square=5.0 — calibrated with the upstream error model
+    // fidelity: upstream rnx2rtkp_vrs.toml ambiguity_resolution thresholds —
+    // lock_count=5, AR elevation mask 20deg (rising), hold elevation handled by
+    // the hold-mode ticket; these were unmapped until 12-23
+    opts.minlock = 5;
+    opts.elmaskar = 20.0f64.to_radians();
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;
     }
