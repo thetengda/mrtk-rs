@@ -1560,3 +1560,13 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **决胜矛盾**：stream-sec31 我方已有 GPS 全星偏差——upstream 同刻（obs+28·stream+30）无——**非旋转到达差**——**upstream 时序一致性门**（corrmeas 头注释：bias ages/iono-pbias-orbit alignment/pbias-cbias pairing window——首副本拒绝·重复一致性验证）——**我方移植完整性终审系开门首查**——若门缺失/宽松——首副本即采纳→早熟可用→全机理闭环
 **验证路径**：corrmeas consistency gates 行级对照 upstream clas_osr_corrmeas——bias age/配对窗口/iod 一致性逐项
 **战役终态**：全部推送·master 绿·clippy 零——probe 数据资产 /tmp/sbg2.err
+
+
+## ★★★ 时序门机理终审收窄——upstream 自身门控非消息时序（12-26 09:30）
+
+**决定性证据链**：
+1. upstream G25 lock 恒 -5（minlock 钉死=逐历元重置）至 tow230480 精确——+60 解锁连续——**改正 +60 可用系重置停止因**
+2. 我方 frame31（stream-sec31）偏差值与 upstream 后值**逐位一致**（sat25 pb0 2.813 同）——**消息在 stream-31 前已到达且真实**——upstream +60 非消息时序——**系 upstream 自身门控逻辑**
+3. 终嫌疑精锁：**iono-pbias 一致性窗口 [0,30) 语义**——STEC 时间须落后 pbias 0-30s——旋转交互致首个一致配对 +60——**我方门已移植但时序不产同效**——**bank 时间戳语义差**（消息参考历元 vs 接收时刻——系统性平移 validity 时序）系行级终查
+**开门首查**：bank 时间戳写入语义对照（ours set_bank_clock/bias vs upstream）——t0[5]/stec.time 来源行级——一处平移差即全机理闭环
+**窗口终态**：推送·master 绿
