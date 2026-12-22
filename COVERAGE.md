@@ -1,0 +1,52 @@
+# COVERAGE — upstream 448-ctest reproduction matrix（2026-12-23 建立）
+
+upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判据：upstream 官方 check 语义等价物在本仓可执行并通过。
+
+## 总览
+
+| 类别 | upstream 数量 | 复现状态 |
+|---|---|---|
+| utest/t_* 单元 | 114 | ✅ 99 测试文件几近全覆盖（golden 移植——逐项对照在案） |
+| claslib_ppp_rtk 集成 | ~45 | 🟡 主干四数据集判据过+变体矩阵启动（30s/alpha 落地） |
+| claslib_vrs_rtk 集成 | ~25 | 🟡 基线 vrs 双判据 PASS（99.9% fixed/RMS 0.048）——变体未启动 |
+| claslib_ssr2obs/ssr2osr | 8 | ❌ 生成侧未移植（规格在 NFREQ3_PLAN.md） |
+| rtkrcv/rtkrcv_rt 实时 | 60 | ❌ 实时回放框架未建（最大单项缺口） |
+| igs_ppp/igs | 36 | 🟡 主干复现——变体未逐项 |
+| madoca | 26 | ❌ 解码器在——集成 harness 未建 |
+| has | 11 | ❌ 同上 |
+| b2b | 5 | ❌ 同上 |
+| pvs/recvbias/misc | ~10 | ❌ 未启动 |
+
+## claslib_ppp_rtk 变体矩阵（239Q 主干已 PASS）
+
+| 变体 | upstream 定义 | 复现机制 | 状态 |
+|---|---|---|---|
+| ppp_rtk (base) | rnx2rtkp.toml 1h | rinex/binex 双车道 | ✅ 双 PASS（abs+rel） |
+| 30s | 同配置 -ti 30 | TSTEP=30 门 | ✅ **PASS 116/120 fixed**（gate ≥100）——filter2_ 语义验证 |
+| alpha | +alpha_0p1.toml 4min 窗 | ALPHAAR=0+TRACEAR | ✅ 机制级 PASS——row0 阈值精确（nb17→4.92 nb20→4.29 与 QF[0] 逐位一致）；注：nb=14 精确串系 upstream 配对计数特异——我方 nb 谱 17-20（NFREQ3 对构造差异在案） |
+| qzs_ar_off | +qzs_ar_off.toml 10min | .stat $SAT 记录生成缺失 | 🔴 需 .stat 输出格式移植 |
+| sf | rnx2rtkp_sf.toml signals L1-only | NF=1 门 | 🟡 测量中——深水区档案在案（17.8m 垂直系统差） |
+| snrmask | +snrmask_45.toml | snr_mask 消费链未接线 | 🔴 机制缺失 |
+| slip0 | （上游 ctest 列表在——CMakeLists 版本差） | — | ⚪ 待考证 |
+| regularly | +rnx2rtkp_regularly.toml reset_interval=600 | 周期滤波重置机制缺失 | 🔴 功能未移植 |
+| l1cl5 | rnx2rtkp_L1CL5.toml 频率选择 | sigplan 槽位定制缺失 | 🔴 NFREQ3 语义前提 |
+| l1cl5_iono_ssr | +iono_comp_ssr.toml 2025 数据 | 同上+数据缺 | 🔴 |
+| bnx | 0627239Q.bnx 直接输入 | binex 车道已在 | ✅ 车道 PASS——对照未逐项跑 |
+| 2023 | 0627044J.bnx 2023 数据 | 数据未采 | 🔴 |
+| 2ch | 2025 双通道 -l6msg 1 | l6msg/双通道链缺失 | 🔴 |
+| l6mrg_1file | 合并 L6 单文件 | 同上 | 🔴 |
+| ma10p | MA-10P 接收机数据 | 数据未采 | 🔴 |
+| st12 | ref_ST12 | — | ✅ 双 PASS |
+| 022Q/157U | — | — | ✅ 主判据 PASS |
+| f9p | ref_F9P0121a | f9p 车道 | 🟡 水平 cm 决胜——垂直深水区在案 |
+
+## vrs_rtk 变体矩阵（基线已 PASS——变体未启动）
+
+slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+gps)/interval_backward/slip_backward/refsat_retry(+obs)/resets_obs_facility/resets_obs_slip/facility——全部 🔴 未启动。基线双判据 PASS 系复现地基。
+
+## 下一窗口价值序
+1. sf 变体测量收官（在跑）+深水区档案对照
+2. .stat 输出格式移植——解锁 qzs_ar_off/vrs 频率检查族（check_vrs_qzs_freq.py 系多测试共用判据）
+3. snr_mask 消费链——snrmask 族
+4. reset_interval 周期重置——regularly
+5. vrs 变体矩阵启动（基线已 PASS——变体增量小）
