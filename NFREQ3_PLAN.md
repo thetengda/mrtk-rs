@@ -2485,3 +2485,12 @@ upstream mrtk_vrs.c 机制行级：
 - posvar 探针实证异常 62-276 m²
 - 回退 NR=3 恢复验证态（fixed 3458·测试全绿）——udpos_dyn 模块保留待用
 - **手术规格升级**：①ix 压缩基础设施（filter 输入压缩+restamb 维度适配）②NR 运行时化 ③传播+初始化接线——三件套必须同批——预估 2-3 满产能窗口·深水区最高票
+
+
+## fix-and-hold 战役——实施落地+毒化未决（12-23 05:20）
+
+- 全链实施：holdamb 接线+elmaskhold/minfix/varholdamb 选项+upstream 语义（ddidx 每历元清标志重建——hold 自矫正机制实证）
+- **简易形式→Joseph 修复**（正确性改进无条件保留——upstream #602 语义）——但 fixed 仍 89 未愈——毒化根源更深
+- 嫌疑排除：Joseph/非协方差形式·ix 索引回推（验证正确）
+- 在案嫌疑：①过紧约束致模糊度方差塌缩→LAMBDA ratio 退化②xa 快照与 DD 参考星语义错位③nfix 计数交互
+- 状态：实现保留 opt-in（VRS_FIXHOLD）——upstream vrs 默认 fix-and-hold 系在案 fidelity 缺口

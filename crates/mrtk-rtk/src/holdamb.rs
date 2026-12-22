@@ -135,29 +135,44 @@ pub fn kalman_update(
         }
         x[i] += dx;
     }
-    // P = (I − K H) P
-    let mut pnew = p.to_vec();
+    // fidelity: upstream Joseph form (mrtk #602) — P = (I−KH)P(I−KH)ᵀ + KRKᵀ;
+    // the simple form loses symmetry/positive-definiteness within a few epochs
+    // and corrupts the filter (vrs fixed collapsed 3460->89 with it, 12-23)
+    let mut imkh = vec![0.0f64; nx * nx];
     for i in 0..nx {
         for j in 0..nx {
-            let mut acc = 0.0;
+            let mut acc = if i == j { 1.0 } else { 0.0 };
             for a in 0..nv {
-                acc += kg[i + a * nv] * h[j + a * nx];
+                acc -= kg[i + a * nx] * h[j + a * nx];
             }
-            pnew[i + j * nx] = p[i + j * nx] - acc;
+            imkh[i + j * nx] = acc;
         }
     }
-    // use the proper joseph-free form: P − K·H·P where (K·H·P)[i,j] = Σ_a K[i,a]·(H·P)[a,j]
+    // t1 = (I−KH)·P
+    let mut t1 = vec![0.0f64; nx * nx];
     for i in 0..nx {
         for j in 0..nx {
             let mut acc = 0.0;
-            for a in 0..nv {
-                let mut hp = 0.0;
-                for k in 0..nx {
-                    hp += h[k + a * nx] * p[k + j * nx];
-                }
-                acc += kg[i + a * nx] * hp;
+            for k in 0..nx {
+                acc += imkh[i + k * nx] * p[k + j * nx];
             }
-            pnew[i + j * nx] = p[i + j * nx] - acc;
+            t1[i + j * nx] = acc;
+        }
+    }
+    // pnew = t1·(I−KH)ᵀ + K·R·Kᵀ
+    let mut pnew = vec![0.0f64; nx * nx];
+    for i in 0..nx {
+        for j in 0..nx {
+            let mut acc = 0.0;
+            for k in 0..nx {
+                acc += t1[i + k * nx] * imkh[j + k * nx];
+            }
+            for a in 0..nv {
+                for b in 0..nv {
+                    acc += kg[i + a * nx] * r[a + b * nv] * kg[j + b * nx];
+                }
+            }
+            pnew[i + j * nx] = acc;
         }
     }
     p.copy_from_slice(&pnew);
