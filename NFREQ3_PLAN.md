@@ -1602,3 +1602,10 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **探针**：strict+STECWHY_DEBUG（/tmp/stec.err）——逐星 STEC 缺失原因（no-sat-in-series vs age）时序——**开门即对照 upstream +60 入行时点**——若我方 STEC 早熟——stec 覆盖语义终审——若同样晚熟——则 +30 入行系**他门宽松**
 **MAXAGESSR_IONO 平反**：120s 双方一致
 **窗口终态**：推送·master 绿
+
+
+## 一致性门逐值对照——全匹配（12-26 11:00——勘探收官态）
+
+**三门语义逐值一致**：iono-pbias [0,30)✓·iono-orbit [-30,30]✓·pbias-cbias [-30,0]✓·MAXAGESSR_IONO 120✓——门本身无罪
+**收窄终点**：逻辑等价但**时序效果分歧**——残余唯一层：**t0 时间戳填充语义细节**（corr.time 数组逐位来源——decode 刷新节奏/掩码对齐）——开门首查：corr.time[si][4/5] 填充行级对照 upstream dec_ssr——probe 资产 /tmp/stec.err（stecwhy 时序）+upstream_replay/stec_probe_debug.log 备份
+**战役状态**：全推送·master 绿——勘探至单行级——修复点预期一触即发
