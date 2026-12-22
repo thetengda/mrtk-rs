@@ -2270,3 +2270,24 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - fixed 1789/3575（50%——upstream ref 3575/3580 全固定）·fixed-vs-fixed med3d **17.8m**——meanENU E-0.5/N+4.9/**U-16.7**——垂直主导巨系统差
 - frac 修复非同根——sf 病灶系电离层链单频态结构性问题（fi²·F2/F1 缩放语义/compdisp 单频行为/iono 状态估计链）——与 f9p 不同根——**维持专门工作票定性**——证据链固化
 - 分解在案：fixed 半 vs float 半——fixed 本体亦 17m 偏——非收敛速度问题——测量/改正结构层
+
+
+## 战役总账锁定——全矩阵终审（12-27 17:55）
+
+### 卫生战役后全量复测（waves1-6 净二进制·行为守恒实证）
+- 239Q binex：abs **PASS**（1σ 4.84/95% 8.00 tol9·TTFF68）+ rel **PASS 0.070**（PCV 净收益——原 0.096）
+- rinex/f9p 终审在跑（finalregr）
+- f9p 判据现状：abs 1σ(3D) 33.4/95% 38.3 vs tol30 **咫尺 FAIL**——rel skip-150 0.313 vs 0.10 FAIL——fix-rate -26%（间歇 q1↔q2 掉帧）——垂直 33cm 系统差+fix 不稳定系最后深水区
+- 水平已决胜（1σ 7.8cm）——上游自身垂直 +7-10cm——真实差分 ~25cm
+
+### VRS 子系统地面情报（广度战役准备）
+- 上游 VRS 双侧：生成侧 cssr2rtcm3（CLAS→虚拟基站观测 vrs2019239Q.obs——committed artifact）+消费侧**标准 RTK 定位**（rover+base 管线——rnx2rtkp_vrs.toml）
+- 消费侧测试面：claslib_vrs_rtk/snrmask/nf5/l1cl5/st12/2ch——**前置需求：RTK 后处理 harness**（rtkpost 等价物——mrtk-rtk crate 引擎在但 harness 未建）
+- 生成侧测试面：cssr2rtcm3 utest 系（sched/conv 等）
+
+### 队列重排（战役收官态）
+1. f9p 垂直+fix 不稳定深水区（残差级对照——高成本）
+2. RTK harness 建设（VRS 消费侧解锁钥匙——中成本大解锁面）
+3. cssr2osr/ssr2rtcm 生成侧移植（VRS 全链）
+4. vintage 机理终案
+5. sf 单频深水区
