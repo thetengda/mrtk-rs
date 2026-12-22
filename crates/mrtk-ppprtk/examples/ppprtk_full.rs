@@ -738,6 +738,21 @@ fn main() {
             rr_geo[1] - rr_cur[1],
             rr_geo[2] - rr_cur[2],
         ];
+        // variant gate TSTEP: upstream -ti N epoch-interval mode — process only
+        // epochs on the N-second grid (the covariance-propagation-over-gaps test,
+        // claslib_ppp_rtk_30s). off-grid epochs still advance the feed above but
+        // produce no filter update and no output — the ambiguity must hold across
+        // the propagation gap exactly as upstream's filter2 path requires
+        let tstep: i64 = std::env::var("TSTEP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        if tstep > 1 {
+            let first_sec = *epochs.keys().next().unwrap_or(&0);
+            if (sec - first_sec) % tstep != 0 {
+                continue;
+            }
+        }
         let pos_llh = {
             let p = ecef2pos(&rr_geo);
             [p[0], p[1]]
