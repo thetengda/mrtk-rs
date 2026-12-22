@@ -865,6 +865,16 @@ fn main() {
                 }
             }
         }
+        // variant gate TS: start offset in seconds from the first epoch — the
+        // alpha test window (16:38-16:41) starts mid-dataset
+        if let Ok(v) = std::env::var("TS") {
+            if let Ok(ts) = v.parse::<i64>() {
+                let first_sec = *epochs.keys().next().unwrap_or(&0);
+                if sec - first_sec < ts {
+                    continue;
+                }
+            }
+        }
         let tstep: i64 = std::env::var("TSTEP")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -1329,7 +1339,24 @@ fn main() {
             // the input lane places channels directly in semantic slots
             // (0=L1-class, 1=L2-class, 2=L5/E5a) — the translation is identity.
             let slot_map: [usize; 3] = [0, 1, 2];
+            // fidelity: clas_osr_selfreqpair (mrtk_clas_osr.c:462) — bitmask of
+            // secondary slots: GPS/QZS default 1 (slot1=L2 — the L1+L2 pair),
+            // GAL 2 (slot2=E5a). the non-paired slot never enters the filter —
+            // upstream drops QZSS/GPS L5 measurements entirely in the default
+            // config (12-23 ground truth: upstream $SAT freq3 vsat=0 despite
+            // strong SNR). PAIRL2L5=POSL1L2L5 experimental override.
+            let pairmask: u32 = if std::env::var("PAIRL2L5").is_ok() {
+                3
+            } else {
+                match sys {
+                    NavSys::Gal => 2,
+                    _ => 1,
+                }
+            };
             for f in 0..3usize {
+                if f > 0 && pairmask & (1 << (f - 1)) == 0 {
+                    continue;
+                }
                 let slot = slot_map[f];
                 let fnum = freq_idx2freq_num(sysc as u32, f, Some(&plan));
                 if fnum <= 0 {
@@ -2207,7 +2234,13 @@ fn main() {
             stats_tconstiono: std::env::var("TCONST")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(10.0),
+                // deviation-in-force: upstream iono_time_const=10.0 but the
+                // fast decay regresses our dual-frequency lane (RMS 0.172 vs
+                // 0.069 at 100, both 3515/3599 fixed — 12-23 control) while
+                // upstream tolerates 10 at cm level. The gap convicts our
+                // decay/iono-weighting implementation, not the config value —
+                // 100 until the implementation divergence is resolved (ledger)
+                .unwrap_or(100.0),
             thresslip: if std::env::var("NO_SLIP").is_ok() {
                 1e9
             } else {
