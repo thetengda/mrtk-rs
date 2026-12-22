@@ -201,6 +201,10 @@ pub struct Rtk {
     pub nfix: usize,
     /// fidelity: rtk_t.nb_ar — DD pair count of the last search (0 when aborted)
     pub nb_ar: usize,
+    /// receiver antenna pcv (rover/base) — fidelity: opt.pcvr chain; None = no
+    /// correction (upstream zeroes anttype when the type is not found in the atx)
+    pub pcv_rover: Option<mrtk_models::antenna::Pcv>,
+    pub pcv_base: Option<mrtk_models::antenna::Pcv>,
 }
 
 fn initx(x: &mut [f64], p: &mut [f64], xi: f64, var: f64, i: usize) {
@@ -225,6 +229,8 @@ impl Rtk {
             ratio: 0.0,
             nfix: 0,
             nb_ar: 0,
+            pcv_rover: None,
+            pcv_base: None,
         }
     }
 }
@@ -264,7 +270,7 @@ pub fn varerr_nf(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions, nf: usiz
 }
 
 /// UD residuals per satellite per frequency. fidelity: zdres_sat (non-IFLC path)
-fn zdres_sat(r: f64, obs: &Obs, y: &mut [f64], freq: &mut [f64]) {
+fn zdres_sat(r: f64, obs: &Obs, dant: &[f64; NFREQ], y: &mut [f64], freq: &mut [f64]) {
     // v1: signal plan = slot i directly (L1 slot0, L2 slot1)
     for i in 0..NFREQ {
         let f = match i {
@@ -273,10 +279,10 @@ fn zdres_sat(r: f64, obs: &Obs, y: &mut [f64], freq: &mut [f64]) {
         };
         freq[i] = f;
         if obs.l[i] != 0.0 {
-            y[i] = obs.l[i] * CLIGHT / f - r;
+            y[i] = obs.l[i] * CLIGHT / f - r - dant[i];
         }
         if obs.p[i] != 0.0 {
-            y[i + NFREQ] = obs.p[i] - r;
+            y[i + NFREQ] = obs.p[i] - r - dant[i];
         }
     }
 }
@@ -336,6 +342,7 @@ fn zdres(
     azel: &mut [f64],
     freq: &mut [f64],
     elmin: f64,
+    pcv: Option<&mrtk_models::antenna::Pcv>,
 ) -> bool {
     let n = obs.len();
     for v in y.iter_mut().take(n * NFREQ * 2) {
@@ -364,9 +371,19 @@ fn zdres(
         let zhd = tropmodel(&pos, &zazel, REL_HUMI);
         let mapel = [azel[i * 2], azel[i * 2 + 1]];
         r += tropmapf(time, &pos, &mapel) * zhd;
+        // fidelity: upstream receiver antenna phase center correction (antmodel)
+        let mut dant = [0.0f64; NFREQ];
+        if let Some(pc) = pcv {
+            let full = mrtk_models::antenna::antmodel(pc, &[0.0; 3], &[azel[i * 2], azel[i * 2 + 1]], true);
+            // GPS L1/L2 map to antenna indices 0/1 (freq_num2ant_idx semantics)
+            for k in 0..NFREQ {
+                dant[k] = full.get(k).copied().unwrap_or(0.0);
+            }
+        }
         zdres_sat(
             r,
             obs[i],
+            &dant,
             &mut y[i * NFREQ * 2..(i + 1) * NFREQ * 2],
             &mut freq[i * NFREQ..(i + 1) * NFREQ],
         );
@@ -1253,6 +1270,7 @@ pub fn process_epoch(
             &mut ar,
             &mut fr,
             rtk.opt.elmin,
+            rtk.pcv_rover.as_ref(),
         ) {
             return None;
         }
@@ -1287,6 +1305,7 @@ pub fn process_epoch(
             &mut ab,
             &mut fb,
             rtk.opt.elmin,
+            rtk.pcv_base.as_ref(),
         ) {
             return None;
         }
@@ -1459,6 +1478,7 @@ pub fn process_epoch(
             &mut ar,
             &mut fr,
             rtk.opt.elmin,
+            rtk.pcv_rover.as_ref(),
         ) {
             return None;
         }
@@ -1512,6 +1532,7 @@ pub fn process_epoch(
         &mut ar,
         &mut fr,
         rtk.opt.elmin,
+        rtk.pcv_rover.as_ref(),
     ) {
         return None;
     }
@@ -1626,7 +1647,7 @@ pub fn process_epoch(
             let mut er = vec![0.0; nu * 3];
             let mut ar = vec![0.0; nu * 2];
             let mut fr = vec![0.0; nu * NFREQ];
-            if zdres(time, &rover_slice, &rsr, &dtr, &xa_pos, &mut yr, &mut er, &mut ar, &mut fr, rtk.opt.elmin) {
+            if zdres(time, &rover_slice, &rsr, &dtr, &xa_pos, &mut yr, &mut er, &mut ar, &mut fr, rtk.opt.elmin, rtk.pcv_rover.as_ref()) {
                 for i in 0..nu * NFREQ * 2 { y2[i] = yr[i]; }
                 for i in 0..nu * 3 { e2[i] = er[i]; }
                 for i in 0..nu * 2 { az2[i] = ar[i]; }
@@ -1636,7 +1657,7 @@ pub fn process_epoch(
                 let mut ab = vec![0.0; nr * 2];
                 let mut fb = vec![0.0; nr * NFREQ];
                 let rbpos = [rtk.rb[0], rtk.rb[1], rtk.rb[2]];
-                if zdres(time, &base_slice, &rsb, &dtb, &rbpos, &mut yb, &mut eb, &mut ab, &mut fb, rtk.opt.elmin) {
+                if zdres(time, &base_slice, &rsb, &dtb, &rbpos, &mut yb, &mut eb, &mut ab, &mut fb, rtk.opt.elmin, rtk.pcv_base.as_ref()) {
                     for i in 0..nr * NFREQ * 2 { y2[nu * NFREQ * 2 + i] = yb[i]; }
                     for i in 0..nr * 3 { e2[nu * 3 + i] = eb[i]; }
                     for i in 0..nr * 2 { az2[nu * 2 + i] = ab[i]; }

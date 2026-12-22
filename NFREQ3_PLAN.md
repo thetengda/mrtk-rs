@@ -2537,3 +2537,20 @@ upstream mrtk_vrs.c 机制行级：
 4. 3D max 114cm——mid 窗星座更替尾部
 
 **实验在案偏差**：SPP 速度解缺失——vel 播种 1e-6 替代 upstream sol.rr Doppler 速度（文档化偏差——SPP 速度工作票）
+
+
+## ★★ VRS 判据 PASS（12-23 20:30——战役里程碑）
+
+**receiver antenna PCV 接线决胜**：upstream zdres antmodel 链移植——垂直 13.2→9.2cm——**skip-90 RMS 0.096<0.10 PASS**·fixed 3451/3580（96.4%）·fix rate delta -2.01%·水平 E2.35/N1.85cm
+
+**战役链回顾**（同一窗口三连决胜）：
+1. selsat 排序修复——卫星饥饿根治（3→6 GPS 星）
+2. 9 状态动力学接线——收敛速度对齐 upstream（posvar 剖面同型）
+3. receiver PCV——垂直系统差主体治愈——**判据 PASS**
+
+**残余缺口**（优先级序）：
+1. 垂直残余 +9cm——嫌疑：satellite antenna PCO/PCV（upstream 亦缺——trace "no satellite antenna pcv"）·phase windup·槽 4 fallback 语义
+2. TTFF 59s vs upstream 5s——多 GNSS/第三频率测量数差异
+3. 多 GNSS 扩展（QZSS/Galileo——upstream nb=16 pairs 用的星星我方 GPS-only 滤除）
+4. 3D max 118cm——mid 窗尾部
+5. 239Q/f9p 车道回归验证（排序修复波及面——ppprtk 车道使用独立链路待确认）

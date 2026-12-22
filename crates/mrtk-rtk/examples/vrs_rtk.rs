@@ -83,6 +83,21 @@ fn main() {
     opts.std[0] = 100.0;
     opts.std[2] = 100.0;
     let mut rtk = Rtk::new(rb, opts);
+    // fidelity: upstream rnx2rtkp_vrs.toml — receiver_antenna=true, rover type
+    // TRM59800.80 from the conf; base type "*" resolves to the rinex header,
+    // which is blank in vrs2019239Q.obs — upstream zeroes unfound types, so the
+    // base correctly gets no correction
+    {
+        use mrtk_models::antenna::{read_antex, searchpcv};
+        let atx_path = format!("{data}/igs14_L5copy.atx");
+        if let Ok(pcvs) = read_antex(std::path::Path::new(&atx_path)) {
+            let t = mrtk_core::time::Gtime::default();
+            rtk.pcv_rover = searchpcv(0, "TRM59800.80", t, &pcvs).cloned();
+            eprintln!("rover pcv: {}", if rtk.pcv_rover.is_some() { "TRM59800.80 loaded" } else { "NOT FOUND" });
+        } else {
+            eprintln!("atx load failed");
+        }
+    }
     let opt = SppOptions::default();
 
     let mut out = String::new();
