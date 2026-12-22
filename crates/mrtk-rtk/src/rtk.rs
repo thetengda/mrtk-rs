@@ -1065,7 +1065,7 @@ fn resamb_lambda(rtk: &mut Rtk) -> i32 {
         static mut NCALL: usize = 0;
         unsafe {
             NCALL += 1;
-            if NCALL <= 2 {
+            if NCALL == 300 || NCALL == 301 {
                 eprintln!(
                     "RESAMB nb={} ratio={:.2} s={:.2}/{:.2}",
                     nb, rtk.ratio, sv[0], sv[1]
@@ -1073,6 +1073,22 @@ fn resamb_lambda(rtk: &mut Rtk) -> i32 {
                 eprint!("Y  =");
                 for v in y.iter().take(nb) {
                     eprint!(" {:.3}", v);
+                }
+                eprintln!();
+                eprint!("PR =");
+                for i in 0..nb {
+                    let dec = |xi: usize| {
+                        let r = xi - na;
+                        let f = r / MAXSAT;
+                        let sat = r % MAXSAT + 1;
+                        format!("{}f{}-{}", sat, f, rtk.ssat[sat - 1].lock[f])
+                    };
+                    eprint!(" {}|{}", dec(ix[i].0), dec(ix[i].1));
+                }
+                eprint!("
+FRAC=");
+                for v in y.iter().take(nb) {
+                    eprint!(" {:+.3}", v - v.round());
                 }
                 eprintln!();
                 eprint!("QBd=");

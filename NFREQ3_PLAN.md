@@ -2554,3 +2554,21 @@ upstream mrtk_vrs.c 机制行级：
 3. 多 GNSS 扩展（QZSS/Galileo——upstream nb=16 pairs 用的星星我方 GPS-only 滤除）
 4. 3D max 118cm——mid 窗尾部
 5. 239Q/f9p 车道回归验证（排序修复波及面——ppprtk 车道使用独立链路待确认）
+
+## QZSS 扩展调查——半周机理解码（2026-12-23 窗，与 NFREQ3 汇合）
+
+### 证据链（全部实证）
+1. QZSS 接入后（VRS_QZS=1）posvar 3 历元崩溃式收敛（900→126→80→0.33——upstream 级）·nv=32 与 upstream 同数——**滤波/测量链本身健康**
+2. 但 AR 永久失败：ratio 钉死 1.5-1.8（GPS-only 对照 5.17·fixed 3451）——converged 浮点模糊度分数偏差谱（epoch300 采收）：
+   - GPS L1（f0·ref=sat14）：sat25 +0.004 净·**sat26/29/31/32 +0.46/+0.42/-0.40/-0.39**（模1 即 ±0.5 周围散布 ±0.1）
+   - GPS L2：+0.07/-0.20/-0.27/-0.22/+0.32 散乱·QZSS f0/f1 -0.27/-0.22
+3. **LLI 实证**：rover/base 全程无 bit-2 半周标记——上游 LLI 驱动链（方差膨胀+配对排除）对本数据集永不触发
+4. **信号实证**：双端 GPS L2 均仅存 L2W 数据列（L2X 空头——semicodeless 半周载波）·L1 双端 C1C/L1C 净匹配——信号选择错配理论否决
+5. upstream vrs nb=16 DD 对（首固定）vs 我方 12——**upstream 3 频率车道（L1+L2+L5）实锤**——QZSS L5 净导频信号无半周疾患·多频 AR 对 L2W 半周污染鲁棒
+
+### 判决
+QZSS/半周深水区与 NFREQ3 工作票**汇合**：2 频率车道结构上无法复制 upstream 多 GNSS AR 鲁棒性——L2W semicodeless 半周污染在双频浮点解中涂抹进 L1 模糊度（entanglement）。**NFREQ3 升格为 RTK 车道第一优先**——QZSS 扩展脚手架已备（MAXSAT=105·test_sys 修复·in_lane 门——VRS_QZS opt-in）待命激活。
+
+### 当前状态
+- 默认车道（GPS-only）无回归：skip-90 RMS 0.096 PASS·fixed 3451/3580——已推送 f8a0f3e
+- resamb 探针已扩展（PR=逐对卫星/频率/lock·FRAC=分数偏差）——采收于 NCALL 300/301
