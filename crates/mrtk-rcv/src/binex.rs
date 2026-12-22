@@ -546,7 +546,7 @@ fn pri_of(sys: u8, idx: u8) -> u8 {
 /// as L1+L2 dual-frequency, so the QZSS L5 channel is suppressed (trace evidence:
 /// $SAT J02 5X fix=0 lock=-5).
 pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 3] {
-    if std::env::var("CHANDBG").is_ok() && (so.prn == 8 || so.prn == 97) {
+    if std::env::var("CHANDBG").is_ok() && (so.prn == 8 || so.sys == 5) {
         let inv: Vec<String> = so
             .chans
             .iter()
@@ -564,8 +564,12 @@ pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 3] {
     let mut best = [0u8; 3];
     for c in so.chans.iter().take(so.nchan) {
         let band = band_of(so.sys, c.code_idx);
-        // upstream QZSS chain is L1+L2 — L5 suppressed (see fn doc)
-        if so.sys == 5 && band == 5 {
+        // upstream QZSS chain is L1+L2 — L5 suppressed (see fn doc).
+        // experiment: QZSL5 inverts the suppression for the L1CL5 config variant
+        // (upstream rnx2rtkp_L1CL5.toml drops J2X — QZSS runs L1+L5; the 022Q
+        // dataset carries band-5 QZSS observations, verified CHANDBG 12-26)
+        let qzsl5 = std::env::var("QZSL5").is_ok();
+        if so.sys == 5 && ((!qzsl5 && band == 5) || (qzsl5 && band == 2)) {
             continue;
         }
         // semantic slots: band1->0, L2-class->1, L5/E5a->2
