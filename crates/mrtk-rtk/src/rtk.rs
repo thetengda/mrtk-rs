@@ -1206,7 +1206,7 @@ fn resamb_lambda(rtk: &mut Rtk) -> i32 {
         static mut NCALL: usize = 0;
         unsafe {
             NCALL += 1;
-            if NCALL == 300 || NCALL == 301 {
+            if NCALL <= 8 {
                 eprintln!(
                     "RESAMB nb={} ratio={:.2} s={:.2}/{:.2}",
                     nb, rtk.ratio, sv[0], sv[1]
@@ -1320,7 +1320,13 @@ FRAC=");
     }
     // restamb: restore SD ambiguities into xa beyond na
     restamb_full(rtk, &bias);
-    1
+    // fidelity: upstream resamb returns the DD pair count on success — the
+    // caller's retry logic tests >1 (mrtk_vrs.c:2430); returning 1 here made
+    // every successful first pass fall through into the exclusion trials, with
+    // the final outcome decided by the LAST trial instead of the first pass —
+    // epochs with ratio 5-9.7 failing to fix until the final-trial pairing
+    // happened to pass (TTFF 60s vs upstream 5s conviction, 12-23)
+    nb as i32
 }
 
 /// fidelity: restamb — fill xa with fixed SD ambiguities reconstructed from DD biases
