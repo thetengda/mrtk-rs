@@ -1345,12 +1345,25 @@ fn main() {
             // upstream drops QZSS/GPS L5 measurements entirely in the default
             // config (12-23 ground truth: upstream $SAT freq3 vsat=0 despite
             // strong SNR). PAIRL2L5=POSL1L2L5 experimental override.
+            // variant gates GPS_FREQ/QZS_FREQ: upstream posopt[10]/[12]
+            // frequency-pair override (qzs_l1l5.toml qzs_frequency="l1+l5").
+            // bitmask: bit0=slot1(L2) bit1=slot2(L5); 0=L1-only
+            let pairsel = |name: &str, default: u32| -> u32 {
+                match std::env::var(name).as_deref() {
+                    Ok("l1+l5") => 2,
+                    Ok("l1+l2") => 1,
+                    Ok("l1+l2+l5") => 3,
+                    Ok("l1") => 0,
+                    _ => default,
+                }
+            };
             let pairmask: u32 = if std::env::var("PAIRL2L5").is_ok() {
                 3
             } else {
                 match sys {
                     NavSys::Gal => 2,
-                    _ => 1,
+                    NavSys::Qzs => pairsel("QZS_FREQ", 1),
+                    _ => pairsel("GPS_FREQ", 1),
                 }
             };
             for f in 0..3usize {
