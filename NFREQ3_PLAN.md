@@ -1960,3 +1960,12 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - config 层落地：信号列表进 harness config（env 门 SIGS 或配置文件）——替代硬编码
 - 验证序列：f9p 零解修复→固定率对照 ref_F9P→sf 复测→022Q 尾部重估
 **规模评估**：harness 2400 行中车道装配段重构——半会话级——**优先级列 VRS 前**（sf/f9p/022Q 三数据集同根解锁）
+
+
+## f9p 病灶精化——嫌疑矩阵修正（12-27 04:30）
+
+**新事实**：resets=844/844——**每历元 SOLQ_NONE**——滤波器从未产出任何解——复位系下游症状非因
+**排除链**：①SPP 回退行健康（位置合理）→伪距/星历/时标全部正常②corrmeas 成功率正常→改正链装配正常③→**断裂精锁于 RTK 滤波输入段**：ddmat 行形成/载波测量质量
+**头号嫌疑修正**：载波相位车道——F9P Galileo 系 **E5b（C7Q）非 E5a**——CLAS 偏差定义于 E5a——E5b/E5a 波段错配致相位行系统性无效——加 L2C/L2W 码族差异——相位测量行全灭→DD 无法形成→SOLQ_NONE
+**upstream 对照悬念**：upstream f9p 参考固定率正常——upstream 如何处理 E5b 偏差映射系关键移植情报（conf signals 含 E7Q——sigcfg 的码-偏差映射机制须研读）
+**开门规格**：①引擎输入探针（ddmat 行数/历元）②upstream sigcfg 码映射机制研读③upstream f9p trace 的卫星使用谱
