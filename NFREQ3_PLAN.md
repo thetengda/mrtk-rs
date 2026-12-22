@@ -2148,3 +2148,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - ②**几何模型项**——卫星坐标系/地球自转/相对论/天线/缠绕的某分项在 rinex 车道特异错装
 - ③**sigplan 构建**——f9p 需 G2L/E7Q/J2L 布局但 harness 或仍用硬编码默认——obsdef 驱动改正装配的码查询链错配
 **下窗口开门**：③先行（5 分钟可验——harness sigplan 构建点审计）→①残差谱→②模型逐项消融
+
+
+## sigplan/remap 层双平反（12-27 10:25）
+
+- sigplan 构建正确（claslib 语义布局 apply_claslib_ppprtk_obsdef——与 upstream 同构）
+- remap 层审计：槽位映射正确·码保留正确·E5b→slot2 波长错配无害（偏差门必弃——行为正确）
+- **终排收窄**：观测解释层平反后仅剩——①相位/伪距 rinex 提取原语（周/米单位/半周标记）②几何模型应用链（modl 构造 vs upstream zdres 的 meas/modl 装配——逐行对照未做）③ddres 引擎内 measurement 使用层
+- **下窗口开门**：upstream zdres meas/modl 装配逐行 vs 我方 harness 构造——重点 yaw/休止符：windup 符号·relativistic 符号·PCV 应用·iono 频率缩放（fi²·FREQ2/FREQ1 系数的频率语义——L2 vs L2C 载波频率是否一致处理）
