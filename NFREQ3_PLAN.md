@@ -1894,3 +1894,10 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **harness 结构实锤**：位置输出门=`eng.sol.stat ∈ {FIX,FLOAT}`——启动期无解历元=**corrmeas 失败卫星被整体剔除**（非带改正缺失使用）——早期改正未到时全星剔除→无解→无输出
 **upstream 对照悬念**（开门即验——行级）：upstream corrmeas 返回 0 同样排除卫星——但其 type5×60 序列输出存在——** upstream 的启动输出系少数通过星/或未改正星以降权参与**——`mrtk_ppp_rtk.c` zdres/satuse 行对照定点
 **实施分叉**：①卫星级回退（无改正星以无改正参与滤波——upstream 语义待验）②epoch 级 SPP 回退（独立解算器输出）——①系 upstream 真迹候选优先——验证行：upstream trace 启动窗 $SAT 行 fix/lock 计数 vs 改正可用星数
+
+
+## A3 行级翻案——upstream 同排除（12-27 01:35）
+
+**mrtk_clas_osr.c:1450 实锤**：`if(!clas_osr_corrmeas(...)) continue`——**upstream 同样整体剔除改正失败星**——我方语义一致——startup 输出差非星级处理差
+**重排终审**：upstream 启动 quality-1 输出来源候选：①初期数秒内部分星已过 corrmeas（mask/子集消息早到——few-sat float 解）②引擎对少星解的输出门更宽——**开门行级验证**：upstream trace 启动窗（tow 230400-460）zdres 星数/ns 计数 vs 我方同窗——输出门语义差即定罪
+**战役状态全固化**——四数据集终审记分板在案——A3 系唯一剩余人造缺口——实施队列首位
