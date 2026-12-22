@@ -56,3 +56,10 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 - 数据侧：rinex J 含 L2X 观测——数据存在
 - 机理疑链：sf-doc 2.1——CLAS 偏差无效的频率被丢弃（upstream L2 或无匹配偏差）——我方或错误应用偏差/或偏差匹配语义分歧——**影响 base 车道测量内容**——高优先调查项
 - qzs_ar_off 行为断言（--no-fix）PASS——freq3 系唯一 FAIL 项
+
+## QZSS L5 fidelity 分歧——地面真相采收（12-23 upstream qzs_ar_off 直跑）
+- upstream $SAT 实证：QZSS valid = freq1(1C)+freq2(2X)——**L5(5X) vsat=0 被弃**——尽管 SNR 47.5 强信号
+- 我方：freq1+freq2+freq3 三频全用——**L5 测量内容分歧**（fidelity violation 无论精度影响大小）
+- freq 索引语义=频段索引（L1/L2/L5=1/2/3）——Galileo 实证 freq2 空槽（rinex 仅 L1+L5）
+- 疑链：CLAS QZSS 改正掩码 [1,18,26]——L5 偏差或无效/或匹配链分歧——待查：rinex 5X→内部码映射+exact/fallback 有效性门差异
+- 影响界：base 车道 cm 级 PASS——有界但须修复
