@@ -1924,3 +1924,16 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **机理**：单频无法电离层无关组合——slant 电离层直入位置——upstream 依赖 STEC 改正+Gauss-Markov 衰减正确作用于单频测量模型——我方测量装配的频率索引/电离层因子在 nf=1 路径断裂（multi-freq 假设硬编码候选）
 **判决**：sf 系专门工作项（单频测量模型+电离层链单频语义）——非配置级——**登记为独立工作票**——upstream design docs/design/sf-ppp-rtk.md 系移植参照
 **变体矩阵战况**：30s PASS·sf  deferred·snrmask 在验·alpha 高成本·regularly（reset_interval）中成本
+
+
+## 变体矩阵第一波终案（12-27 03:40）
+
+| 变体 | 判决 | 成本定性 |
+|---|---|---|
+| 30s（-ti 30） | ✅ **PASS**（120 出/116 固——协方差传播间隙保持） | TSTEP 门已落地 |
+| sf 单频 | ❌ 17m 系统错——单频测量模型断裂 | **专门工作票**——upstream docs/design/sf-ppp-rtk.md 参照 |
+| snrmask_45 | 🟡 fixed 3503 vs 基线 3513 近不变但 skip-90 0.158 FAIL——**binex cnr 尺度嫌疑**（#479 同族教训）+nsat 列未贯通 pos2nmea | 中成本——尺度核验+nsat 管道 |
+| alpha_0p1 | — | 高——chi 验证机制移植前提 |
+| regularly（reset_interval 600） | — | 中——周期复位机制 |
+
+**战役收获**：30s 判据复现+TSTEP/SNRMIN/NF 门基础设施落地——变体非全低成本——矩阵重排：f9p/2ch/health_gate 评估接续或转 VRS/卫生大战役
