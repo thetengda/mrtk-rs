@@ -60,6 +60,9 @@ pub struct PppRtkEngine {
     /// the rotation (fidelity: rtk_t.excsat in manage_amb_LAMBDA)
     pub excsat: i32,
     pub prev_time: f64,
+    /// per-satellite first-valid time of continuous DD-pair presence (gps s) —
+    /// experiment infrastructure for the correction-maturity gate (CORRMAT_T)
+    pub corr_since: Vec<f64>,
 }
 
 impl PppRtkEngine {
@@ -107,6 +110,7 @@ impl PppRtkEngine {
             },
             float_count: 0,
             excsat: 0,
+            corr_since: vec![0.0; 300],
             prev_time: 0.0,
         }
     }
@@ -929,6 +933,58 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             inp.glomodear,
             inp.qzsmodear,
         );
+        // experiment infrastructure: per-satellite correction maturity — continuous
+        // presence in the DD pair set. upstream's rotation-delayed SSR delivery makes
+        // every satellite's corrections naturally mature before its first fixation
+        // event; our lookahead feed delivers them early (ledger 12-26). CORRMAT_T
+        // emulates the maturity delay per satellite: pairs involving satellites
+        // younger than CORRMAT_T seconds are excluded from AR resolution (kept in
+        // the filter — partial-AR style), so fixation lotteries only run on mature
+        // lanes. default 0 = disabled.
+        {
+            let mut present = [false; 300];
+            for k in 0..pairs.nb {
+                present[pairs.ind_i[k] % 300] = true;
+                present[pairs.ind_j[k] % 300] = true;
+            }
+            for (si, cs) in eng.corr_since.iter_mut().enumerate() {
+                if present[si] {
+                    if *cs == 0.0 {
+                        *cs = inp.time_gps_s;
+                    }
+                } else {
+                    *cs = 0.0;
+                }
+            }
+        }
+        let corrmat_t: f64 = std::env::var("CORRMAT_T")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.0);
+        let mut pairs = pairs;
+        if corrmat_t > 0.0 {
+            let mut fi = Vec::new();
+            let mut fj = Vec::new();
+            for k in 0..pairs.nb {
+                let si = pairs.ind_i[k] % 300;
+                let sj = pairs.ind_j[k] % 300;
+                let age_i = inp.time_gps_s - eng.corr_since[si];
+                let age_j = inp.time_gps_s - eng.corr_since[sj];
+                if eng.corr_since[si] > 0.0
+                    && eng.corr_since[sj] > 0.0
+                    && age_i >= corrmat_t
+                    && age_j >= corrmat_t
+                {
+                    fi.push(pairs.ind_i[k]);
+                    fj.push(pairs.ind_j[k]);
+                }
+            }
+            pairs = crate::resamb::DdPairs {
+                nb: fi.len(),
+                ind_i: fi,
+                ind_j: fj,
+            };
+        }
         let ar_t0: f64 = std::env::var("AR_T0")
             .ok()
             .and_then(|v| v.parse().ok())
