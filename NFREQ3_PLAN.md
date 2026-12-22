@@ -1578,3 +1578,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **收窄终态**：消息 stream-31 已真实到达（值逐位一致实证）·时间戳语义一致——**upstream +60 启用延迟的残余嫌疑**：①SSR 解码完整性门（upstream 或需 update 标志/iod 切换一致性——`ssr->update_pb=1` 行在案）②具体 subtype 消息覆盖节奏（ST1 掩码分发——掩码本身旋转）③我方 decode 对某些消息类型的提前合成
 **开门**：upstream trace 中 update_pb/iod 行采收——对照我方 decode 完成时点
 **窗口终态**：推送·master 绿
+
+
+## ★★ 终局收窄——全部消息流首帧即达（12-26 10:00——战役最深层）
+
+**重大实锤**：upstream trace decode 行——**全部消息类型（pb/cb/stec/grid/mask/oc/ura）自 stream 首历元 230400-230415 即解码**——消息无迟到——**+60 启用延迟纯系 upstream 下游使用门**
+**关键线索**：iod 230460 处 5→6 切换——启用 230480 紧随 iod-6 集轮换完成——**iod 一致性/稳定性门**系最精终嫌疑
+**残余三嫌疑**：①iod 切换失效逻辑（upstream correction 重置）②星历完成时序（binex nav 子帧旋转——EPHTIME 已仿真但时效存疑）③SSR update 标志门
+**战役状态**：全推送·master 绿——机理勘探至最深层——修复蓝图完备
