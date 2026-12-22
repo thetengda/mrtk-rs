@@ -1327,7 +1327,16 @@ pub fn process_epoch(
     // information (posvar pinned at 300-600 m² for 39 minutes, AR blocked by the
     // posvar gate, 12-27)
     if rtk.opt.dynamics {
-        if rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0 {
+        // fidelity: upstream mrtk_rtkpos.c:583-602 — dynamics mode initializes once,
+        // then resets whenever the position variance blows up (var > VAR_POS);
+        // the full 9-state position/velocity/acceleration propagation is the
+        // documented deep-water ticket (NFREQ3_PLAN.md 12-23 blueprint)
+        let mut var = 0.0;
+        for k in 0..3 {
+            var += rtk.p[k + k * NX];
+        }
+        var /= 3.0;
+        if (rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0) || var > VAR_POS {
             for k in 0..3 {
                 initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
             }
