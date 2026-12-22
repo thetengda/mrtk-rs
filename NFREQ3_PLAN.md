@@ -1778,3 +1778,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **上游 post 免疫机理候选**：post 预装配信道序列（clas_l6seq #373）——消息按内容时间**原子可用**——无解码扩展——**严格帧 pacing 的扩展差系 realtime-only artifact**
 **FEEDALL 缺陷在案**：bank 代际覆盖——非正解——正解候选：前瞻 margin 喂流（epoch+35-40 帧——覆盖最大扩展）使消息完整性逼近 post
 **当前在跑**：strict+NO_VINTAGE+gate60——若覆盖保持+精度恢复则严格路径可行——否则转 margin 前瞻路径
+
+
+## strict 路径终审与战略转向（12-26 20:10）
+
+**upstream realtime 参考决定性事实**：rtkrcv_clas_ref.nmea 16h 窗口 **3598/3598 全程连续零缺口**·fixed 3516（97.6%）——upstream realtime 无 10s 边界缺口——我方 strict 缺口系**非忠实 artifact**
+**strict+novintage+gate60 反直觉恶化**（RMS 0.63 vs 无门 0.386）——机理未明——混合代窗口内固定事件质量差候选
+**终审判词**：strict/post 纯化路径收益递减——**master 默认（catchup+vintage+gate60）已通过 upstream 判据（0.096）**——strict 深调登记为开放调查（非测试复现必需）——**战略转向广度线**（变体矩阵/rtksvr 基础设施/VRS-MADOCA——全量重写目标直接面）
+**开放调查登记**：混合代容忍差——upstream 重对齐链在部分解码窗内回退一致旧代而我方失败——嫌疑精锁 get_close 系列在部分代的检索细节（age-0 语义/重对齐触发条件）——开门对照点：upstream bank 条目生命周期（条目何时入 bank/覆写粒度）
