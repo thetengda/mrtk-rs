@@ -221,14 +221,6 @@ fn postfix_chi_sq(
     }
 }
 
-fn first_epoch_gps_s(now: f64) -> f64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static FIRST: AtomicU64 = AtomicU64::new(0);
-    let bits = now.to_bits();
-    let _ = FIRST.compare_exchange(0, bits, Ordering::SeqCst, Ordering::SeqCst);
-    f64::from_bits(FIRST.load(Ordering::SeqCst))
-}
-
 pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     let nx = eng.layout.nx();
     let tt = if eng.prev_time == 0.0 {

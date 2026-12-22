@@ -2127,10 +2127,9 @@ fn main() {
         if let Ok(w) = std::env::var("IONO_T") {
             let scan_mode = w == "scan";
             let t0 = w.parse::<f64>().unwrap_or(f64::NAN);
-            if scan_mode || t0.is_finite() {
-                if (sec as f64 - t0).abs() < 0.5
-                    || (scan_mode && sec % 300 == 0)
-                {
+            if (scan_mode || t0.is_finite())
+                && ((sec as f64 - t0).abs() < 0.5 || (scan_mode && sec % 300 == 0))
+            {
                     let layout = &eng.layout;
                     let mut rows: Vec<(usize, f64)> = Vec::new();
                     for si in 0..eng.ssat.len() {
@@ -2155,7 +2154,6 @@ fn main() {
                             );
                         }
                     }
-                }
             }
         }
         if std::env::var("COV_DEBUG").is_ok() && n_epochs.is_multiple_of(20) {
