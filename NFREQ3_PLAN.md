@@ -2426,3 +2426,11 @@ upstream mrtk_vrs.c 机制行级：
 - **机制全链落地**：chisqr 表+post-fix 残差重算（xa 位置 zdres+ddres 全链）+归一化+接受门——ddres_x 增返 nb 频率行计数——构建/测试全绿（行为守恒：默认关闭）
 - **标定缺口定量实锤**：chi 分布 med 3.14/p90 18.7（cnt 4-6）——正确固定亦 ~3x 膨胀——**根因：vv 分母仅测量协方差对角·缺 H P H' 新息项**——upstream filter2 协方差链系剩余工作——5.0 门过度拒绝（fixed 3313→2022·RMS 未改善）——门暂置 env opt-in（VRS_FIXCHI）
 - 下一开门：新息协方差完整链（H P H' 项——filter2 移植或 Q 阵传递）——或 upstream trace chi 分布对照标定
+
+
+## chi 验证标定决胜——误差模型真凶+防线贯通（12-23 02:40）
+
+- **真凶定罪**：upstream 验证传 P=NULL（R-only 正确——HPH' 假说否决）——chi 3x 膨胀系**误差模型差配**（upstream phase 0.01+0.005/el vs 我方 0.003——比率吻合）
+- **终态**：upstream kalman_filter 误差模型折叠为 harness 默认+fixchi=5.0 启用——fixed **3458/3580（97%）**·skip-90 RMS **0.32→0.27**——chi 防线端到端贯通
+- 分窗：late 窗 med3d 0.093 保持·mid 窗 0.36（被拒固定回退未收敛浮点——收敛深度系剩余主缺口·与 f9p TTFF 同族）
+- 下一开门：①浮点收敛深度（跨引擎公共病）②chi 门与 PAR/posvar 门协同调谐③240 历元中段 mid 窗reject 剖面

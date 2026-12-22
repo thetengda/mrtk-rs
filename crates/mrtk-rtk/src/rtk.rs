@@ -1566,6 +1566,9 @@ pub fn process_epoch(
             if ncp > 3 && nv2 >= ncp {
                 let mut vv = 0.0;
                 let mut cnt = 0usize;
+                // fidelity: upstream passes P=NULL in the validation recompute
+                // (mrtk_vrs.c:2487) — the covariance is the measurement covariance
+                // diagonal only, exactly as upstream
                 for i in 0..ncp {
                     let q = r2[i + i * nv2];
                     if q > 0.0 {

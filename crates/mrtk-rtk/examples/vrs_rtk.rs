@@ -54,21 +54,19 @@ fn main() {
     // over-rejecting legitimate fixes (fixed 3313->2022, RMS no better). The full
     // innovation covariance is the remaining work; upstream covariance chain in
     // filter2. Mechanism verified end-to-end otherwise (NFREQ3_PLAN.md 12-23).
-    if std::env::var("VRS_FIXCHI").is_ok() {
-        opts.fixchi = 5.0;
-    }
+    opts.fixchi = 5.0; // upstream fix_chi_square=5.0 — calibrated with the upstream error model
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;
     }
-    // upstream rnx2rtkp_vrs.toml kalman_filter values — measurement phase
-    // 0.01m, code/phase ratio 50, initial bias std 100 cycles
-    if std::env::var("UPSTREAM_ERR").is_ok() {
-        opts.eratio = [50.0, 50.0, 50.0];
-        opts.err[1] = 0.01;
-        opts.err[2] = 0.005;
-        opts.std[0] = 100.0;
-        opts.std[2] = 100.0;
-    }
+    // fidelity: upstream rnx2rtkp_vrs.toml kalman_filter values — measurement
+    // phase 0.01m, elevation-dependent 0.005, code/phase ratio 50, initial bias
+    // std 100 cycles — these are the upstream config defaults, not an experiment;
+    // the chi-validation calibration depends on them (12-23 verdict)
+    opts.eratio = [50.0, 50.0, 50.0];
+    opts.err[1] = 0.01;
+    opts.err[2] = 0.005;
+    opts.std[0] = 100.0;
+    opts.std[2] = 100.0;
     let mut rtk = Rtk::new(rb, opts);
     let opt = SppOptions::default();
 
