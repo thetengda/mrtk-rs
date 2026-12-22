@@ -18,7 +18,7 @@ pub struct SsatAr {
     pub fix: Vec<u8>,
 }
 
-// fidelity: mrtk_ppp_rtk.c qf[6][60] — F-distribution ratio-test thresholds by significance level (rows: 0.1%/0.5%/1%/2.5%/5%/10%) and dof nb-1
+// fidelity: mrtk_ppp_rtk.c qf[6][60] — F-distribution ratio-test thresholds by significance level (rows: 0.1%/0.5%/1%/5%/10%/20% — upstream alpha index 0..5) and dof nb-1
 pub const QF: [[f64; 60]; 6] = [
     [
         405284.07, 999.00, 141.11, 53.44, 29.75, 20.03, 15.02, 12.05, 10.11, 8.75, 7.76, 7.00,

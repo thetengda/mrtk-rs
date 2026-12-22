@@ -516,6 +516,7 @@ fn main() {
     };
 
     let mut out = String::new();
+    let mut statout = String::new();
     let mut last_valid = [rr0[0], rr0[1], rr0[2]];
     let mut n_epochs = 0usize;
     let mut float_count = 0usize;
@@ -2417,6 +2418,55 @@ fn main() {
                 "{} {:.4} {:.4} {:.4} {} {:.2}\n",
                 sec, ox, oy, oz, eng.sol.stat, eng.sol.ratio
             ));
+            // fidelity: upstream $SAT solution-status records (mrtk_rtkpos.c
+            // fp_stat) — the check_vrs_qzs_freq.py family reads id/freq/vsat/fix
+            // (fields 3/4/9/11). deviations on record: az and resp/resc are not
+            // tracked per-satellite in the engine (0.0 written — the checks do
+            // not read them); week/tow use the continuous harness time scale.
+            {
+                let week = ((sec - 315964800) / 604800) as i32;
+                let tow = (sec - 315964800) as f64 - week as f64 * 604800.0;
+                for o in epobs.iter() {
+                    let si = (o.sat - 1) as usize;
+                    if si >= eng.ssat.len() {
+                        continue;
+                    }
+                    let ss = &eng.ssat[si];
+                    let Some((osys, oprn)) = mrtk_io::sig::satno2sysprn(o.sat) else {
+                        continue;
+                    };
+                    let sysch = match osys {
+                        mrtk_io::NavSys::Gps => 'G',
+                        mrtk_io::NavSys::Glo => 'R',
+                        mrtk_io::NavSys::Gal => 'E',
+                        mrtk_io::NavSys::Cmp => 'C',
+                        mrtk_io::NavSys::Qzs => 'J',
+                        _ => '?',
+                    };
+                    let id = format!("{}{:02}", sysch, oprn);
+                    for f in 0..3usize {
+                        if o.p.get(f).copied().unwrap_or(0.0) == 0.0
+                            && o.l.get(f).copied().unwrap_or(0.0) == 0.0
+                        {
+                            continue;
+                        }
+                        let vsat = if f < ss.vsat.len() && ss.vsat[f] { 1 } else { 0 };
+                        let fix = if f < ss.fix.len() { ss.fix[f] } else { 0 };
+                        let snr = o.snr.get(f).copied().unwrap_or(0.0);
+                        let lock = if f < ss.lock.len() { ss.lock[f] } else { 0 };
+                        let slip = if f < ss.slip.len() { ss.slip[f] & 3 } else { 0 };
+                        let outc = if f < ss.outc.len() { ss.outc[f] } else { 0 };
+                        let cc = o.code.get(f).copied().unwrap_or(0);
+                        let c1 = ((cc >> 8) & 0xff) as u8 as char;
+                        let c2 = (cc & 0xff) as u8 as char;
+                        statout.push_str(&format!(
+                            "$SAT,{},{:.3},{},{},{:.1},{:.1},{:.4},{:.4},{},{:.1},{},{},{},{},{},{},{}{}\n",
+                            week, tow, id, f + 1, 0.0, ss.el.to_degrees(), 0.0, 0.0,
+                            vsat, snr, fix, slip, lock, outc, 0, 0, c1, c2
+                        ));
+                    }
+                }
+            }
             if std::env::var("IONO_DUMP").is_ok() {
                 // iono state trajectory per satellite — unified-theory test:
                 // upstream residuals stay within ±0.01m all run
@@ -2522,6 +2572,7 @@ fn main() {
         println!("{line}");
     }
     std::fs::write("/tmp/ppprtk_full.pos", &out).unwrap();
+    std::fs::write("/tmp/ppprtk_full.stat", &statout).unwrap();
     println!("positions written: {} epochs", out.lines().count());
     if std::env::var("NMSGDUMP").is_ok() {
         eprintln!(
