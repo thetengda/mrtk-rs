@@ -397,7 +397,10 @@ fn main() {
         ionoopt_iflc: false,
     };
     let ddopt = DdresOpt {
-        nf: 3,
+        // variant gate NF: single-frequency sf mode (upstream signals list
+        // trimmed to L1-only — claslib_ppp_rtk_sf). nf drives the engine's
+        // frequency loops end-to-end; slot-1/2 lanes empty out upstream of it
+        nf: std::env::var("NF").ok().and_then(|v| v.parse().ok()).unwrap_or(3),
         iono_est: iono_flag,
         trop_est: false, // fidelity: upstream tropopt=off — zero trop states
         trop_estg: false,
@@ -943,6 +946,17 @@ fn main() {
             // (conf systems) — Galileo uses the E1/-/E5a slot layout
             if sys != NavSys::Gps && sys != NavSys::Qzs && sys != NavSys::Gal {
                 continue;
+            }
+            // variant gate SNRMIN: upstream snr_mask rover_enabled mode
+            // (snrmask_45 test — flat 45 dB-Hz on all bands). observations
+            // below the mask are excluded before any processing
+            if let Ok(v) = std::env::var("SNRMIN") {
+                if let Ok(thr) = v.parse::<f64>() {
+                    let s0 = o.snr[0];
+                    if s0 > 0.0 && s0 < thr {
+                        continue;
+                    }
+                }
             }
             // EPHTIME: native ephemeris-arrival gating — availability table
             // prescanned from the stream (gate key: internal sat no, value:
@@ -2368,6 +2382,18 @@ fn main() {
         for (&sec, epobs) in epochs.iter() {
             if have.contains(&sec) {
                 continue;
+            }
+            // TSTEP fidelity: off-grid epochs produce no output at all in
+            // upstream -ti mode — the fallback must not resurrect them
+            let tstep: i64 = std::env::var("TSTEP")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1);
+            if tstep > 1 {
+                let first_sec = *epochs.keys().next().unwrap_or(&0);
+                if (sec - first_sec) % tstep != 0 {
+                    continue;
+                }
             }
             let mut spobs: Vec<mrtk_spp::SppObs> = Vec::new();
             for o in epobs.iter() {
