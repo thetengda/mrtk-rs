@@ -48,6 +48,15 @@ fn main() {
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;
     }
+    // upstream rnx2rtkp_vrs.toml kalman_filter values — measurement phase
+    // 0.01m, code/phase ratio 50, initial bias std 100 cycles
+    if std::env::var("UPSTREAM_ERR").is_ok() {
+        opts.eratio = [50.0, 50.0, 50.0];
+        opts.err[1] = 0.01;
+        opts.err[2] = 0.005;
+        opts.std[0] = 100.0;
+        opts.std[2] = 100.0;
+    }
     let mut rtk = Rtk::new(rb, opts);
     let opt = SppOptions::default();
 
