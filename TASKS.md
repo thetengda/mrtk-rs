@@ -3,8 +3,8 @@
 ## 战役总账（upstream 判据终审）
 - **239Q：双 PASS**——abs 4.58/7.37cm（tol 9）·rel skip-90 0.096（tol 0.10）
 - **st12：双 PASS**——abs 4.57/8.67cm（tol 12）·rel skip-90 0.107（tol 0.15）
-- **vrs RTK 车道：双判据全 PASS（12-23 里程碑）**——skip-90 RMS **0.056**（tol 0.10）·fix rate delta **-4.38%**（tol -5%）·fixed 3367/3580·3D Max 26cm·整数向量与 upstream 逐位一致
-  - 决胜三连：per-constellation 配对（v1 跨系统混对 ISB 污染定罪）+逐星电离层状态移植+std[1]=0.01
+- **vrs RTK 车道：upstream 级复现达成（12-23 决战收官）**——skip-90 RMS **0.048**·fix rate delta **-0.11%**·fixed **3575/3580（99.9%）**·TTFF **epoch 1**（upstream 5）·3D Max 21.5cm
+  - 决胜四连：per-constellation 配对（v1 跨系统混对 ISB 污染定罪）+逐星电离层状态移植+std[1]=0.01+**resamb 返回语义定罪**（DD 对数 vs 布尔——PAR 覆盖首通之 bug）
 - 157U：三赢 upstream·022Q 主判据 PASS
 
 ## 队列（价值序）
