@@ -2189,6 +2189,9 @@ fn main() {
                 1
             },
             thresar: 3.0,
+            // variant gate ALPHAAR: upstream opt.alphaar — qf-table row index
+            // (base conf alpha="10%" → 4; alpha_0p1 variant → 0)
+            alphaar: std::env::var("ALPHAAR").ok().and_then(|v| v.parse().ok()).unwrap_or(4),
             thres_fix: 5.0,
             posvar_ar_gate: 0.0,
             maxinno: 30.0,
@@ -2263,6 +2266,7 @@ fn main() {
                         glomodear: inp.glomodear,
                         qzsmodear: inp.qzsmodear,
                         thresar: inp.thresar,
+                        alphaar: inp.alphaar,
                         thres_fix: 5.0,
                         posvar_ar_gate: inp.posvar_ar_gate,
                         maxinno: inp.maxinno,

@@ -154,6 +154,10 @@ pub struct EpochInput<'a> {
     pub glomodear: i32,
     pub qzsmodear: i32,
     pub thresar: f64,
+    /// fidelity: upstream rtk->opt.alphaar — significance-level row of the
+    /// F-test qf table (claslib base conf alpha="10%" → row 4; the alpha
+    /// variant alpha="0.1%" → row 0). thres=qf[alphaar][nb-1]
+    pub alphaar: usize,
     /// post-fix validation chi threshold (upstream maxinno_ext[4] default 5.0)
     pub thres_fix: f64,
     pub posvar_ar_gate: f64,
@@ -1214,8 +1218,8 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                 let b: Vec<f64> = f_out[..pairs.nb].to_vec();
                 // fidelity: upstream thres=qf[alphaar][nb-1] — F-test table
                 // (alphaar=4 for the claslib 10% config), not a fixed 3.0
-                let thres = if pairs.nb >= 2 && pairs.nb - 1 < 60 {
-                    crate::resamb::QF[4][pairs.nb - 1]
+                let thres = if inp.alphaar < 6 && pairs.nb >= 2 && pairs.nb - 1 < 60 {
+                    crate::resamb::QF[inp.alphaar][pairs.nb - 1]
                 } else {
                     inp.thresar
                 };
@@ -1243,6 +1247,16 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     }
                 }
                 eng.sol.ratio = res.ratio;
+                // fidelity: upstream trace level-3 validation-failure line —
+                // the claslib_ppp_rtk_alpha test greps "nb=14 thres=5.93" from
+                // the trace (alpha="0.1%" row 0 at nb=14). TRACEAR=1 emits to
+                // stderr; s printed as s[1]/s[0] per the upstream format
+                if !res.fixed && std::env::var("TRACEAR").is_ok() {
+                    eprintln!(
+                        "ambiguity validation failed (nb={} thres={:.2} ratio={:.2} s={:.2}/{:.2})",
+                        pairs.nb, thres, res.ratio, s_out[1], s_out[0]
+                    );
+                }
                 // fidelity: upstream validates the fix by POST-fix chi-square —
                 // residuals recomputed against the fixed solution (linear
                 // measurement model: v_fix = v - H·(xa-x)), normalized by the
@@ -1425,8 +1439,8 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                 let mut s2 = vec![0.0f64; 2];
                                 if lambda_search(pairs2.nb, &y2, &mut qb2, &mut f2, &mut s2) == 0 {
                                     let b2: Vec<f64> = f2[..pairs2.nb].to_vec();
-                                    let thres2 = if pairs2.nb >= 2 && pairs2.nb - 1 < 60 {
-                                        crate::resamb::QF[4][pairs2.nb - 1]
+                                    let thres2 = if inp.alphaar < 6 && pairs2.nb >= 2 && pairs2.nb - 1 < 60 {
+                                        crate::resamb::QF[inp.alphaar][pairs2.nb - 1]
                                     } else {
                                         inp.thresar
                                     };
