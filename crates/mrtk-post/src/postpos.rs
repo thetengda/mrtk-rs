@@ -353,6 +353,8 @@ fn procpos_rtk(
         glomodear: pop.glomodear,
         bdsmodear: pop.bdsmodear,
         minfixsats: pop.minfixsats,
+        alphaar: 6,
+        dynamics: pop.dynamics != 0,
     };
     let mut rtk = Rtk::new(base_pos, ropt);
     let opt = SppOptions::default();
