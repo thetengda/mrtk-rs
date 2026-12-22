@@ -50,3 +50,9 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 3. snr_mask 消费链——snrmask 族
 4. reset_interval 周期重置——regularly
 5. vrs 变体矩阵启动（基线已 PASS——变体增量小）——**vrs beta=10 衰减移植落地**（mrtk_vrs.c:362-441·回归在跑）
+
+## 开放调查：QZSS L2 改正链分歧（12-23 qzs_ar_off 复测采收）
+- 实证：我方 freq3（L2 槽）valid 记录 1780——upstream 判据期望 0
+- 数据侧：rinex J 含 L2X 观测——数据存在
+- 机理疑链：sf-doc 2.1——CLAS 偏差无效的频率被丢弃（upstream L2 或无匹配偏差）——我方或错误应用偏差/或偏差匹配语义分歧——**影响 base 车道测量内容**——高优先调查项
+- qzs_ar_off 行为断言（--no-fix）PASS——freq3 系唯一 FAIL 项
