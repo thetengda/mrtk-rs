@@ -44,7 +44,11 @@ fn main() {
     // base position from the VRS rinex header APPROX POSITION XYZ
     let rb = read_base_pos(&format!("{data}/{base_file}"));
     eprintln!("base pos: {rb:?}");
-    let mut rtk = Rtk::new(rb, RtkOptions::default());
+    let mut opts = RtkOptions::default();
+    if std::env::var("NO_POSVAR_GATE").is_ok() {
+        opts.thresar1 = 0.0;
+    }
+    let mut rtk = Rtk::new(rb, opts);
     let opt = SppOptions::default();
 
     let mut out = String::new();
