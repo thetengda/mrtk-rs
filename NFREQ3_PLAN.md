@@ -1661,3 +1661,20 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **广度开幕**：349AB 双轨在跑——上游金标 replay（work349·无 tag 时标——例外候选在案）+我方 harness（7200 历元 2 小时数据集）——022Q 队列随后
 **注意**：349AB replay 无 ::T 时标（tag 文件不存在）——流对齐精度略降——对照解释须留意——例外登记待对照结果
 **资产**：/tmp/pos_final239.pos（默认路径终审）
+
+
+## ★★★★★★★★ 方法学革命——post 模式权威对照链落成（12-26 15:30）
+
+**重大架构发现**：上游集成测试（448 ctest）系 **`mrtk post` 后处理**（直读 bnx+nav+l6——无壁钟回放无 tag 依赖）——非我方此前用的实时回放——**上游权威参考系 ref_L6_bnx.nmea 等后处理产物**
+**方法学验证**：本地重打 post 239Q——vs 上游 committed 参考 **3D RMS 0.035 PASS**——上游测试基础设施本地复现走通
+**我方 239Q vs 上游权威参考**（compare_nmea.py  upstream 判据）：
+| 口径 | 结果 | 判决 |
+|---|---|---|
+| skip-epochs 90（收敛后） | **3D RMS 0.096 PASS**（容差 0.10） | ✅ 上游判据通过 |
+| 全程 RMS | 0.149 | ⚠ 首历元 6.76m 冷启动毛刺主导 |
+| 中会话 median/max | 0.076/0.294 | cm 级一致+尾部残余 |
+
+**冷启动毛刺定罪**：首历元未初始化滤波器输出——上游 post 无此毛刺——**A3 type5 回退缺失同族分歧**——登入 AUDIT A3 证据链
+**基础设施**：`scripts/pos2nmea.py` 桥接器（ECEF pos→NMEA GGA——geoid 语义修正后验收）——upstream compare 工具链直接可用——**对照基础设施永久化**
+**参考生成管线**：`mrtk post -k conf/claslib/rnx2rtkp.toml -ts <窗口> -te -ti 1 -o out.nmea <bnx> <nav> <l6>`——st12（349AB·正确窗 2019/12/15 01:00——此前 replay 窗口全错）+022Q（L1CL5 配置）在跑
+**022Q/349AB 定性翻案**：非 VRS-only——系 st12/l1cl5 正式集成测试数据集——replay 方法学错误导致的零固定误判作废
