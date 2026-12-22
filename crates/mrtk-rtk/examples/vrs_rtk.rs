@@ -64,6 +64,7 @@ fn main() {
     // NFREQ3_PLAN.md 12-23); process noise prn[1]=0.001 iono_max=0.05 per conf
     opts.iono_est = true;
     opts.prn[1] = 0.001;
+    opts.std[1] = 0.01; // upstream conf initial-state std iono 0.01m
     opts.prnionomax = 0.05;
     // fix-and-hold implemented (holdamb wiring) but NOT enabled: activation
     // regressed fixed 3460->89 (12-23 experiment) — hold constraint poisons the

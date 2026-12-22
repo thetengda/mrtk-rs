@@ -1380,7 +1380,11 @@ pub fn process_epoch(
     // several DD pairs incl. GPS L1 when QZSS participates) — ratio 1.7 vs
     // 5.2 GPS-only. upstream reference_type=CLAS/ISB handling of the
     // semicodeless half-cycle states is the open investigation (12-23)
-    let qzs_on = std::env::var("VRS_QZS").is_ok();
+    // QZSS graduated to default-on (12-23): per-constellation pairing + iono
+    // states made the multi-GNSS lane strictly best — skip-90 RMS 0.083 vs
+    // 0.096 GPS-only, integer vectors matching upstream exactly. NO_QZS kept
+    // as an ablation probe
+    let qzs_on = std::env::var("NO_QZS").is_err();
     let in_lane = |sat: i32| (1..=32).contains(&sat) || ((96..=105).contains(&sat) && qzs_on);
     let mut rover_s: Vec<&Obs> = rover.iter().copied().filter(|o| in_lane(o.sat)).collect();
     rover_s.sort_by_key(|o| o.sat);
