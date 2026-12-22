@@ -1722,3 +1722,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **定罪方向**：022Q 系 **L1CL5 信号配置变体**（rnx2rtkp_L1CL5.toml——L1C/L5 配对·QZSS L1/L5）——我方 harness 行标准配对——**信号配置对齐系该数据集下一工作项**——E 常值偏移系配置差指纹候选
 **资产**：/tmp/pos_022.pos·our022.nmea·ref_post_022Q.nmea（上游自产参考重打验证 RMS 0.040 PASS）
 **战役状态**：239Q 判据 PASS·022Q dm 级逼近（0.099 median）·st12 管线打通——**三数据集复现面展开**
+
+
+## 022Q 信号配置规格锁定（12-26 17:10——下窗口开门即实施）
+
+**L1CL5 vs base 配置差**：`signals` 少 **J2X**——QZSS 配对 L1+L5 非 L1+L2——GPS 仍 G1C+G2W——Galileo 不变
+**实施规格**：harness sigplan 需 QZSS-L1L5 env 变体——resolve_slots3/配对链/偏差应用全路径——**前车之鉴在案**：239Q 上 L5 启用实验 fixed=4 崩溃（QZSS semantic-f1 行中毒——行形成正确性须先行验证）——本次须先验 022Q 流确实携带 QZSS L5 观测
+**候选捷径**：022Q binex 观测流审阅——若 QZSS L5 观测缺失/单薄则配对议题退化
+**开门队列**：①022Q 信号配置对齐（L1L5 变体）②st12 时标语义深调③claslib 变体矩阵普查（sf/slip0/alpha/30s 各配置差一行级）④冷启动毛刺（A3 族）
