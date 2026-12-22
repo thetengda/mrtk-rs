@@ -2299,3 +2299,11 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - upstream 参考 ref_VRS.nmea：3575/3580 全固定——**AR 系下一缺口**——RtkOptions 默认 vs upstream vrs 配置（partial_ar/min_amb=6/lock=5/alpha10%/hold0.001/signals G1C-G2W-E1C-E5Q-E7Q-J1C-J5Q-J2X）映射工作票在案
 - float 轨迹垂直偏差显著——引擎多 GNSS/多频配置与上游信号计划对齐系关键路径
 - 生成侧（cssr2rtcm3）系独立子票——消费侧先行策略落地
+
+
+## VRS 消费侧破冰——引擎固定+精度验证（12-27 19:10）
+
+- **rover 文件定罪**：conv239 转换缺 QZSS/多普勒——上游原始 0627239Q.obs 一剂——fixed 0→**1264/3599（35%）**
+- **fixed-vs-fixed 精度终审（1245 双固定历元）**：med3d **0.116m**——meanENU **E+0.4cm N±0 U+9.4cm**——**水平 cm 级完美**——垂直 +9.4cm 系统差（与 f9p 垂直家族同征候——跨引擎复现系重大机理线索）
+- 缺口：fix 率 35% vs upstream ~100%（AR 深度）+垂直系统差+float 历元偏差
+- 终审矩阵：rinex skip-90 **PASS 0.088**·f9p abs FAIL 33.4/38.3（垂直在案不变）——行为守恒全阵锁定
