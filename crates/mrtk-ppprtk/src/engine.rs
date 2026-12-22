@@ -964,10 +964,15 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         // AR past maturity cures 239Q 0.341m→0.071m). Until stream timing is bit-
         // faithful, emulate the maturity delay: suppress AR for the first 60s after
         // filter start. MIN_AR_T overrides with an absolute gps-time gate.
+        // 12-26 verdict: a blanket time gate is NOT acceptable as default — it
+        // trades one fixation lottery for another (157U regression: fixed 3437→
+        // 3254, dist 0.043→0.207m). The maturity mechanism is proven (239Q
+        // 0.341→0.071m with late fixation) but the correct implementation is
+        // feed-timing fidelity, not time gates. MIN_AR_T stays as experiment-only.
         let min_ar_t: f64 = std::env::var("MIN_AR_T")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or_else(|| first_epoch_gps_s(inp.time_gps_s) + 60.0);
+            .unwrap_or(0.0);
         if pairs.nb >= inp.minamb.max(2) && inp.time_gps_s >= min_ar_t {
             let (y, mut qb, _qab) = resamb_assemble(&eng.x, &eng.p, &eng.layout, &pairs, nx);
             // lambda integer search — reuse the mrtk-rtk implementation through
