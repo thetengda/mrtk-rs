@@ -2239,3 +2239,11 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - **239Q rinex 0.0686 PASS**（0.127→0.069——PCV 激活红利——**超越 binex 车道**——车道降级病灶愈合）
 - 239Q abs 判据待复测——f9p PCV 验证在跑
 **PCV 量级实采**：TRM55971 PCO U 64mm·PCV max 6.9mm——cm 级修正——非 f9p 垂直 43cm 主因（垂直残余独立攻坚在案）
+
+
+## f9p 垂直残余攻坚——隔离矩阵+upstream 垂直轨迹实采（12-27 15:00）
+
+**隔离判决**：NO_GAL 垂直 1σ 34.1cm vs 含 Galileo 33.4cm——**Galileo 三度平反**——垂直系统系在 GPS/QZSS 车道本体
+**upstream 垂直轨迹实采**：upstream 自身垂直收敛 +0.07/+0.10——非完美——我方 +33/35cm——**真实差分 ~25cm**
+**我方垂直剖面**：+0.28→+0.42 振荡漂移·水平已 cm——**垂直不稳定+缓升**——fix 间歇脱落（q1↔q2）在案
+**候选窄谱**：①trop/iono 改正时间漂移（minute-1 验证过·late-epoch 未验——对照探针在跑）②ztd 估计配置差（upstream f9p trop="off"——我方估计链差）③compdisp comp 零值嫌疑（probe 恒 0.0000——meas-mode 电离层时间变化补偿链）
