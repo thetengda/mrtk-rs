@@ -1,0 +1,111 @@
+// VRS-RTK consumption-side harness — reproduces upstream claslib_vrs_rtk tests:
+// standard RTK positioning of a real rover against a virtual reference station
+// observation set generated from CLAS corrections (ssr2obs artifact).
+// upstream reference: tests/data/claslib/ref_VRS.nmea (rnx2rtkp_vrs.toml config)
+use mrtk_core::coord::ecef2pos;
+use mrtk_io::rinex_obs::read_rinex_obs;
+use mrtk_nav::satpos::NavSys;
+use mrtk_io::rinex_nav::read_rinex_nav;
+use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
+use mrtk_spp::{pntpos, SppObs, SppOptions};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+fn main() {
+    let data = std::env::var("DATA_DIR").unwrap_or_else(|_| ".".into());
+    let rover_file = std::env::var("ROVER_FILE").unwrap_or_else(|_| "conv239.obs".into());
+    let base_file = std::env::var("BASE_FILE").unwrap_or_else(|_| "vrs2019239Q.obs".into());
+    let nav_file = std::env::var("NAV_FILE").unwrap_or_else(|_| "sept_2019239.nav".into());
+    let rover = read_rinex_obs(&Path::new(&format!("{data}/{rover_file}"))).expect("rover obs");
+    let base = read_rinex_obs(&Path::new(&format!("{data}/{base_file}"))).expect("base obs");
+    let nav = read_rinex_nav(Path::new(&format!("{data}/{nav_file}"))).expect("nav");
+    eprintln!("loaded: rover={} base={} epochs r/b pending", rover.len(), base.len());
+
+    let mut re: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
+    for o in &rover {
+        re.entry((o.time.sec, (o.time.frac * 1e6) as i64))
+            .or_default()
+            .push(o);
+    }
+    let mut be: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
+    for o in &base {
+        be.entry((o.time.sec, (o.time.frac * 1e6) as i64))
+            .or_default()
+            .push(o);
+    }
+    let repochs: Vec<_> = re.values().collect();
+    let bepochs: Vec<_> = be.values().collect();
+    eprintln!("epochs: rover={} base={}", repochs.len(), bepochs.len());
+
+    // base position from the VRS rinex header APPROX POSITION XYZ
+    let rb = read_base_pos(&format!("{data}/{base_file}"));
+    eprintln!("base pos: {rb:?}");
+    let mut rtk = Rtk::new(rb, RtkOptions::default());
+    let opt = SppOptions::default();
+
+    let mut out = String::new();
+    out.push_str("# sec x y z type ratio\n");
+    let mut nf = 0usize;
+    let mut nflt = 0usize;
+    let mut nep = 0usize;
+    for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {
+        let spobs: Vec<SppObs> = robs
+            .iter()
+            .filter(|o| o.p[0] != 0.0)
+            .map(|o| SppObs {
+                time: o.time,
+                sat: o.sat,
+                sys: NavSys::Gps,
+                p: o.p[0],
+                p2: 0.0,
+                snr: o.snr[0],
+            })
+            .collect();
+        let Some(spp) = pntpos(&spobs, &nav, &opt, &nav.ion_gps) else {
+            continue;
+        };
+        let rv: Vec<&mrtk_io::rinex_obs::Obs> = (*robs).clone();
+        let bv: Vec<&mrtk_io::rinex_obs::Obs> = (*bobs).clone();
+        let time = robs[0].time;
+        if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, &nav, &spp.rr) {
+            nep += 1;
+            if fixed {
+                nf += 1;
+            } else {
+                nflt += 1;
+            }
+            out.push_str(&format!(
+                "{:.3} {:.4} {:.4} {:.4} {} {:.2}\n",
+                time.sec as f64 + time.frac,
+                rr[0],
+                rr[1],
+                rr[2],
+                if fixed { 1 } else { 2 },
+                rtk.ratio
+            ));
+        }
+    }
+    std::fs::write("/tmp/vrs_rtk.pos", &out).expect("pos write");
+    eprintln!("epochs run: {nep} fixed: {nf} float: {nflt}");
+    println!("done");
+}
+
+fn read_base_pos(path: &str) -> [f64; 3] {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    for line in text.lines() {
+        if line.contains("APPROX POSITION XYZ") {
+            let mut v = [0.0; 3];
+            for (i, x) in v.iter_mut().enumerate() {
+                *x = line[i * 14..(i * 14 + 14).min(line.len())]
+                    .trim()
+                    .parse()
+                    .unwrap_or(0.0);
+            }
+            return v;
+        }
+        if line.contains("END OF HEADER") {
+            break;
+        }
+    }
+    [0.0; 3]
+}

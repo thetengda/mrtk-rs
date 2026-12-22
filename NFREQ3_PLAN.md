@@ -2291,3 +2291,11 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 3. cssr2osr/ssr2rtcm 生成侧移植（VRS 全链）
 4. vintage 机理终案
 5. sf 单频深水区
+
+
+## VRS 消费侧 harness 落地——里程碑（12-27 18:40）
+
+- **vrs_rtk harness 端到端贯通**：3509 历元全产出（float）——rover 0627239Q.obs+base vrs2019239Q.obs（ssr2obs 虚拟站·Tsukuba 位置 -3957235/3310368/3737530）
+- upstream 参考 ref_VRS.nmea：3575/3580 全固定——**AR 系下一缺口**——RtkOptions 默认 vs upstream vrs 配置（partial_ar/min_amb=6/lock=5/alpha10%/hold0.001/signals G1C-G2W-E1C-E5Q-E7Q-J1C-J5Q-J2X）映射工作票在案
+- float 轨迹垂直偏差显著——引擎多 GNSS/多频配置与上游信号计划对齐系关键路径
+- 生成侧（cssr2rtcm3）系独立子票——消费侧先行策略落地
