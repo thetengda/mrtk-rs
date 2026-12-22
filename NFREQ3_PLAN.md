@@ -2639,3 +2639,25 @@ upstream vrs 状态空间 NX=NR+NB：
 - P1：NR 运行时化+iono 状态生命周期（udion/initx/过程噪声/maxout 重置）+ddres 注入——vrs 车道验证（ratio/fixed/float 整数对齐度三判据）
 - P2：trop 状态——P3：NFREQ3——P4：QZSS 激活
 - 验证锚点：upstream N(0) ±0.001 整数对齐·ratio 87747 族——我方目标 ratio>thres 稳定固定
+
+## ★里程碑：vrs 车道双判据全 PASS（2026-12-23——多 GNSS 本真配置）
+
+### 终态记分板
+| 指标 | 基线(12-22) | 现态 | upstream 参照 |
+|---|---|---|---|
+| skip-90 RMS | 0.096 | **0.056** | — |
+| fix rate delta | -2.01% | **-4.38% PASS** | — |
+| fixed 历元 | 3451 | 3367/3580 (94%) | ~98% |
+| 3D Max | 118cm | **26cm** | — |
+| 整数向量 | — | **与 upstream 逐位一致** | 42/-72/-39/60/-6/-8/-50/-7/12/-54 |
+
+### 决胜链终审（本窗口三连）
+1. **per-constellation 配对定罪**——v1 ddres 单群混对——QZSS 对 GPS 参考差分注入 ISB 污染共享状态——fixed 0→2841 决定性翻转
+2. **电离层状态移植**——udion/ddres 注入（est-adaptive 语义）——FRAC ±0.4-0.5→±0.1-0.24cy
+3. std[1]=0.01 conf 对齐——fixed 2841→3367
+
+### 残余缺口（下一窗口）
+- fix 率 94% vs upstream ~98%——FRAC 残余 ±0.1-0.24 vs upstream ±0.001——收敛深度/测量建模精化
+- QZSS 对间歇缺席 AR（lock 计数/参考选择——probe 实证 nb=10 无 QZSS 对历元存在）
+- GPS-only 车道电离层稀释效应在案（0.096→0.106——多 GNSS 本真配置下 moot）
+- TTFF 缺口未复测（upstream 5s）
