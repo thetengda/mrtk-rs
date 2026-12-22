@@ -415,14 +415,7 @@ fn main() {
     // experiment gate: seed at the converged (wrong) fixed point to test basin
     // self-consistency — if residuals are small and position stable there, the
     // measurement model is self-consistent at a wrong position (model defect);
-    // if it drifts away, no fixed point exists (gain/dynamics defect)
-    // SEED_REF: freeze/seed at the upstream reference convergence point — the
-    // correct benchmark target (rr0 truth is 5.7m off the reference)
-    let rr0 = if std::env::var("SEED_WRONG").is_ok() {
-        [-3957206.68, 3310358.06, 3737546.72]
-    } else if std::env::var("SEED_REF").is_ok() {
-        [-3957235.38, 3310368.21, 3737529.72]
-    } else if let Ok(v) = std::env::var("RR0") {
+    let rr0 = if let Ok(v) = std::env::var("RR0") {
         let a: Vec<f64> = v.split(',').filter_map(|w| w.trim().parse().ok()).collect();
         if a.len() == 3 {
             [a[0], a[1], a[2]]
@@ -467,13 +460,7 @@ fn main() {
     // in udpos coupling; trop init 0.005; measurement phase 0.01+0.005/sin-el
     let udion_params = mrtk_ppprtk::udstate::UdionParams {
         std1: 0.01,
-        prn1: if std::env::var("IONO_FREEZE").is_ok() {
-            1e-6
-        } else if let Ok(v) = std::env::var("IONO_PRN") {
-            v.parse().unwrap_or(1e-3)
-        } else {
-            1e-3
-        },
+        prn1: 1e-3,
         prnionomax: 0.05,
         maxout: 1, // fidelity: upstream out_count=1
         adaptive: true,
@@ -1671,9 +1658,6 @@ fn main() {
                 // armor created an init/formation mismatch (rows without
                 // ambiguity states, millions-scale residuals) and is removed;
                 // the bias-validity guard below is the upstream-consistency gate
-                if std::env::var("GALF1_OFF").is_ok() && sys == NavSys::Gal && f == 1 {
-                    continue;
-                }
                 // fidelity: correction arrays are obsdef-compacted (obs-slot
                 // order) while f is the engine semantic slot — translate via
                 // slot_map (12-23: reading them unmapped cross-wired Galileo
@@ -1793,8 +1777,6 @@ fn main() {
                 let zero_mode = std::env::var("ZERO_BASELINE").is_ok();
                 let iono_c = if std::env::var("NO_IONO_CORR").is_ok() {
                     0.0
-                } else if std::env::var("FLIP_IONO").is_ok() {
-                    -osr.iono
                 } else {
                     osr.iono
                 };
