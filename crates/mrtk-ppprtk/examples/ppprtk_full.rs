@@ -2238,6 +2238,30 @@ fn main() {
         let pre_x0 = eng.x.first().copied().unwrap_or(0.0);
         let pre_p0 = eng.p.first().copied().unwrap_or(0.0);
         let nobs = inp.obs.len();
+        // variant gate REGULARLY: upstream opt->regularly periodic filter reset
+        // (#264 — rnx2rtkp_regularly.toml reset_interval=600). fidelity: zero
+        // all states, emit a Single-quality epoch, skip the measurement update;
+        // the re-init paths (x==0 detection) rebuild the filter which must
+        // re-converge — check_regularly_reset.py verifies >=4 resets/hour
+        if let Ok(v) = std::env::var("REGULARLY") {
+            if let Ok(interval) = v.parse::<i64>() {
+                if interval > 0 {
+                    let first_sec = *epochs.keys().next().unwrap_or(&0);
+                    let elapsed = sec - first_sec;
+                    if elapsed > 0 && elapsed % interval == 0 {
+                        for x in eng.x.iter_mut() {
+                            *x = 0.0;
+                        }
+                        for p in eng.p.iter_mut() {
+                            *p = 0.0;
+                        }
+                        eprintln!("regularly reset filter, sec={}", sec);
+                        out.push_str(&format!("{} {:.4} {:.4} {:.4} {} {:.2} {}\n", sec, last_valid[0], last_valid[1], last_valid[2], 5, 0.0, 0));
+                        continue;
+                    }
+                }
+            }
+        }
         // fidelity: upstream iterative rejection ring — when the residual test
         // rejects rows AND chi-square is poor, restore the pre-epoch snapshot
         // and retry without the worst offender (one net update per epoch)

@@ -20,7 +20,7 @@ def main(inp, outp):
     w = open(outp, 'w')
     for l in open(inp):
         p = l.split()
-        if len(p) < 6:
+        if len(p) < 6 or not p[0][0].isdigit():
             continue
         t = float(p[0]); typ = int(p[4])
         x, y, z = float(p[1]), float(p[2]), float(p[3])
@@ -40,7 +40,12 @@ def main(inp, outp):
         # into msl + separation so both interpretations reconstruct correctly
         # (constant separation 38.037 matches the test area to mm level)
         geoid = 38.037
-        nsat = int(p[6]) if len(p) > 6 else 12
+        # vrs pos column 7 is a float accuracy estimate, ppprtk an integer
+        # satellite count — distinguish by shape
+        try:
+            nsat = int(p[6]) if len(p) > 6 else 12
+        except ValueError:
+            nsat = 12
         line = '$GPGGA,%09.2f,%s,%s,%s,%s,%d,%d,1.0,%.3f,M,%.3f,M,1.0,' % (
             tod, latstr, ns, lonstr, ew, q, nsat, h - geoid, geoid)
         cks = 0
