@@ -1969,3 +1969,20 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **头号嫌疑修正**：载波相位车道——F9P Galileo 系 **E5b（C7Q）非 E5a**——CLAS 偏差定义于 E5a——E5b/E5a 波段错配致相位行系统性无效——加 L2C/L2W 码族差异——相位测量行全灭→DD 无法形成→SOLQ_NONE
 **upstream 对照悬念**：upstream f9p 参考固定率正常——upstream 如何处理 E5b 偏差映射系关键移植情报（conf signals 含 E7Q——sigcfg 的码-偏差映射机制须研读）
 **开门规格**：①引擎输入探针（ddmat 行数/历元）②upstream sigcfg 码映射机制研读③upstream f9p trace 的卫星使用谱
+
+
+## f9p 攻坚第一波——引擎复活+残余系统误差收窄（12-27 05:15）
+
+**修复链（两剂——已推送）**：
+1. **rinex 车道语义槽位重排**——QZSS L2 原载 L5 波长（默认 sigplan 布局 vs 对位语义布局错配）——ROWDBG 实证治愈（0.2442 正确）
+2. **RR0 初始位置硬编码定罪**——Tsukuba 坐标 vs F9P 实际 55km——网格绑错网络→全部历元 SOLQ_NONE——rinex APPROX POSITION 读取落地
+
+**战果**：resets 844→0·fixed 0→103·float 741——**引擎复活**
+
+**残余 19.6m 系统误差——证据链**：
+- SPP 行 1.81m 健康→伪距/星历/时标链正常——纯改正链病灶
+- 误差演化指纹：t0 ~0→收敛进稳定 E-15.8/U+11.7——**滤波收敛进错值非硬 datum 偏移**
+- 消融双向否决：NO_IONO_CORR fixed 103→3（iono 改正方向正确）·BIAS_EXACT 23.8m 恶化（替换必要且有益）
+- **残余嫌疑**：①轨道/钟差改正应用代际错配（iode 链 2026 数据集）②STEC/对流层网格在该区域的语义细节③L2C/L2W 替换残差结构
+
+**upstream 机制对照在案**：corrmeas 替换语义与我方全同（直读验证）——upstream f9p 固定 771/900——差距系我方特有风险

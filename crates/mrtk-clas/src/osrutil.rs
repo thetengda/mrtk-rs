@@ -95,9 +95,15 @@ pub fn bias_smode(smode_row: &[i32], sys: i32, code: i32, pbias: &[f64], invalid
     if exact != 0 && pbias.get((exact - 1) as usize).copied().unwrap_or(invalid) != invalid {
         return exact;
     }
-    for &smode in smode_row.iter().take(nsig) {
-        if smode != 0 && code_on_same_freq(sys, code, smode) {
-            return smode;
+    // experiment BIAS_EXACT: disable the same-frequency substitution — the
+    // fallback applies biases across signal types (L2W bias onto L2C
+    // observations); upstream-valid for matching-type receivers but a
+    // systematic-error suspect for mixed-signal receivers like the F9P
+    if std::env::var("BIAS_EXACT").is_err() {
+        for &smode in smode_row.iter().take(nsig) {
+            if smode != 0 && code_on_same_freq(sys, code, smode) {
+                return smode;
+            }
         }
     }
     exact
