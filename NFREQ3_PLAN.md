@@ -2126,3 +2126,10 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 - ②**测量构造/模型项**——rinex 车道几何/天线/相对论/相位缠绕应用层（239Q binex 过但 rinex 车道降 0.127 同族）
 - ③Galileo E1-only 星缺席致几何弱化（upstream n=19 含 Galileo E1-only 全员·我方缺失——非主因但降精度）
 **下窗口开门**：①我方 orb/clk+卫星位置采收 vs upstream OSRRES orb/clk+trace satpos——一项定位②若轨道对——测量构造层 modl 逐项对照
+
+
+## f9p nav 世代结构扫描——iode 嫌疑再强化（12-27 09:50）
+
+**关键事实**：f9p nav GPS 星历 toe=**02:00**（观测 00:00-00:15 的 2 小时后！）·iodes 例 G02=15——广播星历超前 toe 2h 播放属正常——**但 CLAS 改正引用的 iode 系网络在 00:00 时刻使用的世代**——若网络尚用前世代（toe 00:00 或前夜 22:00）而我方只有新世代星历——**iode 失配强制落选/错配**——ZERO_BASELINE 32m 同族形态再现——**轨道/钟差链嫌疑收至最窄**
+**旁证**：SPP（纯广播星历无改正）精度 1.8m 健康——星历本体无罪——病灶精锁 SSR 轨道钟差改正应用/配对层
+**下窗口开门**：①upstream nav 内 iode vs L6 改正引用 iode 对照（decode 层采收）②我方 SSR 轨道钟差应用的符号/参考系审查（satantoff/eph2pos 链）③若世代缺失实锤——upstream 的失配回退语义移植
