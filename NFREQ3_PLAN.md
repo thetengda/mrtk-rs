@@ -2345,3 +2345,30 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - upstream 机制全解：**dynamics=OFF 每历元重置（rtkpos.c:578 实锤——原实现对该模态正确）·dynamics=ON 仅未初始化播种+过程噪声传播**——vrs 配置 dynamics=true 系 ON 模态——golden 数据集系 OFF 模态
 - 双模态分支落地（RtkOptions.dynamics）——golden 测试全绿（mm 级 parity 保持）+vrs fixed 3400 保持——**两模态各归其位**
 - 教训登记：fidelity 注释必须标注模态前提——"upstream 语义"在多模态机制下非单一答案
+
+
+## 跨引擎垂直家族——下一主战场开门规格（12-27 21:20）
+
+### 三次复现台账
+| 引擎/数据集 | 垂直系统差 | 水平 |
+|---|---|---|
+| PPP-RTK f9p | +25-33cm | cm 级完美 |
+| RTK vrs239Q | +9.6cm | cm 级完美（meanE -0.002） |
+| sf 单频 239Q | -16.7m（异量级——独立深水区） | — |
+
+### 共享层嫌疑（两引擎公共代码路径）
+1. **zdres 测量模型**：iono/trop 映射·地球自转 sagnac· relativistic——两引擎各自实现但同源移植
+2. **satpos/星历链**：公共 mrtk-nav——SPP 验证健康但 DD 路径使用方式不同
+3. **仰角相关系统差**：垂直误差经典指纹——低仰角测量加权/映射函数残差
+4. **天线 PCV/PCO**：PPP-RTK 已验证 PCV 激活——RTK 引擎 PCV 应用态未核
+5. **对流层**：vrs 配置 trop=off·f9p 配置 trop=off——上游同配置——映射函数残余双端同—— hmm 排除向
+
+### 判别实验设计（下窗口开门）
+1. RTK 载波残差谱按仰角分层——垂直系统差若随仰角分布移动系映射/加权指纹
+2. upstream vrs trace（-x 5 rtk 模式）残差对照——同 f9p 方法学
+3. 两引擎 zdres 逐行 diff——同源移植的分叉点即嫌疑点
+
+### 战役全局记分板（12-27 收官）
+- PPP-RTK：239Q/st12 双 PASS·022Q/157U 主判据 PASS·f9p 水平 cm
+- RTK/VRS：fixed 95.3%·late 窗 med3d 0.092——harness 全链贯通
+- 卫生：21/34 死门除·测试全绿·clippy 零
