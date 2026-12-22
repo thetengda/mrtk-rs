@@ -2519,3 +2519,21 @@ upstream mrtk_vrs.c 机制行级：
 2. upstream 早期固定正确性机理（为何 upstream minfix=1 无毒化——trace 对照——收敛速度决定性证据）
 3. f9p 垂直+TTFF 深水区（minfix 证据已汇入同族）
 4. sf 单频测量模型·DISP_REJ 对齐（ppprtk 车道 dispersive=3.0 门控机理在案）
+
+
+## ★ 9 状态动力学+收敛深度战役决胜（12-23 20:00——战役级突破）
+
+**根因链终审**：
+1. **selsat merge-join 未排序系蛰伏巨虫**——rover 阵列文件序非卫星序——merge 单调性断裂——系统性漏配至仅存 3/6 GPS 星——测量饥饿系全部收敛症状的深层根因
+2. upstream filter() ix 压缩我方早已具备——9 状态手术三件套实际仅需排序修复+传播接线+初始化
+3. 传播接线后 posvar 剖面与 upstream 同型（0.78/0.52/0.39 vs upstream 0.55/0.39/0.32）——**收敛速度对齐实证**
+
+**战果**：vrs fixed 3431/3580（95.9%）·首次固定 t+59s（原 2324s——upstream ~5s）·skip-90 RMS **0.27→0.136**·水平 E2.4/N1.9cm——工作区 296 测试全绿
+
+**残余缺口**（优先级序）：
+1. **垂直 13.2cm 系统差**——跨引擎家族（f9p/vrs 同征候）——RMS 判据唯一拦路虎
+2. 首次固定 59s vs upstream 5s——首历元 posvar 1.56 vs 0.5——多 GNSS 测量数差异（upstream 17 星/3 频 vs 我方 6 星/2 频）
+3. 多 GNSS 扩展（MAXSAT/sys 感知索引——QZSS 96-98/Galileo 卫星当前被 v1 GPS-only 滤除）
+4. 3D max 114cm——mid 窗星座更替尾部
+
+**实验在案偏差**：SPP 速度解缺失——vel 播种 1e-6 替代 upstream sol.rr Doppler 速度（文档化偏差——SPP 速度工作票）

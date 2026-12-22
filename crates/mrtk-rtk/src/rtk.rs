@@ -14,16 +14,20 @@ use mrtk_nav::Nav;
 
 pub const NFREQ: usize = 2;
 pub const MAXSAT: usize = 32; // v1 GPS-only
-pub const NP: usize = 3;
-// fidelity NOTE: upstream uses a 9-slot pos/vel/acc block with ix-compression
-// excluding zero-variance states from the filter. Widening NR to 9 WITHOUT the
-// compression regressed vrs fixed 3458->1256 (zero-variance states corrupt
-// restamb matrix operations, 12-23 experiment) — the compression infrastructure
-// is a prerequisite for the 9-state dynamics ticket (NFREQ3_PLAN.md).
+pub const NP: usize = 9;
+// fidelity: upstream NP(opt) is 9 with dynamics, 3 without (mrtk_rtkpos.c:96).
+// we use the 9-slot pos/vel/acc layout unconditionally — in the dynamics-off
+// lane slots 3-8 stay zero-valued/zero-variance and the filter ix-compression
+// (x!=0 && P>0 — upstream mrtk_mat.c filter semantics, implemented in
+// filter_joseph) excludes them, so the wider layout is mathematically
+// transparent there
 pub const NR: usize = NP; // no iono/trop estimation states in v1
 pub const NX: usize = NR + MAXSAT * NFREQ;
 
 const VAR_POS: f64 = 30.0 * 30.0;
+// fidelity: upstream initial variances (mrtk_rtkpos.c:81-82)
+const VAR_VEL: f64 = 10.0 * 10.0;
+const VAR_ACC: f64 = 10.0 * 10.0;
 
 /// fidelity: upstream mrtk_vrs.c qfrtk — F-distribution ratio-test thresholds by
 /// significance level row (0:0.1% 1:0.5% 2:1% 3:5% 4:10% 5:20%) and ambiguity
@@ -835,6 +839,9 @@ pub fn ddres_x(
             }
         }
     }
+    if std::env::var("NV_DEBUG").is_ok() {
+        eprintln!("DDDBG ns={} nb={:?} nv={} sats={:?}", ns, nb, nv, sat.iter().take(ns).collect::<Vec<_>>());
+    }
     (v, h, r, nv, nb)
 }
 
@@ -1178,6 +1185,22 @@ pub fn process_epoch(
     spp_rr: &[f64; 3],
 ) -> Option<([f64; 3], bool)> {
     // merge obs arrays: rover first then base (upstream layout)
+    if rover.is_empty() || base.is_empty() {
+        return None;
+    }
+    // fidelity: upstream sorts observations by satellite before processing —
+    // the selsat merge-join requires ascending order; file-order input silently
+    // dropped every satellite after the first descent (vrs lane kept only
+    // 26/29/32 of 6 valid GPS sats, 12-23)
+    // v1 lane is GPS-only (MAXSAT=32 ssat/indexing structures) — multi-GNSS
+    // observations are dropped here rather than corrupting the state indexing;
+    // the multi-GNSS expansion ticket owns proper sys-aware handling
+    let mut rover_s: Vec<&Obs> = rover.iter().copied().filter(|o| o.sat >= 1 && o.sat <= MAXSAT as i32).collect();
+    rover_s.sort_by_key(|o| o.sat);
+    let mut base_s: Vec<&Obs> = base.iter().copied().filter(|o| o.sat >= 1 && o.sat <= MAXSAT as i32).collect();
+    base_s.sort_by_key(|o| o.sat);
+    let rover = rover_s.as_slice();
+    let base = base_s.as_slice();
     let nu = rover.len();
     let nr = base.len();
     if nu == 0 || nr == 0 {
@@ -1303,6 +1326,7 @@ pub fn process_epoch(
         }
     }
     if std::env::var("RTK_DEBUG_SELSAT").is_ok() {
+        eprintln!("SELSAT rover={:?} base={:?}", rover.iter().map(|o| o.sat).collect::<Vec<_>>(), base.iter().map(|o| o.sat).collect::<Vec<_>>());
         eprintln!("SELSAT epoch: kept={:?}", sat);
         for k in 0..sat.len() {
             eprintln!(
@@ -1345,29 +1369,56 @@ pub fn process_epoch(
     // per-epoch resets in the ON regime destroy all accumulated position
     // information (posvar pinned at 300-600 m² for 39 minutes, AR blocked by the
     // posvar gate, 12-27)
-    if rtk.opt.dynamics {
-        // fidelity: upstream mrtk_rtkpos.c:583-602 — dynamics mode initializes once,
-        // then resets whenever the position variance blows up (var > VAR_POS);
-        // the full 9-state position/velocity/acceleration propagation is the
-        // documented deep-water ticket (NFREQ3_PLAN.md 12-23 blueprint)
+    // fidelity: upstream udpos full mechanics (mrtk_rtkpos.c:545-660)
+    if rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0 {
+        for k in 0..3 {
+            initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+        }
+        if rtk.opt.dynamics {
+            for k in 3..6 {
+                // deviation on record: upstream seeds velocity from the SPP Doppler
+                // solution (sol.rr[3..6]); our spp lane has no velocity yet, so a
+                // small nonzero seed keeps the state inside the filter ix-compression
+                // (x==0 states are excluded). the filter converges it through the
+                // pos-vel coupling
+                initx(&mut rtk.x, &mut rtk.p, 1e-6, VAR_VEL, k);
+            }
+            for k in 6..9 {
+                initx(&mut rtk.x, &mut rtk.p, 1e-6, VAR_ACC, k);
+            }
+        }
+    }
+    if !rtk.opt.dynamics {
+        for k in 0..3 {
+            initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+        }
+    } else {
         let mut var = 0.0;
         for k in 0..3 {
             var += rtk.p[k + k * NX];
         }
         var /= 3.0;
-        if (rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0) || var > VAR_POS {
+        if var > VAR_POS {
+            // fidelity: upstream reset — large variance reinitializes all nine
             for k in 0..3 {
                 initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
             }
-        }
-        // NOTE: udpos_dyn propagation is implemented (udpos_dyn.rs) but NOT wired —
-        // wiring regressed fixed 3458->1256 with posvar pinned at 62-276 m²
-        // (12-23 experiment). Hypothesis leads: velocity states drag position when
-        // unconverged; upstream may depend on sol.rr velocity seeding or interact
-        // with the posvar gate differently. Needs full-capacity investigation.
-    } else {
-        for k in 0..3 {
-            initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+            for k in 3..6 {
+                initx(&mut rtk.x, &mut rtk.p, 1e-6, VAR_VEL, k);
+            }
+            for k in 6..9 {
+                initx(&mut rtk.x, &mut rtk.p, 1e-6, VAR_ACC, k);
+            }
+        } else {
+            crate::udpos_dyn::udpos_dyn(
+                &mut rtk.x,
+                &mut rtk.p,
+                NX,
+                tt,
+                rtk.opt.prn[3],
+                rtk.opt.prn[4],
+                rtk.opt.thresar1,
+            );
         }
     }
     // store rover azel in ssat and increment lock counters for tracked sats
@@ -1428,6 +1479,9 @@ pub fn process_epoch(
         let (v, h, r, nv, _nb) = ddres_x(
             rtk, rover, base, dte, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
         );
+        if std::env::var("NV_DEBUG").is_ok() {
+            eprintln!("NVDBG t={:.1} nv={} posvar_pre={:.4}", time.sec as f64 + time.frac, nv, (pp[0]+pp[1+NX]+pp[2+2*NX])/3.0);
+        }
         if nv < 4 {
             break;
         }
