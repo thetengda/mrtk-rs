@@ -351,6 +351,7 @@ fn procpos_rtk(
         sclkstab: pop.sclkstab,
         iono_est: false,
         prnionomax: 0.05,
+        beta: 0.0,
         elmaskar: pop.elmaskar,
         glomodear: pop.glomodear,
         bdsmodear: pop.bdsmodear,

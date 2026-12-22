@@ -66,6 +66,8 @@ fn main() {
     opts.prn[1] = 0.001;
     opts.std[1] = 0.01; // upstream conf initial-state std iono 0.01m
     opts.prnionomax = 0.05;
+    // fidelity: upstream vrs conf iono_time_const=10.0 — Gauss-Markov decay
+    opts.beta = 10.0;
     // fix-and-hold implemented (holdamb wiring) but NOT enabled: activation
     // regressed fixed 3460->89 (12-23 experiment) — hold constraint poisons the
     // filter; release-lifecycle/reference-selection interaction needs

@@ -128,6 +128,11 @@ pub struct RtkOptions {
     pub iono_est: bool,
     /// fidelity: upstream prnionomax — adaptive process-noise clamp (m/sqrt(s))
     pub prnionomax: f64,
+    /// fidelity: upstream opt.beta — ionosphere Gauss-Markov AR(1) decay time
+    /// constant (s); ki=exp(-|tt|/beta) scales the iono state mean and its
+    /// covariance blocks per epoch (mrtk_vrs.c:362-441). 0 disables. vrs conf
+    /// iono_time_const=10.0
+    pub beta: f64,
     /// fidelity: prcopt elmaskar — elevation mask for AR pair eligibility (rad);
     /// defaults to elmin when zero (upstream elmaskar_ fallback semantics)
     pub elmaskar: f64,
@@ -174,6 +179,7 @@ impl Default for RtkOptions {
             sclkstab: 5e-12,
             iono_est: false,
             prnionomax: 0.05,
+            beta: 0.0,
             elmaskar: 0.0,
             glomodear: 0,
             bdsmodear: 0,
@@ -688,6 +694,29 @@ fn udbias(
     // lifecycle: init 1e-6/std[1]^2 on first observation, elevation-scaled
     // process noise prn[1]*cos(el), adaptive clamp at prnionomax, outage reset
     if rtk.opt.iono_est {
+        // fidelity: upstream vrs udpos iono decay (mrtk_vrs.c:362-441) — the
+        // Gauss-Markov AR(1) factor ki=exp(-|tt|/beta) damps every live iono
+        // state toward zero and scales its covariance row/column each epoch.
+        // unobservable states (single-band satellites) random-walk away without
+        // it — the sf-ppp-rtk.md capability condition
+        let ki = if rtk.opt.beta > 0.0 {
+            (-tt.abs() / rtk.opt.beta).exp()
+        } else {
+            1.0
+        };
+        if ki < 1.0 {
+            for s in 1..=MAXSAT as i32 {
+                let j = ii(s);
+                if rtk.x[j] == 0.0 {
+                    continue;
+                }
+                rtk.x[j] *= ki;
+                for c in 0..NX {
+                    rtk.p[j + c * NX] *= ki;
+                    rtk.p[c + j * NX] *= ki;
+                }
+            }
+        }
         for s in 1..=MAXSAT as i32 {
             let j = ii(s);
             if rtk.x[j] == 0.0 {

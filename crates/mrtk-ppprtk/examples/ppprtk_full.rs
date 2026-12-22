@@ -380,6 +380,34 @@ fn main() {
     let mut plan = SigPlan::default_layout();
     mrtk_io::sigplan::apply_claslib_ppprtk_obsdef(&mut plan);
 
+    // variant gate SNRMIN: upstream testsnr per-frequency masking (snrmask_45
+    // variant — flat 45 dB-Hz on every band). fidelity: the multi-frequency
+    // zdres loop masks the single frequency measurement (continue), not the
+    // satellite — implemented as load-time slot zeroing, exact for flat masks;
+    // elevation-dependent masks would need per-epoch azel (deviation on record,
+    // the snrmask_45 test case is flat). snr=0 (unknown) is never masked (#477)
+    let mut obs = obs;
+    if let Ok(v) = std::env::var("SNRMIN") {
+        if let Ok(thr) = v.parse::<f64>() {
+            let mut nzero = 0usize;
+            for o in obs.iter_mut() {
+                for f in 0..o.snr.len().min(3) {
+                    let s = o.snr[f];
+                    if s > 0.0 && s < thr {
+                        if o.p[f] != 0.0 || o.l[f] != 0.0 {
+                            nzero += 1;
+                        }
+                        o.p[f] = 0.0;
+                        o.l[f] = 0.0;
+                        o.d[f] = 0.0;
+                        o.snr[f] = 0.0;
+                    }
+                }
+            }
+            eprintln!("snrmask: {} slots zeroed at {:.0} dBHz", nzero, thr);
+        }
+    }
+
     let mut epochs: BTreeMap<i64, Vec<_>> = BTreeMap::new();
     for o in &obs {
             if std::env::var("NO_SAT").map(|v| v.parse::<i32>().unwrap_or(0) == o.sat).unwrap_or(false) { continue; }
@@ -1046,27 +1074,6 @@ fn main() {
             // variant gate SNRMIN: upstream snr_mask rover_enabled mode
             // (snrmask_45 test — flat 45 dB-Hz on all bands). observations
             // below the mask are excluded before any processing
-            if let Ok(v) = std::env::var("SNRMIN") {
-                if let Ok(thr) = v.parse::<f64>() {
-                    // fidelity: upstream testsnr per frequency — the snrmask_45
-                    // flat mask rejects a satellite when ANY populated slot is
-                    // below threshold (elevation interpolation degenerates to
-                    // the flat value); snr=0 (unknown) is never masked (#477)
-                    let mut masked = false;
-                    for f in 0..3usize {
-                        let s = o.snr.get(f).copied().unwrap_or(0.0);
-                        let has = o.p.get(f).copied().unwrap_or(0.0) != 0.0
-                            || o.l.get(f).copied().unwrap_or(0.0) != 0.0;
-                        if has && s > 0.0 && s < thr {
-                            masked = true;
-                            break;
-                        }
-                    }
-                    if masked {
-                        continue;
-                    }
-                }
-            }
             // EPHTIME: native ephemeris-arrival gating — availability table
             // prescanned from the stream (gate key: internal sat no, value:
             // absolute obs-time key when the ephemeris record has been fed)
@@ -2200,7 +2207,7 @@ fn main() {
             stats_tconstiono: std::env::var("TCONST")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(100.0),
+                .unwrap_or(10.0),
             thresslip: if std::env::var("NO_SLIP").is_ok() {
                 1e9
             } else {
@@ -2543,6 +2550,16 @@ fn main() {
             }
             // TSTEP fidelity: off-grid epochs produce no output at all in
             // upstream -ti mode — the fallback must not resurrect them
+            // TE fidelity: off-window epochs produce no output either — the
+            // fallback must respect the same window as the main loop
+            if let Ok(v) = std::env::var("TE") {
+                if let Ok(span) = v.parse::<i64>() {
+                    let first_sec = *epochs.keys().next().unwrap_or(&0);
+                    if sec - first_sec >= span {
+                        continue;
+                    }
+                }
+            }
             let tstep: i64 = std::env::var("TSTEP")
                 .ok()
                 .and_then(|v| v.parse().ok())
