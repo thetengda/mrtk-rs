@@ -256,6 +256,13 @@ fn main() {
             let rebased: std::collections::HashMap<i32, f64> =
                 tbl.into_iter().map(|(k, v)| (k, 315964800.0 + v)).collect();
             eprintln!("ephtime: {} sats gated", rebased.len());
+            if std::env::var("EPHDUMP").is_ok() {
+                let mut v: Vec<(i32, f64)> = rebased.iter().map(|(k, v)| (*k, *v)).collect();
+                v.sort_by_key(|(k, _)| *k);
+                for (sat, avail) in v {
+                    eprintln!("ephavail sat{} t{:.0}", sat, avail);
+                }
+            }
             let _ = EPHTBL.set(rebased);
         }
         out.sort_by_key(|o| (o.time.sec, o.sat));
