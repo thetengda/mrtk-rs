@@ -401,6 +401,32 @@ fn main() {
         [-3957206.68, 3310358.06, 3737546.72]
     } else if std::env::var("SEED_REF").is_ok() {
         [-3957235.38, 3310368.21, 3737529.72]
+    } else if let Ok(v) = std::env::var("RR0") {
+        let a: Vec<f64> = v.split(',').filter_map(|w| w.trim().parse().ok()).collect();
+        if a.len() == 3 {
+            [a[0], a[1], a[2]]
+        } else {
+            [-3957240.1233, 3310370.8778, 3737527.7041]
+        }
+    } else if std::env::var("BNX_FILE").is_err() {
+        // fidelity: the initial receiver position must come from the dataset —
+        // the Tsukuba hardcode is 55km off the F9P site, and with the wrong
+        // a-priori the correction grid binds the wrong network and every
+        // innovation is rejected (SOLQ_NONE every epoch, 12-27). parse the
+        // RINEX APPROX POSITION XYZ header of the obs input
+        let mut pos = [-3957240.1233, 3310370.8778, 3737527.7041];
+        if let Ok(text) = std::fs::read_to_string(format!("{dir}/{obs_name}")) {
+            for line in text.lines().take(60) {
+                if line.contains("APPROX POSITION XYZ") {
+                    let mut it = line.split_whitespace().filter_map(|w| w.parse::<f64>().ok());
+                    if let (Some(x), Some(y), Some(z)) = (it.next(), it.next(), it.next()) {
+                        pos = [x, y, z];
+                    }
+                    break;
+                }
+            }
+        }
+        pos
     } else {
         [-3957240.1233, 3310370.8778, 3737527.7041]
     };
