@@ -66,6 +66,7 @@ fn main() {
     // remains an on-record fidelity gap (NFREQ3_PLAN.md)
     if std::env::var("VRS_FIXHOLD").is_ok() {
         opts.fixhold = true;
+        opts.minfix = 30;
         opts.elmaskhold = 30.0f64.to_radians();
     }
     opts.elmaskar = 20.0f64.to_radians();

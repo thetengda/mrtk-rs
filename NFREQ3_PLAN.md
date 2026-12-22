@@ -2494,3 +2494,11 @@ upstream mrtk_vrs.c 机制行级：
 - 嫌疑排除：Joseph/非协方差形式·ix 索引回推（验证正确）
 - 在案嫌疑：①过紧约束致模糊度方差塌缩→LAMBDA ratio 退化②xa 快照与 DD 参考星语义错位③nfix 计数交互
 - 状态：实现保留 opt-in（VRS_FIXHOLD）——upstream vrs 默认 fix-and-hold 系在案 fidelity 缺口
+
+
+## fix-and-hold 毒化机理终审（12-23 05:50——战役收官）
+
+- **minfix 对照实验决胜**：minfix=30 全恢复 fixed 3460/RMS 0.270 与无 hold 逐位一致——毒化实锤系**早产固定锁定**（minfix<30 时首个错误巷固定被永久锚定）
+- **upstream minfix=1 无毒化系关键推理线索**：其早期固定不错误巷——收敛深度差异的又一佐证——与 chi 拒剖面/9 状态动力学同族
+- 终态：fixhold+minfix=30 启用（行为中性+防错巷锚定保护）——**残差分歧转记收敛深度工作票**
+- 中性解读：数据集收敛后少 outage——hold 价值在边缘历元——upstream 对齐需收敛深度先行
