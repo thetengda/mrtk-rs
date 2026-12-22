@@ -1887,3 +1887,10 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **EPHTIME 关闭实验**：首输出仍 +26s——missing 24 不变——精度反略降——**EPHTIME 平反**
 **终审判决**：启动覆盖差唯一根因=**A3 type5/SPP 回退路径缺失**——我方仅在 PPP-RTK 滤波产出时输出——upstream 自历元 2 即以低质量解输出——**A3 实施系 missing-epochs+启动瞬态双例外的共同根治**——优先级升至最高
 **实施规格**：改正未成熟历元回退 SPP/浮点解输出（质量标记 5/1 系）——upstream type5×60 序列实证在案——下一窗口开门项
+
+
+## A3 实施前夜——机制精确锁定（12-27 01:20）
+
+**harness 结构实锤**：位置输出门=`eng.sol.stat ∈ {FIX,FLOAT}`——启动期无解历元=**corrmeas 失败卫星被整体剔除**（非带改正缺失使用）——早期改正未到时全星剔除→无解→无输出
+**upstream 对照悬念**（开门即验——行级）：upstream corrmeas 返回 0 同样排除卫星——但其 type5×60 序列输出存在——** upstream 的启动输出系少数通过星/或未改正星以降权参与**——`mrtk_ppp_rtk.c` zdres/satuse 行对照定点
+**实施分叉**：①卫星级回退（无改正星以无改正参与滤波——upstream 语义待验）②epoch 级 SPP 回退（独立解算器输出）——①系 upstream 真迹候选优先——验证行：upstream trace 启动窗 $SAT 行 fix/lock 计数 vs 改正可用星数
