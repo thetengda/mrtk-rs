@@ -2699,3 +2699,16 @@ resamb 成功返回 1 vs 上游返回 DD 对数——重试逻辑 nb>1 成功测
 ### vrs 车道残余（.minor）
 - lock 计数语义偏差嫌疑（epoch1 即配对成功 vs upstream epoch5——minlock 初期行为差异——无害但 fidelity 在案）
 - NF3/eclipse/RAIM/Galileo 广度——独立工作票
+
+## ssr2obs 生成侧移植规格勘察（2026-12-23——vrs 全链复现最后缺环）
+
+### 上游结构（mrtk_clas_osr.c 2006 行）
+- 核心机理：SSR2OSR 模式按卫星 CSSR 信号表构建观测（非接收机频率槽）——osr_siglist/osr_entry/sat_wavelengths 三原语
+- 调用族：cssr2rtcm3/ssr2obs/rtkpos 共享 MAXOBS 缓冲路径
+- 生成链：CLAS 改正→虚拟站观测合成（VRS 网格点）→rinex 输出
+### 我方资产
+- mrtk-clas 6414 行——osrutil/corrmeas/griddef/isb 基础设施在——消费侧全链验证（vrs 车道 99.9%）
+- vrs2019239Q.obs 系 upstream committed artifact——生成侧移植后可交叉验证（逐观测值对照——天然 golden）
+### 移植分期
+- P1：sat_wavelengths/osr_entry 原语+单卫星单历元合成——golden 对照 upstream artifact 首历元
+- P2：网格点选择/VRS 位置逻辑——P3：rinex 写出链——P4：端到端（我方生成→我方消费 vs upstream artifact 消费——双盲一致性）
