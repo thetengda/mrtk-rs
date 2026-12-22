@@ -58,7 +58,9 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 - [x] **claslib_ppp_rtk_regularly PASS**（12-23）：5 resets fired·29 Single→3570 Float/Fixed recovered——check_regularly_reset.py 原样 PASS——REGULARLY=600 env 门移植（upstream opt->regularly 语义：全状态清零+Single 历元+跳测量更新+重收敛）
 - [~] **claslib_ppp_rtk_bnx——binex 输入链深水区立案**（12-23）：upstream 双参考互差 **1mm**（ref_L6 vs ref_L6_bnx——双链语义同一）——我方 rinex 0.066 vs binex 0.162·**双链互差 0.182**——binex 直解器引入系统差定罪。嫌疑面：信号槽位映射/码选择偏好/SNR 尺度/小数秒语义/相位处理。fixed 3515 一致——精度链非可用性
 
-剖析进展（12-23）：分歧指纹=**近常值 3D 平移**（E+11/N-10/U-14cm·std 2-16mm·缓漂）——整形模糊度锁定差族。已平反：测量值逐位一致（G16 P/L 双源同一）·时间戳整数·GLONASS 虽多出 8 星但 vsat 全 0（不入滤波）。在案嫌疑：**SNR 舍入差**（binex 37.20 vs rinex 37.25——加权微差→收敛路径分歧→边界模糊度不同整数锁定——混沌放大非 bug 族——upstream 双链输入逐位一致故 1mm）：binex 车道端到端 3514/3599 fixed——vs ref_L6_bnx RMS 0.142 FAIL（fix delta -0.03% PASS）——lane-vs-reference 分歧待隔离（base 车道同法对照在跑）
+剖析进展（12-23）：分歧指纹=**近常值 3D 平移**（E+11/N-10/U-14cm·std 2-16mm·缓漂）——整形模糊度锁定差族。已平反：测量值逐位一致（G16 P/L 双源同一）·时间戳整数·GLONASS 虽多出 8 星但 vsat 全 0（不入滤波）。在案嫌疑：**SNR 舍入差**（binex 37.20 vs rinex 37.25——加权微差→收敛路径分歧→边界模糊度不同整数锁定——混沌放大非 bug 族——upstream 双链输入逐位一致故 1mm）
+
+深化（12-23）：upstream binex 解码与我方逐位同构（U1×0.4+bits×0.1——0.1 步进）——**37.25 不可能由该解码器产出**——rinex 的 0.25 步进值必另有来源（记录子型/convbin 路径差）——SNR_UNIT=0.001 无量化——疑链转向 convbin 转换层数据源。pragmatic 绕行已验：upstream convert 产 rinex→已验证车道承载 2025 家族：binex 车道端到端 3514/3599 fixed——vs ref_L6_bnx RMS 0.142 FAIL（fix delta -0.03% PASS）——lane-vs-reference 分歧待隔离（base 车道同法对照在跑）
 - [x] **sf 深水区 TCONST 假说终亡**：TCONST=10 半窗 RMS 17.8m 不变——Gauss-Markov decay 系 fidelity 必要非 sf 根因——sf 深水区独立机理在案
 
 ## QZSS L5 分歧——已破案已修复（selfreqpair，见 alpha 条目）；原始调查记录：
