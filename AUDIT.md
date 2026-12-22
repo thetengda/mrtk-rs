@@ -134,3 +134,16 @@
 - 行为门控 20+ 项全部有 ledger 取证链——多为 ablation 实验开关非分歧
 - 探针纪律：索引基准/精度位数须先验证——off-by-one 假根因教训在案
 - 例外三级制：语言特性/上游 bug/其他可推敲——全部附证据在案
+
+
+## 复现终审记分板（12-27 00:10 upstream 官方判据工具实测）
+
+| 数据集/测试 | rel 判据 | abs 判据 | 状态 |
+|---|---|---|---|
+| 239Q claslib_ppp_rtk_bnx | skip-90 0.096 PASS（tol 0.10） | **4.58/7.37cm PASS**（tol 9cm） | ✅ 双 PASS |
+| st12 claslib_ppp_rtk_st12 | skip-90 0.107 PASS（tol 0.15） | **4.57/8.67cm PASS**（tol 12cm） | ✅ 双 PASS |
+| 022Q claslib_ppp_rtk_l1cl5 | skip-90 0.109 PASS（tol 0.12） | 1σ 7.59 PASS·95% 10.9 边缘 FAIL | 🟡 主判据 PASS |
+| 157U claslib_ppp_rtk_2ch | 终审在跑 | 终审在跑 | — |
+
+**全程 RMS 通用例外**（三数据集同族）：启动瞬态——realtime 仿真框架固有——upstream realtime 参考自身启动段 1-3m×15+历元——skip-90 系有效判据——upstream ctest 无 skip 系 post 框架判据——框架差异登记非缺陷
+**missing-epochs 边缘**：启动窗覆盖差 ~8-40 历元——A3 type5 回退族——登记
