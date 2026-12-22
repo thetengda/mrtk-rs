@@ -1633,3 +1633,10 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **机理终审**：SSR 偏差轮换周期 ~60s（upstream trace：GPS/QZSS 偏差 +60s 才齐）——T=30/45 终端退化系新星升起后 30-45s 即入 AR·改正轮换未齐错车道——T=60 与物理周期精确一致
 **时钟语义修正**：vsat（改正有效）起算非成对起算——upstream vsat +60 跳变后 ~minlock 即固定——成对时钟过度延迟——修正后复测在跑
 **资产**：/tmp/pos_cm239.pos（T60 239Q）·pos_cm157_60.pos·pos_cm239_30.pos·pos_cm239_45.pos·scripts/cmp_upstream.py（复用对照固化）
+
+
+## ★★★★★★★★ vsat 时钟决胜——239Q 全面收敛（12-26 13:00）
+
+**vsat 时钟 T=60·239Q**：dist median **0.019**（全程）·终端 0.054·首 fix **+62 vs upstream +65**·覆盖 3513（98.3% vs upstream 98.2% 平）——**点火/覆盖/精度三维全收敛**——资产 /tmp/pos_cm239_vsat.pos
+**机理闭环**：时钟从 vsat（改正有效）起算——upstream 涌现机理忠实仿真——成对时钟过度延迟已证
+**157U vsat 验证在跑**——验证后 CORRMAT_T=60 转正 default
