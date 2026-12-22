@@ -2661,3 +2661,14 @@ upstream vrs 状态空间 NX=NR+NB：
 - QZSS 对间歇缺席 AR（lock 计数/参考选择——probe 实证 nb=10 无 QZSS 对历元存在）
 - GPS-only 车道电离层稀释效应在案（0.096→0.106——多 GNSS 本真配置下 moot）
 - TTFF 缺口未复测（upstream 5s）
+
+## NFREQ3 二彩排+upstream 配置情报（2026-12-23 续）
+
+### 彩排判决
+- NF3（电离层/配对前提已备）：fixed 2855 vs NF2 3367——精度微升（Max 22cm）但固定率净降——L5 模糊度状态稀释 ratio 可分性——per-frequency eratio/噪声建模缺口未补前 NF3 净负——**回退 NF2 保全双 PASS**
+### upstream vrs conf 未移植机制清单（fix 率残余缺口嫌疑谱）
+1. **fix-and-hold**——上游默认启用·我方已实现但激活毒化未决（fidelity 缺口在案）
+2. **exclude_eclipse=true**——食星排除未移植
+3. **raim_fde=true**——RAIM 未移植
+4. frequency 选项语义：2=l1+l2/3=l1+l5（非 nf 计数——槽位选择）——upstream 默认待考
+5. 残余失败画像：ratio 1.1-1.6 边际不过（nvsat=9 posvar 0.0099 健康）——测量一致性精化系深水区

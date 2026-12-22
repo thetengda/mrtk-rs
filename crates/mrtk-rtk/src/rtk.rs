@@ -1753,6 +1753,19 @@ pub fn process_epoch(
     let armode_on = rtk.opt.arthres >= 1.0;
     let nbfix = if armode_on && (rtk.opt.thresar1 <= 0.0 || posvar <= rtk.opt.thresar1) {
         let nb0 = resamb_lambda(rtk);
+        if std::env::var("ARBDBG").is_ok() && nb0 <= 0 && posvar < 0.01 {
+            let nvsat = rtk.ssat.iter().filter(|s| s.vsat.iter().any(|&v| v != 0)).count();
+            let nfix2 = rtk.ssat.iter().filter(|s| s.fix.iter().any(|&v| v == 2)).count();
+            eprintln!(
+                "ARBDBG t={:.1} nb0={} ratio={:.2} nvsat={} nfix2={} posvar={:.5}",
+                time.sec as f64 + time.frac,
+                nb0,
+                rtk.ratio,
+                nvsat,
+                nfix2,
+                posvar
+            );
+        }
         if nb0 > 1 || rtk.opt.armaxdelsat == 0 {
             nb0
         } else {
