@@ -2615,8 +2615,12 @@ fn main() {
     for line in out.lines().take(10) {
         println!("{line}");
     }
-    std::fs::write("/tmp/ppprtk_full.pos", &out).unwrap();
-    std::fs::write("/tmp/ppprtk_full.stat", &statout).unwrap();
+    // OUTPOS/OUTSTAT: per-run output paths — concurrent variant measurements
+    // must not clobber the shared default
+    let pospath = std::env::var("OUTPOS").unwrap_or_else(|_| "/tmp/ppprtk_full.pos".to_string());
+    let statpath = std::env::var("OUTSTAT").unwrap_or_else(|_| "/tmp/ppprtk_full.stat".to_string());
+    std::fs::write(&pospath, &out).unwrap();
+    std::fs::write(&statpath, &statout).unwrap();
     println!("positions written: {} epochs", out.lines().count());
     if std::env::var("NMSGDUMP").is_ok() {
         eprintln!(

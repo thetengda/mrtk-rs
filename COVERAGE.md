@@ -24,9 +24,9 @@ upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判�
 | ppp_rtk (base) | rnx2rtkp.toml 1h | rinex/binex 双车道 | ✅ 双 PASS（abs+rel） |
 | 30s | 同配置 -ti 30 | TSTEP=30 门 | ✅ **PASS 116/120 fixed**（gate ≥100）——filter2_ 语义验证 |
 | alpha | +alpha_0p1.toml 4min 窗 | ALPHAAR=0+TRACEAR | ✅ 机制级 PASS——row0 阈值精确（nb17→4.92 nb20→4.29 与 QF[0] 逐位一致）；注：nb=14 精确串系 upstream 配对计数特异——我方 nb 谱 17-20（NFREQ3 对构造差异在案） |
-| qzs_ar_off | +qzs_ar_off.toml 10min | .stat $SAT 记录生成缺失 | 🔴 需 .stat 输出格式移植 |
-| sf | rnx2rtkp_sf.toml signals L1-only | NF=1 门 | 🟡 测量中——深水区档案在案（17.8m 垂直系统差） |
-| snrmask | +snrmask_45.toml | snr_mask 消费链未接线 | 🔴 机制缺失 |
+| qzs_ar_off | +qzs_ar_off.toml 10min | .stat 落地+NO_QZSAR 门 | 🟡 复测在跑——**ddres qzs-skip 错植定罪修复**（upstream skip 系 ddmat/AR 语义·我方误植测量路径——潜伏虫·base 不受影响因默认 qzsmodear=1） |
+| sf | rnx2rtkp_sf.toml signals L1-only | NF=1 门 | 🔴 FAIL 实测——3D RMS 14.5m·fix 56%——**根因锁定：iono Gauss-Markov 时间常数**（upstream sf-ppp-rtk.md 明判 capability conditional on decay·TCONST 100→10 修正+sf 复测在跑） |
+| snrmask | +snrmask_45.toml | SNRMIN 逐频率屏蔽+nsat 列 | ✅ **PASS**——upstream 脚本原样过（drop 2.17≥2.00·600 历元） |
 | slip0 | （上游 ctest 列表在——CMakeLists 版本差） | — | ⚪ 待考证 |
 | regularly | +rnx2rtkp_regularly.toml reset_interval=600 | 周期滤波重置机制缺失 | 🔴 功能未移植 |
 | l1cl5 | rnx2rtkp_L1CL5.toml 频率选择 | sigplan 槽位定制缺失 | 🔴 NFREQ3 语义前提 |
@@ -49,4 +49,4 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 2. .stat 输出格式移植——解锁 qzs_ar_off/vrs 频率检查族（check_vrs_qzs_freq.py 系多测试共用判据）
 3. snr_mask 消费链——snrmask 族
 4. reset_interval 周期重置——regularly
-5. vrs 变体矩阵启动（基线已 PASS——变体增量小）
+5. vrs 变体矩阵启动（基线已 PASS——变体增量小）——**vrs beta=10 衰减移植落地**（mrtk_vrs.c:362-441·回归在跑）

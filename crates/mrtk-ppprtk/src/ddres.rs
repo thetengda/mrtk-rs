@@ -135,10 +135,12 @@ pub fn ddres_single_channel(
         if m == 1 && opt.glomodear == 0 {
             continue;
         }
-        // fidelity: upstream skips the QZSS group unless qzsmodear==1
-        if m == 4 && opt.qzsmodear != 1 {
-            continue;
-        }
+        // fidelity-fix: upstream ddres (measurement) has NO qzsmodear skip —
+        // the m==4 gate lives in ddmat (the AR ambiguity matrix) only
+        // (mrtk_ppp_rtk.c:2116/2204 vs the measurement loop at :1774 which
+        // carries glomodear alone). the skip wrongly removed all QZSS
+        // measurements in the qzs_ar_off configuration — upstream uses them
+        // as float (the check expects >=1000 valid J records, never fixed)
         // frequency loop: phase slots then code slots
         let nof2 = std::env::var("NO_F2").is_ok();
         for f in 0..nf * 2 {
