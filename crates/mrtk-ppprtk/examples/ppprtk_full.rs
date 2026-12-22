@@ -707,7 +707,14 @@ fn main() {
             }
             }
         }
-        let t = sec as f64;
+        // fidelity: rinex epochs carry sub-second sampling offsets (f9p .043s)
+        // in Gtime.frac — the computation epoch MUST include the fraction:
+        // integer-truncated epochs place every satellite ~4-34m off through the
+        // range-rate projection (frequency-independent satellite-dependent
+        // systematic — the f9p 19m constant-offset fingerprint, 12-27). all obs
+        // in an epoch share the same timestamp; the binex lane's msec field
+        // carries the fraction identically.
+        let t = sec as f64 + epobs.first().map(|o| o.time.frac).unwrap_or(0.0);
         let tf = ch
             .bank
             .trop
@@ -1004,8 +1011,12 @@ fn main() {
             emat: bilin.as_ref().map(|(_, e)| &e[..]),
         };
 
-        // per-satellite measurement construction
-        let time = Gtime { sec, frac: 0.0 };
+        // per-satellite measurement construction — epoch time carries the
+        // sub-second sampling fraction exactly like t above (satellite
+        // positions derive from this; truncating re-introduces the range-rate
+        // projection error)
+        let frac = epobs.first().map(|o| o.time.frac).unwrap_or(0.0);
+        let time = Gtime { sec, frac };
         let mut ddobs: Vec<DdresObs> = Vec::new();
         let mut reasm: Vec<ReasmSat> = Vec::new();
         let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 3];
