@@ -349,6 +349,8 @@ fn procpos_rtk(
         maxout: pop.maxout as u32,
         minlock: pop.minlock,
         sclkstab: pop.sclkstab,
+        iono_est: false,
+        prnionomax: 0.05,
         elmaskar: pop.elmaskar,
         glomodear: pop.glomodear,
         bdsmodear: pop.bdsmodear,
