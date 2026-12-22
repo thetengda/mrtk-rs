@@ -1118,6 +1118,12 @@ fn main() {
                 cbias: cbias_x,
                 pbias: pbias_x,
             };
+            if std::env::var("T0DBG").is_ok() && n_epochs % 600 == 100 {
+                eprintln!(
+                    "t0dbg sat{} ep{} obst={:.0} t0={:?}",
+                    o.sat, n_epochs, sec as f64, corr.time[si]
+                );
+            }
             if std::env::var("BIASAGE_DEBUG").is_ok()
                 && (o.sat == 25 || o.sat == 26)
                 && n_epochs % 300 == 100

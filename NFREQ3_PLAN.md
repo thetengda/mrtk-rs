@@ -1794,3 +1794,16 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **机理候选**：bnx 观测/l6 改正的 tow 解码头跨周界——`feed_byte` 的 week 参数/偏差 t0 周换算若按单一 week 展开——跨周消息落错时间轴——biasage（obs-t0 巨大）/iono（stec 时间轴错位）双症状同根
 **开门即验**：打印 349 运行中 bias t0/stec entry 时间值 vs obs 时间轴——周差 604800 指纹直接定罪
 **附：349 净态证据**——输出覆盖完整 hour-2（01:00-01:59 3599 历元）但全 float——类型 2——pipeline 本身畅通
+
+
+## ★★ 239Q 双判据终审 PASS+框架教条终审（12-26 21:40）
+
+**净态复测终审（master 默认配置）**：
+| 判据 | 结果 |
+|---|---|
+| compare_nmea_abs（绝对精度 vs 大地参考） | **PASS**——1σ(2D) **4.58cm**/95%(2D) **7.37cm**（容差 9cm）·TTFF 62s·fix 98.27% |
+| compare_nmea skip-90（upstream 相对判据） | **PASS**——3D RMS 0.096 |
+| compare_nmea 全程 | 0.149——首历元 6.77m 毛刺主导（单历元贡献 RMS² 0.013/总 0.022） |
+
+**框架教条终审**：upstream realtime 参考启动段误差 **1-3m 持续 15+ 历元**（质量 1）——我方毛刺后 0.1-0.3m 更优——post 参考 2-3 历元收敛系 post 框架改正即时可用——**全程 RMS 差异系框架差异非缺陷**——例外登记闭环： realtime 仿真复现的有效判据=skip-90+abs 双 PASS
+**启动瞬态结构**：rr0 先验偏 5.7m（obs 头）——首历元输出近先验——历元 1 即 0.8m——upstream post 历元 0 即 0.32（改正即时）——startup 语义全解
