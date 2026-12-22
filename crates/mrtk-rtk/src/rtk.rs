@@ -19,6 +19,37 @@ pub const NR: usize = NP; // no iono/trop estimation states in v1
 pub const NX: usize = NR + MAXSAT * NFREQ;
 
 const VAR_POS: f64 = 30.0 * 30.0;
+
+/// fidelity: upstream mrtk_vrs.c qfrtk — F-distribution ratio-test thresholds by
+/// significance level row (0:0.1% 1:0.5% 2:1% 3:5% 4:10% 5:20%) and ambiguity
+/// count column (nb-1, clamped); the threshold falls with nb
+#[rustfmt::skip]
+const QFRTK: [[f64; 60]; 6] = [
+    [405284.07, 999.00, 141.11, 53.44, 29.75, 20.03, 15.02, 12.05, 10.11, 8.75, 7.76, 7.00, 6.41, 5.93, 5.54,
+     5.20, 4.92, 4.68, 4.47, 4.29, 4.13, 3.98, 3.85, 3.74, 3.63, 3.53, 3.44, 3.36, 3.29, 3.22,
+     3.15, 3.09, 3.04, 2.98, 2.93, 2.89, 2.84, 2.80, 2.76, 2.73, 2.69, 2.66, 2.63, 2.60, 2.57,
+     2.54, 2.51, 2.49, 2.46, 2.44, 2.42, 2.40, 2.38, 2.36, 2.34, 2.32, 2.30, 2.28, 2.27, 2.25],
+    [16210.72, 199.00, 47.47, 23.15, 14.94, 11.07, 8.89, 7.50, 6.54, 5.85, 5.32, 4.91, 4.57, 4.30, 4.07,
+     3.87, 3.71, 3.56, 3.43, 3.32, 3.22, 3.12, 3.04, 2.97, 2.90, 2.84, 2.78, 2.72, 2.67, 2.63,
+     2.58, 2.54, 2.51, 2.47, 2.44, 2.41, 2.38, 2.35, 2.32, 2.30, 2.27, 2.25, 2.23, 2.21, 2.19,
+     2.17, 2.15, 2.13, 2.11, 2.10, 2.08, 2.07, 2.05, 2.04, 2.02, 2.01, 2.00, 1.99, 1.97, 1.96],
+    [4052.18, 99.00, 29.46, 15.98, 10.97, 8.47, 6.99, 6.03, 5.35, 4.85, 4.46, 4.16, 3.91, 3.70, 3.52,
+     3.37, 3.24, 3.13, 3.03, 2.94, 2.86, 2.78, 2.72, 2.66, 2.60, 2.55, 2.51, 2.46, 2.42, 2.39,
+     2.35, 2.32, 2.29, 2.26, 2.23, 2.21, 2.18, 2.16, 2.14, 2.11, 2.09, 2.08, 2.06, 2.04, 2.02,
+     2.01, 1.99, 1.98, 1.96, 1.95, 1.94, 1.92, 1.91, 1.90, 1.89, 1.88, 1.87, 1.86, 1.85, 1.84],
+    [161.45, 19.00, 9.28, 6.39, 5.05, 4.28, 3.79, 3.44, 3.18, 2.98, 2.82, 2.69, 2.58, 2.48, 2.40,
+     2.33, 2.27, 2.22, 2.17, 2.12, 2.08, 2.05, 2.01, 1.98, 1.96, 1.93, 1.90, 1.88, 1.86, 1.84,
+     1.82, 1.80, 1.79, 1.77, 1.76, 1.74, 1.73, 1.72, 1.70, 1.69, 1.68, 1.67, 1.66, 1.65, 1.64,
+     1.63, 1.62, 1.62, 1.61, 1.60, 1.59, 1.58, 1.58, 1.57, 1.56, 1.56, 1.55, 1.55, 1.54, 1.53],
+    [39.86, 9.00, 5.39, 4.11, 3.45, 3.05, 2.78, 2.59, 2.44, 2.32, 2.23, 2.15, 2.08, 2.02, 1.97,
+     1.93, 1.89, 1.85, 1.82, 1.79, 1.77, 1.74, 1.72, 1.70, 1.68, 1.67, 1.65, 1.63, 1.62, 1.61,
+     1.59, 1.58, 1.57, 1.56, 1.55, 1.54, 1.53, 1.52, 1.51, 1.51, 1.50, 1.49, 1.48, 1.48, 1.47,
+     1.46, 1.46, 1.45, 1.45, 1.44, 1.44, 1.43, 1.43, 1.42, 1.42, 1.41, 1.41, 1.40, 1.40, 1.40],
+    [9.47, 4.00, 2.94, 2.48, 2.23, 2.06, 1.94, 1.86, 1.79, 1.73, 1.69, 1.65, 1.61, 1.58, 1.56,
+     1.54, 1.52, 1.50, 1.48, 1.47, 1.45, 1.44, 1.43, 1.42, 1.41, 1.40, 1.39, 1.38, 1.37, 1.36,
+     1.36, 1.35, 1.34, 1.34, 1.33, 1.33, 1.32, 1.32, 1.31, 1.31, 1.30, 1.30, 1.30, 1.29, 1.29,
+     1.28, 1.28, 1.28, 1.27, 1.27, 1.27, 1.26, 1.26, 1.26, 1.26, 1.25, 1.25, 1.25, 1.25, 1.24],
+];
 const EFACT_GPS: f64 = 1.0;
 #[allow(dead_code)]
 const ERR_CBIAS: f64 = 0.3;
@@ -36,6 +67,10 @@ pub struct RtkOptions {
     pub std: [f64; 3],    // initial phase bias std
     pub prn: [f64; 3],    // process noise
     pub arthres: f64,     // ratio test threshold (thresar[0])
+    /// fidelity: prcopt alphaar — significance-level row into QFRTK; when
+    /// alphaar_qf is true the nb-dependent table replaces the fixed arthres
+    /// (upstream vrs/rtk validation semantics)
+    pub alphaar: usize,
     /// fidelity: prcopt thresar[1] — posvar gate: AR skipped when mean position variance
     /// exceeds this (default 0.9999 upstream); <=0 disables the gate
     pub thresar1: f64,
@@ -71,6 +106,7 @@ impl Default for RtkOptions {
             std: [30.0, 0.03, 30.0],
             prn: [1e-4, 1e-3, 1e-4],
             arthres: 3.0,
+            alphaar: 6,
             thresar1: 0.9999,
             maxout: 5,
             maxinno: 30.0,
@@ -984,7 +1020,15 @@ fn resamb_lambda(rtk: &mut Rtk) -> i32 {
             }
         }
     }
-    if sv[0] <= 0.0 || sv[1] / sv[0] < rtk.opt.arthres {
+    // fidelity: upstream validation — nb-dependent F-distribution threshold
+    // (vrs semantics) when alphaar row is in range; fixed arthres otherwise
+    let thres = if rtk.opt.alphaar < 6 {
+        let col = (nb.max(1) - 1).min(59);
+        QFRTK[rtk.opt.alphaar][col]
+    } else {
+        rtk.opt.arthres
+    };
+    if sv[0] <= 0.0 || sv[1] / sv[0] < thres {
         return 0;
     }
     // validation passed: xa = x - Qab Qb^-1 (b - y_resid)

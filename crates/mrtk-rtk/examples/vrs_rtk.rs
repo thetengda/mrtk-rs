@@ -46,6 +46,7 @@ fn main() {
     eprintln!("base pos: {rb:?}");
     let mut opts = RtkOptions::default();
     opts.dynamics = true; // upstream rnx2rtkp_vrs.toml dynamics=true
+    opts.alphaar = 4; // upstream alpha=10% row — nb-dependent F-table validation
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;
     }

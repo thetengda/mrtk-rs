@@ -2386,3 +2386,10 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - **TTFF 仅 12s**——fix-rate t+300+ 即 100%——固定速度正常——**但早期固定落错误巷**（t+0-300 med3d 1.45——未收敛浮点上早产固定）
 - 机理重排：非收敛速度病——系**早产固定污染**——upstream posvar 门在 ON 模态亦应生效——posvar 传播后很快 <1m² 门不再阻塞——但 12s 固定时 posvar 是否真正收敛存疑——**fix-and-hold 锁定错误模糊度后反向拉扯滤波器数十分钟**——上游 hold_chi_square=0.5/fix_chi_square=5.0 验证门系关键防线
 - 下一开门：fix/hold chi 验证门对照（upstream rejection 段配置已采收——hold 0.5/fix 5.0——我方引擎 chi 门现值核查）
+
+
+## qfrtk 表驱动验证移植—— fidelity 修正但 RMS 未动（12-27 22:00）
+
+- upstream 验证机制实锤：**F 分布表 qfrtk[alpha][nb-1]——nb 相关阈值非固定 3.0**——移植落地（6 行×60 列全表·alphaar 行选——vrs alpha=10% row4）
+- 验证：fixed 3400→3313（大 nb 阈值更严——方向正确）——但 skip-90 RMS 0.32 不变——**错误巷固定非 ratio 门能挡——PAR 卫星排除试炼（mrtk_vrs.c:2430 elsort/armaxdelsat 逐星排除重试链）系唯一缺失防线**——实证在案
+- 下一开门：PAR 机制移植（upstream 蓝本行级已采收——含 calpdop 门/vsat 试炼状态恢复/#413 语义）
