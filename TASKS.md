@@ -1,4 +1,22 @@
-# TASKS — 当前快照（12-26 23:30 ★★★ 双数据集双 PASS 战役收割）
+# TASKS — 当前快照（2026-12-23 ★★★ vrs 车道双判据全 PASS 战役收割）
+
+## 战役总账（upstream 判据终审）
+- **239Q：双 PASS**——abs 4.58/7.37cm（tol 9）·rel skip-90 0.096（tol 0.10）
+- **st12：双 PASS**——abs 4.57/8.67cm（tol 12）·rel skip-90 0.107（tol 0.15）
+- **vrs RTK 车道：双判据全 PASS（12-23 里程碑）**——skip-90 RMS **0.056**（tol 0.10）·fix rate delta **-4.38%**（tol -5%）·fixed 3367/3580·3D Max 26cm·整数向量与 upstream 逐位一致
+  - 决胜三连：per-constellation 配对（v1 跨系统混对 ISB 污染定罪）+逐星电离层状态移植+std[1]=0.01
+- 157U：三赢 upstream·022Q 主判据 PASS
+
+## 队列（价值序）
+1. rtksvr/stream 子系统（~100 测试——最大剩余面）
+2. claslib 变体矩阵（sf/alpha/snrmask/30s/2ch）
+3. vrs 残余精化：fix 率 94→98%（ratio 边际族）·TTFF 60s vs upstream 5s·eclipse/RAIM 移植
+4. f9p 垂直深水区（+25cm 族——iono 状态移植经验可迁移）
+5. NFREQ3 语义前提（per-frequency 噪声建模）→ 三频车道
+6. cssr2osr/ssr2rtcm 生成侧移植
+
+## 数据资产纪律
+- /tmp 重启即清——输入数据 ~/.cache/mrtk-rs-data/ 持久——pos 产出即收
 
 ## 战役总账（upstream 官方判据终审）
 - **239Q：双 PASS**——abs 4.58/7.37cm（tol 9）·rel skip-90 0.096（tol 0.10）
