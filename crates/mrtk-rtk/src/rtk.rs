@@ -56,6 +56,10 @@ pub struct RtkOptions {
     pub bdsmodear: i32,
     /// fidelity: prcopt minfixsats — minimum satellites of the DD search
     pub minfixsats: i32,
+    /// fidelity: prcopt.dynamics — kinematic-with-dynamics propagates position
+    /// states (init once, process noise); without dynamics upstream re-seeds the
+    /// position from the per-epoch single solution EVERY epoch (mrtk_rtkpos.c:578)
+    pub dynamics: bool,
 }
 
 impl Default for RtkOptions {
@@ -77,6 +81,7 @@ impl Default for RtkOptions {
             glomodear: 0,
             bdsmodear: 0,
             minfixsats: 0,
+            dynamics: false,
         }
     }
 }
@@ -1247,11 +1252,19 @@ pub fn process_epoch(
             frac: time.frac,
         })
     };
-    // fidelity: upstream udpos — position states initialize ONLY when zero
-    // (norm(x,3)<=0, mrtk_rtkpos.c:559); per-epoch resets destroy all accumulated
-    // position information — the covariance can never collapse (observed: posvar
-    // pinned at 300-600 m² for 39 minutes, AR blocked by the posvar gate, 12-27)
-    if rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0 {
+    // fidelity: upstream udpos — two regimes (mrtk_rtkpos.c:559/578):
+    // dynamics=OFF re-seeds the position from the per-epoch single solution every
+    // epoch; dynamics=ON initializes only when zero and propagates the state —
+    // per-epoch resets in the ON regime destroy all accumulated position
+    // information (posvar pinned at 300-600 m² for 39 minutes, AR blocked by the
+    // posvar gate, 12-27)
+    if rtk.opt.dynamics {
+        if rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0 {
+            for k in 0..3 {
+                initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+            }
+        }
+    } else {
         for k in 0..3 {
             initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
         }

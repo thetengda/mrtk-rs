@@ -45,6 +45,7 @@ fn main() {
     let rb = read_base_pos(&format!("{data}/{base_file}"));
     eprintln!("base pos: {rb:?}");
     let mut opts = RtkOptions::default();
+    opts.dynamics = true; // upstream rnx2rtkp_vrs.toml dynamics=true
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;
     }

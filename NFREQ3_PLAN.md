@@ -2338,3 +2338,10 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - **修复验证**：fixed 1271→**3400/3563（95.3%）**——late 窗（t+1800+）med3d **0.092**·meanE -0.002——RMS 1.39→0.32（skip-90）
 - **跨引擎垂直家族三次复现**：vrs +9.6cm·f9p +25-33cm·（st12 时代已治愈系 NFREQ3 槽位修复）——**垂直系统差系全局第一优先嫌疑链**——共享层候选：iono/trop 映射·PCV·几何模型·时标
 - 残余：收敛速度（upstream 更快）+垂直系统差——分窗剖面在案
+
+
+## VRS udpos 终案——双模态语义正解（12-27 21:10）
+
+- upstream 机制全解：**dynamics=OFF 每历元重置（rtkpos.c:578 实锤——原实现对该模态正确）·dynamics=ON 仅未初始化播种+过程噪声传播**——vrs 配置 dynamics=true 系 ON 模态——golden 数据集系 OFF 模态
+- 双模态分支落地（RtkOptions.dynamics）——golden 测试全绿（mm 级 parity 保持）+vrs fixed 3400 保持——**两模态各归其位**
+- 教训登记：fidelity 注释必须标注模态前提——"upstream 语义"在多模态机制下非单一答案
