@@ -65,7 +65,7 @@ fn run(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64, fresh_bias:
         .collect();
     let rover: Vec<&Obs> = rover_vec.iter().collect();
     let base: Vec<&Obs> = rover.clone();
-    let (_v, _h, _r, nv) = ddres_x(
+    let (_v, _h, _r, nv, _nb) = ddres_x(
         &mut rtk, &rover, &base, 0.0, &x, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
     let _ = p;

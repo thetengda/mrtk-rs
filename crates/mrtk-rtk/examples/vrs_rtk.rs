@@ -48,6 +48,15 @@ fn main() {
     opts.dynamics = true; // upstream rnx2rtkp_vrs.toml dynamics=true
     opts.alphaar = 4; // upstream alpha=10% row — nb-dependent F-table validation
     opts.armaxdelsat = 4; // upstream partial_ar max_excluded_sats=4
+    // chi-validation gate implemented but NOT enabled: the vv sum uses the
+    // measurement covariance diagonal only — missing the H P H' innovation term —
+    // which inflates chi ~3x even for correct fixes (probe: median 3.14 p90 18.7),
+    // over-rejecting legitimate fixes (fixed 3313->2022, RMS no better). The full
+    // innovation covariance is the remaining work; upstream covariance chain in
+    // filter2. Mechanism verified end-to-end otherwise (NFREQ3_PLAN.md 12-23).
+    if std::env::var("VRS_FIXCHI").is_ok() {
+        opts.fixchi = 5.0;
+    }
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;
     }

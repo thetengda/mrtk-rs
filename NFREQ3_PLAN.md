@@ -2419,3 +2419,10 @@ upstream mrtk_vrs.c 机制行级：
 3. 上游验证语义：**固定解 xa 重算残差的后验 chi**（非浮点残差——简化需记录在案）——vrs_chisq < maxinno_ext[4]=5.0 才接受固定·< maxinno_ext[3]=0.5 才 hold
 4. 验证判据：vrs 车道 fixed 保持 3300+ 且 skip-90 RMS 0.32→显著下降·239Q golden mm parity 不回归（alphaar 默认 6 关闭+fixchi 默认 0 关闭——vrs harness 开启）
 **战役全局**：VRS 95.3% 固定·late 窗 med3d 0.092·PPP-RTK 四数据集终审全录——ledger 完整
+
+
+## chi 验证实施落地+标定缺口定量（12-23 02:10——轮换后首役）
+
+- **机制全链落地**：chisqr 表+post-fix 残差重算（xa 位置 zdres+ddres 全链）+归一化+接受门——ddres_x 增返 nb 频率行计数——构建/测试全绿（行为守恒：默认关闭）
+- **标定缺口定量实锤**：chi 分布 med 3.14/p90 18.7（cnt 4-6）——正确固定亦 ~3x 膨胀——**根因：vv 分母仅测量协方差对角·缺 H P H' 新息项**——upstream filter2 协方差链系剩余工作——5.0 门过度拒绝（fixed 3313→2022·RMS 未改善）——门暂置 env opt-in（VRS_FIXCHI）
+- 下一开门：新息协方差完整链（H P H' 项——filter2 移植或 Q 阵传递）——或 upstream trace chi 分布对照标定

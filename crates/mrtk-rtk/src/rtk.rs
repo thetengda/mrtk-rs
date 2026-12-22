@@ -50,6 +50,19 @@ const QFRTK: [[f64; 60]; 6] = [
      1.36, 1.35, 1.34, 1.34, 1.33, 1.33, 1.32, 1.32, 1.31, 1.31, 1.30, 1.30, 1.30, 1.29, 1.29,
      1.28, 1.28, 1.28, 1.27, 1.27, 1.27, 1.26, 1.26, 1.26, 1.26, 1.25, 1.25, 1.25, 1.25, 1.24],
 ];
+
+/// fidelity: upstream mrtk_vrs.c:108 chisqr — chi-square table alpha=0.001 used to
+/// normalize the carrier-residual validation value (vv / chisqr[cnt-NP-1])
+#[rustfmt::skip]
+pub(crate) const CHISQR: [f64; 100] = [
+    10.8, 13.8, 16.3, 18.5, 20.5, 22.5, 24.3, 26.1, 27.9, 29.6, 31.3, 32.9, 34.5, 36.1, 37.7, 39.3, 40.8,
+    42.3, 43.8, 45.3, 46.8, 48.3, 49.7, 51.2, 52.6, 54.1, 55.5, 56.9, 58.3, 59.7, 61.1, 62.5, 63.9, 65.2,
+    66.6, 68.0, 69.3, 70.7, 72.1, 73.4, 74.7, 76.0, 77.3, 78.6, 80.0, 81.4, 82.7, 84.0, 85.4, 86.7, 88.0,
+    89.3, 90.6, 91.9, 93.3, 94.7, 96.0, 97.4, 98.7, 100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 107.0, 108.0, 109.0,
+    110.0, 111.0, 112.0, 113.0, 114.0, 115.0, 116.0, 118.0, 119.0, 120.0, 121.0, 122.0, 123.0, 124.0, 125.0, 126.0, 127.0,
+    128.0, 129.0, 130.0, 131.0, 132.0, 133.0, 134.0, 135.0, 136.0, 137.0, 138.0, 139.0, 140.0, 141.0, 142.0,
+];
+
 const EFACT_GPS: f64 = 1.0;
 #[allow(dead_code)]
 const ERR_CBIAS: f64 = 0.3;
@@ -75,6 +88,11 @@ pub struct RtkOptions {
     /// when the full-set fix fails, retry with satellites excluded one at a time
     /// (lowest elevation first) up to this many; 0 disables
     pub armaxdelsat: usize,
+    /// fidelity: upstream maxinno_ext[4] (fix_chi_square=5.0) — the fixed solution is
+    /// accepted only when the post-fix carrier-residual chi-square (normalized by the
+    /// chisqr table) is below this; wrong integer lanes inflate post-fix residuals
+    /// and are rejected here. 0 disables the gate.
+    pub fixchi: f64,
     /// fidelity: prcopt thresar[1] — posvar gate: AR skipped when mean position variance
     /// exceeds this (default 0.9999 upstream); <=0 disables the gate
     pub thresar1: f64,
@@ -112,6 +130,7 @@ impl Default for RtkOptions {
             arthres: 3.0,
             alphaar: 6,
             armaxdelsat: 0,
+            fixchi: 0.0,
             thresar1: 0.9999,
             maxout: 5,
             maxinno: 30.0,
@@ -672,7 +691,7 @@ pub fn ddres_x(
     iu: &[usize],
     ir: &[usize],
     ns: usize,
-) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize) {
+) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>) {
     let nf = NFREQ;
     let x = xin.to_vec();
     let bl = ((x[0] - rtk.rb[0]).powi(2) + (x[1] - rtk.rb[1]).powi(2) + (x[2] - rtk.rb[2]).powi(2))
@@ -797,7 +816,7 @@ pub fn ddres_x(
             }
         }
     }
-    (v, h, r, nv)
+    (v, h, r, nv, nb)
 }
 
 fn validobs_pair(y: &[f64], i: usize, jbase: usize, nu: usize, f: usize, nf: usize) -> bool {
@@ -1373,7 +1392,7 @@ pub fn process_epoch(
         }
         // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
         let dte = rover[0].time.timediff(&base[0].time);
-        let (v, h, r, nv) = ddres_x(
+        let (v, h, r, nv, _nb) = ddres_x(
             rtk, rover, base, dte, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
         );
         if nv < 4 {
@@ -1422,7 +1441,7 @@ pub fn process_epoch(
         freq[i] = fr[i];
     }
     let dte2 = rover[0].time.timediff(&base[0].time);
-    let (v, _h, r, nv) = ddres_x(
+    let (v, _h, r, nv, _nb) = ddres_x(
         rtk, rover, base, dte2, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
     if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
@@ -1495,7 +1514,79 @@ pub fn process_epoch(
         rtk.ratio = 0.0;
         0
     };
-    let fixed = nbfix > 0;
+    let mut fixed = nbfix > 0;
+    if fixed && rtk.opt.fixchi > 0.0 {
+        // fidelity: upstream post-fix chi-square validation (mrtk_vrs.c:2485-2502) —
+        // residuals are recomputed at the FIXED solution xa; wrong integer lanes
+        // inflate the post-fix carrier residuals and the fix is rejected.
+        // vrs_chisq = vv / chisqr[cnt-NP-1] with NP=3; accepted when < fixchi
+        // (upstream fix_chi_square=5.0)
+        let xa_pos = [rtk.xa[0], rtk.xa[1], rtk.xa[2]];
+        let mut y2 = vec![0.0; (nu + nr) * NFREQ * 2];
+        let mut e2 = vec![0.0; (nu + nr) * 3];
+        let mut az2 = vec![0.0; (nu + nr) * 2];
+        let mut fq2 = vec![0.0; (nu + nr) * NFREQ];
+        let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
+        let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
+        let rsb: Vec<f64> = rs[nu * 6..(nu + nr) * 6].to_vec();
+        let dtb: Vec<f64> = dts[nu * 2..(nu + nr) * 2].to_vec();
+        let mut okv = false;
+        {
+            let mut yr = vec![0.0; nu * NFREQ * 2];
+            let mut er = vec![0.0; nu * 3];
+            let mut ar = vec![0.0; nu * 2];
+            let mut fr = vec![0.0; nu * NFREQ];
+            if zdres(time, &rover_slice, &rsr, &dtr, &xa_pos, &mut yr, &mut er, &mut ar, &mut fr, rtk.opt.elmin) {
+                for i in 0..nu * NFREQ * 2 { y2[i] = yr[i]; }
+                for i in 0..nu * 3 { e2[i] = er[i]; }
+                for i in 0..nu * 2 { az2[i] = ar[i]; }
+                for i in 0..nu * NFREQ { fq2[i] = fr[i]; }
+                let mut yb = vec![0.0; nr * NFREQ * 2];
+                let mut eb = vec![0.0; nr * 3];
+                let mut ab = vec![0.0; nr * 2];
+                let mut fb = vec![0.0; nr * NFREQ];
+                let rbpos = [rtk.rb[0], rtk.rb[1], rtk.rb[2]];
+                if zdres(time, &base_slice, &rsb, &dtb, &rbpos, &mut yb, &mut eb, &mut ab, &mut fb, rtk.opt.elmin) {
+                    for i in 0..nr * NFREQ * 2 { y2[nu * NFREQ * 2 + i] = yb[i]; }
+                    for i in 0..nr * 3 { e2[nu * 3 + i] = eb[i]; }
+                    for i in 0..nr * 2 { az2[nu * 2 + i] = ab[i]; }
+                    for i in 0..nr * NFREQ { fq2[nu * NFREQ + i] = fb[i]; }
+                    okv = true;
+                }
+            }
+        }
+        if okv {
+            let dte3 = rover[0].time.timediff(&base[0].time);
+            let xa = rtk.xa.clone();
+            let pa = rtk.pa.clone();
+            let (v2, _h2, r2, nv2, nb2) = ddres_x(
+                rtk, rover, base, dte3, &xa, &pa, &y2, &e2, &az2, &fq2, &sat, &iu, &ir, ns,
+            );
+            let ncp: usize = nb2.iter().take(NFREQ).sum();
+            if ncp > 3 && nv2 >= ncp {
+                let mut vv = 0.0;
+                let mut cnt = 0usize;
+                for i in 0..ncp {
+                    let q = r2[i + i * nv2];
+                    if q > 0.0 {
+                        vv += v2[i] * v2[i] / q;
+                        cnt += 1;
+                    }
+                }
+                if cnt > 3 {
+                    let dof = (cnt - 4).min(99);
+                    let chi = vv / CHISQR[dof];
+                    if std::env::var("CHI_DEBUG").is_ok() {
+                        eprintln!("CHI cnt={} vv={:.2} chi={:.3} acc={}", cnt, vv, chi, chi < rtk.opt.fixchi);
+                    }
+                    if chi >= rtk.opt.fixchi {
+                        fixed = false;
+                        rtk.ratio = 0.0;
+                    }
+                }
+            }
+        }
+    }
     rtk.tt = time.sec as f64 + time.frac;
     let rr = if fixed {
         [rtk.xa[0], rtk.xa[1], rtk.xa[2]]
