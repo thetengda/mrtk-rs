@@ -2,7 +2,6 @@
 // standard RTK positioning of a real rover against a virtual reference station
 // observation set generated from CLAS corrections (ssr2obs artifact).
 // upstream reference: tests/data/claslib/ref_VRS.nmea (rnx2rtkp_vrs.toml config)
-use mrtk_core::coord::ecef2pos;
 use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_nav::satpos::NavSys;
 use mrtk_io::rinex_nav::read_rinex_nav;
@@ -16,8 +15,8 @@ fn main() {
     let rover_file = std::env::var("ROVER_FILE").unwrap_or_else(|_| "conv239.obs".into());
     let base_file = std::env::var("BASE_FILE").unwrap_or_else(|_| "vrs2019239Q.obs".into());
     let nav_file = std::env::var("NAV_FILE").unwrap_or_else(|_| "sept_2019239.nav".into());
-    let rover = read_rinex_obs(&Path::new(&format!("{data}/{rover_file}"))).expect("rover obs");
-    let base = read_rinex_obs(&Path::new(&format!("{data}/{base_file}"))).expect("base obs");
+    let rover = read_rinex_obs(Path::new(&format!("{data}/{rover_file}"))).expect("rover obs");
+    let base = read_rinex_obs(Path::new(&format!("{data}/{base_file}"))).expect("base obs");
     let nav = read_rinex_nav(Path::new(&format!("{data}/{nav_file}"))).expect("nav");
     eprintln!("loaded: rover={} base={} epochs r/b pending", rover.len(), base.len());
 
@@ -33,9 +32,14 @@ fn main() {
             .or_default()
             .push(o);
     }
-    let repochs: Vec<_> = re.values().collect();
-    let bepochs: Vec<_> = be.values().collect();
-    eprintln!("epochs: rover={} base={}", repochs.len(), bepochs.len());
+    // fidelity: upstream postpos pairs rover/base epochs by TIME within maxtdiff
+    // (the integer-second key); index-zip misaligns receivers with different
+    // start times (rover 16:00:20 vs base 16:00:01 — 19s constant offset, the
+    // zero-AR-attempt run of the first campaign)
+    let keys: Vec<_> = re.keys().filter(|k| be.contains_key(*k)).cloned().collect();
+    let repochs: Vec<_> = keys.iter().map(|k| &re[k]).collect();
+    let bepochs: Vec<_> = keys.iter().map(|k| &be[k]).collect();
+    eprintln!("epochs: paired={}", repochs.len());
 
     // base position from the VRS rinex header APPROX POSITION XYZ
     let rb = read_base_pos(&format!("{data}/{base_file}"));
