@@ -343,7 +343,7 @@ fn procpos_rtk(
         eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
         err: pop.err,
         std: pop.std,
-        prn: [pop.prn[0], pop.prn[1], pop.prn[2]],
+        prn: [pop.prn[0], pop.prn[1], pop.prn[2], pop.prn[3], pop.prn[4]],
         arthres: pop.thresar[0],
         thresar1: pop.thresar[1],
         maxout: pop.maxout as u32,
@@ -355,6 +355,12 @@ fn procpos_rtk(
         minfixsats: pop.minfixsats,
         alphaar: 6,
         dynamics: pop.dynamics != 0,
+        armaxdelsat: 0,
+        fixchi: 0.0,
+        fixhold: pop.modear == 3,
+        elmaskhold: pop.elmaskhold,
+        varholdamb: pop.varholdamb,
+        minfix: pop.minfix,
     };
     let mut rtk = Rtk::new(base_pos, ropt);
     let opt = SppOptions::default();
