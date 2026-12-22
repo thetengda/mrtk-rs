@@ -2247,3 +2247,11 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 **upstream 垂直轨迹实采**：upstream 自身垂直收敛 +0.07/+0.10——非完美——我方 +33/35cm——**真实差分 ~25cm**
 **我方垂直剖面**：+0.28→+0.42 振荡漂移·水平已 cm——**垂直不稳定+缓升**——fix 间歇脱落（q1↔q2）在案
 **候选窄谱**：①trop/iono 改正时间漂移（minute-1 验证过·late-epoch 未验——对照探针在跑）②ztd 估计配置差（upstream f9p trop="off"——我方估计链差）③compdisp comp 零值嫌疑（probe 恒 0.0000——meas-mode 电离层时间变化补偿链）
+
+
+## 改正时漂三度平反+comp 活跃实证（12-27 15:30）
+
+- tow432600（epoch600）trop/iono 与 upstream 再次 cm 级一致——改正链全时程平反
+- comp（meas-mode 电离层时变补偿）双端活跃——max 0.096 vs upstream 0.073 同量级——非零值嫌疑平反
+- **垂直残余终排**：①ztd 估计链配置/行为差（upstream f9p trop="off"含义待考——CLAS 模式 ztd 估计语义）②模型层残项（tide/OTL 时变分量——solid tide 垂直峰峰 30cm——符号/时标细微错配可生漂移形态垂直差——12-21 曾验证 0.1mm 一致 hmm）③ddres 引擎测量使用层深水区
+**战役总账**：f9p fixed 559-589/844·水平 cm·垂直 25cm 差分残——**upstream abs 容差 0.30 咫尺（1σ 33cm）**——水平判据已达标
