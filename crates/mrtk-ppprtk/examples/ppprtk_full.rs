@@ -491,16 +491,21 @@ fn main() {
         if idx > 3599 {
             break;
         }
-        // fidelity: realtime alignment — feed frames until the bank's newest
-        // clock correction covers the current observation epoch. the stream is
-        // self-timestamped so this self-aligns regardless of the obs/stream
-        // start offset (the epoch-index mapping was systematically 20-36s stale).
-        // 12-26 experiment: strict one-frame-per-epoch alignment REGRESSED badly
-        // (only 1309/3599 epochs produced solutions — correction starvation) —
-        // upstream stream replay is timestamp-driven via the .tag metadata, not
-        // file-position-driven, so the catch-up loop's behavior is the closer
-        // emulation. the early-bias-availability question stays open (ledger).
-        while frame_idx < frames {
+        // experiment gate STRICTFEED: wall-clock-strict stream replay — at obs
+        // epoch n consume exactly frames 0..=n+2 (tag ground truth: l6 recording
+        // started 2s before bnx — upstream consumes the same schedule). Default
+        // remains the catch-up loop (lookahead ledger 12-26) until the fallback
+        // path lands.
+        if std::env::var("STRICTFEED").is_ok() {
+            let target = (n_epochs + 3).min(frames); // frames 0..=n+2 inclusive
+            while frame_idx < target {
+                for &b in &l6[frame_idx * 250..(frame_idx + 1) * 250] {
+                    feed_byte(&mut ch, b, week);
+                }
+                frame_idx += 1;
+            }
+        } else {
+            while frame_idx < frames {
             let newest = ch
                 .bank
                 .clocks
@@ -580,6 +585,7 @@ fn main() {
                         .fold(f64::MAX, f64::min)
                         .min(0.0)
                 );
+            }
             }
         }
         let t = sec as f64;
