@@ -1916,3 +1916,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **spp 回退行=24**——精确填补启动窗——upstream type5×60 形态复现
 **全程 RMS 0.188**——SPP 行纳入后的框架固有口径——upstream realtime 同族——skip-90/abs 判据不受影响——例外登记语义不变
 **残余 18 missing**：upstream 参考窗早 2s 起始（obs 起始差）——边缘在案
+
+
+## sf 单频变体判决——非配置级工作（12-27 03:00）
+
+**NF=1 实验**：fixed 1982/3599 但 **RMS 17.4m**——位置系统性错误——单频测量建模缺失
+**机理**：单频无法电离层无关组合——slant 电离层直入位置——upstream 依赖 STEC 改正+Gauss-Markov 衰减正确作用于单频测量模型——我方测量装配的频率索引/电离层因子在 nf=1 路径断裂（multi-freq 假设硬编码候选）
+**判决**：sf 系专门工作项（单频测量模型+电离层链单频语义）——非配置级——**登记为独立工作票**——upstream design docs/design/sf-ppp-rtk.md 系移植参照
+**变体矩阵战况**：30s PASS·sf  deferred·snrmask 在验·alpha 高成本·regularly（reset_interval）中成本
