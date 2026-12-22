@@ -23,7 +23,16 @@ pub const NP: usize = 9;
 // (x!=0 && P>0 — upstream mrtk_mat.c filter semantics, implemented in
 // filter_joseph) excludes them, so the wider layout is mathematically
 // transparent there
-pub const NR: usize = NP; // no iono/trop estimation states in v1
+/// per-satellite ionosphere-state index — fidelity: upstream II(s,opt)
+/// (mrtk_vrs.c:99). L1 ionospheric delay in meters, one state per satellite.
+/// fidelity note: upstream includes these only when ionoopt is EST/EST_ADPT
+/// (the vrs lane configuration); the wider layout is unconditional here — in
+/// lanes without iono estimation the states stay zero-valued/zero-variance and
+/// the filter ix-compression excludes them, same doctrine as the dynamics slots
+pub fn ii(sat: i32) -> usize {
+    NP + (sat as usize - 1)
+}
+pub const NR: usize = NP + MAXSAT; // pos/vel/acc + per-satellite ionosphere (no trop in v1)
 pub const NX: usize = NR + MAXSAT * NFREQ;
 
 const VAR_POS: f64 = 30.0 * 30.0;
@@ -114,6 +123,11 @@ pub struct RtkOptions {
     pub maxinno_code: f64,
     pub minlock: i32,
     pub sclkstab: f64,
+    /// fidelity: upstream ionoopt>=IONOOPT_EST (vrs conf: est-adaptive) —
+    /// per-satellite ionospheric delay states injected into the DD residuals
+    pub iono_est: bool,
+    /// fidelity: upstream prnionomax — adaptive process-noise clamp (m/sqrt(s))
+    pub prnionomax: f64,
     /// fidelity: prcopt elmaskar — elevation mask for AR pair eligibility (rad);
     /// defaults to elmin when zero (upstream elmaskar_ fallback semantics)
     pub elmaskar: f64,
@@ -158,6 +172,8 @@ impl Default for RtkOptions {
             maxinno_code: -1.0,
             minlock: 0,
             sclkstab: 5e-12,
+            iono_est: false,
+            prnionomax: 0.05,
             elmaskar: 0.0,
             glomodear: 0,
             bdsmodear: 0,
@@ -668,6 +684,46 @@ fn udbias(
         detslp_gf(rtk, rover[iu[i]], sat[i]);
         detslp_gf(rtk, base[ir[i]], sat[i]);
     }
+    // fidelity: udion (mrtk_vrs.c:533-588) — per-satellite ionosphere state
+    // lifecycle: init 1e-6/std[1]^2 on first observation, elevation-scaled
+    // process noise prn[1]*cos(el), adaptive clamp at prnionomax, outage reset
+    if rtk.opt.iono_est {
+        for s in 1..=MAXSAT as i32 {
+            let j = ii(s);
+            if rtk.x[j] == 0.0 {
+                continue;
+            }
+            let observed = (0..ns).any(|k| sat[k] == s);
+            if !observed {
+                continue;
+            }
+            for f in 0..NFREQ {
+                if rtk.ssat[s as usize - 1].outc[f] > rtk.opt.maxout {
+                    rtk.x[j] = 0.0;
+                    break;
+                }
+            }
+        }
+        for i in 0..ns {
+            let j = ii(sat[i]);
+            if rtk.x[j] == 0.0 {
+                initx(&mut rtk.x, &mut rtk.p, 1e-6, rtk.opt.std[1] * rtk.opt.std[1], j);
+            } else {
+                let el = rtk.ssat[sat[i] as usize - 1].azel[1];
+                let fact = el.cos();
+                let mut qi = rtk.opt.prn[1] * fact;
+                qi *= qi;
+                let qmax = rtk.opt.prnionomax * rtk.opt.prnionomax;
+                let qmin = rtk.opt.prn[1] * rtk.opt.prn[1];
+                if qi > qmax {
+                    qi = qmax;
+                } else if qi < qmin {
+                    qi = qmin;
+                }
+                rtk.p[j + j * NX] += qi * tt.abs();
+            }
+        }
+    }
     for k in 0..NFREQ {
         // outage/reset logic
         for i in 1..=MAXSAT {
@@ -781,11 +837,28 @@ pub fn ddres_x(
     let mut rj = Vec::new();
     let mut nb = vec![0usize; nf * 2];
 
-    // system loop m=0 (GPS) only
+    // fidelity: upstream per-constellation pairing (m-loop) — each system forms
+    // double differences against its OWN reference satellite; the v1 single-group
+    // construction differenced QZSS against the GPS reference, injecting the
+    // inter-system bias into every QZSS measurement and corrupting the shared
+    // position/ambiguity states (12-23 conviction chain)
+    let sys_of = |sati: i32| -> u8 {
+        if (1..=32).contains(&sati) {
+            1
+        } else if (96..=105).contains(&sati) {
+            16
+        } else {
+            0
+        }
+    };
     for f in 0..nf * 2 {
-        // reference satellite: highest elevation with valid obs
+        for msys in [1u8, 16u8] {
+        // reference satellite: highest elevation with valid obs within the system
         let mut iref: i32 = -1;
         for j in 0..ns {
+            if sys_of(sat[j]) != msys {
+                continue;
+            }
             if !validobs_pair(y, iu[j], ir[j], rover.len(), f, nf) {
                 continue;
             }
@@ -799,6 +872,9 @@ pub fn ddres_x(
         let i = iref as usize;
         for j in 0..ns {
             if i == j {
+                continue;
+            }
+            if sys_of(sat[j]) != msys {
                 continue;
             }
             if !validobs_pair(y, iu[j], ir[j], rover.len(), f, nf) {
@@ -815,6 +891,33 @@ pub fn ddres_x(
             let mut row = vec![0.0f64; NX];
             for k in 0..3 {
                 row[k] = -e[k + iu[i] * 3] + e[k + iu[j] * 3];
+            }
+            // fidelity: upstream vrs ddres ionosphere injection
+            // (mrtk_vrs.c:1396-1408) — per-satellite L1 iono states scaled by
+            // (f0/f)^2 x the mean rover/base mapping function; phase negative,
+            // code positive
+            if rtk.opt.iono_est {
+                let posu = ecef2pos(&[x[0], x[1], x[2]]);
+                let posr = ecef2pos(&rtk.rb);
+                let azel_i_u = [azel[iu[i] * 2], azel[iu[i] * 2 + 1]];
+                let azel_i_r = [azel[(nu + ir[i]) * 2], azel[(nu + ir[i]) * 2 + 1]];
+                let azel_j_u = [azel[iu[j] * 2], azel[iu[j] * 2 + 1]];
+                let azel_j_r = [azel[(nu + ir[j]) * 2], azel[(nu + ir[j]) * 2 + 1]];
+                let imi = (mrtk_models::atmos::ionmapf(&posu, &azel_i_u)
+                    + mrtk_models::atmos::ionmapf(&posr, &azel_i_r))
+                    / 2.0;
+                let imj = (mrtk_models::atmos::ionmapf(&posu, &azel_j_u)
+                    + mrtk_models::atmos::ionmapf(&posr, &azel_j_r))
+                    / 2.0;
+                let f0 = 1.57542e9f64;
+                let fi = f0 / freqi;
+                let fj = f0 / freqj;
+                let sgn = if f < nf { -1.0 } else { 1.0 };
+                let didxi = sgn * fi * fi * imi;
+                let didxj = sgn * fj * fj * imj;
+                vv -= didxi * x[ii(sat[i])] - didxj * x[ii(sat[j])];
+                row[ii(sat[i])] = didxi;
+                row[ii(sat[j])] = -didxj;
             }
             if f < nf {
                 // phase: subtract ambiguity states (in cycles converted by wavelength)
@@ -864,6 +967,7 @@ pub fn ddres_x(
             v.push(vv);
             h.extend_from_slice(&row);
             nb[f] += 1;
+        }
         }
     }
     // ddcov: build R from SD variances per frequency block

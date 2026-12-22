@@ -59,6 +59,12 @@ fn main() {
     // lock_count=5, AR elevation mask 20deg (rising), hold elevation handled by
     // the hold-mode ticket; these were unmapped until 12-23
     opts.minlock = 5;
+    // fidelity: upstream vrs conf ionosphere="est-adaptive" — per-satellite
+    // ionosphere states (the architectural root cause of the float-quality gap,
+    // NFREQ3_PLAN.md 12-23); process noise prn[1]=0.001 iono_max=0.05 per conf
+    opts.iono_est = true;
+    opts.prn[1] = 0.001;
+    opts.prnionomax = 0.05;
     // fix-and-hold implemented (holdamb wiring) but NOT enabled: activation
     // regressed fixed 3460->89 (12-23 experiment) — hold constraint poisons the
     // filter; release-lifecycle/reference-selection interaction needs
