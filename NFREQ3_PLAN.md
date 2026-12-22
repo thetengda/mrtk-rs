@@ -2255,3 +2255,11 @@ upstream tow432060-360 OSRRES 全谱：GPS 主力星 f1 偏差**有效**（sat7/
 - comp（meas-mode 电离层时变补偿）双端活跃——max 0.096 vs upstream 0.073 同量级——非零值嫌疑平反
 - **垂直残余终排**：①ztd 估计链配置/行为差（upstream f9p trop="off"含义待考——CLAS 模式 ztd 估计语义）②模型层残项（tide/OTL 时变分量——solid tide 垂直峰峰 30cm——符号/时标细微错配可生漂移形态垂直差——12-21 曾验证 0.1mm 一致 hmm）③ddres 引擎测量使用层深水区
 **战役总账**：f9p fixed 559-589/844·水平 cm·垂直 25cm 差分残——**upstream abs 容差 0.30 咫尺（1σ 33cm）**——水平判据已达标
+
+
+## 垂直攻坚消融矩阵——tide/OTL/doy 三平反（12-27 16:10）
+
+- NO_TIDE U+0.519（更糟 16cm——tide 有益无罪）·NO_OTL U+0.373（微糟——OTL 无罪）
+- doy 年际嫌疑平反——MOPS 余弦周期性自愈（2677 mod 365.25 ≈真值——误差亚日级 mm 影响）
+- ztd 配置对齐平反（trop_est=0 双端一致）
+- **NO_QZS 最终隔离在跑**——QZSS 车道（L1/L2 配对·日本高仰角垂直几何强）系垂直链最后未隔离元素
