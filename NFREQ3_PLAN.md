@@ -1752,3 +1752,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 
 **战役级判决**：post 框架非捷径——①**改正旋转在数据时同样 pacing**——成熟度问题内生于 SSR 流结构非壁钟 artifact（upstream post 亦须等待轮换齐——其参考初期系浮点收敛非固定）②strict 缺口必须外推链解决——**三件套③优先级升至最高**
 **现行最优维持**：实时+catch-up+成熟度门（239Q 判据 PASS）——post 正典化依赖外推链落地
+
+
+## strict 缺口机理头号嫌疑——轮换相位窗（12-26 18:10——开门即验）
+
+**年龄门常数对照**：全部一致（bias ±60·iono 120·trop 60——上游同值）——非常数差
+**相位窗假说**：一致性门 iono-pbias `dt=stec_t-pbias_t ∈ [0,30)`——pbias/stec 在 30s 轮换周期内**不同相位刷新**——pbias 刷新后 stec 旧值变负 dt——至 stec 再刷新前系拒绝窗——窗口长度=相位差——**18s/30s 缺口图案精确吻合**（18s 拒绝+12s 有效——相位差 18s 候选）
+**upstream 免疫机理待查**：①rotation 内消息排序使 pbias 总在 stec 后刷新（排序结构）②t0 配对语义差异（memset-invalidation 行为）③接收侧 vs 消息侧时标选择——**开门即验**：upstream trace 中 pb/stec 消息逐星时标序列对照我方——相位结构直接可见
+**若证实**：修复=配对检索语义对齐（非放松门——fidelity 义务）
