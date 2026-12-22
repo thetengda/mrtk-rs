@@ -469,7 +469,14 @@ fn main() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(usize::MAX);
     let t0_run = std::time::Instant::now();
+    let mut x0_spp = [0.0f64; 10];
+    x0_spp[0] = rr0[0];
+    x0_spp[1] = rr0[1];
+    x0_spp[2] = rr0[2];
+    let spp_opt = mrtk_spp::SppOptions::default();
+    let ion_gps = nav.ion_gps;
     for (idx, (&sec, epobs)) in epochs.iter().enumerate() {
+        let mut wrote_epoch = false;
         if std::env::var("TIMEPROBE").is_ok() && idx % 100 == 0 && idx > 0 {
             eprintln!(
                 "timeprobe idx={} elapsed={:.1}s nx={}",
@@ -2301,6 +2308,7 @@ fn main() {
                 "{} {:.4} {:.4} {:.4} {} {:.2}\n",
                 sec, ox, oy, oz, eng.sol.stat, eng.sol.ratio
             ));
+            wrote_epoch = true;
             if std::env::var("IONO_DUMP").is_ok() {
                 // iono state trajectory per satellite — unified-theory test:
                 // upstream residuals stay within ±0.01m all run
@@ -2324,6 +2332,71 @@ fn main() {
     println!("corrmeas success per sat: {:?}", succ_map);
     println!("drops: corr={drop_corr} grid={drop_grid} series={drop_series} biasage={drop_biasage} iono={drop_iono} consistent={drop_consistent} nsat={drop_nsat}");
     println!("fail per sat: {:?}", fail_map);
+    // A3 type5/SPP fallback (12-27): epochs where the PPP-RTK filter produced
+    // no FIX/FLOAT row — startup before corrections mature, plus any chain-skip
+    // path — emit an SPP single-point position (quality marker 5) instead of
+    // nothing. closes the missing-epochs startup coverage gap and mirrors the
+    // upstream warmup output shape (type5x60). post-pass merge keeps the rows
+    // time-ordered regardless of which loop path skipped the epoch
+    {
+        let mut have: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        for line in out.lines() {
+            if let Some(ws) = line.split_whitespace().next() {
+                if let Ok(v) = ws.parse::<i64>() {
+                    have.insert(v);
+                }
+            }
+        }
+        let mut rows: Vec<(i64, String)> = out
+            .lines()
+            .map(|l| (l.split_whitespace().next().and_then(|w| w.parse().ok()).unwrap_or(0), l.to_string()))
+            .collect();
+        let mut n_fb = 0usize;
+        for (&sec, epobs) in epochs.iter() {
+            if have.contains(&sec) {
+                continue;
+            }
+            let mut spobs: Vec<mrtk_spp::SppObs> = Vec::new();
+            for o in epobs.iter() {
+                if o.p[0] == 0.0 {
+                    continue;
+                }
+                let Some((osys, _)) = mrtk_io::sig::satno2sysprn(o.sat) else {
+                    continue;
+                };
+                let nsys = match osys {
+                    mrtk_io::NavSys::Gps => NavSys::Gps,
+                    mrtk_io::NavSys::Glo => NavSys::Glo,
+                    mrtk_io::NavSys::Gal => NavSys::Gal,
+                    mrtk_io::NavSys::Qzs => NavSys::Qzs,
+                    mrtk_io::NavSys::Cmp => NavSys::Cmp,
+                    _ => continue,
+                };
+                spobs.push(mrtk_spp::SppObs {
+                    time: o.time,
+                    sat: o.sat,
+                    sys: nsys,
+                    p: o.p[0],
+                    snr: o.snr[0],
+                    p2: o.p.get(1).copied().unwrap_or(0.0),
+                });
+            }
+            if spobs.len() >= 5 {
+                if let Some(sol) =
+                    mrtk_spp::pntpos_with_init(&spobs, &nav, &spp_opt, &ion_gps, &mut x0_spp)
+                {
+                    rows.push((
+                        sec,
+                        format!("{} {:.4} {:.4} {:.4} {} {:.2}", sec, sol.rr[0], sol.rr[1], sol.rr[2], 5, 0.0),
+                    ));
+                    n_fb += 1;
+                }
+            }
+        }
+        rows.sort_by_key(|(k, _)| *k);
+        out = rows.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n") + "\n";
+        eprintln!("spp-fallback rows: {}", n_fb);
+    }
     println!("--- positions (first 10):");
     for line in out.lines().take(10) {
         println!("{line}");
