@@ -1814,3 +1814,11 @@ ANT_DEBUG 探针未触发——rcv_pcv 加载/时序细节待查——但 ANT_ON
 **探针判决**：ep100 t0 时间轴全部正确（bias 龄 36s 在 ±60 门内）——**周翻转理论否决**——biasage×21 系启用初期窗非主因
 **真主因精锁**：**iono 失败主导**（×600-1500/星——stec_grid_data 返回 None）——数据集特异性——候选：①stec 流内星表与观测星表匹配断裂②grid index/权重对该 rover 位置失效③stec 条目时间轴另一语义层——开门即验：stec series 数据内容直查（哪些星有时刻/覆盖何时间段）
 **运行结构判决**：IDXCAP 4200 覆盖 597 历元输出——hour-2 前段——探针数据有效
+
+
+## st12 检索链收窄——pbias 层缺席（12-26 22:30）
+
+**CHAIN_DEBUG 判决**：hour-0 全灭系预期（无改正）——**hour-2 orbit 检索成功但 pbias 层失败**——主阻塞精锁 pbias 检索
+**在跑探针**：bias 条目网络/时标直采——判决分支：①条目缺席（decode 层）②网络归属错位（net7 vs 0 分区/separation 掩码）③时标对齐断裂
+**旁证**：stec 路径工作正常（net 无关的 grid.index 路径）——iono 失败仅 sat64/84 系流内星表覆盖固有限制（upstream 同）——**非阻塞**
+**战役主战场判决**：239Q 双 PASS 后 st12 系下一复现面——pbias 层修复即解锁预期

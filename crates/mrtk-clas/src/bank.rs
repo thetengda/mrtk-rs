@@ -537,7 +537,21 @@ pub fn sub_get_close_cssr(
         Some(o) => o,
         None => {
             if dbg {
-                eprintln!("chain-fail orbit t={} net={}", time, network);
+                let mut nets: Vec<i32> = bank
+                    .orbits
+                    .iter()
+                    .filter(|e| e.in_use)
+                    .map(|e| e.network)
+                    .collect();
+                nets.sort();
+                nets.dedup();
+                eprintln!(
+                    "chain-fail orbit t={} net={} banknets={:?} nused={}",
+                    time,
+                    network,
+                    nets,
+                    bank.orbits.iter().filter(|e| e.in_use).count()
+                );
             }
             return None;
         }
@@ -553,7 +567,21 @@ pub fn sub_get_close_cssr(
         Some(p) => p,
         None => {
             if dbg {
-                eprintln!("chain-fail pbias t={} net={}", time, network);
+                let mut info: Vec<String> = bank
+                    .bias
+                    .iter()
+                    .filter(|e| e.in_use)
+                    .take(6)
+                    .map(|e| format!("n{}t{}", e.network, e.time_gps_s as i64 % 100000))
+                    .collect();
+                info.sort();
+                eprintln!(
+                    "chain-fail pbias t={} net={} biasbank={:?} norb={}",
+                    time,
+                    network,
+                    info,
+                    bank.orbits.iter().filter(|e| e.in_use).count()
+                );
             }
             return None;
         }

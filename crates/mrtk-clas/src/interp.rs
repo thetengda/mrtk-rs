@@ -35,10 +35,12 @@ fn stec_data(series: &StecSeries, time: f64, sat: i32) -> Option<(f64, f64, f64,
         Some(e) => e,
         None => {
             if std::env::var("STECWHY_DEBUG").is_ok() {
+                let have: Vec<String> = series.data.iter().map(|d| d.sat.to_string()).collect();
                 eprintln!(
-                    "stecwhy sat{} no-sat-in-series n={}",
+                    "stecwhy sat{} no-sat-in-series n={} have={}",
                     sat,
-                    series.data.len()
+                    series.data.len(),
+                    have.join(",")
                 );
             }
             return None;
