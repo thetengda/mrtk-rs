@@ -2409,3 +2409,13 @@ upstream mrtk_vrs.c 机制行级：
 2. **固定解验证**（line 2485-2502）：固定后 zdres+ddres 以 xa 重算残差——filter2 TRD 通道——**`vrs_chisq < maxinno_ext[4]`（fix chi 5.0）才置 SOLQ_FIX**——`vrs_chisq < maxinno_ext[3]`（hold 0.5）才 holdamb
 3. 配置映射：maxinno_ext[3]=hold_chi_square=0.5·maxinno_ext[4]=fix_chi_square=5.0
 4. **实施要点**：我方需固定解后重算残差通道（relinearize at xa）——ddres_x 已有 TRD 语义基础——chi 归一化表移植——卡方表 line 108 采收备妥
+
+
+## ★ 轮换续战锚点（12-23 01:50）——新上下文从此接续
+
+**立即任务**：chi 验证实施——蓝本在上方"chi 验证机制全档采收"节——要点：
+1. chisqr 表（alpha=0.001·100 项——upstream mrtk_vrs.c:108 全文已采收于上方文档）
+2. ddres_x 布局：外层 `for f in 0..nf*2`——f<nf 相位行先压入——nb[f] 计行——v/r/nv 在 process_epoch 测量更新段作用域内
+3. 上游验证语义：**固定解 xa 重算残差的后验 chi**（非浮点残差——简化需记录在案）——vrs_chisq < maxinno_ext[4]=5.0 才接受固定·< maxinno_ext[3]=0.5 才 hold
+4. 验证判据：vrs 车道 fixed 保持 3300+ 且 skip-90 RMS 0.32→显著下降·239Q golden mm parity 不回归（alphaar 默认 6 关闭+fixchi 默认 0 关闭——vrs harness 开启）
+**战役全局**：VRS 95.3% 固定·late 窗 med3d 0.092·PPP-RTK 四数据集终审全录——ledger 完整
