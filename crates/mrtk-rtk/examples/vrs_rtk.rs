@@ -59,6 +59,15 @@ fn main() {
     // lock_count=5, AR elevation mask 20deg (rising), hold elevation handled by
     // the hold-mode ticket; these were unmapped until 12-23
     opts.minlock = 5;
+    // fix-and-hold implemented (holdamb wiring) but NOT enabled: activation
+    // regressed fixed 3460->89 (12-23 experiment) — hold constraint poisons the
+    // filter; release-lifecycle/reference-selection interaction needs
+    // full-capacity diagnosis. upstream vrs default is fix-and-hold, so this
+    // remains an on-record fidelity gap (NFREQ3_PLAN.md)
+    if std::env::var("VRS_FIXHOLD").is_ok() {
+        opts.fixhold = true;
+        opts.elmaskhold = 30.0f64.to_radians();
+    }
     opts.elmaskar = 20.0f64.to_radians();
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;

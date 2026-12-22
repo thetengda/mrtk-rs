@@ -122,6 +122,16 @@ pub struct RtkOptions {
     /// states (init once, process noise); without dynamics upstream re-seeds the
     /// position from the per-epoch single solution EVERY epoch (mrtk_rtkpos.c:578)
     pub dynamics: bool,
+    /// fidelity: prcopt modear==ARMODE_FIXHOLD — pin fixed ambiguities as
+    /// pseudo-measurements after minfix consecutive fixes (upstream vrs default)
+    pub fixhold: bool,
+    /// fidelity: prcopt elmaskhold — elevation gate for held ambiguities (rad)
+    pub elmaskhold: f64,
+    /// fidelity: prcopt varholdamb — hold pseudo-measurement variance (cycle^2);
+    /// <=0/non-finite falls back to 0.001 (upstream #564 semantics)
+    pub varholdamb: f64,
+    /// fidelity: prcopt minfix — consecutive fixed epochs before hold engages
+    pub minfix: i32,
 }
 
 impl Default for RtkOptions {
@@ -147,6 +157,10 @@ impl Default for RtkOptions {
             bdsmodear: 0,
             minfixsats: 0,
             dynamics: false,
+            fixhold: false,
+            elmaskhold: 0.0,
+            varholdamb: 0.001,
+            minfix: 0,
         }
     }
 }
@@ -1613,6 +1627,34 @@ pub fn process_epoch(
         }
     }
     rtk.tt = time.sec as f64 + time.frac;
+    // fidelity: upstream fix-and-hold — after validation passes and nfix
+    // reaches minfix, pin fixed ambiguities as DD pseudo-measurements
+    // (mrtk_rtkpos.c:2173-2176); fix flags advance 2->3 per held satellite
+    if fixed && rtk.opt.fixhold && rtk.nfix as i32 >= rtk.opt.minfix {
+        let xa_snapshot = rtk.xa.clone();
+        for f in 0..NFREQ {
+            let mut index: Vec<usize> = Vec::new();
+            for si in 0..MAXSAT {
+                if rtk.ssat[si].fix[f] == 2 && rtk.ssat[si].azel[1] >= rtk.opt.elmaskhold {
+                    index.push(ib((si + 1) as i32, f));
+                }
+            }
+            if index.len() >= 2 {
+                for &bi in &index {
+                    let si = (bi - NR) % MAXSAT;
+                    rtk.ssat[si].fix[f] = 3;
+                }
+                crate::holdamb::holdamb_core(
+                    &mut rtk.x,
+                    &mut rtk.p,
+                    NX,
+                    &xa_snapshot,
+                    &index,
+                    rtk.opt.varholdamb,
+                );
+            }
+        }
+    }
     let rr = if fixed {
         [rtk.xa[0], rtk.xa[1], rtk.xa[2]]
     } else {
