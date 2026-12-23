@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr CLAS 改正流到达消费（12-23——第八刀落地）
+
+**落地**：
+- `decoderaw` 接入 raw `STRFMT_CLAS` 车道：inpstr2(index1)→CLAS ch1、inpstr3(index2)→ch0 的 upstream 映射按代码事实复现；`rtksvrstart` 仅在 `PMODE_PPP_RTK` 且存在 CLAS 输入时分配两通道 decode state
+- rover time 作为 GPS week reference 输入 CSSR byte-stream machine；orbit/clock/bias/trop bank 随字节到达即时持久化，摆脱 post 式整文件预加载语义的第一步
+- upstream 60s rate-limit 移植：已解码 L6 时刻领先 rover time 超过 60s 即停止消费，未处理字节保留在输入 buffer 头部，防止 bank ring 覆盖定位仍需要的 young corrections
+**验证实录**：
+- 新 fixture `clas_l6_first5.l6`（2019239Q 首 5 个 250-byte L6 frames）直通 deterministic decoder：ST1/2/3/4/11 均 decode，orbit/clock/bias/trop bank 均非空，L6 epoch=1566921600，输入 buffer 清零，SSR counter 前进
+- rate-limit 车道：首 frame decode 后将 rover 置为落后 L6 100s，下一 250-byte chunk 整段保留且 byte-for-byte 不丢，后续 subtype 不再 decode
+**fidelity 例外**：upstream `decode_qzs_msg` 仅在 sync=0 时返回 10；Rust dispatch 目前不暴露 sync bit，rtksvr SSR counter 以 ST10/ST11 completion 近似——仅影响诊断 counter，不影响 CSSR bank 内容
+**明确延期**：container stream L6 redirection、grid-definition 载入/network selection、`bank_get_close/update_global/check_grid_status`、2ch merge、PppRtkPipeline 定位闭环
+**下一开门**：把 correction snapshot/network selection 接到 realtime rover epoch 调度，形成最小 PPPRTK 定位输出
+
 ## realtime SPP covariance/time 输出 fidelity（12-23 14:35 CST——第七刀落地）
 
 **落地**：

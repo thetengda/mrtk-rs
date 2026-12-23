@@ -5,6 +5,7 @@
 
 use crate::svr::*;
 use mrtk_opt::types::PrcOpt;
+use mrtk_rcv::STRFMT_CLAS;
 use mrtk_stream::stream::{strclose, stropen, strsync, tickget, STR_FILE, STR_MODE_R, STR_MODE_W};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
@@ -105,6 +106,14 @@ impl RtkSvr {
         self.sol = Default::default();
         self.spp_x = [0.0; crate::position::SPP_NX];
         self.obsdata = vec![mrtk_rtcm::msm::Obsd::default(); crate::svr::MAXOBSBUF];
+        /* fidelity: rtksvrstart allocates the CLAS decoder context only for
+        PPP-RTK L6 configurations. Container-stream L6 redirection is a later
+        lane; raw STRFMT_CLAS inputs are initialized here. */
+        if prcopt.mode == 9 && formats.contains(&STRFMT_CLAS) {
+            self.init_clas();
+        } else {
+            self.clas = None;
+        }
         /* open streams in order — first failure unwinds everything opened */
         for i in 0..8 {
             let mut rw = if i < 3 { STR_MODE_R } else { STR_MODE_W };

@@ -6,8 +6,8 @@ use crate::svr::{RtkSvr, MAXOBSBUF, MAXSAT, NSATGLO};
 use mrtk_core::time::Gtime;
 use mrtk_nav::satpos::{satsys, NavSys};
 use mrtk_rcv::{
-    STRFMT_BINEX, STRFMT_CRES, STRFMT_JAVAD, STRFMT_OEM3, STRFMT_OEM4, STRFMT_RTCM2, STRFMT_RTCM3,
-    STRFMT_SEPT, STRFMT_SS2,
+    STRFMT_BINEX, STRFMT_CLAS, STRFMT_CRES, STRFMT_JAVAD, STRFMT_OEM3, STRFMT_OEM4, STRFMT_RTCM2,
+    STRFMT_RTCM3, STRFMT_SEPT, STRFMT_SS2,
 };
 use mrtk_rtcm::msm::{Obs, Obsd, MAXOBS};
 use mrtk_stream::stream::{strgettime, strread, strwrite};
@@ -214,19 +214,67 @@ impl RtkSvr {
         }
     }
 
-    /// fidelity: decoderaw observation/ephemeris/error lanes. The service-
-    /// correction dispatch of upstream decoderaw is deliberately not collapsed
-    /// into this first lane; unsupported return classes still advance nmsg in
-    /// their upstream slots where the counter exists.
+    /// allocate the two upstream CLAS decode channels. The large atmospheric
+    /// and bank rows are already heap vectors inside ChannelState, so this is
+    /// safe before the configured server moves into its worker thread.
+    pub fn init_clas(&mut self) {
+        if self.clas.is_none() {
+            self.clas = Some(vec![
+                mrtk_clas::dispatch::ChannelState::default(),
+                mrtk_clas::dispatch::ChannelState::default(),
+            ]);
+        }
+    }
+
+    /// fidelity: decoderaw observation/ephemeris/error lanes. The raw
+    /// STRFMT_CLAS correction lane is wired; container-stream L6 redirection,
+    /// HAS/B2B/MADOCA and update_global into nav remain later lanes.
     pub fn decoderaw(&mut self, index: usize) -> usize {
         let mut fobs = 0usize;
         let nb = self.nb[index].max(0) as usize;
+        let mut first_unconsumed = None;
         for i in 0..nb {
             let data = self.buff[index][i];
             let format = self.format[index];
             let ret = match format {
                 STRFMT_RTCM2 => mrtk_rtcm::rtcm2::input_rtcm2(&mut self.rtcm[index], data),
                 STRFMT_RTCM3 => mrtk_rtcm::rtcm::input_rtcm3(&mut self.rtcm[index], data),
+                STRFMT_CLAS => {
+                    if self.prcopt.mode != 9 {
+                        0
+                    } else {
+                        self.init_clas();
+                        /* fidelity: inpstr2(index1)->ch1, inpstr3(index2)->ch0 */
+                        let ch_index = if index == 1 { 1 } else { 0 };
+                        let obst = self.rover_time();
+                        let obs_unix = obst.sec as f64 + obst.frac;
+                        let ch = &mut self.clas.as_mut().unwrap()[ch_index];
+                        /* fidelity: stop consuming L6 when it runs more than
+                        60 s ahead of rover time, preserving the unprocessed
+                        tail for a later server cycle */
+                        if ch.l6.time > 0.0 && obst.sec > 0 && ch.l6.time - obs_unix > 60.0 {
+                            first_unconsumed = Some(i);
+                            break;
+                        }
+                        let week = if obst.sec > 0 {
+                            obst.gpst_week()
+                        } else {
+                            ch.l6.week_base
+                        };
+                        let service_before = ch.nmsg[10] + ch.nmsg[11];
+                        mrtk_clas::dispatch::feed_byte(ch, data, week);
+                        if ch.nmsg[10] + ch.nmsg[11] > service_before {
+                            /* upstream decode_qzs_msg returns 10 when either a
+                            service-information or combined-correction message
+                            closes a correction epoch (sync=0). Rust dispatch
+                            does not yet expose the sync bit, so subtype10/11
+                            completion is the conservative observable lane */
+                            10
+                        } else {
+                            0
+                        }
+                    }
+                }
                 STRFMT_OEM4 | STRFMT_OEM3 | STRFMT_SS2 | STRFMT_CRES | STRFMT_JAVAD
                 | STRFMT_BINEX | STRFMT_SEPT => {
                     mrtk_rcv::input_raw(&mut self.raw[index], format, data)
@@ -263,7 +311,14 @@ impl RtkSvr {
                 _ => {}
             }
         }
-        self.nb[index] = 0;
+        let consumed = first_unconsumed.unwrap_or(nb);
+        if consumed < nb {
+            let remain = nb - consumed;
+            self.buff[index].copy_within(consumed..nb, 0);
+            self.nb[index] = remain as i32;
+        } else {
+            self.nb[index] = 0;
+        }
         fobs
     }
 

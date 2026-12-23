@@ -87,6 +87,14 @@
 - oracle 证据：MALIB 8/8 历元 timestamp 与 upstream 逐字符串一致；covariance 前 7 历元全部字段显示精度逐位一致，epoch7 仅 `sdn` 末位差 0.0001（同 fifth-cut arithmetic-order 残余族，容差 1.5e-4 在案）；位置残差仍 max N 0.009m/E 0.019m/U 0.046m
 - 明确延期：post lanes 尚未把 `SppSolution.qr` 写入 post `Sol`；velocity covariance/outvel、geoid height、SOLF_XYZ/ENU/NMEA/stat 仍后续
 
+**第八刀落地——CLAS 改正流到达消费（12-23）**：
+- `decoderaw` 接入 raw `STRFMT_CLAS` 车道：inpstr2(index1)→CLAS ch1、inpstr3(index2)→ch0 的 upstream 反向映射按代码事实复现；`rtksvrstart` 仅在 `PMODE_PPP_RTK` 且存在 CLAS 输入时分配两通道 decode state
+- rover time 作为 GPS week reference 输入 CSSR byte-stream machine；orbit/clock/bias/trop bank 随字节到达即时持久化，无需 post 式整文件预加载
+- upstream 60s rate-limit 移植：已解码 L6 时刻领先 rover time 超过 60s 时停止消费，未处理字节 memmove 保留在输入 buffer 头部，防止 bank ring 覆盖定位仍需要的 young corrections
+- 测试证据：2019239Q 首 5 个 L6 frames 直通后 ST1/2/3/4/11 均 decode，orbit/clock/bias/trop bank 均非空、L6 epoch=1566921600、输入清零；第二条 lane 验证 100s 超前输入整段保留且 byte-for-byte 不丢
+- fidelity 例外在案：upstream `decode_qzs_msg` 仅在 sync=0 时返回 10；Rust dispatch 目前不暴露 sync bit，rtksvr SSR counter 以 ST10/ST11 message completion 近似——counter 诊断语义，不影响 bank 内容
+- 明确延期：container stream L6 redirection（UBX/SEPT/DGS/QGC）、grid-definition 载入与 network selection、`bank_get_close/update_global/check_grid_status`、2ch merge、PppRtkPipeline 定位闭环
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

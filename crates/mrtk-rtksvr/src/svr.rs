@@ -100,6 +100,10 @@ pub struct RtkSvr {
     /// fidelity: obs[3][MAXOBSBUF] — ring buffers of observation epochs
     pub obs: Vec<Obs>,
     pub nav: Nav,
+    /// CLAS channel decode state. Upstream allocates clas_ctx only for
+    /// PPP-RTK/L6 configurations; Rust keeps the same lazy Option rather than
+    /// making every server carry the large atmospheric/bank state
+    pub clas: Option<Vec<mrtk_clas::dispatch::ChannelState>>,
     /// upstream nav.eph/geph/seph heap tables — sizes pinned by init
     pub nav_eph: Vec<Eph>,
     pub nav_geph: Vec<Geph>,
@@ -172,6 +176,7 @@ impl RtkSvr {
                 .take(3 * MAXOBSBUF)
                 .collect(),
             nav: Nav::default(),
+            clas: None,
             /* fidelity: nav table allocation sizes — upstream n=MAXSAT*4,
             ng=NSATGLO*2, ns=NSATSBS*2 */
             nav_eph: vec![Eph::default(); MAXSAT * 4],
