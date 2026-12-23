@@ -25,6 +25,8 @@ pub struct ChannelState {
     pub nmsg: [usize; 13],
     /// dispatch attempt counters per subtype (diagnostics)
     pub attempts: [usize; 16],
+    /// upstream decode_qzs_msg ret=10 count: completed sync=0 correction messages
+    pub nret10: usize,
     pub last_subtype: i32,
     /// grid positions per network (from grid definition file)
     pub grid_pos: crate::griddef::GridPos,
@@ -56,6 +58,7 @@ impl Default for ChannelState {
             iod: -1,
             nmsg: [0; 13],
             attempts: [0; 16],
+            nret10: 0,
             last_subtype: 0,
             grid_pos: crate::griddef::GridPos::default(),
             grid_stat: vec![vec![0; crate::atmos::CLAS_MAX_GP]; crate::griddef::CLAS_MAX_NETWORK],
@@ -132,11 +135,319 @@ pub fn mask_satlist_sys(mask: &CssrMask) -> Vec<(i32, usize, bool)> {
     out
 }
 
+/* fidelity: upstream check_bit_width_* pre-checks. A compact-CSSR message may
+straddle several L6 frames; decoding before its final bit is assembled reads
+zero padding as correction data and, worse, writes those artifacts into the
+correction bank. These checks use the same mask-dependent bit layouts as
+upstream and leave nbit untouched until the whole message is available. */
+fn width_sats(mask: &CssrMask) -> Vec<(i32, usize, bool)> {
+    mask_satlist_sys(mask)
+}
+
+fn width_nsig(mask: &CssrMask, sats_sys: &[(i32, usize)]) -> Vec<usize> {
+    crate::decode::sigmask2sig(mask, sats_sys).0
+}
+
+fn check_bit_width_mask(l6: &L6Buf, i0: usize) -> bool {
+    if i0 + 33 > l6.havebit as usize {
+        return false;
+    }
+    let ngnss = getbitu(&l6.buff, i0 + 29, 4) as usize;
+    let mut i = i0 + 33;
+    for _ in 0..ngnss {
+        if i + 61 > l6.havebit as usize {
+            return false;
+        }
+        let svmask = (getbitu(&l6.buff, i + 4, 8) << 32) | getbitu(&l6.buff, i + 12, 32);
+        let sigmask = getbitu(&l6.buff, i + 44, 16) as u16;
+        let cmi = getbitu(&l6.buff, i + 60, 1) != 0;
+        i += 61;
+        if cmi {
+            let nsat = crate::decode::svmask2nsat(svmask);
+            let nsig = sigmask.count_ones() as usize;
+            if i + nsat * nsig > l6.havebit as usize {
+                return false;
+            }
+            i += nsat * nsig;
+        }
+    }
+    true
+}
+
+fn check_bit_width_oc(l6: &L6Buf, mask: &CssrMask, i0: usize) -> bool {
+    let mut i = i0 + 21;
+    if i > l6.havebit as usize {
+        return false;
+    }
+    for (_, _, is_gal) in width_sats(mask) {
+        i += if is_gal { 51 } else { 49 };
+        if i > l6.havebit as usize {
+            return false;
+        }
+    }
+    true
+}
+
+fn check_bit_width_cc(l6: &L6Buf, mask: &CssrMask, i0: usize) -> bool {
+    let nsat = width_sats(mask).len();
+    i0 + 21 + 15 * nsat <= l6.havebit as usize
+}
+
+fn check_bit_width_cb_pb(l6: &L6Buf, mask: &CssrMask, i0: usize, bits_per_sig: usize) -> bool {
+    let sats = width_sats(mask);
+    let sats_sys: Vec<(i32, usize)> = sats.iter().map(|&(sat, sys, _)| (sat, sys)).collect();
+    let nsig_total: usize = width_nsig(mask, &sats_sys).iter().sum();
+    i0 + 21 + nsig_total * bits_per_sig <= l6.havebit as usize
+}
+
+fn check_bit_width_bias(l6: &L6Buf, mask: &CssrMask, i0: usize) -> bool {
+    let sats = width_sats(mask);
+    let nsat = sats.len();
+    let sats_sys: Vec<(i32, usize)> = sats.iter().map(|&(sat, sys, _)| (sat, sys)).collect();
+    let nsig = width_nsig(mask, &sats_sys);
+    if i0 + 24 > l6.havebit as usize {
+        return false;
+    }
+    let mut i = i0 + 21;
+    let cbflag = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let pbflag = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let netflag = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let mut netmask = 0u64;
+    if netflag {
+        if i + 5 + nsat > l6.havebit as usize {
+            return false;
+        }
+        i += 5;
+        netmask = getbitu(&l6.buff, i, nsat);
+        i += nsat;
+    }
+    let slen = if cbflag { 11 } else { 0 } + if pbflag { 17 } else { 0 };
+    for (k, &nsig_k) in nsig.iter().enumerate().take(nsat) {
+        if netflag && ((netmask >> (nsat - 1 - k)) & 1) == 0 {
+            continue;
+        }
+        for _ in 0..nsig_k {
+            if i + slen > l6.havebit as usize {
+                return false;
+            }
+            i += slen;
+        }
+    }
+    true
+}
+
+fn check_bit_width_ura(l6: &L6Buf, mask: &CssrMask, i0: usize) -> bool {
+    let nsat = width_sats(mask).len();
+    i0 + 21 + 6 * nsat <= l6.havebit as usize
+}
+
+fn check_bit_width_stec(l6: &L6Buf, mask: &CssrMask, i0: usize) -> bool {
+    const SLEN_T: [usize; 4] = [20, 44, 54, 70];
+    let nsat = width_sats(mask).len();
+    if i0 + 28 + nsat > l6.havebit as usize {
+        return false;
+    }
+    let mut i = i0 + 21;
+    let stec_type = getbitu(&l6.buff, i, 2) as usize;
+    i += 2;
+    i += 5;
+    let net_svmask = getbitu(&l6.buff, i, nsat);
+    i += nsat;
+    let nsat_local = (0..nsat)
+        .filter(|&j| ((net_svmask >> (nsat - 1 - j)) & 1) != 0)
+        .count();
+    i + nsat_local * SLEN_T[stec_type.min(3)] <= l6.havebit as usize
+}
+
+fn check_bit_width_grid(l6: &L6Buf, mask: &CssrMask, i0: usize) -> bool {
+    let nsat = width_sats(mask).len();
+    if i0 + 41 + nsat > l6.havebit as usize {
+        return false;
+    }
+    let mut i = i0 + 21;
+    let trop_type = getbitu(&l6.buff, i, 2) as usize;
+    i += 2;
+    let sz_idx = getbitu(&l6.buff, i, 1) as usize;
+    i += 1;
+    i += 5;
+    let net_svmask = getbitu(&l6.buff, i, nsat);
+    i += nsat;
+    i += 6;
+    let ngp = getbitu(&l6.buff, i, 6) as usize;
+    i += 6;
+    let sz_trop = if trop_type == 0 { 0 } else { 17 };
+    let sz_stec = if sz_idx == 0 { 7 } else { 16 };
+    let nsat_local = (0..nsat)
+        .filter(|&k| ((net_svmask >> (nsat - 1 - k)) & 1) != 0)
+        .count();
+    i + ngp * (sz_trop + nsat_local * sz_stec) <= l6.havebit as usize
+}
+
+fn check_bit_width_combo(l6: &L6Buf, mask: &CssrMask, i0: usize) -> bool {
+    let sats = width_sats(mask);
+    let nsat = sats.len();
+    if i0 + 24 > l6.havebit as usize {
+        return false;
+    }
+    let mut i = i0 + 21;
+    let flg_orbit = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let flg_clock = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let flg_net = getbitu(&l6.buff, i, 1) != 0;
+    i += 1;
+    let mut net_svmask = 0u64;
+    if flg_net {
+        if i + 5 + nsat > l6.havebit as usize {
+            return false;
+        }
+        i += 5;
+        net_svmask = getbitu(&l6.buff, i, nsat);
+        i += nsat;
+    }
+    for (j, &(_, _, is_gal)) in sats.iter().enumerate().take(nsat) {
+        if flg_net && ((net_svmask >> (nsat - 1 - j)) & 1) == 0 {
+            continue;
+        }
+        if flg_orbit {
+            i += if is_gal { 10 } else { 8 } + 41;
+            if i > l6.havebit as usize {
+                return false;
+            }
+        }
+        if flg_clock {
+            i += 15;
+            if i > l6.havebit as usize {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn check_bit_width_atmos(l6: &L6Buf, mask: &CssrMask, i0: usize) -> bool {
+    const DSTEC_SZ_T: [usize; 4] = [4, 4, 5, 7];
+    const TROP_SZ_T: [usize; 4] = [9, 23, 30, 30];
+    const STEC_SZ_T: [usize; 4] = [14, 38, 48, 64];
+    let nsat = width_sats(mask).len();
+    if i0 + 36 > l6.havebit as usize {
+        return false;
+    }
+    let mut i = i0 + 21;
+    let trop_avail = getbitu(&l6.buff, i, 2) as usize;
+    i += 2;
+    let stec_avail = getbitu(&l6.buff, i, 2) as usize;
+    i += 2;
+    i += 5;
+    let ngp = getbitu(&l6.buff, i, 6) as usize;
+    i += 6;
+    if trop_avail != 0 {
+        if i + 6 > l6.havebit as usize {
+            return false;
+        }
+        i += 6;
+    }
+    if trop_avail & 1 != 0 {
+        if i + 2 > l6.havebit as usize {
+            return false;
+        }
+        let trop_type = getbitu(&l6.buff, i, 2) as usize;
+        i += 2;
+        let sz = TROP_SZ_T[trop_type.min(3)];
+        if i + sz > l6.havebit as usize {
+            return false;
+        }
+        i += sz;
+    }
+    if trop_avail & 2 != 0 {
+        if i + 5 > l6.havebit as usize {
+            return false;
+        }
+        let sz_idx = getbitu(&l6.buff, i, 1) as usize;
+        i += 1;
+        i += 4;
+        let sz = if sz_idx == 0 { 6 } else { 8 };
+        if i + sz * ngp > l6.havebit as usize {
+            return false;
+        }
+        i += sz * ngp;
+    }
+    if stec_avail != 0 {
+        if i + nsat > l6.havebit as usize {
+            return false;
+        }
+        let net_svmask = getbitu(&l6.buff, i, nsat);
+        i += nsat;
+        for j in 0..nsat {
+            if ((net_svmask >> (nsat - 1 - j)) & 1) == 0 {
+                continue;
+            }
+            if i + 6 > l6.havebit as usize {
+                return false;
+            }
+            i += 6;
+            if stec_avail & 1 != 0 {
+                if i + 2 > l6.havebit as usize {
+                    return false;
+                }
+                let stec_type = getbitu(&l6.buff, i, 2) as usize;
+                i += 2;
+                let sz = STEC_SZ_T[stec_type.min(3)];
+                if i + sz > l6.havebit as usize {
+                    return false;
+                }
+                i += sz;
+            }
+            if stec_avail & 2 != 0 {
+                if i + 2 > l6.havebit as usize {
+                    return false;
+                }
+                let sz_idx = getbitu(&l6.buff, i, 2) as usize;
+                i += 2;
+                i += ngp * DSTEC_SZ_T[sz_idx.min(3)];
+                if i > l6.havebit as usize {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn check_bit_width_si(l6: &L6Buf, i0: usize) -> bool {
+    if i0 + 6 > l6.havebit as usize {
+        return false;
+    }
+    let data_sz = getbitu(&l6.buff, i0 + 4, 2) as usize;
+    i0 + 6 + 40 * (data_sz + 1) <= l6.havebit as usize
+}
+
+fn check_bit_width(l6: &L6Buf, mask: &CssrMask, subtype: i32, i0: usize) -> bool {
+    match subtype {
+        1 => check_bit_width_mask(l6, i0),
+        2 => check_bit_width_oc(l6, mask, i0),
+        3 => check_bit_width_cc(l6, mask, i0),
+        4 => check_bit_width_cb_pb(l6, mask, i0, 11),
+        5 => check_bit_width_cb_pb(l6, mask, i0, 17),
+        6 => check_bit_width_bias(l6, mask, i0),
+        7 => check_bit_width_ura(l6, mask, i0),
+        8 => check_bit_width_stec(l6, mask, i0),
+        9 => check_bit_width_grid(l6, mask, i0),
+        10 => check_bit_width_si(l6, i0),
+        11 => check_bit_width_combo(l6, mask, i0),
+        12 => check_bit_width_atmos(l6, mask, i0),
+        _ => false,
+    }
+}
+
 /// process all complete messages available in the channel bit buffer.
 /// returns count of messages decoded this call.
 pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
     let mut count = 0;
-    loop {
+    'one: {
         if std::env::var("LEFTOVER_DEBUG").is_ok() && ch.l6.nbit >= 0 && count > 0 {
             let left = ch.l6.havebit - ch.l6.nbit;
             if left > 30 && ch.l6.nframe >= 5 {
@@ -147,11 +458,11 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
             }
         }
         if ch.l6.frame == 0 || ch.l6.nbit == -1 {
-            break;
+            break 'one;
         }
         let i0 = ch.l6.nbit as usize;
         if i0 + 16 > ch.l6.havebit as usize {
-            break;
+            break 'one;
         }
         let ctype = getbitu(&ch.l6.buff, i0, 12) as i32;
         if ctype != 4073 {
@@ -173,13 +484,17 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
             }
             ch.l6.nbit = -1;
             ch.l6.frame = 0;
-            break;
+            break 'one;
         }
         let subtype = getbitu(&ch.l6.buff, i0 + 12, 4) as i32;
         if subtype != 1 && !ch.l6.decode_start {
-            break;
+            break 'one;
+        }
+        if !check_bit_width(&ch.l6, &ch.mask, subtype, i0 + 16) {
+            break 'one;
         }
         let start = i0 + 16;
+        let sync = getbitu(&ch.l6.buff, start + if subtype == 1 { 24 } else { 16 }, 1) != 0;
         // fidelity: correction epochs are each message's OWN tow — the decoders
         // receive the week-base time and add h.tow themselves (pre-capturing the
         // full time here used the PRIOR message's tow — the mask's — collapsing
@@ -210,7 +525,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[1] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             2 => {
@@ -237,7 +552,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[2] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             3 => {
@@ -264,7 +579,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[3] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             4 | 5 => {
@@ -314,7 +629,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[subtype as usize] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             6 => {
@@ -363,7 +678,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[6] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             7 => {
@@ -383,7 +698,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[7] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             8 => {
@@ -423,7 +738,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[8] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             9 => {
@@ -493,7 +808,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[9] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             10 => {
@@ -508,7 +823,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
             11 => {
                 use crate::ssr::decode_cssr_combo;
                 let sats = mask_satlist(&ch.mask);
-                if decode_cssr_combo(
+                if let Some((_end, flg_orbit, flg_clock, netid)) = decode_cssr_combo(
                     &mut ch.l6,
                     &mut ch.dec,
                     &sats,
@@ -516,13 +831,28 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     facility_match,
                     time_gps_s,
                     start,
-                )
-                .is_some()
-                {
+                ) {
+                    crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
+                    if netid > 0 {
+                        ch.bank.separation |= 1 << (netid - 1);
+                    }
+                    let msg_time = 315964800.0 + (week as f64) * 604800.0 + ch.l6.tow_last as f64;
+                    if flg_orbit {
+                        crate::bank::set_bank_orbit(&mut ch.bank, &ch.dec, msg_time, netid);
+                    }
+                    if flg_clock {
+                        crate::bank::set_bank_clock(
+                            &mut ch.bank,
+                            &ch.dec,
+                            msg_time,
+                            netid,
+                            ch.delivery as i32,
+                        );
+                    }
                     ch.nmsg[11] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
             12 => {
@@ -573,10 +903,10 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.nmsg[12] += 1;
                     count += 1;
                 } else {
-                    break;
+                    break 'one;
                 }
             }
-            _ => break,
+            _ => break 'one,
         }
         // bit-width guard: a message straddling the end of the assembled bits
         // must not be consumed — reads past havebit are zero-padded garbage and
@@ -586,12 +916,19 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
         // porting those exactly is queued (ledger); this guard is the safety net
         if ch.l6.nbit as usize > ch.l6.havebit as usize {
             ch.l6.nbit = before;
-            break;
+            break 'one;
         }
         ch.last_subtype = subtype;
         if ch.l6.nbit == before {
-            break; // no progress — avoid spinning
+            break 'one; // no progress — avoid spinning
         }
+        if !sync {
+            ch.nret10 += 1;
+        }
+        /* fidelity: decode_qzs_msg handles at most one message per invocation.
+        Since feed_byte invokes it for every input byte, parity bytes drain any
+        backlog in the same order as upstream realtime input. */
+        break 'one;
     }
     count
 }
@@ -718,8 +1055,6 @@ pub fn feed_byte(ch: &mut ChannelState, data: u8, week: i32) -> usize {
         if crate::l6::l6_parse_header(&ch.l6.fbuff, &mut hdr) {
             ch.facility = crate::l6::clas_get_correct_fac(hdr.msgid);
         }
-        decode_available(ch, week)
-    } else {
-        0
     }
+    decode_available(ch, week)
 }

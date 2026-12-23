@@ -428,9 +428,9 @@ impl RtkSvr {
                         } else {
                             ch.l6.week_base
                         };
-                        let service_before = ch.nmsg[10] + ch.nmsg[11];
+                        let service_before = ch.nret10;
                         mrtk_clas::dispatch::feed_byte(ch, data, week);
-                        let completed = ch.nmsg[10] + ch.nmsg[11] > service_before;
+                        let completed = ch.nret10 > service_before;
                         let mut snapshots = Vec::new();
                         if completed {
                             /* bootstrap lane of upstream decoderaw: until grid
@@ -451,11 +451,8 @@ impl RtkSvr {
                             self.update_clas_global(corr, ch_index);
                         }
                         if completed {
-                            /* upstream decode_qzs_msg returns 10 when either a
-                            service-information or combined-correction message
-                            closes a correction epoch (sync=0). Rust dispatch
-                            does not yet expose the sync bit, so subtype10/11
-                            completion is the conservative observable lane */
+                            /* upstream decode_qzs_msg returns 10 whenever a
+                            sync=0 correction message closes an epoch piece */
                             10
                         } else {
                             0

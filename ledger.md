@@ -1,5 +1,21 @@
 # mrtk-rs M0+M1 execution ledger
 
+## CLAS realtime bit-width/epoch-schedule fidelity（12-23——第十八刀进行中验证）
+
+**落地**：
+- compact CSSR `decode_available` 补齐 upstream `check_bit_width_mask/oc/cc/cb/pb/bias/ura/stec/grid/si/combo/atmos` 前置位宽门：跨帧消息在末 bit 到齐前不再用零填充解出伪 correction 并污染 bank
+- ST2-ST9/ST11/ST12 的 `l6.time` 与 week rollover reference 按 upstream `CSSR_REF_*` 枚举逐 subtype 校正；修正 STEC/GRID/COMBINED/ATMOSPHERIC reference 原先整体偏一格的问题
+- ST11 combined correction 写回 orbit/clock bank，含 network separation bitmap 与 network-specific entries；`decode_cssr_combo` 的 rollover 修正同步使用 combined reference
+- `decode_available` 恢复 upstream `decode_qzs_msg` 一次调用最多一条消息的边界；`feed_byte` 改为每个输入字节都尝试 decode，250B raw L6 中 RS parity/rescan 字节与 upstream 一样承担 drain backlog 的作用
+- rtksvr correction bootstrap scan 的完成信号从“subtype10/11 出现”改为 upstream ret10 语义：任何 sync=0 correction message 完成即触发
+**验证实录**：
+- 新增 upstream C byte-oracle regression：2019239Q 前 29 个 250B raw frames 逐帧比对 `(l6.time, orbit/clock/trop/bias in-use counts)`；Rust 与 upstream 全部一致。该 oracle 同时覆盖 bit-width gate、per-subtype time reference 与 ST11 network bank writes
+- 既有 rtksvr first5 CLAS arrival/grid/rate-limit regressions 全绿；mrtk-clas/ppprtk targeted tests 全绿
+- aligned replay WIP 首次从永久 single 变为可进入 PPP-RTK float（当前仍晚于 upstream oracle，aligned numerical parity 未收官）
+**延期/注意**：
+- aligned replay 数值 oracle 仍在 task29 调试中；当前本刀只声明 L6 decode/bank schedule 与 upstream byte-oracle 一致
+- base+delta bias composition、upstream `clas_bank_get_close` 的 future-cbias bridge 仍未接入 realtime lane；需独立 oracle，不因类比擅改
+
 ## rtksvr streaming BINEX/realtime correction retrieval fidelity（12-23——第十七刀落地）
 
 **落地**：

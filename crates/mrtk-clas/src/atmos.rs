@@ -2,7 +2,7 @@
 //! decode_cssr_grid (ST9), decode_cssr_si (ST10-12) from mrtk_clas.c.
 
 use crate::bytestream::{getbitu, L6Buf};
-use crate::decode::{check_week_ref, decode_cssr_head};
+use crate::decode::{check_week_ref, decode_cssr_head, l6_epoch};
 use crate::ssr::{decode_sval, getbits, CSSR_INVALID_VALUE};
 
 pub const CSSR_MAX_LOCAL_SV: usize = 32;
@@ -108,9 +108,10 @@ pub fn decode_cssr_stec(
         (c.sats, c.iod_mask, c.facility_match, c.time_gps_s);
     let h = decode_cssr_head(l6, 8, i0);
     let mut i = h.next;
-    check_week_ref(l6, h.tow, 8); // CSSR_REF_STEC
-                                  // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
-    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[8] as f64 * 604800.0;
+    check_week_ref(l6, h.tow, 7); // CSSR_REF_STEC
+    l6.time = l6_epoch(l6, h.tow, 7);
+    // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[7] as f64 * 604800.0;
     let stec_type = getbitu(&l6.buff, i, 2) as i32;
     i += 2;
     let inet = getbitu(&l6.buff, i, 5) as usize;
@@ -191,9 +192,10 @@ pub fn decode_cssr_grid(
         (c.sats, c.iod_mask, c.facility_match, c.time_gps_s);
     let h = decode_cssr_head(l6, 9, i0);
     let mut i = h.next;
-    check_week_ref(l6, h.tow, 9); // CSSR_REF_GRID
-                                  // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
-    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[9] as f64 * 604800.0;
+    check_week_ref(l6, h.tow, 8); // CSSR_REF_GRID
+    l6.time = l6_epoch(l6, h.tow, 8);
+    // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[8] as f64 * 604800.0;
     let trop_type = getbitu(&l6.buff, i, 2) as i32;
     i += 2;
     let sz_idx = getbitu(&l6.buff, i, 1) as usize;
@@ -325,9 +327,10 @@ pub fn decode_cssr_atmos(
         (c.sats, c.iod_mask, c.facility_match, c.time_gps_s);
     let h = decode_cssr_head(l6, 12, i0);
     let mut i = h.next;
-    check_week_ref(l6, h.tow, 11); // CSSR_REF_ATMOSPHERIC
-                                   // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
-    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[11] as f64 * 604800.0;
+    check_week_ref(l6, h.tow, 10); // CSSR_REF_ATMOSPHERIC
+    l6.time = l6_epoch(l6, h.tow, 10);
+    // fidelity: gpst2time(week_ref[idx], tow) — subtype week rollover correction
+    let time_gps_s = time_gps_s + h.tow as f64 + l6.week_ref[10] as f64 * 604800.0;
     let nsat = sats.len();
     let trop_avail = getbitu(&l6.buff, i, 2) as i32;
     i += 2;
