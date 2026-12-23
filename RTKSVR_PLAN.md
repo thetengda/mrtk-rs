@@ -30,7 +30,15 @@
 - rtkrun 端到端：流式消费→SPP→pos——239Q 3598 历元贯通
 - 残余：conf/toml 加载·rinex 流支持·多引擎接线（PPPRTK 引擎流式化改造——状态跨历元存续系 P2 前提）
 
-### P2——多流同步+改正流
+### P2——多流同步+改正流（提取边界勘查定稿 12-23）
+**引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
+- 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
+- 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）
+- 需搬迁资产：sigplan remap 预处理·channel state（compst/ch）·phw_map·输出格式化（pos/stat/nmea）
+- 结构提案：crates/mrtk-rtksvr/src/pipeline.rs——PppRtkPipeline 对象封装预处理+引擎+改正消费——rtkrun 与 ppprtk_full 双端复用（harness 重构保回归）
+- 风险：L6 帧到达调度与批处理索引语义不等价——upstream realtime 行为本身就与 post 有 documented 差异——判据需用 upstream rtkrcv 参考非 post 参考
+
+原条目：
 1. obs+corr 双流时间对齐（L6/CLAS 流——mrtk-clas decode 已在）
 2. 多 channel（2ch merge 变体前提）
 验收：rtkrcv_rt_clas 等价物——upstream 参考判据对照
