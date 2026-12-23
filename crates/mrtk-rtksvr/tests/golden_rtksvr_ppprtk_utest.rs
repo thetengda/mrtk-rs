@@ -42,7 +42,7 @@ fn rinex_to_rtcm(o: &mrtk_io::rinex_obs::Obs) -> Obsd {
 }
 
 fn prepared_server(target: Gtime) -> (Box<RtkSvr>, Obs) {
-    let dir = "/home/ubuntu/repos/mrtk-rs/crates/mrtk-ppprtk/tests";
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../mrtk-ppprtk/tests");
     let rinex = read_rinex_obs(Path::new(&format!("{dir}/0627239Q.obs"))).unwrap();
     let nav = read_rinex_nav(Path::new(&format!("{dir}/sept_2019239.nav"))).unwrap();
     let l6 = std::fs::read(format!("{dir}/2019239Q.l6")).unwrap();
@@ -111,9 +111,10 @@ fn prepared_server(target: Gtime) -> (Box<RtkSvr>, Obs) {
     svr.ppprtk_engine = Some(mrtk_ppprtk::engine::PppRtkEngine::new_dyn(3, true, true, 0));
     // consume the same auxiliary inputs rtkrcv loads into the realtime server:
     // a receiver PCV selected by antenna type and a receiver-keyed ISB table
-    let pcvs = mrtk_models::antenna::read_antex(Path::new(
-        "/home/ubuntu/repos/mrtk-rs/crates/mrtk-models/tests/antenna_grid.atx",
-    ))
+    let pcvs = mrtk_models::antenna::read_antex(Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../mrtk-models/tests/antenna_grid.atx"
+    )))
     .unwrap();
     svr.rcv_pcv =
         mrtk_models::antenna::searchpcv(0, "TEST-RECEIVER", Gtime::default(), &pcvs).cloned();
@@ -150,9 +151,10 @@ fn rover_epoch_ppprtk_filter_starts_and_persists() {
     assert!(svr.clas.as_ref().unwrap()[0].current.in_use);
     let x0 = svr.ppprtk_engine.as_ref().unwrap().x[0];
     assert!(x0.abs() > 1.0e6, "filter position initialized");
-    let rinex = read_rinex_obs(Path::new(
-        "/home/ubuntu/repos/mrtk-rs/crates/mrtk-ppprtk/tests/0627239Q.obs",
-    ))
+    let rinex = read_rinex_obs(Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../mrtk-ppprtk/tests/0627239Q.obs"
+    )))
     .unwrap();
     let mut obs1 = Obs {
         n: 0,
