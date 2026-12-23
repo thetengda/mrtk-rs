@@ -118,6 +118,12 @@
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
 
+**P2 MADOCA positioning consumption 勘察定案（12-23 task55）**：
+- upstream chain：`rtkpos` 先 SPP seed；`mode>=PMODE_PPP_KINEMA` 用 fresh `sol.rr` 先 `miono_get_corr`，再 `pppos`；每历元后 `sol.qr→prev_qr`。完整 consumption = generic `satpos_ssr` + MADOCA SSR bias `corr_meas` + `const_iono_corr` 三段
+- Rust 缺口：`const_iono_corr` 未移植；`ppp_epoch` 无 nav/pppiono/prev_qr seam；generic `satpos_ssr`/`mcssr_sel_biascode`/SSR `corr_meas` 未移植；rtksvr 无 persistent `Ppp` engine，且非 PPP-RTK mode 目前静默落 SPP；receiver realtime code index 到 PPP RINEX packed code 的 sigplan-aware conversion 未建
+- 下一刀最小 red-green：`mrtk-ppp` 的 `const_iono_corr` core + prefit integration。upstream extern 可用 direct synthetic probe 精确比对 nv/v/H/var/bsys 与 gates；`ionocorr=off` 车道不变
+- 后续次序：generic SSR positioning primitives → realtime PMODE_PPP shell/conversion/prev_qr → SBF L6D+L6E MADOCA PPP-AR/IONO end-to-end；LG290P float oracle 另需 IFLC PPP combination，不作为第一 realtime oracle
+
 **P2 第三十六刀状态（12-23 QGC HAS/B2B correction redirection 落地）**：
 - upstream service ownership 对齐：restart 先丢 stale HAS/B2B context，再按 `correction=gal-has(4)/bds-b2b(5)` 独占分配；server nav selection 同步 B2B→BDS B-CNAV1、PVS→GAL F/NAV（receiver-decoder-side CNAV selection 随缺失 SBF lane 延期）
 - QGC ret14/ret18 接入 service decode/completion copy：B2B raw message→`b2b_input_msg`，receiver-recovered HAS MT1→`has_input_msg`；copy gate 为 upstream input-update+iod consistency+1ms freshness，复制入 `nav.ssr_ch[0]` 并消费 service-side update

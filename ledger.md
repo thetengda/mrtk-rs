@@ -1,5 +1,16 @@
 # mrtk-rs M0+M1 execution ledger
 
+## MADOCA positioning consumption recon（12-23——task55 勘察定案）
+
+- upstream realtime chain 确认：`rtksvrthread` 每个 rover epoch 调 `rtkpos`；`rtkpos` 先跑 rover SPP seed，`mode>=PMODE_PPP_KINEMA(6)` 时用该 fresh `rtk->sol.rr` 先执行 `miono_get_corr(rtk->sol.rr, nav)`，再 `pppos`。epoch 结束后 realtime/post 都把 `rtk->sol.qr` 拷入 `rtk->prev_qr`，供下一历元 `const_iono_corr` 的 horizontal/vertical convergence gate 使用
+- upstream PPP consumption 三层缺一不可：（1）`satposs` 按 `brdc+ssrapc/ssrcom` 走 generic `satpos_ssr`（iod consistency、service-specific age/UDI、RAC orbit、high-rate clock、URA variance、broadcast-clock transmission-time iteration）；（2）`corr_meas` 按 `mcssr_sel_biascode` 应用 MADOCA SSR code/phase bias，缺 valid bias 时丢弃对应 measurement；（3）`ppp_res` prefit 尾部在 `opt->ionocorr` 时追加 `const_iono_corr` virtual rows，system bias 只覆盖 GPS/GLO/GAL/QZS，age≤300s、std≤1m、variance=std²×covratio
+- upstream `const_iono_corr` 细节确认：`prev_qr` 先旋转到 ENU；只有当 horizontal/vertical std 均非零且分别低于 2m/3m 时才停止加约束（初始零 covariance 不触发 skip）。每颗卫星 row 为 `corr.dly[sat]-x[II(sat)]-bsys[sys]`，H 只对 II(sat) 置 1；threshold/reject/covratio 可由 `-IONOCORR_THRE_H/V/-IONOCORR_REJ_STD/-IONOCORR_COV_RATIO` 覆盖
+- Rust 现状：`mrtk_nav::pppiono::miono_get_corr` 与 region store 已有 golden；rtksvr L6D ret16/L6E SSR redirection 已把数据送进 `nav.pppiono`/`nav_ssr_ch[0]`。但 `mrtk-ppp::ppp_epoch` 没有 nav/pppiono/prev_qr 输入，也没有 `const_iono_corr`；没有 generic `satpos_ssr`/`mcssr_sel_biascode`/SSR `corr_meas`；`RtkSvr` 没有 persistent `Ppp` engine，`process_positioning` 目前把一切非 `PMODE_PPP_RTK` 模式都落入 PMODE_SINGLE 分支，因此 `ppp-kine` realtime 实际被静默降级为 SPP
+- 结构缺口：receiver realtime `Obsd.code` 是 upstream receiver code index，现有 `mrtk-ppp` 消费 RINEX packed u16 code；realtime PPP shell 需要 sigplan-aware conversion seam，不能直接把 `MeasObs` 喂入 `ppp_epoch`。`Nav` facade 已随 rtksvr broadcast ephemeris 刷新，但 upstream `nav.ssr_ch` 在 Rust 仍是 server-side `nav_ssr_ch`，positioning seam 需显式传入或建立 facade，不应隐式复制第二份真相
+- 最小可红绿验证下一刀定案：先在 `mrtk-ppp` 落 `const_iono_corr` core + prefit integration。该函数 upstream 是 extern 可直接建 synthetic probe oracle，红绿判据可精确比较 nv/v/H/var/bsys、age/std/exclusion/system-bias gates 与 prev_qr convergence skip；`ionocorr=off` 现有 PPP/post lanes 不受影响，aligned realtime replay 守恒
+- 不把 realtime PPP shell 作为第一刀的原因：它同时需要 persistent engine、generic SSR orbit/clock、SSR measurement bias/drop semantics、receiver-to-PPP code conversion、solution covariance/prev_qr 与 output wiring；LG290P realtime float oracle 还要求当前 `mrtk-ppp` 尚无的 iono-free `dual-freq` measurement combination。一次性做会混淆多个独立红绿判据
+- 后续排序建议：①`const_iono_corr` core；②generic MADOCA SSR positioning primitives（`satpos_ssr`+bias selection/corr_meas）；③realtime PMODE_PPP shell/receiver conversion/prev_qr；④SBF L6D+L6E realtime MADOCA PPP-AR/IONO end-to-end；⑤LG290P float oracle 前补 IFLC PPP measurement combination。postprocessing MADOCA golden references 可作为 parallel oracle，但不替代 realtime wiring
+
 ## QGC HAS/B2B correction redirection fidelity（12-23——第三十六刀落地）
 
 - upstream `rtksvrstart` ownership 对齐：每次 restart 先丢弃 stale HAS/B2B decoder context；仅 `correction=gal-has(4)` 分配 HAS、`correction=bds-b2b(5)` 分配 PPP-B2b。server nav ephemeris selection 同步按 upstream 设置：B2B→BDS B-CNAV1、PVS→Galileo F/NAV；receiver-decoder-side CNAV selection 仍与缺失的 SBF BDSRawB2b/BDSCNav1 receiver-coverage lane 一并延期
