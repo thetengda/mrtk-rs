@@ -16,7 +16,7 @@ pub const SOLQ_SINGLE: i32 = 5;
 /// reference-satellite refinement depth (fidelity: MAXREF)
 pub const MAXREF: usize = 3;
 /// correction gap bridging window (s)
-pub const CLAS_GAP_BRIDGE: f64 = 30.0;
+pub const CLAS_GAP_BRIDGE: f64 = 5.0;
 
 /// solution outcome of one epoch
 #[derive(Clone)]
@@ -54,6 +54,9 @@ pub struct PppRtkEngine {
     pub na_ar: usize,
     /// time since last update
     pub tt: f64,
+    /// rover epoch of the last accepted measurement update (GPS seconds;
+    /// upstream prtk_ctx.tupd). Zero before the first update or after a hard reset.
+    pub tupd_gps_s: f64,
     /// per-satellite tracking state
     pub ssat: Vec<crate::resamb::SsatAr>,
     pub sol: Solution,
@@ -93,6 +96,7 @@ impl PppRtkEngine {
             pa: vec![0.0; nx * nx],
             na_ar: 0,
             tt: 0.0,
+            tupd_gps_s: 0.0,
             ssat: (0..300)
                 .map(|_| crate::resamb::SsatAr {
                     sys: 0,
@@ -250,7 +254,7 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
         &mut eng.p,
         &eng.layout,
         &inp.sol_rr,
-        tt,
+        tt.abs(),
         inp.dynamics,
         inp.stats_tconstiono,
     );
@@ -260,7 +264,7 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
             &mut eng.p,
             &eng.layout,
             nx,
-            tt.max(1.0),
+            tt.abs(),
             inp.std2_trop,
             inp.prn2_trop,
             inp.trop_estg,
@@ -306,7 +310,7 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
         &mut eng.p,
         &eng.layout,
         nx,
-        tt.max(1.0),
+        tt.abs(),
         nf,
         &inp.bias_obs,
         &mut ssat_bias,
@@ -354,7 +358,7 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
             &mut eng.q,
             &eng.layout,
             nx,
-            tt.max(1.0),
+            tt.abs(),
             &obs_sats,
             &els,
             &outc_max,
@@ -1623,6 +1627,9 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
             "endep t={:.0} sat8 lock={:?}",
             inp.time_gps_s, eng.ssat[7].lock
         );
+    }
+    if eng.sol.stat != SOLQ_NONE {
+        eng.tupd_gps_s = inp.time_gps_s;
     }
     eng.prev_time = inp.time_gps_s;
 }

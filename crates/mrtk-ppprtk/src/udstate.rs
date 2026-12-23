@@ -426,24 +426,25 @@ pub fn udbias(
                 ss.lock[f] = -params.minlock;
             }
         }
-        // slip-driven reset for currently observed satellites
-        for obsf in obs.iter() {
-            for &(sat, _, _, _) in obsf.iter() {
-                let j = layout.ib(sat as usize, f);
-                if j >= nx {
-                    continue;
-                }
-                p[j + j * nx] += params.prn0 * params.prn0 * tt;
-                let mut slip = ssat[(sat - 1) as usize].slip[f];
-                if params.ionoopt_iflc && ssat[(sat - 1) as usize].slip.len() > 1 {
-                    slip |= ssat[(sat - 1) as usize].slip[1];
-                }
-                if params.modear_inst || slip & 1 == 0 {
-                    continue;
-                }
-                x[j] = 0.0;
-                ssat[(sat - 1) as usize].lock[f] = -params.minlock;
+        // slip-driven reset for currently observed satellites. Upstream loops
+        // the rover observations once per frequency; the per-frequency lanes
+        // here all carry the same rover satellite list, so iterating every
+        // lane would add the process noise NFREQ times per epoch.
+        for &(sat, _, _, _) in obs[f.min(obs.len() - 1)].iter() {
+            let j = layout.ib(sat as usize, f);
+            if j >= nx {
+                continue;
             }
+            p[j + j * nx] += params.prn0 * params.prn0 * tt;
+            let mut slip = ssat[(sat - 1) as usize].slip[f];
+            if params.ionoopt_iflc && ssat[(sat - 1) as usize].slip.len() > 1 {
+                slip |= ssat[(sat - 1) as usize].slip[1];
+            }
+            if params.modear_inst || slip & 1 == 0 {
+                continue;
+            }
+            x[j] = 0.0;
+            ssat[(sat - 1) as usize].lock[f] = -params.minlock;
         }
         // initialization pass — common-bias centering
         let obsf = &obs[f.min(obs.len() - 1)];

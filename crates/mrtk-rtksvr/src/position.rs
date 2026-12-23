@@ -99,6 +99,31 @@ fn spp_solver_options(prcopt: &PrcOpt) -> SppOptions {
     opt
 }
 
+/// fidelity: upstream restore_outc — a short correction outage is not a
+/// carrier outage. When the gap bridge applies, undo the unconditional
+/// udbias outage increment for carriers present in the raw rover epoch.
+fn restore_outc_gap(
+    engine: &mut mrtk_ppprtk::engine::PppRtkEngine,
+    meas_obs: &[mrtk_ppprtk::meas::MeasObs],
+    outc0: &[Vec<u32>],
+    nf: usize,
+) {
+    for o in meas_obs {
+        let si = (o.sat - 1) as usize;
+        if si >= engine.ssat.len() || si >= outc0.len() {
+            continue;
+        }
+        for f in 0..nf {
+            if o.l.get(f).copied().unwrap_or(0.0) != 0.0
+                && f < engine.ssat[si].outc.len()
+                && f < outc0[si].len()
+            {
+                engine.ssat[si].outc[f] = outc0[si][f];
+            }
+        }
+    }
+}
+
 impl RtkSvr {
     /// Convert one merged realtime epoch into the rover-only SPP observation
     /// shape. Carrier slots in receiver decoders follow the same NFREQ-first
@@ -439,13 +464,23 @@ impl RtkSvr {
         // snapshot. This warmup propagates the kinematic position/iono/trop/bias
         // states from the first epochs instead of cold-seeding the filter at the
         // first correction-valid epoch.
-        {
+        let (outc0, corr_gap_bridge) = {
             let Some(engine) = self.ppprtk_engine.as_mut() else {
                 self.sol.stat = SOLQ_NONE;
                 return false;
             };
+            let outc0: Vec<Vec<u32>> = engine.ssat.iter().map(|s| s.outc.clone()).collect();
+            let bridge = engine.tupd_gps_s != 0.0
+                && engine.x[0] != 0.0
+                && (t - engine.tupd_gps_s).abs() <= mrtk_ppprtk::engine::CLAS_GAP_BRIDGE + 0.005;
             mrtk_ppprtk::engine::ppp_rtk_time_update(engine, &inp);
-        }
+            (outc0, bridge)
+        };
+        let restore_gap_outc = |engine: &mut mrtk_ppprtk::engine::PppRtkEngine| {
+            if corr_gap_bridge {
+                restore_outc_gap(engine, &meas_obs, &outc0, nf);
+            }
+        };
         let filter_rr = self
             .ppprtk_engine
             .as_ref()
@@ -458,10 +493,16 @@ impl RtkSvr {
         };
         let pos = ecef2pos(&rr3);
         if !self.prepare_clas_correction(0, [pos[0], pos[1]], t) {
+            if let Some(engine) = self.ppprtk_engine.as_mut() {
+                restore_gap_outc(engine);
+            }
             self.sol.stat = single_stat;
             return true;
         }
         let Some((corr, grid)) = self.clas_correction_snapshot(0) else {
+            if let Some(engine) = self.ppprtk_engine.as_mut() {
+                restore_gap_outc(engine);
+            }
             self.sol.stat = single_stat;
             return true;
         };
@@ -494,6 +535,9 @@ impl RtkSvr {
             )
         };
         let Some(epoch) = epoch else {
+            if let Some(engine) = self.ppprtk_engine.as_mut() {
+                restore_gap_outc(engine);
+            }
             self.sol.stat = single_stat;
             return true;
         };
@@ -658,6 +702,28 @@ pub const SPP_NX: usize = NX;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn correction_gap_restores_outc_only_for_present_carriers() {
+        let mut engine = mrtk_ppprtk::engine::PppRtkEngine::new(2, false, 0);
+        engine.ssat[0].outc[0] = 4;
+        engine.ssat[0].outc[1] = 5;
+        engine.ssat[1].outc[0] = 6;
+        let outc0: Vec<Vec<u32>> = engine
+            .ssat
+            .iter()
+            .map(|ss| ss.outc.iter().map(|_| 1).collect())
+            .collect();
+        let mut obs = mrtk_ppprtk::meas::MeasObs {
+            sat: 1,
+            ..Default::default()
+        };
+        obs.l[0] = 100.0;
+        restore_outc_gap(&mut engine, &[obs], &outc0, 2);
+        assert_eq!(engine.ssat[0].outc[0], 1);
+        assert_eq!(engine.ssat[0].outc[1], 5);
+        assert_eq!(engine.ssat[1].outc[0], 6);
+    }
 
     #[test]
     fn spp_options_enable_cn0_weighting_only_for_clas_enhanced_seed() {

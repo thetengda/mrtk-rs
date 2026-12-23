@@ -144,8 +144,9 @@
 
 **P2 第二十二刀状态（12-23 outage/AR validation fidelity 落地）**：
 - upstream `udbias` unconditional outage increment、`udion` active-frequency-pair reset、PAR ratio-pass/fixed-status 两阶段与 innovation-covariance chi normalization 已对齐；raw warmup 不再被误判为 correction-valid tracking
-- upstream TOW5722 probe 证明 initial DD pair-set 与 Rust 完全相同；剩余 false-PAR 根因缩窄到 covariance/process-noise 与 cm 级 float-state evolution，不是 pairing 组成
-- 仍缺 correction-gap `tupd/outc restore` bridge、dropout 调度闭环与 deterministic aligned replay fixture；exact fix sequence 未宣称 parity
+- correction-gap `tupd/outc restore` bridge（5s）与 `fabs(tt)`/bias process-noise-once 语义已对齐
+- upstream TOW5722 probe 证明 initial DD pair-set 与 Rust 完全相同；把 upstream 完整 float vector+Qb 喂入 Rust LAMBDA 可复现同一 integer vector/ratio1.207，整数搜索实现排除；剩余 false-PAR 根因缩窄到 covariance/process-noise 与 cm 级 float-state evolution
+- 仍缺 dropout 调度闭环与 deterministic aligned replay fixture；exact fix sequence 未宣称 parity
 
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
