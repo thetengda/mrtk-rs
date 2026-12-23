@@ -94,6 +94,30 @@ pub struct L6PrnInfo {
     pub pair_prn: u8,
 }
 
+/// fidelity: clas_get_correct_fac — correction facility id encoded by the
+/// vendor/pattern bits of the L6 message id
+pub fn clas_get_correct_fac(msgid: u8) -> i32 {
+    let fac = ((msgid & 0x18) >> 3) as i32;
+    let ptn = ((msgid & 0x06) >> 1) as i32;
+    if ptn == 0 {
+        match fac {
+            0 => 0,
+            1 => 2,
+            2 => 1,
+            3 => 3,
+            _ => -1,
+        }
+    } else {
+        match fac {
+            0 => 2,
+            1 => 0,
+            2 => 3,
+            3 => 1,
+            _ => -1,
+        }
+    }
+}
+
 /// fidelity: l6_prn_table
 pub const L6_PRN_TABLE: &[L6PrnInfo] = &[
     L6PrnInfo {

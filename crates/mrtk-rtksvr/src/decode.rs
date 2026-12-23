@@ -298,6 +298,64 @@ impl RtkSvr {
         n
     }
 
+    /// fidelity: the correction-fetch prologue of clas_ssr2osr. Select the grid
+    /// at the rover position, refetch the network snapshot closest to the rover
+    /// epoch (falling back to the latest L6 epoch), bridge short gaps from the
+    /// backup snapshot and apply the resulting global SSR table. Measurement
+    /// correction assembly itself is the next positioning lane.
+    pub fn prepare_clas_correction(&mut self, ch: usize, pos_llh: [f64; 2], obs_time: f64) -> bool {
+        let nn = self.select_clas_grid(ch, pos_llh, 0);
+        let mut snapshot = None;
+        let mut ok = false;
+        if let Some(channels) = self.clas.as_mut() {
+            if ch < channels.len() {
+                let chst = &mut channels[ch];
+                if nn == 0 {
+                    if mrtk_clas::dispatch::backup_valid(chst, obs_time) {
+                        ok = mrtk_clas::dispatch::restore_backup(chst, obs_time);
+                    }
+                } else if chst.grid.network > 0 {
+                    let network = chst.grid.network;
+                    let fastfix = chst
+                        .bank
+                        .fastfix
+                        .get(network as usize)
+                        .copied()
+                        .unwrap_or(false);
+                    let mut corr = mrtk_clas::corr::bank_get_close_realtime(
+                        &chst.bank, obs_time, network, fastfix,
+                    );
+                    if corr.is_none() {
+                        corr = mrtk_clas::corr::bank_get_close_realtime(
+                            &chst.bank,
+                            chst.l6.time,
+                            network,
+                            fastfix,
+                        );
+                    }
+                    if let Some(corr) = corr {
+                        chst.current = corr;
+                        let current = chst.current.clone();
+                        mrtk_clas::dispatch::check_grid_status(chst, &current);
+                        mrtk_clas::dispatch::backup_current(chst);
+                        ok = true;
+                    } else if mrtk_clas::dispatch::backup_valid(chst, obs_time) {
+                        ok = mrtk_clas::dispatch::restore_backup(chst, obs_time);
+                    }
+                }
+                if ok && chst.current.in_use {
+                    snapshot = Some(chst.current.clone());
+                }
+            }
+        }
+        if let Some(corr) = snapshot {
+            self.update_clas_global(&corr, ch);
+            true
+        } else {
+            false
+        }
+    }
+
     /// fidelity: the rtkrcv post-start auxiliary grid-definition load. Upstream
     /// shares one grid table across the CLAS context; Rust stores a copy per
     /// channel because each channel owns its decoder state.

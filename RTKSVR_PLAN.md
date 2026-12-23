@@ -110,6 +110,14 @@
 - 测试 caveat：该 selection fixture 为单 shot 解码把 rover reference 前移以避开 60s rate-limit；rate-limit 本身由独立测试覆盖。真实多流 pacing/到达同步仍是后续 server-thread lane
 - 明确延期：grid selection 尚未接入 rover-epoch PppRtk positioning；current/backup correction snapshot、`check_grid_status_time`、local trop/STEC interpolation、ocean loading、container L6 demux 未闭环
 
+**第十一刀落地——CLAS current/backup epoch snapshot 前排（12-23）**：
+- upstream `clas_get_correct_fac` 与 `check_cssr_changed_facility` 落地：L6 msgid vendor/pattern bits 映射 correction facility；facility 变化清空 orbit/clock/bias/trop rings 并重置 bank control/fastfix
+- `ChannelState.current/backup/backup_grid` 落地；`clas_backup_valid/backup_current/restore_backup` 单 channel（l6mrg=0）语义含 180s freshness、facility match、backup clock re-anchor
+- `prepare_clas_correction` 复现 `clas_ssr2osr` 前排：rover 位置 grid selection → obs-time network snapshot → L6-time fallback → backup gap bridge → `clas_update_global`
+- 测试证据：首 70 frames 后 rover epoch t=1566921665 network7 snapshot gridnum=22、orbit=1566921660、clock=1566921665、trop=1566921645、facility=0；人为清空 gridstat 后 backup bridge 仍恢复 network7/clock1665，backup invalidated 后正确失败
+- upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
+- 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

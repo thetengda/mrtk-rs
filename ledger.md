@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr CLAS current/backup epoch snapshot（12-23——第十一刀落地）
+
+**落地**：
+- upstream `clas_get_correct_fac`/`check_cssr_changed_facility`：L6 msgid facility 映射；facility 变化清空全部 correction rings 并重置 bank control/fastfix
+- `ChannelState.current/backup/backup_grid`；`backup_valid/backup_current/restore_backup` 单 channel 语义含 180s freshness、facility match、backup clock re-anchor
+- `prepare_clas_correction` 复现 `clas_ssr2osr` 前排：grid selection→obs-time snapshot→L6-time fallback→backup bridge→update_global
+**验证实录**：
+- 2019239Q 首 70 frames 后 rover epoch t=1566921665：network7 snapshot gridnum=22、orbit=1566921660、clock=1566921665、trop=1566921645、facility=0、fastfix=false
+- 人为清空 gridstat 模拟 grid outage 后，backup bridge 恢复 network7/clock1665；backup invalidated 后 `prepare_clas_correction` 正确失败
+**fidelity note**：upstream `clas_update_local` 当前本身系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 属后续 zdres/corrmeas lane，不是遗漏该 no-op 的功能
+**明确延期**：尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
+**下一开门**：把 rover epoch 的 SPP seed/position 接入 `prepare_clas_correction`，组装 corrected measurements 并驱动 PppRtkEngine
+
 ## rtksvr CLAS grid definition/status/network selection（12-23——第十刀落地）
 
 **落地**：

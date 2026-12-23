@@ -32,6 +32,10 @@ pub struct ChannelState {
     pub grid_stat: Vec<Vec<i32>>,
     /// upstream per-channel grid interpolation selection state
     pub grid: crate::gridsel::ClasGrid,
+    /// upstream current/backup correction snapshots and backup grid
+    pub current: crate::corr::ClasCorr,
+    pub backup: crate::corr::ClasCorr,
+    pub backup_grid: crate::gridsel::ClasGrid,
     pub si_data: [u64; 4],
     /// fidelity: cssr_t si_cnt/si_sz — ST10 service-information counter and block size
     pub si_cnt: i32,
@@ -56,6 +60,9 @@ impl Default for ChannelState {
             grid_pos: crate::griddef::GridPos::default(),
             grid_stat: vec![vec![0; crate::atmos::CLAS_MAX_GP]; crate::griddef::CLAS_MAX_NETWORK],
             grid: crate::gridsel::ClasGrid::default(),
+            current: crate::corr::ClasCorr::default(),
+            backup: crate::corr::ClasCorr::default(),
+            backup_grid: crate::gridsel::ClasGrid::default(),
             si_data: [0; 4],
             si_cnt: 0,
             si_sz: 0,
@@ -220,6 +227,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 )
                 .is_some()
                 {
+                    crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
                     crate::bank::set_bank_orbit(
                         &mut ch.bank,
                         &ch.dec,
@@ -245,6 +253,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 )
                 .is_some()
                 {
+                    crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
                     crate::bank::set_bank_clock(
                         &mut ch.bank,
                         &ch.dec,
@@ -280,6 +289,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                 };
                 if r.is_some() {
                     if subtype == 4 {
+                        crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
                         let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_cbias(
                             &mut ch.bank.bias,
@@ -290,6 +300,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                         );
                         ch.bank.next_bias = nx;
                     } else {
+                        crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
                         let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_pbias(
                             &mut ch.bank.bias,
@@ -326,6 +337,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                         eprintln!("st6 end={} start={}", out.end, start);
                     }
                     if out.cb_present {
+                        crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
                         let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_cbias(
                             &mut ch.bank.bias,
@@ -337,6 +349,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                         ch.bank.next_bias = nx;
                     }
                     if out.pb_present {
+                        crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
                         let mut nx = ch.bank.next_bias;
                         crate::bank::set_bank_pbias(
                             &mut ch.bank.bias,
@@ -444,6 +457,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                             inet, ch.l6.tow_last, msg_time
                         );
                     }
+                    crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
                     let mut nx = ch.bank.next_trop;
                     crate::bank::set_bank_trop(
                         &mut ch.bank.trop,
@@ -537,6 +551,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                             inet, ch.l6.tow_last, msg_time
                         );
                     }
+                    crate::bank::check_cssr_changed_facility(&mut ch.bank, ch.facility);
                     let mut nx = ch.bank.next_trop;
                     crate::bank::set_bank_trop(
                         &mut ch.bank.trop,
@@ -585,6 +600,66 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
 /// discard rule; write before feeding the frame's bytes
 pub fn set_l6tag(ch: &mut ChannelState, tag: f64) {
     ch.l6.ftag = tag;
+}
+
+fn backup_cssr_time(corr: &crate::corr::ClasCorr) -> f64 {
+    corr.clock_time.max(corr.orbit_time).max(corr.bias_time)
+}
+
+/// fidelity: backup_usable — live bank, matching facility and no more than
+/// 180 s since the newest orbit/clock/bias epoch of the backup snapshot
+pub fn backup_valid(ch: &ChannelState, time: f64) -> bool {
+    ch.bank.in_use
+        && ch.backup.in_use
+        && ch.backup.facility == ch.bank.facility
+        && time - backup_cssr_time(&ch.backup) <= 180.0
+}
+
+/// fidelity: clas_backup_current (single-channel l6mrg=0 lane)
+pub fn backup_current(ch: &mut ChannelState) {
+    ch.backup = ch.current.clone();
+    ch.backup_grid = ch.grid;
+}
+
+/// fidelity: clas_clear_current
+pub fn clear_current(ch: &mut ChannelState) {
+    ch.current = crate::corr::ClasCorr::default();
+}
+
+/// fidelity: clas_restore_backup — restore the snapshot/grid and re-anchor the
+/// clock rows to the closest clock entry for the snapshot orbit epoch. Returns
+/// false when the backup is not usable, leaving current cleared as upstream does.
+pub fn restore_backup(ch: &mut ChannelState, time: f64) -> bool {
+    if !backup_valid(ch, time) {
+        clear_current(ch);
+        return false;
+    }
+    ch.current = ch.backup.clone();
+    ch.grid = ch.backup_grid;
+    let network = ch.grid.network;
+    if let Some(ci) =
+        crate::bank::get_close_clock(&ch.bank, time, ch.current.orbit_time, network, 30.0)
+    {
+        let clock = ch.bank.clocks[ci].clone();
+        if ch.current.clock_time != clock.time_gps_s {
+            ch.current.clock_time = clock.time_gps_s;
+            ch.current.l6prn = clock.l6prn;
+            for i in 0..crate::ssr::MAXSAT {
+                if clock.prn[i] != 0 {
+                    ch.current.time[i][1] = clock.time_gps_s;
+                    ch.current.prn[i][1] = clock.prn[i];
+                    ch.current.udi[i][1] = clock.udi[i];
+                    ch.current.iod[i][1] = clock.iod[i];
+                    ch.current.c0[i] = clock.c0[i];
+                    ch.current.flag[i] |= 0x02;
+                } else {
+                    ch.current.flag[i] &= !0x02;
+                    ch.current.prn[i][1] = 0;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// fidelity: clas_check_grid_status — trop validity plus at least eight valid
@@ -639,6 +714,10 @@ pub fn feed_byte(ch: &mut ChannelState, data: u8, week: i32) -> usize {
     ch.l6.week_base = week;
     let had_frame = input_cssr(&mut ch.l6, &mut ch.delivery, data);
     if had_frame {
+        let mut hdr = crate::l6::L6Header::default();
+        if crate::l6::l6_parse_header(&ch.l6.fbuff, &mut hdr) {
+            ch.facility = crate::l6::clas_get_correct_fac(hdr.msgid);
+        }
         decode_available(ch, week)
     } else {
         0

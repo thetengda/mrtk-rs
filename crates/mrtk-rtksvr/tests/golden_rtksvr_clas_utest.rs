@@ -220,6 +220,50 @@ fn golden_rtksvr_clas_grid_selection_after_realtime_decode() {
             let n2 = svr.select_clas_grid(0, [37.0f64.to_radians(), 140.0f64.to_radians()], 0);
             assert!(n2 > 0);
             assert_eq!(svr.clas.as_ref().unwrap()[0].grid.network, 7);
+
+            let t = svr.clas.as_ref().unwrap()[0].l6.time;
+            assert!(
+                svr.prepare_clas_correction(0, pos, t),
+                "network snapshot fetch succeeds at the rover epoch"
+            );
+            {
+                let ch = &svr.clas.as_ref().unwrap()[0];
+                assert!(ch.current.in_use);
+                assert_eq!(ch.current.network, 7);
+                assert_eq!(ch.current.gridnum, 22);
+                assert_eq!(ch.current.orbit_time, 1_566_921_660.0);
+                assert_eq!(ch.current.clock_time, 1_566_921_665.0);
+                assert_eq!(ch.current.trop_time, 1_566_921_645.0);
+                assert_eq!(ch.current.facility, 0);
+                assert!(ch.backup.in_use);
+                assert!(!ch.bank.fastfix[7]);
+                assert_eq!(ch.bank.facility, 0);
+            }
+
+            /* gap bridge: with every gridpoint invalid the epoch cannot select
+            a new grid, but the 180 s backup lane restores the last good snapshot */
+            {
+                let ch = &mut svr.clas.as_mut().unwrap()[0];
+                for row in ch.grid_stat.iter_mut() {
+                    row.fill(0);
+                }
+            }
+            assert!(svr.prepare_clas_correction(0, pos, t));
+            {
+                let ch = &svr.clas.as_ref().unwrap()[0];
+                assert!(ch.current.in_use);
+                assert_eq!(ch.current.network, 7);
+                assert_eq!(ch.current.clock_time, 1_566_921_665.0);
+                assert_eq!(ch.grid.network, 7);
+            }
+            {
+                let ch = &mut svr.clas.as_mut().unwrap()[0];
+                ch.backup.in_use = false;
+            }
+            assert!(
+                !svr.prepare_clas_correction(0, pos, t),
+                "without grid or usable backup the epoch is not correctable"
+            );
         })
         .unwrap()
         .join()

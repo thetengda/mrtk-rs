@@ -81,6 +81,8 @@ pub struct BankCtrl {
     pub next_trop: usize,
     /// upstream fastfix[CLAS_MAX_NETWORK], initialized true for every network
     pub fastfix: [bool; CLAS_MAX_NETWORK],
+    /// upstream bank Facility (-1 until the first correction facility arrives)
+    pub facility: i32,
     /// network separation bitmap — bit (net-1) set when net-specific combos arrive
     pub separation: u32,
     pub in_use: bool,
@@ -103,10 +105,29 @@ impl Default for BankCtrl {
             next_bias: 0,
             next_trop: 0,
             fastfix: [true; CLAS_MAX_NETWORK],
+            facility: -1,
             separation: 0,
             in_use: true,
         }
     }
+}
+
+/// fidelity: check_cssr_changed_facility — a facility change clears every
+/// correction ring and restarts the bank control state; the first facility
+/// only stamps the still-empty bank
+pub fn check_cssr_changed_facility(bank: &mut BankCtrl, facility: i32) {
+    if bank.facility == facility {
+        return;
+    }
+    if bank.facility != -1 {
+        *bank = BankCtrl::default();
+    }
+    bank.facility = facility;
+    bank.separation = 0;
+    bank.next_orbit = 0;
+    bank.next_clock = 0;
+    bank.next_bias = 0;
+    bank.next_trop = 0;
 }
 
 /// fidelity: get_same_orbit — same-epoch reuse: entry matching (time, network)

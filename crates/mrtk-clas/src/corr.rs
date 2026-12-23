@@ -259,6 +259,7 @@ fn bank_get_close_impl(
     corr.bias_time = cb.time_gps_s;
     corr.trop_time = tr.time_gps_s;
     corr.l6prn = ck.l6prn;
+    corr.facility = bank.facility;
     corr.update_time = time;
     corr.network = network;
     corr.in_use = true;
