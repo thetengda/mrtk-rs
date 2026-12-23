@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime MAXREF reference retry fidelity（12-23——第二十六刀落地）
+
+**落地**：
+- upstream `niter=1 × MAXREF=2` measurement retry 控制流接通：SND nonlinear validation 或 matrix update 失败时恢复 pre-update `x/P`，把该 attempt 选中的 reference satellites 按 `(system group, frequency/code slot)` 加入排除表后重选次高仰角 reference；连败才判 `SOLQ_NONE`
+- `kacc=0` 对齐 upstream `filter2`：不是 matrix error，而是以 `xp=x/Pp=P` 进入 postfit validation，由 stage1 chi 决定是否 retry；不再提前硬失败
+- 删除非 upstream 的 1cm movement skip：有 reassembly closure 时每个 attempt 都在更新后位置重算 nonlinear SND residuals；`chisq` 按 upstream 每次 validation 直接覆写，adaptive ionosphere process noise 使用本 epoch 最后一次 stage-0 correction
+**验证实录**：
+- 新增 engine synthetic regression：第一次 SND reassembly 注入大残差时 `reassemble` 正好调用 2 次且 epoch 不判 NONE，证明失败后会进入第二 reference attempt；red-green 已验证——把 `MAXREF` 临时改为 1 后该测试按预期失败（calls=1），恢复为 2 后通过。新增 ddres regression 证明 `(group,slot,sat)` exclusion 后 reference 从最高仰角切到次高仰角
+- aligned replay 守恒：122/122 `(Q,ns)` 与 upstream oracle 完全一致，max3d `0.000111m`；full workspace 345 tests 与 clippy `-D warnings` 本地绿
+**延期/注意**：
+- replay349 正常窗口未观测到 MAXREF retry 触发，因此 aligned oracle 是守恒证据而非 retry oracle；retry 行为由 synthetic regression 与 upstream 控制流对照覆盖
+- `pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat 仍按队列后续
+
 ## realtime aligned replay exact sequence/AR bookkeeping fidelity（12-23——第二十五刀落地）
 
 **落地**：
@@ -13,7 +26,7 @@
 - x10 下 Rust 曾早激活 correction 的机理定位为实时回放调度 artifact：fixture 首部约 37s rover 数据集中在 tick0 burst，debug-build CPU throughput 与 wall-clock correction arrival 耦合；CSSR decode completion byte positions 已与 upstream probe 逐位一致，排除 bit-width/decode-order bug
 **延期/注意**：
 - realtime replay 本质仍受 wall-clock pacing 影响；x2 regression 是 upstream-verified parity lane，不声称 debug x10 在所有宿主负载下确定性一致
-- MAXREF reference retry、`pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat 仍按队列后续
+- `pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat 仍按队列后续
 
 ## realtime nonlinear validation/floatcnt fidelity（12-23——第二十四刀前置落地）
 

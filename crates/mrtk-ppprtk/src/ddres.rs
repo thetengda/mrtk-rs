@@ -325,6 +325,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reference_exclusion_rotates_to_next_highest_elevation() {
+        // MAXREF retry substrate: excluding the first selected reference for a
+        // (system group, slot) must make the next call choose the next-highest
+        // elevation valid satellite in that same group/slot.
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let mk = |sat: i32, el: f64| DdresObs {
+            sat,
+            sys: 1,
+            y: vec![100.0 + sat as f64, 20_000_000.0 + sat as f64],
+            e: [0.6, 0.6, 0.4],
+            azel: [0.0, el],
+            lam: vec![0.19],
+            lock: vec![10],
+            slip: vec![0],
+        };
+        let obs = vec![mk(1, 0.8), mk(2, 0.6), mk(3, 0.4)];
+        let opt = DdresOpt {
+            nf: 1,
+            iono_est: false,
+            trop_est: false,
+            trop_estg: false,
+            glomodear: 1,
+            qzsmodear: 1,
+            lam_carr0: 0.19,
+            elmaskar: 0.0,
+        };
+        let varerr = |_sys: i32, _el: f64, _ty: i32, _f: i32| 1e-4;
+        let first = ddres_single_channel(&layout, &x, &obs, &opt, nx, &[0.0; 3], &[], varerr);
+        assert!(first.refs.contains(&(0, 0, 1)));
+        let second =
+            ddres_single_channel(&layout, &x, &obs, &opt, nx, &[0.0; 3], &[(0, 0, 1)], varerr);
+        assert!(second.refs.contains(&(0, 0, 2)));
+        assert!(!second.refs.contains(&(0, 0, 1)));
+    }
+
+    #[test]
     fn ddcov_shares_reference_variance() {
         // one block of two measurements: ref var 0.1, rover var 0.2/0.3
         let nb = vec![2usize];

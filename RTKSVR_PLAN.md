@@ -118,11 +118,17 @@
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
 
+**P2 第二十六刀状态（12-23 MAXREF reference retry 落地）**：
+- upstream `niter=1 × MAXREF=2` measurement retry 控制流落地：SND nonlinear validation 或 matrix update 失败时恢复 pre-update `x/P`，把该 attempt 选中的 reference satellites 按 `(system group, frequency/code slot)` 加入排除表后重选次高仰角 reference；`kacc=0` 不再提前硬失败，而是按 upstream `filter2` 语义以 `xp=x/Pp=P` 进入 postfit validation
+- 删除非 upstream 的 1cm movement skip：有 reassembly closure 时每个 attempt 都在更新后位置重算 nonlinear SND residuals；`chisq` 按 upstream 每次 validation 直接覆写，adaptive ionosphere process noise 使用本 epoch 最后一次 stage-0 correction
+- regression：synthetic first-SND corruption 证明 engine retry 一次后可接收第二 attempt；ddres exclusion regression 证明 `(group,slot,sat)` 排除后选择次高仰角 reference。aligned replay 守恒：122/122 `(Q,ns)` exact、max3d `0.000111m`
+- 剩余：`pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat
+
 **P2 第二十五刀状态（12-23 aligned replay exact sequence 收官）**：
 - `ddmat` 恢复 upstream 每次 AR attempt 重写 `fix` flag 的副作用（invalid 0/candidate1/reference-member2），`restamb` 在 ratio-pass 后即按 `fix==2` 增加 lock/AR count；非 upstream 的 REHOLD 默认重加压约束实验删除
 - replay349 不再是 ignored WIP：`golden_rtksvr_aligned_replay_utest` 成为常规 regression，122/122 `(Q,ns)` 与 upstream oracle 完全一致，max3d **0.000111m**（TOW5775）；correction generation activation 与 upstream 同为 TOW5747/5776/5806
 - canonical Rust lane 使用 x2 pacing。upstream 自身 x2/x10 `(Q,ns)` 序列一致且位置仅 sub-mm envelope；Rust debug build 在 x10 下受 fixture 首部约 37s tick0 rover burst 的 CPU-throughput/wall-clock 耦合影响，曾让 correction generation 早 1-2 epoch 可用。这是实时回放调度 artifact，不是 CSSR decode bit-width 或 measurement bug
-- 剩余：MAXREF reference retry、`pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat
+- 剩余：`pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat
 
 **P2 第十二刀状态（12-23 PPP-RTK wiring 落地）**：
 - rover-epoch correction preparation 已接入 positioning lane；`MeasAssembler`/`PppRtkEngine` 成为 rtksvr persistent state，single-channel semantic-plan PPP-RTK 首历元可解并跨真实下一秒历元连续

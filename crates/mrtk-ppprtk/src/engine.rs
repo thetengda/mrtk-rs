@@ -582,26 +582,221 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
             );
         }
     }
-    // ---- measurement update (single refinement pass of the upstream niter loop)
-    let out = ddres_single_channel(
-        &eng.layout,
-        &eng.x,
-        &obs_decorated,
-        &inp.ddopt,
-        nx,
-        &inp.tropmapf_base,
-        &[],
-        inp.varerr,
-    );
+    // ---- measurement update: upstream niter=1 × MAXREF reference rotation.
+    // A failed postfit validation restores the pre-update state and retries with
+    // every reference satellite chosen by earlier attempts excluded per
+    // (system group, frequency/code slot).
+    struct AcceptedMeas {
+        out: crate::ddres::DdresOut,
+        h: Vec<f64>,
+        rt: crate::filter::ResidTestOut,
+        v_acc: Vec<f64>,
+        h_acc: Vec<f64>,
+        r_acc: Vec<f64>,
+        pre_x: Vec<f64>,
+    }
+
+    let base_x = eng.x.clone();
+    let base_p = eng.p.clone();
+    let mut ref_exclude: Vec<(usize, usize, i32)> = Vec::new();
+    let mut accepted: Option<AcceptedMeas> = None;
+    let mut latest_correction: Option<Vec<f64>> = None;
+
+    for _refiter in 0..MAXREF {
+        let out = ddres_single_channel(
+            &eng.layout,
+            &eng.x,
+            &obs_decorated,
+            &inp.ddopt,
+            nx,
+            &inp.tropmapf_base,
+            &ref_exclude,
+            inp.varerr,
+        );
+        if out.v.is_empty() {
+            break;
+        }
+        let nv = out.v.len();
+        let mut h = vec![0.0f64; nx * nv];
+        for (col, row) in out.h.iter().enumerate() {
+            for (r, &val) in row.iter().enumerate() {
+                h[r + col * nx] = val;
+            }
+        }
+        // fidelity: upstream ddres marks vsat as soon as a DD residual is
+        // formed, before residual_test/filter2 reads and possibly clears it.
+        for &(sat, f) in &out.vsat {
+            let si = (sat - 1) as usize;
+            if si < eng.ssat.len() && f < eng.ssat[si].vsat.len() {
+                eng.ssat[si].vsat[f] = true;
+            }
+        }
+        let r = crate::ddres::ddcov(&out.nb, &out.ri, &out.rj, nv);
+        let q_full = innovation_covariance(&eng.x, &h, &eng.p, &r, nx, nv);
+        let rt = crate::filter::residual_test(
+            &out.vflg,
+            &out.v,
+            &q_full,
+            nv,
+            inp.maxinno,
+            inp.maxinno_ext,
+            inp.ddopt.nf,
+            &crate::state::CHISQR,
+            if inp.dynamics { 9 } else { 3 },
+            |sat, freq| {
+                eng.ssat
+                    .get(sat)
+                    .and_then(|sb| sb.vsat.get(freq))
+                    .copied()
+                    .unwrap_or(false)
+            },
+        );
+        // fidelity: upstream residual_test overwrites prtk_ctx.chisq on every
+        // validation pass; the later postfit pass is the decisive value.
+        eng.chisq = rt.chisq;
+        eng.last_rejected = rt.rejected_phase.clone();
+        for &(si, fr) in &rt.rejected_phase {
+            if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+                eng.ssat[si].vsat[fr] = false;
+            }
+        }
+        let (v_acc, h_acc, r_acc) = crate::filter::select_rows(&out.v, &h, &r, &rt.iv, nx, nv);
+        let kacc = rt.iv.len();
+        let updated = if kacc == 0 {
+            // upstream filter2 returns before the gain when every measurement
+            // is rejected, but this is not a matrix error: xp=x and Pp=P.
+            Some((eng.x.clone(), eng.p.clone()))
+        } else {
+            filter2_update(&eng.x, &eng.p, &h_acc, &v_acc, &r_acc, nx, kacc).map(|u| (u.xp, u.pp))
+        };
+        let Some((xp, pp)) = updated else {
+            for &rf in &out.refs {
+                if !ref_exclude.contains(&rf) {
+                    ref_exclude.push(rf);
+                }
+            }
+            eng.x.clone_from(&base_x);
+            eng.p.clone_from(&base_p);
+            continue;
+        };
+        latest_correction = Some((0..nx).map(|i| xp[i] - base_x[i]).collect());
+        eng.x = xp;
+        eng.p = pp;
+
+        // fidelity: upstream SND validation recomputes nonlinear zero-difference
+        // residuals at xp and runs filter2(..., flg=1) only as a validation; it
+        // never applies a second Kalman update. Legacy harnesses without a
+        // reassembly closure keep the prior linear-validation approximation.
+        let mut validated = inp.reassemble.is_none();
+        if let Some(re) = inp.reassemble {
+            let rr_now = [eng.x[0], eng.x[1], eng.x[2]];
+            let obs2 = re(&rr_now);
+            if !obs2.is_empty() {
+                let out2 = ddres_single_channel(
+                    &eng.layout,
+                    &eng.x,
+                    &obs2,
+                    &inp.ddopt,
+                    nx,
+                    &inp.tropmapf_base,
+                    &ref_exclude,
+                    inp.varerr,
+                );
+                let nv2 = out2.v.len();
+                if nv2 == nv && out2.vflg == out.vflg {
+                    let r2 = crate::ddres::ddcov(&out2.nb, &out2.ri, &out2.rj, nv2);
+                    let q2 = innovation_covariance(&eng.x, &h, &eng.p, &r2, nx, nv2);
+                    let rt2 = crate::filter::residual_test(
+                        &out2.vflg,
+                        &out2.v,
+                        &q2,
+                        nv2,
+                        inp.maxinno,
+                        inp.maxinno_ext,
+                        inp.ddopt.nf,
+                        &crate::state::CHISQR,
+                        if inp.dynamics { 9 } else { 3 },
+                        |sat, freq| {
+                            eng.ssat
+                                .get(sat)
+                                .and_then(|sb| sb.vsat.get(freq))
+                                .copied()
+                                .unwrap_or(false)
+                        },
+                    );
+                    eng.chisq = rt2.chisq;
+                    for &(si, fr) in &rt2.rejected_phase {
+                        if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+                            eng.ssat[si].vsat[fr] = false;
+                        }
+                    }
+                    validated = rt2.chisq < 100.0;
+                }
+            }
+        }
+
+        if validated {
+            accepted = Some(AcceptedMeas {
+                out,
+                h,
+                rt,
+                v_acc,
+                h_acc,
+                r_acc,
+                pre_x: base_x.clone(),
+            });
+            break;
+        }
+        for &rf in &out.refs {
+            if !ref_exclude.contains(&rf) {
+                ref_exclude.push(rf);
+            }
+        }
+        eng.x.clone_from(&base_x);
+        eng.p.clone_from(&base_p);
+    }
+
+    // fidelity: adaptive ionosphere process noise uses the final stage-0
+    // correction of the epoch. In the upstream epilogue this update happens
+    // even when validation ultimately rejects the state commit.
+    if inp.adaptive_iono && eng.layout.ni > 0 {
+        if let Some(correction) = latest_correction {
+            for o in inp.obs.iter() {
+                let j = eng.layout.ii(o.sat as usize);
+                if j < nx {
+                    let vd = correction[j];
+                    let qp = vd * vd;
+                    let qq = eng.q[j + j * nx];
+                    eng.q[j + j * nx] = inp.forgetion * qq
+                        + (1.0 - inp.forgetion) * inp.afgainion * inp.afgainion * qp;
+                }
+            }
+        }
+    }
+
+    let Some(acc) = accepted else {
+        eng.sol.stat = SOLQ_NONE;
+        return;
+    };
+    let AcceptedMeas {
+        out,
+        h,
+        rt,
+        v_acc,
+        h_acc,
+        r_acc,
+        pre_x,
+    } = acc;
+    let nv = out.v.len();
+    let kacc = rt.iv.len();
+    let x_pre_update = pre_x.clone();
+
     if std::env::var("RESID_DEBUG").is_ok() && (inp.time_gps_s - 1566922200.0).abs() < 1.5 {
         for &(sat, f, r) in out.resp.iter().chain(out.resc.iter()) {
             eprintln!("resid231000 sat{} f{} r={:.4}", sat, f, r);
         }
     }
     if std::env::var("RESP_DUMP").is_ok() {
-        // unified-theory comparison probe — upstream $SAT steady-state phase
-        // residuals median ~0.15 units; distribution divergence exposes the
-        // correction-quality gap
         for &(sat, f, r) in out.resp.iter() {
             eprintln!(
                 "respd t={:.0} sat{} f{} r={:.4} P",
@@ -615,101 +810,6 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
             );
         }
     }
-    if out.v.is_empty() {
-        eng.sol.stat = SOLQ_NONE;
-        return;
-    }
-    // flatten H column-major
-    let nv = out.v.len();
-    let mut h = vec![0.0f64; nx * nv];
-    for (col, row) in out.h.iter().enumerate() {
-        for (r, &val) in row.iter().enumerate() {
-            h[r + col * nx] = val;
-        }
-    }
-    if std::env::var("SD_DEBUG").is_ok()
-        && inp.time_gps_s > 1566923791.0
-        && inp.time_gps_s < 1566923792.5
-    {
-        for i in 0..nv {
-            let fl = out.vflg[i];
-            eprintln!(
-                "sd[{i}] sati={} satj={} ty={} f={} v={:.3}",
-                (fl >> 16) & 0xFF,
-                (fl >> 8) & 0xFF,
-                (fl >> 4) & 0xF,
-                fl & 0xF,
-                out.v[i]
-            );
-        }
-    }
-    // experiment: freeze position states by zeroing their H columns — if
-    // residuals then stay small the model is consistent and the fault is in
-    // the gain/weighting chain; if they grow the model itself is inconsistent
-    if std::env::var("V_TREND").is_ok() {
-        let meanv: f64 = out.v.iter().map(|x| x.abs()).sum::<f64>() / out.v.len().max(1) as f64;
-        eprintln!(
-            "vtrend t={:.0} nv={} meanv={meanv:.2} x0={:.2}",
-            inp.time_gps_s,
-            out.v.len(),
-            eng.x[0]
-        );
-    }
-    // fidelity: upstream ddres marks vsat as soon as a DD residual is formed,
-    // before residual_test/filter2 reads and possibly clears it. Lock/outc are
-    // still updated later and only for slots whose validity survives rejection.
-    for &(sat, f) in &out.vsat {
-        let si = (sat - 1) as usize;
-        if si < eng.ssat.len() && f < eng.ssat[si].vsat.len() {
-            eng.ssat[si].vsat[f] = true;
-        }
-    }
-    let r = crate::ddres::ddcov(&out.nb, &out.ri, &out.rj, nv);
-    // fidelity: filter2 — residual-test rejection before the update; the
-    // accepted subset rebuilds v/H/R and only those rows enter the gain
-    // fidelity: innovation gates use the full Q = H'·P·H + R — at startup the
-    // state covariance dominates and the gates are permissive, tightening as
-    // the filter converges
-    let q_full = innovation_covariance(&eng.x, &h, &eng.p, &r, nx, nv);
-    let rt = crate::filter::residual_test(
-        &out.vflg,
-        &out.v,
-        &q_full,
-        nv,
-        inp.maxinno,
-        inp.maxinno_ext,
-        inp.ddopt.nf,
-        &crate::state::CHISQR,
-        if inp.dynamics { 9 } else { 3 },
-        |sat, freq| {
-            eng.ssat
-                .get(sat)
-                .and_then(|sb| sb.vsat.get(freq))
-                .copied()
-                .unwrap_or(false)
-        },
-    );
-    // fidelity-candidate: residual_test is invoked per validation pass — the
-    // final pass can have cnt<=np yielding exactly 0.0 and erasing the
-    // informative chi — keep the largest pass value (upstream validates the
-    // richest measurement pass)
-    if rt.chisq > 0.0 {
-        eng.chisq = rt.chisq;
-    }
-    if std::env::var("REJ_DEBUG").is_ok() && (inp.time_gps_s - 1566921620.0) as i64 % 200 == 100 {
-        eprintln!(
-            "rej ep t={:.0} rejected={} accepted={}",
-            inp.time_gps_s,
-            rt.rejected_phase.len(),
-            rt.iv.len()
-        );
-    }
-    eng.last_rejected = rt.rejected_phase.clone();
-    for &(si, fr) in &rt.rejected_phase {
-        if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
-            eng.ssat[si].vsat[fr] = false;
-        }
-    }
     if std::env::var("VDUMP").is_ok() && (inp.time_gps_s as i64 % 50) == 0 {
         for row in 0..nv {
             let fl = out.vflg.get(row).copied().unwrap_or(0);
@@ -719,190 +819,10 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
             eprintln!("vdump sat{} ty{} f{} v={:.4}", sat2, ty, fr, out.v[row]);
         }
     }
-    let (v_acc, h_acc, r_acc) = crate::filter::select_rows(&out.v, &h, &r, &rt.iv, nx, nv);
-    let kacc = rt.iv.len();
-    if kacc == 0 {
-        eng.sol.stat = SOLQ_NONE;
-        return;
-    }
-    if std::env::var("ROWSCAN").is_ok() {
-        // per-satellite DD row participation — decisive iono-freeze audit:
-        // count rows in which each satellite's iono coefficient is nonzero
-        let mut counts: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-        let layout = &eng.layout;
-        for row in 0..kacc {
-            for si in 0..60usize {
-                let ii = layout.ii(si + 1);
-                if ii < nx && h_acc[ii + row * nx].abs() > 1e-12 {
-                    *counts.entry(si + 1).or_insert(0) += 1;
-                }
-            }
-        }
-        let mut keys: Vec<usize> = counts.keys().copied().collect();
-        keys.sort();
-        let dump: Vec<String> = keys
-            .iter()
-            .map(|k| format!("s{}:{}", k, counts[k]))
-            .collect();
-        eprintln!("rowscan t={:.0} {}", inp.time_gps_s, dump.join(" "));
-    }
-    let upd = match filter2_update(&eng.x, &eng.p, &h_acc, &v_acc, &r_acc, nx, kacc) {
-        Some(u) => u,
-        None => {
-            if std::env::var("PPRTK_DEBUG").is_ok() {
-                eprintln!("filter2 singular at t={:.1}", inp.time_gps_s);
-            }
-            eng.sol.stat = SOLQ_NONE;
-            return;
-        }
-    };
-    let x_pre_update = eng.x.clone();
-    // fidelity: adaptive ionosphere process noise (IONOOPT_EST_ADPT) —
-    // vd = K·v is exactly the state correction xp-x; Qp[j,j]=vd[j]^2 feeds the
-    // forgetting-factor recursion Q = forgetion·Q + (1-forgetion)·afgainion²·Qp
-    // (upstream ppp_rtk_pos epilogue, conf iono_forgetting=0.3 iono_gain=3.0)
-    if inp.adaptive_iono && eng.layout.ni > 0 {
-        // fidelity: upstream applies the recursion only to the epoch's
-        // OBSERVED satellites — unobserved states keep their Q un-decayed
-        for o in inp.obs.iter() {
-            let j = eng.layout.ii(o.sat as usize);
-            if j < nx {
-                let vd = upd.xp[j] - eng.x[j];
-                let qp = vd * vd;
-                let qq = eng.q[j + j * nx];
-                eng.q[j + j * nx] =
-                    inp.forgetion * qq + (1.0 - inp.forgetion) * inp.afgainion * inp.afgainion * qp;
-                if std::env::var("ADPT_DEBUG").is_ok() && inp.time_gps_s % 500.0 < 1.0 {
-                    eprintln!(
-                        "ADPTDBG t={:.0} sat={} vd={:.5} q={:.6}",
-                        inp.time_gps_s,
-                        o.sat,
-                        vd,
-                        eng.q[j + j * nx]
-                    );
-                }
-            }
-        }
-    }
-    let pre_x = eng.x.clone();
-    let pre_p = eng.p.clone();
-    let moved = ((upd.xp[0] - pre_x[0]).powi(2)
-        + (upd.xp[1] - pre_x[1]).powi(2)
-        + (upd.xp[2] - pre_x[2]).powi(2))
-    .sqrt();
-    eng.x = upd.xp;
-    eng.p = upd.pp;
-    // fidelity: upstream SND pass — reassemble measurements with the updated
-    // position and apply the corrective second update (re-linearization at the
-    // improved linearization point). upstream iterates this per niter×MAXREF
-    // re-linearization benefit scales with the position correction magnitude —
-    // for a static receiver the converged-epoch movement is mm-scale and the
-    // second pass is wasted compute; gate on a 1cm movement threshold
-    if let Some(re) = inp.reassemble {
-        if moved < 0.01 {
-            // converged — skip the redundant reassembly
-        } else {
-            let rr_now = [eng.x[0], eng.x[1], eng.x[2]];
-            let obs2 = re(&rr_now);
-            if obs2.len() >= inp.minamb {
-                let out2 = ddres_single_channel(
-                    &eng.layout,
-                    &eng.x,
-                    &obs2,
-                    &inp.ddopt,
-                    nx,
-                    &inp.tropmapf_base,
-                    &[],
-                    inp.varerr,
-                );
-                let nv2 = out2.v.len();
-                if nv2 > 0 {
-                    let mut h2: Vec<f64> = vec![0.0; nx * nv2];
-                    for (col, row) in out2.h.iter().enumerate() {
-                        for (rr, &val) in row.iter().enumerate() {
-                            h2[rr + col * nx] = val;
-                        }
-                    }
-                    let r2 = crate::ddres::ddcov(&out2.nb, &out2.ri, &out2.rj, nv2);
-                    // fidelity: upstream TRD-pass validation chi — the
-                    // REASSEMBLED residuals at the updated position ARE the
-                    // postfit residuals (superseding the v−H·dx linear identity
-                    // whenever the reassembly ran). carrier rows only
-                    {
-                        let mut vv = 0.0;
-                        let mut cnt = 0usize;
-                        for row in 0..nv2 {
-                            let fl = out2.vflg.get(row).copied().unwrap_or(0);
-                            let ty = (fl >> 4) & 0xF;
-                            if ty != 0 {
-                                continue;
-                            }
-                            let q = r2.get(row + row * nv2).copied().unwrap_or(1.0).max(1e-6);
-                            vv += out2.v[row] * out2.v[row] / q;
-                            cnt += 1;
-                        }
-                        let np = 3usize;
-                        if cnt > np {
-                            eng.postfit_chi = vv
-                                / crate::state::CHISQR
-                                    [(cnt - np - 1).min(crate::state::CHISQR.len() - 1)];
-                        }
-                    }
-                    // fidelity: upstream recomputes residuals at the updated
-                    // position only to VALIDATE the float solution. Its SND
-                    // filter2(..., flg=1) returns before applying a Kalman
-                    // update, so xp/Pp must not be updated a second time here.
-                    if nv2 == nv && out2.vflg == out.vflg {
-                        let q2 = innovation_covariance(&eng.x, &h, &eng.p, &r2, nx, nv2);
-                        let rt2 = crate::filter::residual_test(
-                            &out2.vflg,
-                            &out2.v,
-                            &q2,
-                            nv2,
-                            inp.maxinno,
-                            inp.maxinno_ext,
-                            inp.ddopt.nf,
-                            &crate::state::CHISQR,
-                            if inp.dynamics { 9 } else { 3 },
-                            |sat, freq| {
-                                eng.ssat
-                                    .get(sat)
-                                    .and_then(|sb| sb.vsat.get(freq))
-                                    .copied()
-                                    .unwrap_or(false)
-                            },
-                        );
-                        for &(si, fr) in &rt2.rejected_phase {
-                            if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
-                                eng.ssat[si].vsat[fr] = false;
-                            }
-                        }
-                        if std::env::var("SNDCHI_DEBUG").is_ok() {
-                            eprintln!(
-                                "sndchi t={:.0} chi={:.3} acc={}",
-                                inp.time_gps_s,
-                                rt2.chisq,
-                                rt2.iv.len()
-                            );
-                        }
-                        if rt2.chisq >= 100.0 {
-                            // upstream resets xp to the pre-update state and retries
-                            // another reference; until MAXREF reference rotation is
-                            // ported, the final-failure half is exact: no x/P commit.
-                            eng.x = pre_x;
-                            eng.p = pre_p;
-                            eng.sol.stat = SOLQ_NONE;
-                            return;
-                        }
-                    }
-                    let _ = (h2, r2);
-                }
-            }
-        }
-    }
-    // fidelity: upstream validation chi comes from POSTFIT residuals (TRD-pass
-    // zdres recompute). linear-model exact identity: v_post = v - H·dx over the
-    // accepted rows; chi normalized by the chi-square table as residual_test
+
+    // fidelity: upstream validation chi comes from POSTFIT residuals. When the
+    // nonlinear reassembly lane is unavailable, the linear-model exact identity
+    // v_post = v - H·dx is the legacy approximation.
     {
         let dx: Vec<f64> = (0..nx).map(|i| eng.x[i] - pre_x[i]).collect();
         let mut vv = 0.0;
@@ -915,7 +835,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
             };
             let ty = (fl >> 4) & 0xF;
             if ty != 0 {
-                continue; // carrier rows only — upstream validation semantics
+                continue;
             }
             let mut corr = 0.0;
             for (c, &dc) in dx.iter().enumerate().take(nx) {
@@ -939,12 +859,6 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         } else {
             0.0
         };
-        if std::env::var("PFCHI_DEBUG").is_ok() && (inp.time_gps_s as i64) % 100 == 0 {
-            eprintln!(
-                "pfchi t={:.0} chi={:.3} cnt={}",
-                inp.time_gps_s, eng.postfit_chi, cnt
-            );
-        }
     }
     // experiment: upstream runs a second filter pass per epoch (SND stage) —
     // cheap approximation without zdres recompute: reapply the same
@@ -1762,4 +1676,131 @@ fn lambda_search(
 ) -> i32 {
     // fidelity: shared LAMBDA implementation with the RTK lane
     mrtk_rtk::lambda::lambda(nb, 2, y, qb, f_out, s_out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn maxref_retries_after_failed_snd_validation() {
+        // Synthetic single-frequency lane: the prefit measurements are exactly
+        // consistent, while the first nonlinear reassembly is corrupted. The
+        // upstream MAXREF loop must reject that attempt, rotate the reference
+        // satellites, and accept the consistent second validation instead of
+        // discarding the epoch.
+        let nf = 1;
+        let lam = 0.19;
+        let es = [
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.2],
+            [0.0, -1.0, 0.2],
+            [0.5, 0.5, 0.7],
+        ];
+        let good_obs: Vec<DdresObs> = (1..=6)
+            .map(|sat| DdresObs {
+                sat,
+                sys: 1,
+                y: vec![lam, 1000.0],
+                e: es[(sat - 1) as usize],
+                azel: [0.0, 1.0 - sat as f64 * 0.05],
+                lam: vec![lam],
+                lock: vec![10],
+                slip: vec![0],
+            })
+            .collect();
+        let mut bad_obs = good_obs.clone();
+        for o in bad_obs.iter_mut() {
+            o.y[0] += o.sat as f64 * 100.0;
+        }
+        let calls = RefCell::new(0usize);
+        let reasm = |_: &[f64; 3]| {
+            let mut c = calls.borrow_mut();
+            *c += 1;
+            if *c == 1 {
+                bad_obs.clone()
+            } else {
+                good_obs.clone()
+            }
+        };
+        let varerr = |_sys: i32, _el: f64, _ty: i32, _f: i32| 1.0;
+        let bias_obs = vec![good_obs
+            .iter()
+            .map(|o| (o.sat, (lam + 1.0) / lam, 1.0, lam))
+            .collect::<Vec<_>>()];
+        let inp = EpochInput {
+            adaptive_iono: false,
+            forgetion: 0.0,
+            afgainion: 0.0,
+            elmaskhold: 0.0,
+            varholdamb: 0.0,
+            partial_ar: false,
+            dynamics: false,
+            time_gps_s: 1.0,
+            sol_rr: [6_378_137.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            obs: good_obs.clone(),
+            bias_obs,
+            slip_obs: vec![],
+            tropmapf_base: vec![0.0; good_obs.len()],
+            ddopt: DdresOpt {
+                nf,
+                iono_est: false,
+                trop_est: false,
+                trop_estg: false,
+                glomodear: 1,
+                qzsmodear: 1,
+                lam_carr0: lam,
+                elmaskar: 0.0,
+            },
+            varerr: &varerr,
+            udion_params: UdionParams {
+                std1: 0.0,
+                prn1: 0.0,
+                prnionomax: 0.0,
+                adaptive: false,
+                maxout: 5,
+            },
+            udbias_params: UdbiasParams {
+                maxout: 5,
+                minlock: 0,
+                prn0: 0.0,
+                std0: 1.0,
+                modear_inst: false,
+                ionoopt_iflc: false,
+            },
+            std2_trop: 0.0,
+            prn2_trop: 0.0,
+            trop_estg: false,
+            stats_tconstiono: 0.0,
+            thresslip: 0.05,
+            elmaskar: 0.0,
+            glomodear: 1,
+            qzsmodear: 1,
+            thresar: 3.0,
+            alphaar: 4,
+            thres_fix: 5.0,
+            posvar_ar_gate: 0.0,
+            maxinno: 1e9,
+            maxinno_ext: [1e9; 5],
+            minamb: 6,
+            corrmat_t: 0.0,
+            floatcnt: 0,
+            reassemble: Some(&reasm),
+        };
+        let mut eng = PppRtkEngine::new(nf, false, 0);
+        ppp_rtk_epoch(&mut eng, &inp);
+        drop(inp);
+        assert_eq!(
+            *calls.borrow(),
+            2,
+            "failed first validation must be retried once"
+        );
+        assert_ne!(
+            eng.sol.stat, SOLQ_NONE,
+            "second reference attempt validates"
+        );
+    }
 }
