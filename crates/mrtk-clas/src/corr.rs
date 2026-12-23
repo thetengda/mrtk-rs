@@ -3,7 +3,7 @@
 //! time view: per-satellite orbit/clock/bias corrections plus per-grid trop/stec.
 
 use crate::atmos::CLAS_MAX_GP;
-use crate::bank::{corr_bias_slot, sub_get_close_cssr, BankCtrl};
+use crate::bank::{corr_bias_slot, sub_get_close_cssr, sub_get_close_cssr_realtime, BankCtrl};
 use crate::ssr::{MAXCODE, MAXSAT};
 
 pub const CLAS_CSSRINVALID: f64 = -10000.0;
@@ -122,10 +122,37 @@ const R2D: f64 = 180.0 / std::f64::consts::PI;
 /// temporally-aligned bank set. bias merge uses corr_bias_slot with the sflag
 /// validity bits (&0x01 code, &0x02 phase).
 pub fn bank_get_close(bank: &BankCtrl, time: f64, network: i32, fastfix: bool) -> Option<ClasCorr> {
+    bank_get_close_impl(bank, time, network, fastfix, false)
+}
+
+/// realtime/rtksvr retrieval lane: same snapshot assembly, but the temporal
+/// chain uses upstream's unshifted orbit epoch rather than the post-harness
+/// vintage experiment. Bias base-composition remains the documented exception
+/// shared by both lanes until the realtime positioning oracle adjudicates it.
+pub fn bank_get_close_realtime(
+    bank: &BankCtrl,
+    time: f64,
+    network: i32,
+    fastfix: bool,
+) -> Option<ClasCorr> {
+    bank_get_close_impl(bank, time, network, fastfix, true)
+}
+
+fn bank_get_close_impl(
+    bank: &BankCtrl,
+    time: f64,
+    network: i32,
+    fastfix: bool,
+    realtime: bool,
+) -> Option<ClasCorr> {
     if !bank.in_use {
         return None;
     }
-    let set = sub_get_close_cssr(bank, time, network, fastfix)?;
+    let set = if realtime {
+        sub_get_close_cssr_realtime(bank, time, network, fastfix)?
+    } else {
+        sub_get_close_cssr(bank, time, network, fastfix)?
+    };
     let mut corr = ClasCorr::default();
     // delta+base composition experiment regressed frozen-truth residuals
     // (sat26 -5.1->-6.2, QZS -0.3->+5.5) — the raw bank entries are already

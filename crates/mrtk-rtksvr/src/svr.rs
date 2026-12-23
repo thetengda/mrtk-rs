@@ -2,6 +2,7 @@
 
 use mrtk_core::time::Gtime;
 use mrtk_nav::eph::{Eph, Geph, Nav};
+use mrtk_nav::has::Ssr;
 use mrtk_opt::types::{PrcOpt, SolOpt};
 use mrtk_post::sol::Sol;
 use mrtk_rcv::sbf::Raw;
@@ -100,6 +101,12 @@ pub struct RtkSvr {
     /// fidelity: obs[3][MAXOBSBUF] — ring buffers of observation epochs
     pub obs: Vec<Obs>,
     pub nav: Nav,
+    /// upstream nav.ssr_ch[2][MAXSAT] realtime correction table. It lives in
+    /// rtksvr rather than the dynamic postprocessing Nav facade for the same
+    /// ownership reason as nav_eph/nav_geph
+    pub nav_ssr_ch: Vec<Ssr>,
+    /// upstream nav.facility[ch] for CLAS correction snapshots
+    pub clas_facility: [i32; 2],
     /// CLAS channel decode state. Upstream allocates clas_ctx only for
     /// PPP-RTK/L6 configurations; Rust keeps the same lazy Option rather than
     /// making every server carry the large atmospheric/bank state
@@ -176,6 +183,8 @@ impl RtkSvr {
                 .take(3 * MAXOBSBUF)
                 .collect(),
             nav: Nav::default(),
+            nav_ssr_ch: vec![Ssr::default(); 2 * MAXSAT],
+            clas_facility: [0; 2],
             clas: None,
             /* fidelity: nav table allocation sizes — upstream n=MAXSAT*4,
             ng=NSATGLO*2, ns=NSATSBS*2 */

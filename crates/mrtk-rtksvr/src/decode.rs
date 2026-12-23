@@ -214,6 +214,71 @@ impl RtkSvr {
         }
     }
 
+    fn unix_to_gtime(t: f64) -> Gtime {
+        let sec = t.floor() as i64;
+        Gtime {
+            sec,
+            frac: t - sec as f64,
+        }
+    }
+
+    /// fidelity: clas_update_global — apply an assembled CLAS correction
+    /// snapshot to nav.ssr_ch[ch]. Local STEC/ZWD data intentionally remain in
+    /// the snapshot/channel context; this table carries orbit/clock/bias.
+    pub fn update_clas_global(&mut self, corr: &mrtk_clas::corr::ClasCorr, ch: usize) {
+        const NAV_MAXCODE: usize = mrtk_nav::has::MAXCODE;
+        const CORR_MAXCODE: usize = mrtk_clas::ssr::MAXCODE;
+        for sat in 1..=MAXSAT as i32 {
+            let ci = (sat - 1) as usize;
+            let si = ch * MAXSAT + ci;
+            let ssr = &mut self.nav_ssr_ch[si];
+            if corr.prn[ci][4] != 0 {
+                for i in 0..NAV_MAXCODE {
+                    ssr.discnt[i] = 0;
+                    ssr.pbias[i] = 0.0;
+                    ssr.cbias[i] = 0.0;
+                }
+                for (i, &mode) in corr.smode[ci].iter().enumerate().take(CORR_MAXCODE) {
+                    if (1..=NAV_MAXCODE as i32).contains(&mode) {
+                        let j = (mode - 1) as usize;
+                        ssr.cbias[j] = corr.cbias[ci][i] as f32;
+                        ssr.pbias[j] = corr.pbias[ci][i];
+                        ssr.discnt[j] = corr.discnt[ci][i] as i32;
+                    }
+                }
+                ssr.udi[4] = corr.udi[ci][4];
+                ssr.udi[5] = corr.udi[ci][5];
+                ssr.iod[4] = corr.iod[ci][4];
+                ssr.iod[5] = corr.iod[ci][5];
+                ssr.t0[4] = Self::unix_to_gtime(corr.time[ci][4]);
+                ssr.t0[5] = Self::unix_to_gtime(corr.time[ci][5]);
+            } else {
+                ssr.t0[4] = Gtime::default();
+                ssr.t0[5] = Gtime::default();
+            }
+            if corr.prn[ci][0] != 0 {
+                ssr.t0[0] = Self::unix_to_gtime(corr.time[ci][0]);
+                ssr.udi[0] = corr.udi[ci][0];
+                ssr.iod[0] = corr.iod[ci][0];
+                ssr.iode = corr.iode[ci];
+                ssr.deph = [corr.deph0[ci], corr.deph1[ci], corr.deph2[ci]];
+                ssr.ddeph = [0.0; 3];
+            } else {
+                ssr.t0[0] = Gtime::default();
+            }
+            if corr.prn[ci][1] != 0 {
+                ssr.t0[1] = Self::unix_to_gtime(corr.time[ci][1]);
+                ssr.udi[1] = corr.udi[ci][1];
+                ssr.iod[1] = corr.iod[ci][1];
+                ssr.dclk = [corr.c0[ci], 0.0, 0.0];
+                ssr.update = 1;
+            } else {
+                ssr.t0[1] = Gtime::default();
+            }
+        }
+        self.clas_facility[ch] = corr.facility;
+    }
+
     /// allocate the two upstream CLAS decode channels. The large atmospheric
     /// and bank rows are already heap vectors inside ChannelState, so this is
     /// safe before the configured server moves into its worker thread.
@@ -263,7 +328,24 @@ impl RtkSvr {
                         };
                         let service_before = ch.nmsg[10] + ch.nmsg[11];
                         mrtk_clas::dispatch::feed_byte(ch, data, week);
-                        if ch.nmsg[10] + ch.nmsg[11] > service_before {
+                        let completed = ch.nmsg[10] + ch.nmsg[11] > service_before;
+                        let mut snapshots = Vec::new();
+                        if completed {
+                            /* bootstrap lane of upstream decoderaw: until grid
+                            resolution selects a network, scan every network and
+                            apply all successful global correction snapshots */
+                            for net in 1..32 {
+                                if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
+                                    &ch.bank, ch.l6.time, net, true,
+                                ) {
+                                    snapshots.push(corr);
+                                }
+                            }
+                        }
+                        for corr in &snapshots {
+                            self.update_clas_global(corr, ch_index);
+                        }
+                        if completed {
                             /* upstream decode_qzs_msg returns 10 when either a
                             service-information or combined-correction message
                             closes a correction epoch (sync=0). Rust dispatch

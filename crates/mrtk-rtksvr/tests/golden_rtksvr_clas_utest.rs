@@ -67,6 +67,41 @@ fn golden_rtksvr_clas_correction_arrival_decode() {
                 "atmospheric correction persisted in channel bank"
             );
             assert_eq!(ch.l6.time, 1_566_921_600.0);
+            let corr_net2 = mrtk_clas::corr::bank_get_close_realtime(&ch.bank, ch.l6.time, 2, true)
+                .expect("realtime network-2 correction snapshot");
+            assert_eq!(corr_net2.gridnum, 11);
+            assert_eq!(
+                corr_net2
+                    .stec
+                    .iter()
+                    .take(11)
+                    .map(|g| g.data.len())
+                    .sum::<usize>(),
+                110,
+                "network-2 STEC grid entries assembled"
+            );
+            assert_eq!(
+                corr_net2
+                    .zwd
+                    .iter()
+                    .filter(|z| z.data.as_ref().map(|d| d.valid).unwrap_or(0) == 1)
+                    .count(),
+                11,
+                "network-2 ZWD grid entries assembled"
+            );
+
+            let ch0 = &svr.nav_ssr_ch[..mrtk_rtksvr::svr::MAXSAT];
+            assert_eq!(ch0.iter().filter(|s| s.update != 0).count(), 14);
+            assert_eq!(ch0.iter().filter(|s| s.t0[0].sec != 0).count(), 14);
+            assert_eq!(ch0.iter().filter(|s| s.t0[1].sec != 0).count(), 14);
+            assert_eq!(ch0.iter().filter(|s| s.t0[4].sec != 0).count(), 13);
+            let s14 = &ch0[13];
+            assert_eq!(s14.t0[0].sec, 1_566_921_600);
+            assert!((s14.deph[0] + 0.3104).abs() < 1e-12);
+            assert!((s14.deph[1] - 0.6976).abs() < 1e-12);
+            assert!((s14.deph[2] - 0.3968).abs() < 1e-12);
+            assert!((s14.dclk[0] + 0.1536).abs() < 1e-12);
+            assert!((s14.pbias[0] + 6.189).abs() < 1e-12);
             assert!(
                 svr.nmsg[2][7] >= 1,
                 "correction-epoch completion advanced upstream SSR counter"

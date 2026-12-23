@@ -532,6 +532,38 @@ pub fn sub_get_close_cssr(
     network: i32,
     fastfix: bool,
 ) -> Option<CloseSet> {
+    // preserve the post-harness experiment exactly: atmosphere/bias retrieval
+    // is artificially aged unless NO_VINTAGE is set. realtime callers must use
+    // sub_get_close_cssr_realtime instead of inheriting this process-global
+    // experiment gate
+    let shift = if std::env::var("NO_VINTAGE").is_ok() {
+        0.0
+    } else {
+        std::env::var("TROP_SHIFT")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(45.0)
+    };
+    sub_get_close_cssr_shift(bank, time, network, fastfix, shift)
+}
+
+/// fidelity: upstream realtime retrieval — no vintage experiment shift
+pub fn sub_get_close_cssr_realtime(
+    bank: &BankCtrl,
+    time: f64,
+    network: i32,
+    fastfix: bool,
+) -> Option<CloseSet> {
+    sub_get_close_cssr_shift(bank, time, network, fastfix, 0.0)
+}
+
+fn sub_get_close_cssr_shift(
+    bank: &BankCtrl,
+    time: f64,
+    network: i32,
+    fastfix: bool,
+    vintage_shift: f64,
+) -> Option<CloseSet> {
     let dbg = std::env::var("CHAIN_DEBUG").is_ok();
     let orbit = match get_close_orbit(bank, time, network, 180.0) {
         Some(o) => o,
@@ -590,15 +622,7 @@ pub fn sub_get_close_cssr(
     // realtime decode-availability semantics it replicates are not yet fully
     // understood; default ON as the lesser-evil global state. NO_VINTAGE /
     // TROP_SHIFT ablate
-    let trop_ref_t = if std::env::var("NO_VINTAGE").is_ok() {
-        bank.orbits[orbit].time_gps_s
-    } else {
-        let shift = std::env::var("TROP_SHIFT")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(45.0);
-        bank.orbits[orbit].time_gps_s - shift
-    };
+    let trop_ref_t = bank.orbits[orbit].time_gps_s - vintage_shift;
     let trop = match get_close_trop(bank, time, trop_ref_t, network, 30.0, !fastfix) {
         Some(t) => t,
         None => {

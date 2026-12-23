@@ -95,6 +95,13 @@
 - fidelity 例外在案：upstream `decode_qzs_msg` 仅在 sync=0 时返回 10；Rust dispatch 目前不暴露 sync bit，rtksvr SSR counter 以 ST10/ST11 message completion 近似——counter 诊断语义，不影响 bank 内容
 - 明确延期：container stream L6 redirection（UBX/SEPT/DGS/QGC）、grid-definition 载入与 network selection、`bank_get_close/update_global/check_grid_status`、2ch merge、PppRtkPipeline 定位闭环
 
+**第九刀落地——CLAS realtime snapshot/update_global 前排（12-23）**：
+- `bank_get_close_realtime` 从 post harness 的 vintage-shift 实验中分离：realtime/rtksvr 按 upstream 用未平移 orbit epoch 做 trop/pbias/clock temporal chain；post harness 的 `NO_VINTAGE/TROP_SHIFT` 环境门行为保持不动
+- upstream bootstrap scan 接线：ST10/ST11 correction-epoch completion 后扫描 network1..31，所有可用 snapshot 的 orbit/clock/bias 经 `clas_update_global` 写入 rtksvr 持有的 `nav_ssr_ch[2][MAXSAT]`/`clas_facility`
+- fidelity 修正：mrtk-clas `MAXCODE` 从 RTKLIB 旧值 68 改 MRTKLIB 70；`Ssr` 映射保留 signal-mode→nav code slot 语义（corr slot 与 nav slot 不混同）
+- 测试证据：2019239Q 首 5 frames 后 network2 realtime snapshot gridnum=11、STEC 110、valid ZWD 11；channel0 14 颗卫星 orbit/clock 更新、13 颗 bias 更新，sat14 deph=(-0.3104,+0.6976,+0.3968)、dclk=-0.1536、pbias slot0=-6.189 精确断言
+- 明确延期：fastfix per-network 状态迁移、`clas_check_grid_status`、grid-definition 载入/network selection/local current snapshot、bias base composition upstream-oracle  adjudication、container L6 redirection、PppRtkPipeline 定位闭环
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

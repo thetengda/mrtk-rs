@@ -5,7 +5,7 @@ use crate::bytestream::{getbitu, L6Buf};
 use crate::decode::{check_week_ref, decode_cssr_head, CSSR_REF_ORBIT, CSSR_TYPE_OC};
 
 pub const CSSR_INVALID_VALUE: f64 = -10000.0; // fidelity: mrtk_clas.h:144
-pub const MAXCODE: usize = 68;
+pub const MAXCODE: usize = 70;
 pub const MAXSAT: usize = 300;
 
 /// fidelity: clas_dec_ssr_t — per-satellite correction state

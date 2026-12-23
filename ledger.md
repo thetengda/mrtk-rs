@@ -1,5 +1,17 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr CLAS realtime snapshot/update_global（12-23——第九刀落地）
+
+**落地**：
+- `bank_get_close_realtime` 与 post harness vintage-shift 实验分离：realtime/rtksvr 按 upstream 使用未平移 orbit epoch 做 trop/pbias/clock temporal chain；既有 post harness 的 `NO_VINTAGE/TROP_SHIFT` 行为不变
+- upstream bootstrap scan 接线：ST10/ST11 completion 后扫描 network1..31，所有可用 snapshot 的 orbit/clock/bias 经 `clas_update_global` 写入 rtksvr 持有的 `nav_ssr_ch[2][MAXSAT]`/`clas_facility`
+- fidelity 修正：mrtk-clas `MAXCODE` 从 RTKLIB 旧值 68 改 MRTKLIB 70；update_global 按 signal-mode→nav code slot 映射而非假设 corr slot/nav slot 相同
+**验证实录**：
+- 2019239Q 首 5 frames 后 network2 realtime snapshot 可用：gridnum=11、STEC entries=110、valid ZWD=11；同输入在 legacy post vintage-shift 车道不可用的事实确认该实验不能泄漏进 realtime
+- channel0 全局 SSR 表：14 颗卫星 orbit/clock `update=1`、13 颗 bias 更新；sat14 精确样本 deph=(-0.3104,+0.6976,+0.3968)、dclk=-0.1536、pbias slot0=-6.189
+**明确延期**：fastfix per-network 状态迁移、`clas_check_grid_status`、grid-definition 载入/network selection/local current snapshot、bias base composition upstream-oracle adjudication、container L6 redirection、PppRtkPipeline 定位闭环
+**下一开门**：载入 grid definition 并按 rover 位置选择 network/grid，再把 realtime correction snapshot 接入 PppRtkEngine epoch 调度
+
 ## rtksvr CLAS 改正流到达消费（12-23——第八刀落地）
 
 **落地**：
