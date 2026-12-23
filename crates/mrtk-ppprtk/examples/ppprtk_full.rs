@@ -248,7 +248,10 @@ fn main() {
     let antx_path = std::env::var("ATX_PATH").unwrap_or_else(|_| {
         for cand in [
             "upstream_replay/igs14_L5copy.atx".to_string(),
-            format!("{}/igs14_L5copy.atx", std::env::var("DATA_DIR").unwrap_or_default()),
+            format!(
+                "{}/igs14_L5copy.atx",
+                std::env::var("DATA_DIR").unwrap_or_default()
+            ),
             "/home/ubuntu/repos/mrtk-rs/upstream_replay/igs14_L5copy.atx".to_string(),
         ] {
             if std::path::Path::new(&cand).exists() {
@@ -272,7 +275,9 @@ fn main() {
                     "{}/clas_grid.blq",
                     std::env::var("DATA_DIR").unwrap_or_default()
                 )),
-                std::path::PathBuf::from("/home/ubuntu/repos/mrtk-rs/upstream_replay/clas_grid.blq"),
+                std::path::PathBuf::from(
+                    "/home/ubuntu/repos/mrtk-rs/upstream_replay/clas_grid.blq",
+                ),
             ]
             .into_iter()
             .find(|cand| cand.exists())
@@ -326,7 +331,12 @@ fn main() {
 
     let mut epochs: BTreeMap<i64, Vec<_>> = BTreeMap::new();
     for o in &obs {
-            if std::env::var("NO_SAT").map(|v| v.parse::<i32>().unwrap_or(0) == o.sat).unwrap_or(false) { continue; }
+        if std::env::var("NO_SAT")
+            .map(|v| v.parse::<i32>().unwrap_or(0) == o.sat)
+            .unwrap_or(false)
+        {
+            continue;
+        }
         if o.p[0] == 0.0 {
             continue;
         }
@@ -373,7 +383,9 @@ fn main() {
         if let Ok(text) = std::fs::read_to_string(format!("{dir}/{obs_name}")) {
             for line in text.lines().take(60) {
                 if line.contains("APPROX POSITION XYZ") {
-                    let mut it = line.split_whitespace().filter_map(|w| w.parse::<f64>().ok());
+                    let mut it = line
+                        .split_whitespace()
+                        .filter_map(|w| w.parse::<f64>().ok());
                     if let (Some(x), Some(y), Some(z)) = (it.next(), it.next(), it.next()) {
                         pos = [x, y, z];
                     }
@@ -393,7 +405,11 @@ fn main() {
     // fidelity: upstream conf157 troposphere="off" (tropopt=0) — NO residual
     // trop state estimation; the tropospheric delay arrives fully corrected
     // through the CLAS grid OSR. TROP_EST=1 re-enables the legacy estimate.
-    let trop_est = if std::env::var("TROP_EST").is_ok() { 1 } else { 0 };
+    let trop_est = if std::env::var("TROP_EST").is_ok() {
+        1
+    } else {
+        0
+    };
     let mut eng = PppRtkEngine::new_dyn(3, false, iono_flag, trop_est);
     let mut phw_map: std::collections::HashMap<i32, f64> = std::collections::HashMap::new();
     // fidelity: upstream claslib rtkrcv.toml [kalman_filter] — iono init std
@@ -421,7 +437,10 @@ fn main() {
         // variant gate NF: single-frequency sf mode (upstream signals list
         // trimmed to L1-only — claslib_ppp_rtk_sf). nf drives the engine's
         // frequency loops end-to-end; slot-1/2 lanes empty out upstream of it
-        nf: std::env::var("NF").ok().and_then(|v| v.parse().ok()).unwrap_or(3),
+        nf: std::env::var("NF")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3),
         iono_est: iono_flag,
         trop_est: false, // fidelity: upstream tropopt=off — zero trop states
         trop_estg: false,
@@ -570,86 +589,86 @@ fn main() {
                 .unwrap_or(0.0);
             let feed_open = (sec as f64) >= *epochs.keys().next().unwrap_or(&0) as f64 + feed_delay;
             while feed_open && frame_idx < frames {
-            let newest = ch
-                .bank
-                .clocks
-                .iter()
-                .filter(|e| e.in_use)
-                .map(|e| e.time_gps_s)
-                .fold(0.0f64, f64::max);
-            if newest >= sec as f64 {
-                break;
-            }
-            for &b in &l6[frame_idx * 250..(frame_idx + 1) * 250] {
-                feed_byte(&mut ch, b, week);
-            }
-            frame_idx += 1;
-            if std::env::var("MASK_DEBUG").is_ok() && frame_idx % 400 == 300 {
-                let sats = mrtk_clas::dispatch::mask_satlist(&ch.mask);
-                eprintln!(
-                    "mask sats: {:?}",
-                    sats.iter().map(|s| s.0).collect::<Vec<i32>>()
-                );
-            }
-            if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx.is_multiple_of(300) {
-                let n7: Vec<f64> = ch
+                let newest = ch
                     .bank
-                    .trop
-                    .iter()
-                    .filter(|e| e.in_use && e.gridnum[7] > 0)
-                    .map(|e| e.time_gps_s)
-                    .collect();
-                let all: Vec<f64> = ch
-                    .bank
-                    .trop
+                    .clocks
                     .iter()
                     .filter(|e| e.in_use)
                     .map(|e| e.time_gps_s)
-                    .collect();
-                eprintln!(
-                    "n7trop f{} n7count={} allcount={} allfirst={:.0}",
-                    frame_idx,
-                    n7.len(),
-                    all.len(),
-                    all.iter().copied().fold(f64::MAX, f64::min).min(0.0)
-                );
-            }
-            if std::env::var("IOD_DEBUG").is_ok() && frame_idx.is_multiple_of(200) {
-                eprintln!("iod frame{} ch.iod={}", frame_idx, ch.iod);
-            }
-            if std::env::var("DISP_STATS").is_ok() && frame_idx.is_multiple_of(400) {
-                eprintln!(
-                    "disp f{} att8={}/{} att9={}/{} att6={}/{} att2={}/{} att3={}/{}",
-                    frame_idx,
-                    ch.nmsg[8],
-                    ch.attempts[8],
-                    ch.nmsg[9],
-                    ch.attempts[9],
-                    ch.nmsg[6],
-                    ch.attempts[6],
-                    ch.nmsg[2],
-                    ch.attempts[2],
-                    ch.nmsg[3],
-                    ch.attempts[3]
-                );
-            }
-            if std::env::var("NMSG_DEBUG").is_ok() && frame_idx.is_multiple_of(400) {
-                eprintln!(
-                    "nmsg frame{} st8={} st9={} st12={} tropbank={} tmin_trop={:.0}",
-                    frame_idx,
-                    ch.nmsg[8],
-                    ch.nmsg[9],
-                    ch.nmsg[12],
-                    ch.bank.trop.iter().filter(|e| e.in_use).count(),
-                    ch.bank
+                    .fold(0.0f64, f64::max);
+                if newest >= sec as f64 {
+                    break;
+                }
+                for &b in &l6[frame_idx * 250..(frame_idx + 1) * 250] {
+                    feed_byte(&mut ch, b, week);
+                }
+                frame_idx += 1;
+                if std::env::var("MASK_DEBUG").is_ok() && frame_idx % 400 == 300 {
+                    let sats = mrtk_clas::dispatch::mask_satlist(&ch.mask);
+                    eprintln!(
+                        "mask sats: {:?}",
+                        sats.iter().map(|s| s.0).collect::<Vec<i32>>()
+                    );
+                }
+                if std::env::var("N7TROP_DEBUG").is_ok() && frame_idx.is_multiple_of(300) {
+                    let n7: Vec<f64> = ch
+                        .bank
+                        .trop
+                        .iter()
+                        .filter(|e| e.in_use && e.gridnum[7] > 0)
+                        .map(|e| e.time_gps_s)
+                        .collect();
+                    let all: Vec<f64> = ch
+                        .bank
                         .trop
                         .iter()
                         .filter(|e| e.in_use)
                         .map(|e| e.time_gps_s)
-                        .fold(f64::MAX, f64::min)
-                        .min(0.0)
-                );
-            }
+                        .collect();
+                    eprintln!(
+                        "n7trop f{} n7count={} allcount={} allfirst={:.0}",
+                        frame_idx,
+                        n7.len(),
+                        all.len(),
+                        all.iter().copied().fold(f64::MAX, f64::min).min(0.0)
+                    );
+                }
+                if std::env::var("IOD_DEBUG").is_ok() && frame_idx.is_multiple_of(200) {
+                    eprintln!("iod frame{} ch.iod={}", frame_idx, ch.iod);
+                }
+                if std::env::var("DISP_STATS").is_ok() && frame_idx.is_multiple_of(400) {
+                    eprintln!(
+                        "disp f{} att8={}/{} att9={}/{} att6={}/{} att2={}/{} att3={}/{}",
+                        frame_idx,
+                        ch.nmsg[8],
+                        ch.attempts[8],
+                        ch.nmsg[9],
+                        ch.attempts[9],
+                        ch.nmsg[6],
+                        ch.attempts[6],
+                        ch.nmsg[2],
+                        ch.attempts[2],
+                        ch.nmsg[3],
+                        ch.attempts[3]
+                    );
+                }
+                if std::env::var("NMSG_DEBUG").is_ok() && frame_idx.is_multiple_of(400) {
+                    eprintln!(
+                        "nmsg frame{} st8={} st9={} st12={} tropbank={} tmin_trop={:.0}",
+                        frame_idx,
+                        ch.nmsg[8],
+                        ch.nmsg[9],
+                        ch.nmsg[12],
+                        ch.bank.trop.iter().filter(|e| e.in_use).count(),
+                        ch.bank
+                            .trop
+                            .iter()
+                            .filter(|e| e.in_use)
+                            .map(|e| e.time_gps_s)
+                            .fold(f64::MAX, f64::min)
+                            .min(0.0)
+                    );
+                }
             }
         }
         // fidelity: rinex epochs carry sub-second sampling offsets (f9p .043s)
@@ -987,7 +1006,8 @@ fn main() {
         let mut reasm: Vec<ReasmSat> = Vec::new();
         let mut bias_obs: Vec<Vec<(i32, f64, f64, f64)>> = vec![Vec::new(); 3];
         let mut slip_obs: Vec<mrtk_ppprtk::detslp::SlipObs> = Vec::new();
-        let mut sysrows: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let mut sysrows: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
         for o in epobs.iter() {
             let Some((sys, _)) = mrtk_io::sig::satno2sysprn(o.sat) else {
                 continue;
@@ -1345,7 +1365,11 @@ fn main() {
                 codes[slot] = mrtk_io::sigplan::obs2code(label.trim()) as i32;
             }
             if std::env::var("ROWDBG").is_ok() && n_epochs % 60 == 30 {
-                let nph = lams.iter().zip(cp_pr.iter()).filter(|(&la, &(l, _))| la > 0.0 && l != 0.0).count();
+                let nph = lams
+                    .iter()
+                    .zip(cp_pr.iter())
+                    .filter(|(&la, &(l, _))| la > 0.0 && l != 0.0)
+                    .count();
                 eprintln!(
                     "rowdbg ep{} sat{} sys{:?} nph={} codes={:?} lams={:?}",
                     n_epochs, o.sat, sys, nph, codes, lams
@@ -1492,7 +1516,10 @@ fn main() {
                     if std::env::var("SYSROWDBG").is_ok() {
                         *sysrows.entry(format!("{:?}", sys)).or_insert(0) += 1;
                     }
-                    if std::env::var("GALDBG").is_ok() && sys == NavSys::Gal && n_epochs % 200 == 100 {
+                    if std::env::var("GALDBG").is_ok()
+                        && sys == NavSys::Gal
+                        && n_epochs % 200 == 100
+                    {
                         eprintln!(
                             "galdbg ep{} sat{} codes={:?} pb={:?} cb={:?} iono={:.3}",
                             n_epochs, o.sat, codes, v.pbias, v.cbias, v.iono
@@ -2185,7 +2212,10 @@ fn main() {
             thresar: 3.0,
             // variant gate ALPHAAR: upstream opt.alphaar — qf-table row index
             // (base conf alpha="10%" → 4; alpha_0p1 variant → 0)
-            alphaar: std::env::var("ALPHAAR").ok().and_then(|v| v.parse().ok()).unwrap_or(4),
+            alphaar: std::env::var("ALPHAAR")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4),
             thres_fix: 5.0,
             posvar_ar_gate: 0.0,
             maxinno: 30.0,
@@ -2218,7 +2248,10 @@ fn main() {
                             *p = 0.0;
                         }
                         eprintln!("regularly reset filter, sec={}", sec);
-                        out.push_str(&format!("{} {:.4} {:.4} {:.4} {} {:.2} {}\n", sec, last_valid[0], last_valid[1], last_valid[2], 5, 0.0, 0));
+                        out.push_str(&format!(
+                            "{} {:.4} {:.4} {:.4} {} {:.2} {}\n",
+                            sec, last_valid[0], last_valid[1], last_valid[2], 5, 0.0, 0
+                        ));
                         continue;
                     }
                 }
@@ -2311,30 +2344,34 @@ fn main() {
             if (scan_mode || t0.is_finite())
                 && ((sec as f64 - t0).abs() < 0.5 || (scan_mode && sec % 300 == 0))
             {
-                    let layout = &eng.layout;
-                    let mut rows: Vec<(usize, f64)> = Vec::new();
-                    for si in 0..eng.ssat.len() {
-                        if eng.ssat[si].vsat.iter().any(|&v| v) || eng.ssat[si].el > 0.0 {
-                            let ii = layout.ii(si + 1);
-                            if ii < eng.x.len() {
-                                rows.push((si + 1, eng.x[ii]));
-                            }
+                let layout = &eng.layout;
+                let mut rows: Vec<(usize, f64)> = Vec::new();
+                for si in 0..eng.ssat.len() {
+                    if eng.ssat[si].vsat.iter().any(|&v| v) || eng.ssat[si].el > 0.0 {
+                        let ii = layout.ii(si + 1);
+                        if ii < eng.x.len() {
+                            rows.push((si + 1, eng.x[ii]));
                         }
                     }
-                    rows.sort_by_key(|(sat, _)| *sat);
-                    for (sat, val) in rows {
-                        eprintln!("ionoest t{sec} sat{} {:.6}", sat, val);
+                }
+                rows.sort_by_key(|(sat, _)| *sat);
+                for (sat, val) in rows {
+                    eprintln!("ionoest t{sec} sat{} {:.6}", sat, val);
+                }
+                // fix-flag spectrum — upstream $SAT fix column comparison
+                for (si, ss) in eng.ssat.iter().enumerate() {
+                    if ss.vsat.iter().any(|&v| v) {
+                        eprintln!(
+                            "fixflags t{sec} sat{} f{}",
+                            si + 1,
+                            ss.fix
+                                .iter()
+                                .map(|x| x.to_string())
+                                .collect::<Vec<_>>()
+                                .join("")
+                        );
                     }
-                    // fix-flag spectrum — upstream $SAT fix column comparison
-                    for (si, ss) in eng.ssat.iter().enumerate() {
-                        if ss.vsat.iter().any(|&v| v) {
-                            eprintln!(
-                                "fixflags t{sec} sat{} f{}",
-                                si + 1,
-                                ss.fix.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("")
-                            );
-                        }
-                    }
+                }
             }
         }
         if std::env::var("COV_DEBUG").is_ok() && n_epochs.is_multiple_of(20) {
@@ -2470,7 +2507,11 @@ fn main() {
                         {
                             continue;
                         }
-                        let vsat = if f < ss.vsat.len() && ss.vsat[f] { 1 } else { 0 };
+                        let vsat = if f < ss.vsat.len() && ss.vsat[f] {
+                            1
+                        } else {
+                            0
+                        };
                         let fix = if f < ss.fix.len() { ss.fix[f] } else { 0 };
                         let snr = o.snr.get(f).copied().unwrap_or(0.0);
                         let lock = if f < ss.lock.len() { ss.lock[f] } else { 0 };
@@ -2527,7 +2568,15 @@ fn main() {
         }
         let mut rows: Vec<(i64, String)> = out
             .lines()
-            .map(|l| (l.split_whitespace().next().and_then(|w| w.parse().ok()).unwrap_or(0), l.to_string()))
+            .map(|l| {
+                (
+                    l.split_whitespace()
+                        .next()
+                        .and_then(|w| w.parse().ok())
+                        .unwrap_or(0),
+                    l.to_string(),
+                )
+            })
             .collect();
         let mut n_fb = 0usize;
         for (&sec, epobs) in epochs.iter() {
@@ -2587,14 +2636,22 @@ fn main() {
                 {
                     rows.push((
                         sec,
-                        format!("{} {:.4} {:.4} {:.4} {} {:.2}", sec, sol.rr[0], sol.rr[1], sol.rr[2], 5, 0.0),
+                        format!(
+                            "{} {:.4} {:.4} {:.4} {} {:.2}",
+                            sec, sol.rr[0], sol.rr[1], sol.rr[2], 5, 0.0
+                        ),
                     ));
                     n_fb += 1;
                 }
             }
         }
         rows.sort_by_key(|(k, _)| *k);
-        out = rows.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n") + "\n";
+        out = rows
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
         eprintln!("spp-fallback rows: {}", n_fb);
     }
     println!("--- positions (first 10):");

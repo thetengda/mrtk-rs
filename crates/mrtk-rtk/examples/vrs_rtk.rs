@@ -2,9 +2,9 @@
 // standard RTK positioning of a real rover against a virtual reference station
 // observation set generated from CLAS corrections (ssr2obs artifact).
 // upstream reference: tests/data/claslib/ref_VRS.nmea (rnx2rtkp_vrs.toml config)
+use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_nav::satpos::NavSys;
-use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, NX};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
@@ -18,7 +18,11 @@ fn main() {
     let rover = read_rinex_obs(Path::new(&format!("{data}/{rover_file}"))).expect("rover obs");
     let base = read_rinex_obs(Path::new(&format!("{data}/{base_file}"))).expect("base obs");
     let nav = read_rinex_nav(Path::new(&format!("{data}/{nav_file}"))).expect("nav");
-    eprintln!("loaded: rover={} base={} epochs r/b pending", rover.len(), base.len());
+    eprintln!(
+        "loaded: rover={} base={} epochs r/b pending",
+        rover.len(),
+        base.len()
+    );
 
     let mut re: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
     for o in &rover {
@@ -48,16 +52,16 @@ fn main() {
     opts.dynamics = true; // upstream rnx2rtkp_vrs.toml dynamics=true
     opts.alphaar = 4; // upstream alpha=10% row — nb-dependent F-table validation
     opts.armaxdelsat = 4; // upstream partial_ar max_excluded_sats=4
-    // chi-validation gate implemented but NOT enabled: the vv sum uses the
-    // measurement covariance diagonal only — missing the H P H' innovation term —
-    // which inflates chi ~3x even for correct fixes (probe: median 3.14 p90 18.7),
-    // over-rejecting legitimate fixes (fixed 3313->2022, RMS no better). The full
-    // innovation covariance is the remaining work; upstream covariance chain in
-    // filter2. Mechanism verified end-to-end otherwise (NFREQ3_PLAN.md 12-23).
+                          // chi-validation gate implemented but NOT enabled: the vv sum uses the
+                          // measurement covariance diagonal only — missing the H P H' innovation term —
+                          // which inflates chi ~3x even for correct fixes (probe: median 3.14 p90 18.7),
+                          // over-rejecting legitimate fixes (fixed 3313->2022, RMS no better). The full
+                          // innovation covariance is the remaining work; upstream covariance chain in
+                          // filter2. Mechanism verified end-to-end otherwise (NFREQ3_PLAN.md 12-23).
     opts.fixchi = 5.0; // upstream fix_chi_square=5.0 — calibrated with the upstream error model
-    // fidelity: upstream rnx2rtkp_vrs.toml ambiguity_resolution thresholds —
-    // lock_count=5, AR elevation mask 20deg (rising), hold elevation handled by
-    // the hold-mode ticket; these were unmapped until 12-23
+                       // fidelity: upstream rnx2rtkp_vrs.toml ambiguity_resolution thresholds —
+                       // lock_count=5, AR elevation mask 20deg (rising), hold elevation handled by
+                       // the hold-mode ticket; these were unmapped until 12-23
     opts.minlock = 5;
     // fidelity: upstream vrs conf ionosphere="est-adaptive" — per-satellite
     // ionosphere states (the architectural root cause of the float-quality gap,
@@ -105,7 +109,14 @@ fn main() {
         if let Ok(pcvs) = read_antex(std::path::Path::new(&atx_path)) {
             let t = mrtk_core::time::Gtime::default();
             rtk.pcv_rover = searchpcv(0, "TRM59800.80", t, &pcvs).cloned();
-            eprintln!("rover pcv: {}", if rtk.pcv_rover.is_some() { "TRM59800.80 loaded" } else { "NOT FOUND" });
+            eprintln!(
+                "rover pcv: {}",
+                if rtk.pcv_rover.is_some() {
+                    "TRM59800.80 loaded"
+                } else {
+                    "NOT FOUND"
+                }
+            );
         } else {
             eprintln!("atx load failed");
         }

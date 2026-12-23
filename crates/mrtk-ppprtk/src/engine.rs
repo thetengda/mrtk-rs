@@ -536,7 +536,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         }
         let mut keys: Vec<usize> = counts.keys().copied().collect();
         keys.sort();
-        let dump: Vec<String> = keys.iter().map(|k| format!("s{}:{}", k, counts[k])).collect();
+        let dump: Vec<String> = keys
+            .iter()
+            .map(|k| format!("s{}:{}", k, counts[k]))
+            .collect();
         eprintln!("rowscan t={:.0} {}", inp.time_gps_s, dump.join(" "));
     }
     let upd = match filter2_update(&eng.x, &eng.p, &h_acc, &v_acc, &r_acc, nx, kacc) {
@@ -1439,7 +1442,10 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                 let mut s2 = vec![0.0f64; 2];
                                 if lambda_search(pairs2.nb, &y2, &mut qb2, &mut f2, &mut s2) == 0 {
                                     let b2: Vec<f64> = f2[..pairs2.nb].to_vec();
-                                    let thres2 = if inp.alphaar < 6 && pairs2.nb >= 2 && pairs2.nb - 1 < 60 {
+                                    let thres2 = if inp.alphaar < 6
+                                        && pairs2.nb >= 2
+                                        && pairs2.nb - 1 < 60
+                                    {
                                         crate::resamb::QF[inp.alphaar][pairs2.nb - 1]
                                     } else {
                                         inp.thresar

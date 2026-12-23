@@ -29,37 +29,39 @@ fn main() {
     let mut nsolve = 0usize;
     let mut nep = 0usize;
 
-    let solve_epoch = |sec: i64,
-                           ep: &Vec<mrtk_io::rinex_obs::Obs>,
-                           out: &mut String,
-                           nsolve: &mut usize| {
-        let spobs: Vec<mrtk_spp::SppObs> = ep
-            .iter()
-            .filter(|o| o.p[0] != 0.0)
-            .filter_map(|o| {
-                mrtk_io::sig::satno2sysprn(o.sat).map(|(sys, _)| mrtk_spp::SppObs {
-                    time: o.time,
-                    sat: o.sat,
-                    sys,
-                    p: o.p[0],
-                    p2: 0.0,
-                    snr: o.snr[0],
+    let solve_epoch =
+        |sec: i64, ep: &Vec<mrtk_io::rinex_obs::Obs>, out: &mut String, nsolve: &mut usize| {
+            let spobs: Vec<mrtk_spp::SppObs> = ep
+                .iter()
+                .filter(|o| o.p[0] != 0.0)
+                .filter_map(|o| {
+                    mrtk_io::sig::satno2sysprn(o.sat).map(|(sys, _)| mrtk_spp::SppObs {
+                        time: o.time,
+                        sat: o.sat,
+                        sys,
+                        p: o.p[0],
+                        p2: 0.0,
+                        snr: o.snr[0],
+                    })
                 })
-            })
-            .collect();
-        if spobs.len() < 4 {
-            return;
-        }
-        if let Some(sol) = mrtk_spp::pntpos(&spobs, &nav, &mrtk_spp::SppOptions::default(), &nav.ion_gps)
-        {
-            *nsolve += 1;
-            out.push_str(&format!(
-                "{} {:14.4} {:14.4} {:14.4} 5 {:2}\n",
-                sec, sol.rr[0], sol.rr[1], sol.rr[2],
-                spobs.len()
-            ));
-        }
-    };
+                .collect();
+            if spobs.len() < 4 {
+                return;
+            }
+            if let Some(sol) =
+                mrtk_spp::pntpos(&spobs, &nav, &mrtk_spp::SppOptions::default(), &nav.ion_gps)
+            {
+                *nsolve += 1;
+                out.push_str(&format!(
+                    "{} {:14.4} {:14.4} {:14.4} 5 {:2}\n",
+                    sec,
+                    sol.rr[0],
+                    sol.rr[1],
+                    sol.rr[2],
+                    spobs.len()
+                ));
+            }
+        };
 
     for frame in &mut replay {
         if let ReplayFrame::Obs { epoch, .. } = frame {

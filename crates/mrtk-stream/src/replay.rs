@@ -9,7 +9,10 @@ use std::time::Instant;
 /// one replayed frame in stream order
 pub enum ReplayFrame {
     /// decoded obs epoch — gps seconds of week-scale timestamp as extracted
-    Obs { time_gps_s: f64, epoch: mrtk_rcv::binex::BnxEpoch },
+    Obs {
+        time_gps_s: f64,
+        epoch: mrtk_rcv::binex::BnxEpoch,
+    },
     /// navigation/other record passthrough (raw body, record id)
     Nav { rec: u8, body: Vec<u8> },
 }
