@@ -314,10 +314,15 @@ fn main() {
                 p: o.p[0],
                 snr: o.snr[0],
                 p2: o.p[1],
+                l: o.l[0],
+                d: o.d[0],
+                lli: o.lli[0],
             });
             sd.push(SatData {
                 rs: rs[i],
+                rsv: [0.0; 3],
                 dts: dts[i],
+                ddts: 0.0,
                 var: 0.0,
                 ok: true,
             });

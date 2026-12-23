@@ -128,9 +128,14 @@
 - upstream C probe 对照：239Q grid-OTL total ECEF 与 Rust assembled epoch 3e-10m 门内；mode3 rtksvr PPP-RTK 首历元/连续性测试守恒
 - 剩余：post harness nearest-four inverse-distance OTL 近似迁移、ERP/geterp、enhanced SPP seed、satellite antenna table、aligned oracle、2ch/container
 
+**P2 第十六刀状态（12-23 enhanced SPP seed TDCP/residual rejection 落地）**：
+- broadcast satellite velocity/clock-drift finite difference、TDCP phase-rate/Doppler velocity、LLI+Doppler slip detection、jump rejection 与 20m/7sat iterative residual exclusion 已对齐 upstream；rejected seed 仍写 fresh state、只清 status，dynamics PPP-RTK lane 继续 epoch
+- upstream C GPS oracle 前 10 历元：位置 0.5mm、速度 2e-4m/s 门内，TOW230426 jump-reject/下一历元恢复序列一致；semantic-plan QZSS slot1=L2 IFLC frequency wiring 已补
+- 剩余：oracle 仍 GPS-only（RINEX nav health/arrival 不代表 realtime QZSS lane）；`valsol`/RAIM/robust opt-in、phase-bias slip repair、satellite antenna table、aligned oracle、2ch/container
+
 **P2 第十五刀状态（12-23 enhanced SPP seed CN0 weighting 落地）**：
 - `varerr` Sigma-epsilon C/N0 term 与 rtksvr PPP-RTK/VRS seed overlay 已对齐 upstream；`golden_rtksvr_ppprtk_utest` 仍绿
-- 剩余：TDCP velocity/Doppler fallback/cycle-slip/jump rejection、seed residual rejection overlay、phase-bias slip repair、satellite antenna table、aligned oracle、2ch/container
+- 剩余已由第十六刀收口 TDCP/residual rejection；phase-bias slip repair、satellite antenna table、aligned oracle、2ch/container 仍在案
 
 **P2 第十四刀状态（12-23 SIS/IODE adjustment 落地）**：
 - per-epoch `clas_osr_satcorr_update` sweep、25s→5s boundary tracking、`adjust_cpc/prc` 与 previous-IODE `adjust_r_dts` 已接入 `MeasAssembler`；`posopt[9]` disable 语义守恒

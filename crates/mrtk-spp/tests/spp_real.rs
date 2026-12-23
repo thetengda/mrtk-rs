@@ -43,6 +43,9 @@ fn spp_first_epochs_real() {
             p,
             snr: o.snr[0],
             p2: 0.0,
+            l: o.l[0],
+            d: o.d[0],
+            lli: o.lli[0],
         });
     }
     let opt = SppOptions {

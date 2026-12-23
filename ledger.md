@@ -1,5 +1,24 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr enhanced SPP seed TDCP/residual rejection（12-23——第十六刀落地）
+
+**落地**：
+- broadcast `satposs` 补齐 upstream `ephpos` 1ms forward finite-difference satellite velocity/clock drift；GLONASS 与 GPS/Galileo/QZSS/BDS 车道共用同一 oracle 语义
+- enhanced seed TDCP 移植：`sph/spt` pntpos-private carrier memory、LLI+Doppler-consistency/common-mode `spp_detslp`、TDCP phase-rate primary+Doppler fallback `resdop`、4-state iterative `estvel`、earth-rotation correction 与 velocity covariance 输出
+- upstream TDCP jump rejection 状态语义落地：即使 gate 判定 reject， freshly estimated rr/time/ns/covariance 仍先写入 solution，仅清 status；rtksvr 在 dynamics lane 继续 PPP-RTK epoch，最后才按 `drop_unseeded_single` 清掉仍未进入引擎的 single 解
+- upstream PPP-RTK/VRS seed residual rejection 落地：`exclsat` 用上一迭代 `resp/vsat`、epoch 内持久 exclusion、`rejethres=20/rejeminsat=7` default overlay 独立于 enhanced-seed 开关；负 `rejethres` 保持诊断关闭语义
+- precise-mode seed override 修正：非 single 且 `nf>1 && mode>PMODE_FIXED` 时强制 IFLC，否则 broadcast ionosphere；tropopause 强制 Saastamoinen。realtime semantic signal-plan 下 QZSS slot1=L2 的 IFLC frequency 不再误用 default-layout L5
+**验证实录**：
+- upstream C oracle probe（同一 `0627239Q.obs/sept_2019239.nav`、PMODE_PPP_RTK、brdc、20m/7sat rejection、CN0+TDCP enhanced seed）与 Rust regression 对前 10 个 GPS 历元比对：位置全部在 0.5mm 门内、速度在 2e-4m/s 门内、ns=6 全同；TOW230426 的 `tdcp jump reject` epoch 与下一 epoch 恢复接受序列完全一致
+- `golden_rtksvr_tdcp_utest` 将上述 oracle 固化为 workspace regression；`golden_rtksvr_ppprtk_utest` 在真实 semantic-plan rover epoch 上仍首历元 SOLQ_FLOAT/ns=11 且下一秒连续
+- 提交前全 workspace 验证：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（330 passed/0 failed）
+**fidelity 例外/延期**：
+- oracle 车道明确限 GPS-only：该 RINEX nav 的健康/到达可用性不代表 realtime QZSS broadcast-arrival lane；因此本刀不声明多星座 realtime bit-parity，只声明该上游 C oracle 输入车道显示精度一致
+- upstream `valsol` chi-square/GDOP acceptance、RAIM FDE 与 explicit robust opt-in 仍未移植；当前 validated PPP-RTK seed lane `posopt[4]=0`，不执行该 acceptance gate
+- `pntpos_core` 非收敛时仍返回未收敛近似解的预先存在偏差未在本刀结案；单星座 rank gate 与 upstream `nv<NX`（含 rank constraints）等价，多星座边界仍待专项对齐
+- aligned raw rover+CLAS arrival-time oracle、phase-bias slip repair、satellite PCO/PCV、2ch l6mrg/container demux 仍在案
+**下一开门**：优先构造/采集 aligned raw rover+CLAS replay oracle；enhanced-seed 后续只剩 robust/valsol/RAIM 边界，不再是默认车道 blocker
+
 ## rtksvr enhanced SPP seed CN0 weighting（12-23——第十五刀第一片落地）
 
 **落地**：

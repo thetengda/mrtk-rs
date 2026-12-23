@@ -79,6 +79,8 @@ pub struct RtkSvr {
     pub sol: Sol,
     /// warm-started rover SPP solver state behind rtkpos' PMODE_SINGLE lane
     pub spp_x: [f64; crate::position::SPP_NX],
+    /// pntpos-private previous-carrier memory for the enhanced seed TDCP lane
+    pub spp_tdcp: mrtk_spp::spp::SppTdcpState,
     pub rtk: Rtk,
     /// fidelity: prcopt_t backing rtk.opt — kept whole because realtime
     /// stream filtering and correction routing need fields outside the
@@ -176,6 +178,7 @@ impl RtkSvr {
             nsol: 0,
             sol: Sol::default(),
             spp_x: [0.0; crate::position::SPP_NX],
+            spp_tdcp: mrtk_spp::spp::SppTdcpState::default(),
             rtk: Rtk::new([0.0; 3], mrtk_rtk::rtk::RtkOptions::default()),
             prcopt: PrcOpt::default(),
             nb: [0; 3],

@@ -27,6 +27,9 @@ fn main() {
                     p: o.p[0],
                     p2: 0.0,
                     snr: o.snr[0],
+                    l: o.l[0],
+                    d: o.d[0],
+                    lli: o.lli[0],
                 })
             })
             .collect();

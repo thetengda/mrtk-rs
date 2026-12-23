@@ -274,6 +274,9 @@ fn procpos_single(
             // fidelity: nf=1 is single-frequency — the second frequency enters the
             // ionosphere-free combination only when nf >= 2 (upstream prcopt.nf)
             p2: if nf >= 2 { o.p[1] } else { 0.0 },
+            l: o.l[0],
+            d: o.d[0],
+            lli: o.lli[0],
         });
     }
     let opt = SppOptions {
@@ -384,6 +387,9 @@ fn procpos_rtk(
                     p: o.p[0],
                     p2: 0.0,
                     snr: o.snr[0],
+                    l: o.l[0],
+                    d: o.d[0],
+                    lli: o.lli[0],
                 })
             })
             .collect();
@@ -596,10 +602,15 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 // (2.47838 vs upstream 2.4782); single-freq seeds were 7.5m off in height
                 p2: o.p[1],
                 snr: o.snr[0],
+                l: o.l[0],
+                d: o.d[0],
+                lli: o.lli[0],
             });
             sd.push(SatData {
                 rs: rs[i],
+                rsv: [0.0; 3],
                 dts: dts[i],
+                ddts: 0.0,
                 var: 0.0,
                 ok: true,
             });

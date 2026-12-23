@@ -36,6 +36,8 @@ fn rinex_to_rtcm(o: &mrtk_io::rinex_obs::Obs) -> Obsd {
         out.code[dst] = code;
         out.l[dst] = o.l[slot];
         out.p[dst] = o.p[slot];
+        out.d[dst] = o.d[slot];
+        out.snr[dst] = (o.snr[slot] / mrtk_rtcm::msm::SNR_UNIT + 0.5) as u16;
         out.lli[dst] = o.lli[slot];
     }
     out

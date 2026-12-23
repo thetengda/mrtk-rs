@@ -1,4 +1,4 @@
-use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
+use mrtk_core::coord::{ecef2pos, geodist, satazel, xyz2enu, CLIGHT, OMGE};
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_models::atmos::{ionmodel, tropmodel};
@@ -12,6 +12,8 @@ pub const ERR_BRDCI: f64 = 0.5;
 pub const ERR_SAAS: f64 = 0.3;
 pub const REL_HUMI: f64 = 0.7;
 pub const STD_BRDCCLK: f64 = 30.0;
+const ERR_TDCP: f64 = 0.03;
+const DTTOL: f64 = 0.025;
 
 #[derive(Debug, Clone)]
 pub struct SppOptions {
@@ -27,6 +29,19 @@ pub struct SppOptions {
     pub iono_off_error: bool,
     pub trop_off_error: bool,
     pub err: [f64; 8], // upstream prcopt err: [0..2] elevation, [4] doppler, [5]/[6] C/N0
+    /// upstream prcopt.tdcp==1: phase-rate velocity with Doppler fallback
+    pub tdcp: bool,
+    /// reject a seed epoch when code displacement disagrees with TDCP velocity (m)
+    pub tdcpjump: f64,
+    /// Doppler phase-rate cycle-slip threshold (cyc/s)
+    pub thresdop: f64,
+    /// upstream rejethres/rejeminsat iterative large-residual seed rejection
+    pub rejethres: f64,
+    pub rejeminsat: usize,
+    /// signal-plan secondary frequency overrides (Hz); <=0 uses the upstream
+    /// default-layout frequencies. realtime sigcfg can place QZSS L2 in slot1
+    /// while the default layout has L5 there.
+    pub freq2_qzs: f64,
     pub max_iter: usize,
 }
 
@@ -40,6 +55,12 @@ impl Default for SppOptions {
             iono_off_error: false,
             trop_off_error: false,
             err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
+            tdcp: false,
+            tdcpjump: 0.0,
+            thresdop: 0.0,
+            rejethres: 0.0,
+            rejeminsat: 7,
+            freq2_qzs: 0.0,
             max_iter: 10,
         }
     }
@@ -55,7 +76,13 @@ pub struct SppSolution {
     pub qr: [f64; 6],
     pub ns: usize,
     pub dops: [f64; 4],
+    /// TDCP/Doppler receiver velocity and covariance when estvel converges
+    pub vel: [f64; 3],
+    pub qv: [f64; 6],
     pub converged: bool,
+    /// upstream pntpos return status failure after the solution state was
+    /// already written (currently TDCP jump rejection)
+    pub rejected: bool,
 }
 
 /// observation input item: one satellite at one epoch
@@ -70,6 +97,44 @@ pub struct SppObs {
     /// fidelity: upstream pntpos uses nf=2 — the ionosphere-free combination of both
     /// frequencies is what makes precise-orbit SPP seeds sub-metre accurate
     pub p2: f64,
+    /// primary-frequency carrier phase (cycles), Doppler (Hz), and LLI flags;
+    /// zero/absent values preserve the legacy pseudorange-only lane
+    pub l: f64,
+    pub d: f64,
+    pub lli: u8,
+}
+
+impl Default for SppObs {
+    fn default() -> Self {
+        Self {
+            time: Gtime::default(),
+            sat: 0,
+            sys: NavSys::Gps,
+            p: 0.0,
+            snr: 0.0,
+            p2: 0.0,
+            l: 0.0,
+            d: 0.0,
+            lli: 0,
+        }
+    }
+}
+
+/// pntpos-private previous-phase memory used only by the realtime enhanced
+/// seed. fidelity: upstream ssat_t sph/spt slots; deliberately separate from
+/// engine slip-detection state.
+pub struct SppTdcpState {
+    pub sph: [f64; 300],
+    pub spt: [Gtime; 300],
+}
+
+impl Default for SppTdcpState {
+    fn default() -> Self {
+        Self {
+            sph: [0.0; 300],
+            spt: [Gtime::default(); 300],
+        }
+    }
 }
 
 const ERR_CBIAS: f64 = 0.3; // fidelity: prange single-freq measurement error std (m)
@@ -106,9 +171,29 @@ fn varerr(opt: &SppOptions, el: f64, snr: f64, sys: NavSys) -> f64 {
 /// core is agnostic to the ephemeris source, mirroring upstream satposs dispatch.
 pub struct SatData {
     pub rs: [f64; 3],
+    /// satellite velocity (m/s); zero means unavailable, as in upstream rs[3..5]
+    pub rsv: [f64; 3],
     pub dts: f64,
+    /// satellite clock drift (s/s), upstream dts[1]
+    pub ddts: f64,
     pub var: f64,
     pub ok: bool,
+}
+
+/// fidelity: ephpos satellite velocity/clock drift — forward 1ms finite
+/// difference of the same broadcast position/clock evaluation.
+fn finite_diff_pos6(
+    time: Gtime,
+    eval: impl Fn(Gtime) -> mrtk_nav::satpos::SatPos,
+) -> ([f64; 3], [f64; 3], f64, f64, f64) {
+    let tt = 1e-3;
+    let sp0 = eval(time);
+    let sp1 = eval(time.timeadd(tt));
+    let mut rsv = [0.0; 3];
+    for i in 0..3 {
+        rsv[i] = (sp1.rs[i] - sp0.rs[i]) / tt;
+    }
+    (sp0.rs, rsv, sp0.dts, (sp1.dts - sp0.dts) / tt, sp0.var)
 }
 
 /// transmission-time satellite positions/clocks. fidelity: satposs chain
@@ -117,7 +202,9 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
         .map(|o| {
             let mut out = SatData {
                 rs: [0.0; 3],
+                rsv: [0.0; 3],
                 dts: 0.0,
+                ddts: 0.0,
                 var: 0.0,
                 ok: false,
             };
@@ -136,10 +223,13 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
                     return out;
                 }
                 let t = o.time.timeadd(-o.p / CLIGHT);
-                let sp = mrtk_nav::satpos::geph2pos(t, geph);
-                out.rs = sp.rs;
-                out.dts = sp.dts;
-                out.var = sp.var;
+                let (rs, rsv, dts, ddts, var) =
+                    finite_diff_pos6(t, |tx| mrtk_nav::satpos::geph2pos(tx, geph));
+                out.rs = rs;
+                out.rsv = rsv;
+                out.dts = dts;
+                out.ddts = ddts;
+                out.var = var;
                 out.ok = true;
                 return out;
             }
@@ -163,9 +253,12 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
                 }
                 return out;
             }
-            out.rs = sp.rs;
-            out.dts = sp.dts;
-            out.var = sp.var;
+            let (rs, rsv, dts, ddts, var) = finite_diff_pos6(t, |tx| satpos_eph(tx, eph));
+            out.rs = rs;
+            out.rsv = rsv;
+            out.dts = dts;
+            out.ddts = ddts;
+            out.var = var;
             out.ok = true;
             out
         })
@@ -192,12 +285,14 @@ fn rescode(
     opt: &SppOptions,
     ion_gps: &[f64; 8],
     nav: &Nav,
+    outp: &[bool],
 ) -> (
     Vec<f64>,
     Vec<f64>,
     Vec<f64>,
     Vec<[f64; 2]>,
     Vec<bool>,
+    Vec<f64>,
     usize,
 ) {
     let n = obs.len();
@@ -209,12 +304,17 @@ fn rescode(
     let mut var = Vec::with_capacity(n + NT);
     let mut azels = vec![[0.0; 2]; n];
     let mut vsat = vec![false; n];
+    let mut resp = vec![0.0; n];
     let mut mask = [false; NT];
     mask[0] = false;
     let mut ns = 0usize;
 
     let mut drop_stat = [0usize; 8];
     for i in 0..n {
+        let si_out = obs[i].sat.saturating_sub(1).max(0) as usize;
+        if si_out < outp.len() && outp[si_out] {
+            continue;
+        }
         if !sd[i].ok {
             drop_stat[0] += 1;
             continue;
@@ -310,7 +410,12 @@ fn rescode(
                 .unwrap_or(0) as f64;
             (1.602e9 + frq * 0.5625e6, 1.246e9 + frq * 0.4375e6)
         } else {
-            (freq1_of(obs[i].sys), freq2_of(obs[i].sys))
+            let f2 = if obs[i].sys == NavSys::Qzs && opt.freq2_qzs > 0.0 {
+                opt.freq2_qzs
+            } else {
+                freq2_of(obs[i].sys)
+            };
+            (freq1_of(obs[i].sys), f2)
         };
         // fidelity: prange — when IFLC is selected a missing second frequency
         // rejects the satellite rather than silently downgrading to single-frequency
@@ -348,6 +453,7 @@ fn rescode(
         v.push(vi);
         h.extend_from_slice(&row);
         vsat[i] = true;
+        resp[i] = vi;
         ns += 1;
         let vari = varerr(opt, azel[1], obs[i].snr, obs[i].sys) + sd[i].var + vmeas + vion + vtrp;
         var.push(vari);
@@ -369,7 +475,7 @@ fn rescode(
         h.extend_from_slice(&row);
         var.push(0.01);
     }
-    (v, h, var, azels, vsat, ns)
+    (v, h, var, azels, vsat, resp, ns)
 }
 
 /// primary-frequency (slot-0) carrier per system. fidelity: code2freq for the
@@ -465,6 +571,210 @@ fn lsq(h: &[f64], v: &[f64], var: &[f64], nx: usize) -> Option<(Vec<f64>, Mat)> 
     Some((dx, a))
 }
 
+/// loss-of-lock / Doppler-consistent phase-rate slip detection for the
+/// pntpos-private TDCP lane. fidelity: spp_detslp (#116 P4)
+fn spp_detslp(obs: &[SppObs], state: &SppTdcpState, thresdop: f64) -> Vec<bool> {
+    let n = obs.len();
+    let mut slip = vec![false; n];
+    let mut dif = vec![0.0; n];
+    let mut valid = vec![false; n];
+    let mut mean = 0.0;
+    let mut ndop = 0usize;
+
+    for (i, o) in obs.iter().enumerate() {
+        slip[i] = (o.lli & 1) != 0;
+        let si = (o.sat - 1) as usize;
+        if o.sat < 1 || si >= state.sph.len() {
+            continue;
+        }
+        if thresdop <= 0.0 || o.l == 0.0 || o.d == 0.0 || state.sph[si] == 0.0 {
+            continue;
+        }
+        let tt = o.time.timediff(&state.spt[si]);
+        if tt.abs() < DTTOL || tt.abs() > 3.0 {
+            continue;
+        }
+        let dph = (o.l - state.sph[si]) / tt;
+        let dpt = -o.d;
+        dif[i] = dph - dpt;
+        valid[i] = true;
+        if dif[i].abs() < 3.0 * thresdop {
+            mean += dif[i];
+            ndop += 1;
+        }
+    }
+    if ndop == 0 {
+        return slip;
+    }
+    mean /= ndop as f64;
+    for i in 0..n {
+        if valid[i] && (dif[i] - mean).abs() > thresdop {
+            slip[i] = true;
+        }
+    }
+    slip
+}
+
+fn freq1_sat(sys: NavSys, sat: i32, nav: &Nav) -> f64 {
+    if sys != NavSys::Glo {
+        return freq1_of(sys);
+    }
+    // fidelity: sat2freq GLONASS branch — prefer the frequency channel carried
+    // by the selected ephemeris record, with no zero-channel fallback guess
+    nav.geph
+        .iter()
+        .find(|g| g.sat == sat)
+        .map(|g| 1.602e9 + g.frq as f64 * 0.5625e6)
+        .unwrap_or(0.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resdop(
+    obs: &[SppObs],
+    sd: &[SatData],
+    nav: &Nav,
+    rr: &[f64; 3],
+    x: &[f64; 4],
+    azel: &[[f64; 2]],
+    vsat: &[bool],
+    err: f64,
+    state: &SppTdcpState,
+    slip: &[bool],
+    tdcp: bool,
+) -> (Vec<f64>, Vec<f64>) {
+    let pos = ecef2pos(rr);
+    let em = xyz2enu(&pos);
+    let mut v = Vec::new();
+    let mut h = Vec::new();
+
+    for (i, o) in obs.iter().enumerate() {
+        let freq = freq1_sat(o.sys, o.sat, nav);
+        if freq == 0.0
+            || i >= sd.len()
+            || !vsat.get(i).copied().unwrap_or(false)
+            || sd[i].rsv.iter().map(|x| x * x).sum::<f64>().sqrt() <= 0.0
+        {
+            continue;
+        }
+        let lam = CLIGHT / freq;
+        let si = (o.sat - 1) as usize;
+
+        let mut meas = 0.0;
+        let mut sig = 0.0;
+        let mut use_meas = false;
+        if tdcp
+            && o.sat >= 1
+            && si < state.sph.len()
+            && !slip.get(i).copied().unwrap_or(false)
+            && o.l != 0.0
+            && state.sph[si] != 0.0
+        {
+            let tt = o.time.timediff(&state.spt[si]);
+            if tt.abs() >= DTTOL && tt.abs() <= 3.0 {
+                meas = (o.l - state.sph[si]) / tt;
+                sig = ERR_TDCP;
+                use_meas = true;
+            }
+        }
+        if !use_meas && o.d != 0.0 {
+            meas = -o.d;
+            sig = if err <= 0.0 { 1.0 } else { err * lam };
+            use_meas = true;
+        }
+        if !use_meas {
+            continue;
+        }
+
+        // ENU LOS from az/el, rotated back into ECEF as upstream matmul("TN")
+        let az = azel.get(i).copied().unwrap_or([0.0; 2]);
+        let cosel = az[1].cos();
+        let a = [az[0].sin() * cosel, az[0].cos() * cosel, az[1].sin()];
+        let mut e = [0.0; 3];
+        for j in 0..3 {
+            e[j] = em[j] * a[0] + em[3 + j] * a[1] + em[6 + j] * a[2];
+        }
+
+        let vs = [
+            sd[i].rsv[0] - x[0],
+            sd[i].rsv[1] - x[1],
+            sd[i].rsv[2] - x[2],
+        ];
+        let rate = vs[0] * e[0]
+            + vs[1] * e[1]
+            + vs[2] * e[2]
+            + OMGE / CLIGHT
+                * (sd[i].rsv[1] * rr[0] + sd[i].rs[1] * x[0]
+                    - sd[i].rsv[0] * rr[1]
+                    - sd[i].rs[0] * x[1]);
+        v.push((meas * lam - (rate + x[3] - CLIGHT * sd[i].ddts)) / sig);
+        h.extend_from_slice(&[-e[0] / sig, -e[1] / sig, -e[2] / sig, 1.0 / sig]);
+    }
+    (v, h)
+}
+
+/// TDCP-primary/Doppler-fallback receiver velocity. fidelity: estvel
+#[allow(clippy::too_many_arguments)]
+fn estvel(
+    obs: &[SppObs],
+    sd: &[SatData],
+    nav: &Nav,
+    opt: &SppOptions,
+    rr: &[f64; 3],
+    azel: &[[f64; 2]],
+    vsat: &[bool],
+    state: &SppTdcpState,
+    slip: &[bool],
+) -> Option<([f64; 3], [f64; 6])> {
+    let mut x = [0.0f64; 4];
+    for _ in 0..10 {
+        let (v, h) = resdop(
+            obs, sd, nav, rr, &x, azel, vsat, opt.err[4], state, slip, opt.tdcp,
+        );
+        let nv = v.len();
+        if nv < 4 {
+            return None;
+        }
+        let ones = vec![1.0; nv];
+        let (dx, q) = lsq(&h, &v, &ones, 4)?;
+        for i in 0..4 {
+            x[i] += dx[i];
+        }
+        if dx.iter().map(|v| v * v).sum::<f64>().sqrt() < 1e-6 {
+            return Some((
+                [x[0], x[1], x[2]],
+                [
+                    q.get(0, 0),
+                    q.get(1, 1),
+                    q.get(2, 2),
+                    q.get(1, 0),
+                    q.get(2, 1),
+                    q.get(2, 0),
+                ],
+            ));
+        }
+    }
+    None
+}
+
+fn update_tdcp_state(obs: &[SppObs], state: &mut SppTdcpState) {
+    for o in obs {
+        if o.sat < 1 || o.sat as usize > state.sph.len() {
+            continue;
+        }
+        let si = (o.sat - 1) as usize;
+        state.sph[si] = o.l;
+        state.spt[si] = o.time;
+    }
+}
+
+/// previous realtime SPP solution snapshot used by upstream TDCP jump rejection
+#[derive(Clone, Copy, Default)]
+pub struct SppPrevSolution {
+    pub time: Gtime,
+    pub rr: [f64; 3],
+    pub valid: bool,
+}
+
 /// iterative single point positioning. fidelity: estpos iteration + pntpos driver
 pub fn pntpos(
     obs: &[SppObs],
@@ -491,7 +801,76 @@ pub fn pntpos_with_init(
         return None;
     }
     let sd = satposs(obs, nav);
-    pntpos_core(obs, &sd, nav, opt, ion_gps, x0)
+    pntpos_core(obs, &sd, nav, opt, ion_gps, x0).map(|out| out.solution)
+}
+
+/// realtime enhanced-seed positioning with upstream TDCP velocity and jump
+/// rejection. `state` is the pntpos-private carrier memory; `prev` is the
+/// previous solution snapshot before this epoch overwrote it.
+pub fn pntpos_with_init_tdcp(
+    obs: &[SppObs],
+    nav: &Nav,
+    opt: &SppOptions,
+    ion_gps: &[f64; 8],
+    x0: &mut [f64; NX],
+    state: &mut SppTdcpState,
+    prev: &SppPrevSolution,
+) -> Option<SppSolution> {
+    if obs.is_empty() {
+        return None;
+    }
+    let sd = satposs(obs, nav);
+    // slip detection must use the previous-epoch carrier memory before it is
+    // unconditionally refreshed at the end of pntpos
+    let slip = if opt.tdcp {
+        spp_detslp(obs, state, opt.thresdop)
+    } else {
+        vec![false; obs.len()]
+    };
+    let Some(out) = pntpos_core(obs, &sd, nav, opt, ion_gps, x0) else {
+        update_tdcp_state(obs, state);
+        return None;
+    };
+    let mut solution = out.solution;
+    let mut reject = false;
+    if solution.converged {
+        if let Some((vel, qv)) = estvel(
+            obs,
+            &sd,
+            nav,
+            opt,
+            &solution.rr,
+            &out.azels,
+            &out.vsat,
+            state,
+            &slip,
+        ) {
+            if opt.tdcp && prev.valid {
+                let tt = obs[0].time.timediff(&prev.time);
+                if tt.abs() > DTTOL && tt.abs() <= 3.0 {
+                    let d = [
+                        (solution.rr[0] - prev.rr[0]) - vel[0] * tt,
+                        (solution.rr[1] - prev.rr[1]) - vel[1] * tt,
+                        (solution.rr[2] - prev.rr[2]) - vel[2] * tt,
+                    ];
+                    let dn = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+                    let thr = if opt.tdcpjump > 0.0 {
+                        opt.tdcpjump
+                    } else {
+                        5.0
+                    };
+                    if dn > thr {
+                        reject = true;
+                    }
+                }
+            }
+            solution.vel = vel;
+            solution.qv = qv;
+        }
+    }
+    solution.rejected = reject;
+    update_tdcp_state(obs, state);
+    Some(solution)
 }
 
 /// positioning with externally supplied satellite positions/clocks (e.g. precise
@@ -508,7 +887,43 @@ pub fn pntpos_ext(
     if obs.is_empty() {
         return None;
     }
-    pntpos_core(obs, sd, nav, opt, ion_gps, x0)
+    pntpos_core(obs, sd, nav, opt, ion_gps, x0).map(|out| out.solution)
+}
+
+/// iterative large-residual satellite exclusion. fidelity: exclsat —
+/// the decision uses the previous iteration's resp/vsat, persists exclusions
+/// for the rest of the epoch, and is intentionally not re-run once any
+/// satellite has been excluded.
+fn exclsat(resp: &[f64], vsat: &[bool], obs: &[SppObs], thres: f64, outp: &mut [bool]) {
+    if outp.iter().any(|v| *v) {
+        return;
+    }
+    let mut v2 = 0.0;
+    let mut j = 0usize;
+    for (i, valid) in vsat.iter().enumerate() {
+        if *valid {
+            v2 += resp[i] * resp[i];
+            j += 1;
+        }
+    }
+    if j == 0 || v2 / j as f64 > thres * thres {
+        return;
+    }
+    for (i, valid) in vsat.iter().enumerate() {
+        if !*valid || resp[i] * resp[i] <= thres * thres {
+            continue;
+        }
+        let si = obs[i].sat.saturating_sub(1).max(0) as usize;
+        if si < outp.len() {
+            outp[si] = true;
+        }
+    }
+}
+
+struct CoreOut {
+    solution: SppSolution,
+    azels: Vec<[f64; 2]>,
+    vsat: Vec<bool>,
 }
 
 fn pntpos_core(
@@ -518,17 +933,27 @@ fn pntpos_core(
     opt: &SppOptions,
     ion_gps: &[f64; 8],
     x0: &mut [f64; NX],
-) -> Option<SppSolution> {
+) -> Option<CoreOut> {
     let time = obs[0].time;
     let mut x = *x0;
     let mut converged = false;
     let mut azels = vec![[0.0; 2]; obs.len()];
+    let mut vsat = vec![false; obs.len()];
+    let mut resp = vec![0.0; obs.len()];
+    let mut outp = vec![false; 300];
+    let mut nv_prev = 0usize;
     let mut ns = 0;
 
     for iter in 0..opt.max_iter {
-        let (v, h, var, az, _vsat, n) = rescode(iter, obs, sd, &x, opt, ion_gps, nav);
+        if iter > 0 && nv_prev > opt.rejeminsat && opt.rejethres > 0.0 {
+            exclsat(&resp, &vsat, obs, opt.rejethres, &mut outp);
+        }
+        let (v, h, var, az, vs, rs, n) = rescode(iter, obs, sd, &x, opt, ion_gps, nav, &outp);
         azels = az;
+        vsat = vs;
+        resp = rs;
         ns = n;
+        nv_prev = v.len();
         if ns < 4 {
             return None;
         }
@@ -544,34 +969,48 @@ fn pntpos_core(
             converged = true;
             *x0 = x;
             let dop = mrtk_core::coord::dops(&azels, opt.elmin);
-            return Some(SppSolution {
-                time,
-                rr: [x[0], x[1], x[2]],
-                dtr: x[3..3 + NT].try_into().unwrap(),
-                qr: [
-                    q.get(0, 0),
-                    q.get(1, 1),
-                    q.get(2, 2),
-                    q.get(1, 0),
-                    q.get(2, 1),
-                    q.get(2, 0),
-                ],
-                ns,
-                dops: dop,
-                converged,
+            return Some(CoreOut {
+                solution: SppSolution {
+                    time,
+                    rr: [x[0], x[1], x[2]],
+                    dtr: x[3..3 + NT].try_into().unwrap(),
+                    qr: [
+                        q.get(0, 0),
+                        q.get(1, 1),
+                        q.get(2, 2),
+                        q.get(1, 0),
+                        q.get(2, 1),
+                        q.get(2, 0),
+                    ],
+                    ns,
+                    dops: dop,
+                    vel: [0.0; 3],
+                    qv: [0.0; 6],
+                    converged,
+                    rejected: false,
+                },
+                azels,
+                vsat,
             });
         }
     }
     *x0 = x;
     let dop = mrtk_core::coord::dops(&azels, opt.elmin);
-    Some(SppSolution {
-        time,
-        rr: [x[0], x[1], x[2]],
-        dtr: x[3..3 + NT].try_into().unwrap(),
-        qr: [0.0; 6],
-        ns,
-        dops: dop,
-        converged,
+    Some(CoreOut {
+        solution: SppSolution {
+            time,
+            rr: [x[0], x[1], x[2]],
+            dtr: x[3..3 + NT].try_into().unwrap(),
+            qr: [0.0; 6],
+            ns,
+            dops: dop,
+            vel: [0.0; 3],
+            qv: [0.0; 6],
+            converged,
+            rejected: false,
+        },
+        azels,
+        vsat,
     })
 }
 

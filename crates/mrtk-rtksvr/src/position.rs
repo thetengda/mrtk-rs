@@ -12,7 +12,9 @@ use mrtk_nav::satpos::NavSys;
 use mrtk_opt::types::PrcOpt;
 use mrtk_post::sol::{outsol, solhead, Sol};
 use mrtk_rtcm::msm::{Obs, SNR_UNIT};
-use mrtk_spp::spp::{pntpos_with_init, SppObs, SppOptions, NX};
+use mrtk_spp::spp::{
+    pntpos_with_init, pntpos_with_init_tdcp, SppObs, SppOptions, SppPrevSolution, NX,
+};
 use mrtk_stream::stream::{strwrite, tickget};
 
 pub const SOLQ_NONE: i32 = 0;
@@ -20,20 +22,46 @@ pub const SOLQ_SINGLE: i32 = 5;
 pub const PMODE_SINGLE: i32 = 0;
 pub const PMODE_PPP_RTK: i32 = 9;
 pub const PMODE_VRS_RTK: i32 = 12;
+const PMODE_FIXED: i32 = 5;
 const IONOOPT_BRDC: i32 = 1;
 const IONOOPT_IFLC: i32 = 3;
 const TROPOPT_SAAS: i32 = 1;
 const DTTOL: f64 = 0.025;
 
+fn seed_uses_iflc(prcopt: &PrcOpt) -> bool {
+    if prcopt.mode == PMODE_SINGLE {
+        prcopt.ionoopt == IONOOPT_IFLC
+    } else {
+        prcopt.nf > 1 && prcopt.mode > PMODE_FIXED
+    }
+}
+
 /// fidelity: rtkpos SPP-option setup. PPP-RTK/VRS force the broadcast
 /// ephemeris seed lane and SEEDENH_BASE overlays the upstream Sigma-epsilon
 /// C/N0 weighting parameters.
 fn spp_solver_options(prcopt: &PrcOpt) -> SppOptions {
+    // fidelity: pntpos precise-mode override — PPP/PPP-RTK/VRS seeds ignore
+    // the engine ionosphere/tropopause options and use IFLC (nf>1) or broadcast
+    // ionosphere plus Saastamoinen tropopause.
+    let precise_seed = prcopt.mode != PMODE_SINGLE;
+    let seed_iflc = seed_uses_iflc(prcopt);
     let mut opt = SppOptions {
         elmin: prcopt.elmin,
-        iono_brdc: prcopt.ionoopt == IONOOPT_BRDC,
-        trop_saas: prcopt.tropopt == TROPOPT_SAAS,
-        use_iflc: prcopt.ionoopt == IONOOPT_IFLC,
+        iono_brdc: if precise_seed {
+            !seed_iflc
+        } else {
+            prcopt.ionoopt == IONOOPT_BRDC
+        },
+        trop_saas: if precise_seed {
+            true
+        } else {
+            prcopt.tropopt == TROPOPT_SAAS
+        },
+        use_iflc: if precise_seed {
+            seed_iflc
+        } else {
+            prcopt.ionoopt == IONOOPT_IFLC
+        },
         iono_off_error: prcopt.ionoopt == 0,
         trop_off_error: prcopt.tropopt == 0,
         /* upstream pntpos iterates to its fixed MAXITR=10; prcopt.niter is
@@ -41,11 +69,32 @@ fn spp_solver_options(prcopt: &PrcOpt) -> SppOptions {
         ..Default::default()
     };
     opt.err.copy_from_slice(&prcopt.err);
-    if (prcopt.mode == PMODE_PPP_RTK || prcopt.mode == PMODE_VRS_RTK)
-        && prcopt.enhanced_spp_seed >= 1
-    {
-        opt.err[5] = 50.0;
-        opt.err[6] = 0.5;
+    let qzs_fnum =
+        mrtk_io::sigplan::freq_idx2freq_num(mrtk_io::sigplan::SYS_QZS, 1, Some(&prcopt.sigplan));
+    if qzs_fnum > 0 {
+        opt.freq2_qzs = mrtk_io::sigplan::freq_num2freq(
+            mrtk_io::sigplan::SYS_QZS,
+            qzs_fnum,
+            0,
+            Some(&prcopt.sigplan),
+        );
+    }
+    opt.rejethres = prcopt.rejethres;
+    opt.rejeminsat = prcopt.rejeminsat.max(0) as usize;
+    if prcopt.mode == PMODE_PPP_RTK || prcopt.mode == PMODE_VRS_RTK {
+        if opt.rejethres == 0.0 {
+            opt.rejethres = 20.0;
+        }
+        if opt.rejeminsat == 0 {
+            opt.rejeminsat = 7;
+        }
+        if prcopt.enhanced_spp_seed >= 1 {
+            opt.err[5] = 50.0;
+            opt.err[6] = 0.5;
+            opt.tdcp = true;
+            opt.tdcpjump = 5.0;
+            opt.thresdop = 1.0;
+        }
     }
     opt
 }
@@ -71,11 +120,14 @@ impl RtkSvr {
                     sys,
                     p: d.p[0],
                     snr: d.snr[0] as f64 * SNR_UNIT,
-                    p2: if self.prcopt.nf >= 2 && self.prcopt.ionoopt == IONOOPT_IFLC {
+                    p2: if self.prcopt.nf >= 2 && seed_uses_iflc(&self.prcopt) {
                         d.p[1]
                     } else {
                         0.0
                     },
+                    l: d.l[0],
+                    d: d.d[0],
+                    lli: d.lli[0],
                 })
             })
             .collect()
@@ -105,11 +157,38 @@ impl RtkSvr {
         // fidelity: estpos warm-starts only xyz from the previous solution;
         // receiver clock and inter-system offset states restart at zero each epoch
         self.spp_x[3..].fill(0.0);
-        let Some(solution) = pntpos_with_init(&spobs, &self.nav, &opt, &ion, &mut self.spp_x)
-        else {
-            self.sol = Sol::default();
+        let prev = SppPrevSolution {
+            time: self.sol.time,
+            rr: [self.sol.rr[0], self.sol.rr[1], self.sol.rr[2]],
+            valid: self.sol.time.sec != 0
+                && (self.sol.rr[0] * self.sol.rr[0]
+                    + self.sol.rr[1] * self.sol.rr[1]
+                    + self.sol.rr[2] * self.sol.rr[2])
+                    .sqrt()
+                    > 0.0,
+        };
+        let solution = if opt.tdcp {
+            pntpos_with_init_tdcp(
+                &spobs,
+                &self.nav,
+                &opt,
+                &ion,
+                &mut self.spp_x,
+                &mut self.spp_tdcp,
+                &prev,
+            )
+        } else {
+            pntpos_with_init(&spobs, &self.nav, &opt, &ion, &mut self.spp_x)
+        };
+        let Some(solution) = solution else {
+            // fidelity: pntpos overwrites time/status even when estimation fails,
+            // but leaves the previous position state available to the next epoch
+            self.sol.time = obs.data[0].time;
+            self.sol.stat = SOLQ_NONE;
             return false;
         };
+        // fidelity: upstream pntpos writes the freshly estimated state before
+        // later validation/jump rejection can clear only the solution status.
         self.sol = Sol {
             // fidelity: upstream estpos sets sol->time to
             // timeadd(obs[0].time,-x[3]/CLIGHT); SppSolution::dtr remains in
@@ -119,17 +198,21 @@ impl RtkSvr {
                 solution.rr[0],
                 solution.rr[1],
                 solution.rr[2],
-                0.0,
-                0.0,
-                0.0,
+                solution.vel[0],
+                solution.vel[1],
+                solution.vel[2],
             ],
             qr: solution.qr,
-            stat: SOLQ_SINGLE,
+            stat: if solution.rejected {
+                SOLQ_NONE
+            } else {
+                SOLQ_SINGLE
+            },
             ns: solution.ns as i32,
             age: 0.0,
             ratio: 0.0,
         };
-        true
+        !solution.rejected
     }
 
     /// convert rover rows of the merged realtime epoch into the assembler's
@@ -161,10 +244,16 @@ impl RtkSvr {
         if self.prcopt.mode != PMODE_PPP_RTK {
             return false;
         }
-        if obs.n == 0 || !self.spp_seed(obs) {
+        if obs.n == 0 {
             self.sol.stat = SOLQ_NONE;
             return false;
         }
+        let sppok = self.spp_seed(obs);
+        if !sppok && self.prcopt.dynamics == 0 {
+            self.sol.stat = SOLQ_NONE;
+            return false;
+        }
+        let single_stat = if sppok { SOLQ_SINGLE } else { SOLQ_NONE };
         let sol_time = self.sol.time;
         let t = obs.data[0].time.sec as f64 + obs.data[0].time.frac;
         let seed_from_filter = self
@@ -181,11 +270,11 @@ impl RtkSvr {
         let rr3 = [seed_rr[0], seed_rr[1], seed_rr[2]];
         let pos = ecef2pos(&rr3);
         if !self.prepare_clas_correction(0, [pos[0], pos[1]], t) {
-            self.sol.stat = SOLQ_SINGLE;
+            self.sol.stat = single_stat;
             return true;
         }
         let Some((corr, grid)) = self.clas_correction_snapshot(0) else {
-            self.sol.stat = SOLQ_SINGLE;
+            self.sol.stat = single_stat;
             return true;
         };
         let meas_obs = self.rover_meas_obs(obs);
@@ -219,7 +308,7 @@ impl RtkSvr {
             )
         };
         let Some(epoch) = epoch else {
-            self.sol.stat = SOLQ_SINGLE;
+            self.sol.stat = single_stat;
             return true;
         };
         let Some(engine) = self.ppprtk_engine.as_mut() else {
@@ -392,7 +481,7 @@ impl RtkSvr {
         };
         mrtk_ppprtk::engine::ppp_rtk_epoch(engine, &inp);
         if engine.sol.stat == mrtk_ppprtk::engine::SOLQ_NONE {
-            self.sol.stat = SOLQ_SINGLE;
+            self.sol.stat = single_stat;
             return true;
         }
         let nx = engine.layout.nx();
@@ -534,14 +623,32 @@ mod tests {
         prc.enhanced_spp_seed = 1;
         let opt = spp_solver_options(&prc);
         assert_eq!((opt.err[5], opt.err[6]), (50.0, 0.5));
+        assert!(opt.use_iflc && opt.trop_saas && !opt.iono_brdc);
+        assert!(opt.tdcp);
+        assert_eq!((opt.tdcpjump, opt.thresdop), (5.0, 1.0));
+        assert_eq!((opt.rejethres, opt.rejeminsat), (20.0, 7));
 
         prc.enhanced_spp_seed = 0;
         let opt = spp_solver_options(&prc);
         assert_eq!((opt.err[5], opt.err[6]), (0.0, 0.0));
+        assert!(!opt.tdcp);
+        assert_eq!((opt.rejethres, opt.rejeminsat), (20.0, 7));
 
         prc.enhanced_spp_seed = 1;
         prc.mode = PMODE_SINGLE;
         let opt = spp_solver_options(&prc);
         assert_eq!((opt.err[5], opt.err[6]), (0.0, 0.0));
+        assert!(!opt.tdcp);
+        assert_eq!(opt.rejethres, 0.0);
+    }
+
+    #[test]
+    fn spp_options_follow_realtime_qzss_signal_plan_frequency() {
+        let mut prc = PrcOpt::default();
+        prc.mode = PMODE_PPP_RTK;
+        prc.sigplan = mrtk_io::sigplan::SigPlan::default_layout();
+        mrtk_io::sigplan::apply_claslib_ppprtk_obsdef(&mut prc.sigplan);
+        let opt = spp_solver_options(&prc);
+        assert!((opt.freq2_qzs - 1.22760e9).abs() < 1.0, "{}", opt.freq2_qzs);
     }
 }
