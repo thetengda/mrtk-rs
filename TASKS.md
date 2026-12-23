@@ -37,13 +37,20 @@
 - fix-and-hold upstream minfix=1 vs 我方 30——upstream 早期固定正确反证收敛深度差距
 - 全程 RMS 启动瞬态——realtime 框架固有——skip-90 为有效判据
 
-## 队列（价值序）
-1. 收敛瞬态统一审查+9 状态动力学手术（规格全档——2-3 满产能窗口）
-2. rtksvr/stream 子系统（~60 测试——最大剩余面）
-3. ssr2obs/ssr2rtcm 生成侧移植（规格在 NFREQ3_PLAN.md）
+## 收敛深度战役——已决胜（12-23 档补记——文档曾过时）
+- **selsat merge-join 未排序系蛰伏巨虫**——卫星饥饿根治（3→6 GPS 星）——全部收敛症状的深层根因
+- 9 状态动力学接线完成——posvar 剖面与 upstream 同型（收敛速度对齐实证）
+- receiver antenna PCV 移植——vrs 垂直系统差主体治愈
+- 逐星电离层状态移植（vrs 车道）——FRAC ±0.4-0.5→±0.1-0.24cy——浮点质量建筑级修复
+- ppprtk 车道回归净（final_master 含全部修复——RMS 0.066304 实证）
+
+## 队列（价值序——12-23 午修正）
+1. **rtksvr/stream 子系统**（~60 测试——最大剩余面——实时回放框架未建）
+2. **ssr2obs/ssr2rtcm 生成侧移植**（规格+golden artifact 交叉验证链已备——vrs 全链复现最后缺环）
+3. RTK 广度票：NF3 语义（per-frequency eratio）·QZSS 激活（脚手架待命）·Galileo 扩展·eclipse/RAIM 移植
 4. madoca/has/b2b/igs 广度线（解码器在——集成 harness 未建）
-5. vrs 变体矩阵——**前提侦察结案**：rtk 引擎 NFREQ=2 硬编·频率对选择系生成侧语义——深架构票
-6. sf/f9p 垂直/l1cl5 稳态深水区（独立机理调查）
+5. ppprtk 深水区：sf 单频·f9p 垂直 +25cm·l1cl5 稳态 0.108（独立机理）
+6. fix-and-hold upstream 默认激活差（fidelity 缺口——收敛深度已愈或可重试）
 7. 2023/ma10p 数据采集
 
 ## 方法学资产（跨会话复用）
