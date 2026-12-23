@@ -1,5 +1,20 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr 真实 server-thread 输入闭环（12-23 12:45 CST——第三刀落地）
+
+**落地**：
+- Rust 所有权架构定案：`rtksvrstart` 后配置完成对象移入 `Arc<Mutex<RtkSvr>>` worker；控制 facade 持 shutdown atomic+JoinHandle——无裸指针跨线程共享
+- `with_worker` 锁保护 live inspection；`stop` join 后 worker 终态搬回 facade，restart/事后断言路径保持
+- server thread 每 cycle 自治执行 `process_inputs_once`；SBF rover/base 文件输入无需手工 pump 即填 obs ring、nmsg、log mirror
+- upstream 线程退出语义：线程自身关闭 8 路 stream、复位计数、释放 runtime byte buffers；obs ring/nav/nmsg 保留
+- tick 初始化/cputime 计数前排接线
+- 大对象纪律修正：raw/rtcm decoder state 改 heap slice、逐项构造；start 控制 facade 使用空 decoder placeholder——debug build 默认 2MB 线程栈下 `golden_rcvcmd_events` 不再溢出（gdb 实证原先溢出于 placeholder 构造 `[Raw;3]` 栈数组）
+- SBF fidelity 修正：`raw_t.subfrm` 由 150 改 upstream 380 byte/satellite——MALIB real SBF 的 QZSRawL1CA id=5 清零 150..180 车道原先 Rust slice panic
+**验证实录**：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿；workspace 307 tests passed；rtksvr decode 2/2、lifecycle、rcvcmd events 2/2 直通
+**real-data 勘察**：MALIB obsnav SBF 37MB 直通 decode 得 3660 obs message、24 eph message，但持久化星历仅 QZSS 97/98/99/102——GPS/GLO/GAL/BDS decoded-ephemeris SBF block coverage 仍缺，真实数据定位闭环前排 blocker
+**明确延期**：rtkpos/writesol 调度、periodic command/NMEA、CLAS/HAS/B2B/MADOCA correction routing、SP3/RNXCLK decodefile、SBF 全星座 decoded-ephemeris blocks
+**下一开门**：接入 rover epoch→merge base→rtkpos/SPP→writesol 的最小定位闭环；并行补 SBF decoded ephemeris blocks 以取得真实数据闭环
+
 ## rtksvr P2 输入解码基元（12-23 12:05 CST——第二刀落地）
 
 **落地**：

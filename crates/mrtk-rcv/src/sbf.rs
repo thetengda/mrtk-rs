@@ -130,8 +130,9 @@ pub struct Raw {
     pub l6frame: [u8; 250],
     /// fidelity: raw->nav.eph — LNAV ephemeris store indexed sat-1
     pub nav_eph: Vec<mrtk_nav::eph::Eph>,
-    /// fidelity: raw->subfrm — 5×30-byte subframe assembly per satellite
-    pub subfrm: [[u8; 150]; 256],
+    /// fidelity: raw->subfrm — upstream 380-byte assembly capacity per satellite;
+    /// the LNAV lane currently uses five 30-byte slots
+    pub subfrm: [[u8; 380]; 256],
     pub ephset: i32,
     /// crescent $BIN sync shift window (input_cres lane)
     pub cres_win: [u8; 4],
@@ -166,7 +167,7 @@ impl Default for Raw {
             ssr: vec![crate::mcssr::Ssr::default(); crate::mcssr::MAXSAT],
             l6frame: [0; 250],
             nav_eph: vec![mrtk_nav::eph::Eph::default(); 231],
-            subfrm: [[0; 150]; 256],
+            subfrm: [[0; 380]; 256],
             ephset: 0,
             cres_win: [0; 4],
             icpc: 0.0,

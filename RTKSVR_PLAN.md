@@ -46,7 +46,15 @@
 - upstream epoch 调度前排：`merged_epoch` 将 rover epoch 与最新 base epoch 合并到 2xMAXOBS 工作 buffer（rtkpos 消费形态）
 - `update_eph` current/previous 替换逻辑+Nav facade 桥接；`strgettime` 与启动时 raw/rtcm 时间播种补齐
 - fidelity 修正：MRTKLIB `MAXSAT=231`（含 LEO）与 `prcopt.exsats[231]`，替换骨架期 RTKLIB 旧值 221
-- 明确延期：自治 rtksvrthread 所有权/锁架构、rtkpos/writesol 调度、CLAS/HAS/B2B/MADOCA correction routing、SP3/RNXCLK decodefile、UBX/DGS/QGC/STQ/NVS/RT17 独立输入状态合并
+- 明确延期：rtkpos/writesol 调度、CLAS/HAS/B2B/MADOCA correction routing、SP3/RNXCLK decodefile、UBX/DGS/QGC/STQ/NVS/RT17 独立输入状态合并
+
+**第三刀落地——真实 server thread 输入闭环（12-23）**：
+- Rust 所有权架构：start 后配置完成的 server object 移入 `Arc<Mutex<RtkSvr>>` worker，控制 facade 仅持 shutdown atomic/JoinHandle；无 C 式裸指针共享——live inspection 走 `with_worker` 锁保护快照，stop join 后 worker 终态搬回 facade
+- server thread 每 cycle 自治执行 `process_inputs_once`：SBF 文件输入无需手工 pump 即填 obs ring、更新 nmsg、镜像 log stream
+- upstream 线程退出语义：state=0 后线程自身关闭 8 路 stream、复位 nb/npb/nsb、释放 buff/pbuf/sbuf/obsdata；obs ring/nav/nmsg 保留供事后检查
+- tick 初始化与 cputime 计数前排接线；周期性 command/NMEA/定位调度仍系后续层
+- 结构修正：raw/rtcm decoder state 按 upstream 大对象纪律落 heap slice，start 控制 facade 不再构造 upstream 尺寸 decoder arrays；SBF `subfrm` 容量对齐 upstream 380 byte/satellite
+- real-data blocker 证据：MALIB obsnav SBF 全文件 decode 仅持久化 QZSS 星历——GPS/GLO/GAL/BDS decoded-ephemeris block coverage 系真实定位闭环前排缺口
 
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）

@@ -1,10 +1,10 @@
-//! fidelity: rtksvrthread input-read + decoderaw minimal closed loop on a
-//! receiver-native SBF replay. This is the decode-dispatch substrate of
-//! upstream rtkrcv file replay, before positioning/output scheduling.
+//! fidelity: rtksvrthread input-read + decoderaw closed loop on receiver-native
+//! SBF replay. The first lane exercises the autonomous server thread; the
+//! second keeps the byte-fragment decoder-state contract directly inspectable.
 
 use mrtk_opt::types::PrcOpt;
 use mrtk_rcv::STRFMT_SEPT;
-use mrtk_rtksvr::svr::RtkSvr;
+use mrtk_rtksvr::svr::{RtkSvr, MAXOBSBUF};
 use mrtk_stream::stream::STR_FILE;
 
 fn sbf_fixture() -> Vec<u8> {
@@ -51,27 +51,39 @@ fn golden_rtksvr_file_input_decode_obs_ring() {
             )
             .expect("start");
 
-            let reads = svr.read_inputs();
-            assert_eq!(reads[0] as usize, bytes.len(), "rover file drained");
-            assert_eq!(reads[1] as usize, bytes.len(), "base file drained");
-            assert_eq!(svr.nb[0] as usize, bytes.len(), "rover decode byte count");
-            assert_eq!(svr.nb[1] as usize, bytes.len(), "base decode byte count");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                let ready = svr
+                    .with_worker(|w| w.obs[0].n > 0 && w.obs[MAXOBSBUF].n > 0)
+                    .unwrap_or(false);
+                if ready {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "server thread did not decode rover/base epochs"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            svr.stop();
+
             assert_eq!(
                 std::fs::read(&log).unwrap(),
                 bytes,
                 "input bytes mirrored to rover log stream"
             );
-
-            let fobs = svr.decoderaw(0);
-            let fobs_base = svr.decoderaw(1);
-            assert!(fobs >= 1, "at least one rover observation epoch decoded");
+            assert!(svr.nmsg[0][0] >= 1, "rover observation counter advanced");
+            assert!(svr.nmsg[1][0] >= 1, "base observation counter advanced");
             assert!(
-                fobs_base >= 1,
-                "at least one base observation epoch decoded"
+                svr.stream.iter().all(|st| st.state == 0),
+                "server-thread exit closes every stream"
             );
-            assert_eq!(svr.nb[0], 0, "decoder consumes the rover byte queue");
-            assert_eq!(svr.nb[1], 0, "decoder consumes the base byte queue");
-            assert!(svr.nmsg[0][0] >= 1, "observation message counter advanced");
+            assert!(
+                svr.buff.iter().all(|b| b.is_empty())
+                    && svr.pbuf.iter().all(|b| b.is_empty())
+                    && svr.sbuf.iter().all(|b| b.is_empty()),
+                "server-thread exit releases runtime byte buffers"
+            );
 
             let first = &svr.obs[0];
             assert!(first.n > 0, "first ring epoch populated");
@@ -123,11 +135,9 @@ fn golden_rtksvr_file_input_decode_obs_ring() {
                 "merged rows carry receiver indices"
             );
 
-            if fobs > 1 {
-                let second = &svr.obs[1];
-                assert!(second.n > 0, "subsequent epoch uses next ring slot");
+            if svr.nmsg[0][0] > 1 {
+                assert!(svr.obs[1].n > 0, "subsequent epoch uses next ring slot");
             }
-            svr.stop();
         })
         .unwrap()
         .join()
@@ -142,15 +152,9 @@ fn golden_rtksvr_decoder_state_survives_partial_reads() {
             let bytes = sbf_fixture();
             let split = bytes.len() / 2;
             let mut svr = RtkSvr::new();
-            let mut prcopt = PrcOpt::default();
-            prcopt.navsys = 0x7f;
-            let strs = [0i32; 8];
-            let paths: [String; 8] = std::array::from_fn(|_| String::new());
-            let formats = [STRFMT_SEPT, 0, 0];
-            svr.start(
-                1, 4096, &strs, &paths, &formats, 0, 0, 0, &[0.0; 3], &prcopt,
-            )
-            .expect("start");
+            svr.prcopt.navsys = 0x7f;
+            svr.format = [STRFMT_SEPT, 0, 0];
+            svr.buff[0] = vec![0u8; 4096];
 
             svr.buff[0][..split].copy_from_slice(&bytes[..split]);
             svr.nb[0] = split as i32;
@@ -163,7 +167,6 @@ fn golden_rtksvr_decoder_state_survives_partial_reads() {
                 "decoder state resumes across fragmented input reads"
             );
             assert!(svr.obs[0].n > 0, "fragmented epoch reaches obs ring");
-            svr.stop();
         })
         .unwrap()
         .join()

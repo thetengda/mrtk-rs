@@ -5,7 +5,7 @@
 
 use crate::svr::*;
 use mrtk_opt::types::PrcOpt;
-use mrtk_stream::stream::{strclose, stropen, strsync, STR_FILE, STR_MODE_R, STR_MODE_W};
+use mrtk_stream::stream::{strclose, stropen, strsync, tickget, STR_FILE, STR_MODE_R, STR_MODE_W};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
@@ -102,21 +102,57 @@ impl RtkSvr {
         strsync(&mut rover[0], &mut corr[0]);
         strsync(&mut rover[0], &mut corr[1]);
 
-        /* spawn the server thread — shared atomic is the authoritative state */
+        /* spawn the server thread. Rust ownership adaptation: the configured
+        server object moves into an Arc<Mutex<_>> owned jointly by this control
+        facade and the thread; there is no C-style shared mutable raw pointer.
+        The worker object is moved back into the facade by stop(). */
         let shared = Arc::new(AtomicI32::new(1));
         self.state_shared = Some(shared.clone());
         self.state = 1;
         let cyc = self.cycle as u64;
+        let configured = std::mem::replace(self, RtkSvr::control_placeholder());
+        let worker = Arc::new(std::sync::Mutex::new(configured));
+        self.worker = Some(worker.clone());
+        self.state_shared = Some(shared.clone());
+        self.state = 1;
+        let thread_worker = worker.clone();
+        let control = shared.clone();
         self.thread = Some(std::thread::spawn(move || {
-            /* fidelity: rtksvrthread state machine — the processing cycle of
-            the full server lands with the decode lanes; the lifecycle
-            contract (state visible as 1 while running, clean exit on 0)
-            is complete here */
-            while shared.load(Ordering::SeqCst) != 0 {
-                std::thread::sleep(std::time::Duration::from_millis(cyc.max(1)));
+            {
+                let mut svr = thread_worker.lock().unwrap();
+                svr.tick = tickget() as u32;
             }
+            while control.load(Ordering::SeqCst) != 0 {
+                let cycle_start = std::time::Instant::now();
+                {
+                    let mut svr = thread_worker.lock().unwrap();
+                    svr.process_inputs_once();
+                    let cputime = cycle_start.elapsed().as_millis() as i32;
+                    if cputime > 0 {
+                        svr.cputime = cputime;
+                    }
+                }
+                let elapsed = cycle_start.elapsed().as_millis() as u64;
+                if elapsed < cyc.max(1) {
+                    std::thread::sleep(std::time::Duration::from_millis(cyc.max(1) - elapsed));
+                }
+            }
+            /* fidelity: rtksvrthread exit — the server thread itself closes
+            every stream and releases the input/output runtime buffers */
+            let mut svr = thread_worker.lock().unwrap();
+            svr.cleanup(MAXSTRRTK);
         }));
         Ok(())
+    }
+
+    /// inspect the live worker while the server is running. Returns None when
+    /// no worker exists (before start or after stop); stopped servers are
+    /// inspected through the facade fields directly because the worker has
+    /// been moved back.
+    pub fn with_worker<R>(&self, f: impl FnOnce(&RtkSvr) -> R) -> Option<R> {
+        self.worker
+            .as_ref()
+            .map(|worker| f(&worker.lock().unwrap()))
     }
 
     /// fidelity: rtksvrcleanup — close the first nstream streams, zero the
@@ -138,7 +174,8 @@ impl RtkSvr {
         self.obsdata = Vec::new();
     }
 
-    /// fidelity: rtksvrstop — idempotent; joins the server thread
+    /// fidelity: rtksvrstop — idempotent; joins the server thread and moves
+    /// its terminal state back into this facade for inspection/restart
     pub fn stop(&mut self) {
         if self.state() == 0 {
             return;
@@ -151,5 +188,15 @@ impl RtkSvr {
             let _ = t.join();
         }
         self.state_shared = None;
+        if let Some(worker) = self.worker.take() {
+            if let Ok(mutex) = Arc::try_unwrap(worker) {
+                let mut inner = mutex.into_inner().unwrap_or_else(|p| p.into_inner());
+                inner.state = 0;
+                inner.state_shared = None;
+                inner.thread = None;
+                inner.worker = None;
+                *self = inner;
+            }
+        }
     }
 }

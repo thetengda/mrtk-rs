@@ -87,8 +87,8 @@ pub struct RtkSvr {
     pub obsdata: Vec<mrtk_rtcm::msm::Obsd>,
     pub solbuf: Vec<Sol>,
     pub nmsg: [[u32; 12]; 3],
-    pub raw: [Raw; 3],
-    pub rtcm: [Rtcm; 3],
+    pub raw: Box<[Raw]>,
+    pub rtcm: Box<[Rtcm]>,
     pub sstat: Sstat,
     pub ftime: [Gtime; 3],
     pub files: [String; 3],
@@ -109,19 +109,31 @@ pub struct RtkSvr {
     pub cmds_periodic: [String; 3],
     pub cmd_reset: String,
     pub bl_reset: f64,
-    /// lifecycle runtime — shared authoritative state + server thread
+    /// lifecycle runtime — shared authoritative state + server thread. During
+    /// a run the configured server object lives inside `worker`; the outer
+    /// object is a control facade, and the worker is moved back on stop.
     pub state_shared: Option<std::sync::Arc<std::sync::atomic::AtomicI32>>,
     pub thread: Option<std::thread::JoinHandle<()>>,
+    pub worker: Option<std::sync::Arc<std::sync::Mutex<RtkSvr>>>,
 }
 
 impl RtkSvr {
-    /// fidelity: rtksvrinit — canonical initial state regardless of prior
-    /// content. in Rust the constructor IS the initialization; a reuse-into
-    /// lane is provided by init_into
-    pub fn new() -> Box<RtkSvr> {
-        let rtk = Rtk::new([0.0; 3], mrtk_rtk::rtk::RtkOptions::default());
-        assert!(rtk.x.len() == rtk.p.len() / rtk.x.len().max(1) || !rtk.x.is_empty());
-        Box::new(RtkSvr {
+    fn decoder_raw_state() -> Box<[Raw]> {
+        (0..3)
+            .map(|_| Raw::default())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
+    fn decoder_rtcm_state() -> Box<[Rtcm]> {
+        (0..3)
+            .map(|_| Rtcm::default())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
+    fn with_decoder_state(raw: Box<[Raw]>, rtcm: Box<[Rtcm]>) -> Self {
+        RtkSvr {
             state: 0,
             cycle: 0,
             nmeacycle: 0,
@@ -133,7 +145,7 @@ impl RtkSvr {
             navsel: 0,
             nsbs: 0,
             nsol: 0,
-            rtk,
+            rtk: Rtk::new([0.0; 3], mrtk_rtk::rtk::RtkOptions::default()),
             prcopt: PrcOpt::default(),
             nb: [0; 3],
             nsb: [0; 2],
@@ -144,8 +156,8 @@ impl RtkSvr {
             obsdata: Vec::new(),
             solbuf: vec![Sol::default(); MAXSOLBUF],
             nmsg: [[0; 12]; 3],
-            raw: std::array::from_fn(|_| Raw::default()),
-            rtcm: std::array::from_fn(|_| Rtcm::default()),
+            raw,
+            rtcm,
             sstat: Sstat::default(),
             ftime: [Gtime::default(); 3],
             files: std::array::from_fn(|_| String::new()),
@@ -170,7 +182,24 @@ impl RtkSvr {
             bl_reset: 0.0,
             state_shared: None,
             thread: None,
-        })
+            worker: None,
+        }
+    }
+
+    /// fidelity: rtksvrinit — canonical initial state regardless of prior
+    /// content. large decoder blocks are built one element at a time so the
+    /// constructor does not place a full upstream-sized array on the caller stack
+    pub fn new() -> Box<RtkSvr> {
+        Box::new(Self::with_decoder_state(
+            Self::decoder_raw_state(),
+            Self::decoder_rtcm_state(),
+        ))
+    }
+
+    /// control facade left behind while the configured worker runs. Decoder
+    /// state is empty because all operational access goes through the worker.
+    pub(crate) fn control_placeholder() -> Self {
+        Self::with_decoder_state(Vec::new().into_boxed_slice(), Vec::new().into_boxed_slice())
     }
 
     /// fidelity: rtksvrinit on arbitrary memory — overwrite any prior content
@@ -182,53 +211,6 @@ impl RtkSvr {
 
 impl Default for RtkSvr {
     fn default() -> Self {
-        RtkSvr {
-            state: 0,
-            cycle: 0,
-            nmeacycle: 0,
-            nmeareq: 0,
-            nmeapos: [0.0; 3],
-            buffsize: 0,
-            format: [0; 3],
-            solopt: [SolOpt::default(), SolOpt::default()],
-            navsel: 0,
-            nsbs: 0,
-            nsol: 0,
-            rtk: Rtk::new([0.0; 3], mrtk_rtk::rtk::RtkOptions::default()),
-            prcopt: PrcOpt::default(),
-            nb: [0; 3],
-            nsb: [0; 2],
-            npb: [0; 3],
-            buff: std::array::from_fn(|_| Vec::new()),
-            sbuf: [Vec::new(), Vec::new()],
-            pbuf: std::array::from_fn(|_| Vec::new()),
-            obsdata: Vec::new(),
-            solbuf: vec![Sol::default(); MAXSOLBUF],
-            nmsg: [[0; 12]; 3],
-            raw: std::array::from_fn(|_| Raw::default()),
-            rtcm: std::array::from_fn(|_| Rtcm::default()),
-            sstat: Sstat::default(),
-            ftime: [Gtime::default(); 3],
-            files: std::array::from_fn(|_| String::new()),
-            obs: std::iter::repeat_with(Obs::default)
-                .take(3 * MAXOBSBUF)
-                .collect(),
-            nav: Nav::default(),
-            nav_eph: vec![Eph::default(); MAXSAT * 4],
-            nav_geph: vec![Geph::default(); NSATGLO * 2],
-            nav_seph: vec![Eph::default(); NSATSBS * 2],
-            sbsmsg: vec![SbsMsgEnt::default(); MAXSBSMSG],
-            stream: std::array::from_fn(|_| Stream::default()),
-            tick: 0,
-            cputime: 0,
-            prcout: 0,
-            nave: 0,
-            rb_ave: [0.0; 3],
-            cmds_periodic: std::array::from_fn(|_| String::new()),
-            cmd_reset: String::new(),
-            bl_reset: 0.0,
-            state_shared: None,
-            thread: None,
-        }
+        Self::with_decoder_state(Self::decoder_raw_state(), Self::decoder_rtcm_state())
     }
 }

@@ -175,15 +175,23 @@ fn run() {
             1, 1024, &strs, &paths, &formats, 0, 0, 0, &[0.0; 3], &prcopt,
         )
         .expect("start");
-        assert_eq!(svr.buffsize, 4096, "effective buffer size floor");
-        for i in 0..3 {
-            assert!(
-                svr.buff[i].len() >= 4096 && svr.pbuf[i].len() >= 4096,
-                "buffer sizes"
-            );
+        let sizes = svr
+            .with_worker(|w| {
+                (
+                    w.buffsize,
+                    (0..3)
+                        .map(|i| (w.buff[i].len(), w.pbuf[i].len()))
+                        .collect::<Vec<_>>(),
+                    (0..2).map(|i| w.sbuf[i].len()).collect::<Vec<_>>(),
+                )
+            })
+            .expect("live worker");
+        assert_eq!(sizes.0, 4096, "effective buffer size floor");
+        for (blen, plen) in sizes.1 {
+            assert!(blen >= 4096 && plen >= 4096, "buffer sizes");
         }
-        for i in 0..2 {
-            assert!(svr.sbuf[i].len() >= 4096, "sbuf sizes");
+        for slen in sizes.2 {
+            assert!(slen >= 4096, "sbuf sizes");
         }
         svr.stop();
         assert_eq!(svr.state(), 0);
@@ -207,23 +215,22 @@ fn run() {
             paths[i] = format!("{}::T", dir.join(names[i]).display());
         }
         start(&mut svr, &prcopt, &strs, &paths, &formats).expect("start");
-        assert_eq!(
-            svr.stream[0].fp.as_ref().unwrap().repmode,
-            0,
-            "rover master"
-        );
-        assert_eq!(svr.stream[1].fp.as_ref().unwrap().repmode, 1, "corr1 slave");
-        assert_eq!(svr.stream[2].fp.as_ref().unwrap().repmode, 1, "corr2 slave");
-        assert_eq!(
-            svr.stream[1].fp.as_ref().unwrap().offset,
-            60,
-            "corr1 offset"
-        );
-        assert_eq!(
-            svr.stream[2].fp.as_ref().unwrap().offset,
-            -20,
-            "corr2 wrapping signed offset"
-        );
+        let sync = svr
+            .with_worker(|w| {
+                (
+                    w.stream[0].fp.as_ref().unwrap().repmode,
+                    w.stream[1].fp.as_ref().unwrap().repmode,
+                    w.stream[2].fp.as_ref().unwrap().repmode,
+                    w.stream[1].fp.as_ref().unwrap().offset,
+                    w.stream[2].fp.as_ref().unwrap().offset,
+                )
+            })
+            .expect("live worker");
+        assert_eq!(sync.0, 0, "rover master");
+        assert_eq!(sync.1, 1, "corr1 slave");
+        assert_eq!(sync.2, 1, "corr2 slave");
+        assert_eq!(sync.3, 60, "corr1 offset");
+        assert_eq!(sync.4, -20, "corr2 wrapping signed offset");
         svr.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
