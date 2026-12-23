@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## MADOCA const_iono_corr PPP constraint fidelity（12-23——task57/第三十七刀落地）
+
+- upstream `const_iono_corr` core 已移植入 `mrtk-ppp::iono_corr`：`-IONOCORR_THRE_H/V/-IONOCORR_REJ_STD/-IONOCORR_COV_RATIO` 覆盖、`prev_qr` ENU rotation convergence skip、GPS/GLO/GAL/QZS system-bias 估计、age≤300s/std≤rejstd/exclusion/missing-correction gates、`v=corr.dly-x[II]-bsys`、H 单点置 1、`var=std²×covratio` 全部按上游顺序生成 virtual rows
+- PPP seam 已落地：`PppOptions.ionocorr/pppopt`、`Ppp.prev_qr`（upstream `sol_t::qr` order，经 float quantization；AR validation pass 用 `Pa`，否则用 float `P`）与 `ppp_epoch` correction 参数。`ppp_res` 只在 prefit 尾部、`opt.ionocorr` 时追加约束，postfit 不追加；postpos 已映射 `ionocorr/pppopt` 字段，但 postprocessing MADOCA correction chain 仍按范围传入 `None`
+- Rust safety/type adaptation 登记：`azel` 仅 upstream trace 使用故不进入 public seam；invalid/negative satellite 与 correction-vector 长度做显式 guard（有效卫星路径语义不变）；MADOCA correction time 仍用 integer seconds（现有 decode 输出均整秒）；`PppIonoCorr::default()` 修正为 zeroed correction table，避免空 Vec 伪 correction store
+- upstream direct synthetic probe oracle（temporary `/tmp` probe，未入库；同 upstream build defines `NFREQ=5/NEXOBS=5`）：默认 `nv=4`，rows `(v,var,nz)` 为 `(0,0.04,11)`、`(-0.0045,0.0484,70)`、`(0,0.0529,106)`、`(0.0045,0.0676,71)`；trace 确认 `bsys GPS/GAL/QZS=0.3050/0.6065/0.7830`，GLO 无 valid row。zero-covariance override `REJ_STD=0.21/COV_RATIO=2.5` 得 `nv=1,var=0.1`；isotropic small covariance skip `nv=0`；ENU-vertical-large 与 ENU-horizontal-large anisotropic covariance均 `nv=4`
+- red-green 证据：新增 golden 初版因 `mrtk_ppp::iono_corr` 不存在编译失败（E0432/E0433）；落地后 direct core、covariance/pppopt gates、missing-store gate 与 synthetic prefit integration 3/3 绿。integration 用几何一致 synthetic dual-frequency measurements，ionocorr off/on 唯一差异为 option：on 车道每颗 GPS iono state 向 correction delta 移动比例 >0.8，`prev_qr` xx/yy/zz 非零
+- conservation：`ionocorr=off` 的 golden PPP series 仍绿；aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）。final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（146 suites, 375 passed, 0 failed）
+- 本刀范围仍不含 generic `satpos_ssr`、MADOCA SSR `corr_meas`、realtime PMODE_PPP shell/receiver conversion、IFLC PPP、postprocessing MADOCA file chain 与 end-to-end MADOCA oracle；这些是后续 SSR primitives→realtime shell 队列
+
 ## MADOCA positioning consumption recon（12-23——task55 勘察定案）
 
 - upstream realtime chain 确认：`rtksvrthread` 每个 rover epoch 调 `rtkpos`；`rtkpos` 先跑 rover SPP seed，`mode>=PMODE_PPP_KINEMA(6)` 时用该 fresh `rtk->sol.rr` 先执行 `miono_get_corr(rtk->sol.rr, nav)`，再 `pppos`。epoch 结束后 realtime/post 都把 `rtk->sol.qr` 拷入 `rtk->prev_qr`，供下一历元 `const_iono_corr` 的 horizontal/vertical convergence gate 使用

@@ -16,4 +16,5 @@
 //!   x[5+s-1]   slant iono per sat  — II(s)=NP+NC+NT+(s)-1
 //!   x[NR+MAXSAT*f+(s-1)] phase bias per sat per freq (m) — IB
 pub mod ar;
+pub mod iono_corr;
 pub mod ppp;

@@ -85,6 +85,10 @@ pub struct PppOptions {
     /// enable PPP-AR integer resolution — upstream default modear=FIXHOLD passes the
     /// ARMODE_CONT gate, so AR is on by default in the reference pipeline
     pub ar: bool,
+    /// MADOCA-PPP L6D ionospheric correction constraints — fidelity: opt.ionocorr
+    pub ionocorr: bool,
+    /// PPP option string carrying -IONOCORR_* overrides — fidelity: opt.pppopt
+    pub pppopt: String,
 }
 
 impl Default for PppOptions {
@@ -99,6 +103,8 @@ impl Default for PppOptions {
             armaxiter: 1,
             elmaskar: 0.0,
             ar: true,
+            ionocorr: false,
+            pppopt: String::new(),
         }
     }
 }
@@ -144,6 +150,9 @@ pub struct Ppp {
     /// prev_time), zero on the first epoch so no process noise is applied there)
     pub prev_time: Option<Gtime>,
     pub ssat: Vec<PppSsat>,
+    /// previous solution covariance in upstream sol_t::qr order — fidelity:
+    /// rtk->prev_qr, copied from the float-precision solution covariance each epoch
+    pub prev_qr: [f64; 6],
     /// last AR ratio-test value (fidelity: rtk->sol.ratio)
     pub ratio: f32,
     /// AR iterations used (fidelity: rtk->sol.age)
@@ -189,6 +198,7 @@ impl Ppp {
             osb_code: Vec::new(),
             osb_phase: Vec::new(),
             ssat: vec![PppSsat::default(); MAXSAT],
+            prev_qr: [0.0; 6],
             ratio: 0.0,
             age: 0.0,
         }
@@ -639,6 +649,7 @@ pub fn ppp_epoch(
     dts: &[f64],
     rr0: &[f64; 3],
     dtr: &[f64; NC],
+    iono_corr: Option<&mrtk_nav::pppiono::PppIonoCorr>,
 ) -> Option<([f64; 3], u8)> {
     let n = obs.len();
     if n < 4 {
@@ -707,7 +718,7 @@ pub fn ppp_epoch(
     for _iter in 0..MAX_ITER {
         xp.copy_from_slice(&ppp.x);
         pp.copy_from_slice(&ppp.p);
-        let (nv, v, h, r, _pos_ecef) = ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc);
+        let (nv, v, h, r, _pos_ecef) = ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc, iono_corr);
         if std::env::var("PPP_DEBUG").is_ok() {
             let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
             eprintln!("ppp iter nv={} vmax={:.2} x0={:.2}", nv, vmax, xp[0]);
@@ -792,14 +803,15 @@ pub fn ppp_epoch(
         // diagnostic: extra re-linearized updates within the epoch (PPP_MULTI=count)
         if let Ok(mc) = std::env::var("PPP_MULTI") {
             for _ in 0..mc.parse::<usize>().unwrap_or(0) {
-                let (nvx, vx, hx, rx, _) = ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc);
+                let (nvx, vx, hx, rx, _) =
+                    ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc, iono_corr);
                 if nvx == 0 || !filter_update(&mut xp, &mut pp, &hx, &vx, &rx, nvx) {
                     break;
                 }
             }
         }
         // postfit residuals — ppp_res excludes the worst outlier satellite and reports failure
-        let (nv2, _v2, _h2, _r2, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc);
+        let (nv2, _v2, _h2, _r2, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc, iono_corr);
         if nv2 > 0 {
             ok = true;
             break;
@@ -918,7 +930,8 @@ pub fn ppp_epoch(
     };
     let mut ar_valid = false;
     if ret > 0 {
-        let (nv9, _v9, _h9, _r9, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc.clone());
+        let (nv9, _v9, _h9, _r9, _) =
+            ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc.clone(), iono_corr);
         if nv9 > 0 {
             ppp.xa.copy_from_slice(&xp);
             ppp.pa.copy_from_slice(&pp);
@@ -933,6 +946,18 @@ pub fn ppp_epoch(
     } else {
         ppp.x.clone()
     };
+    /* fidelity: rtksvr/postproc copy sol.qr into prev_qr after every positioning
+    epoch. update_stat writes qr from Pa whenever the validated AR covariance is
+    used and otherwise from P; both paths pass through float solution precision. */
+    let cov = if ar_valid { &ppp.pa } else { &ppp.p };
+    ppp.prev_qr = [
+        cov[0] as f32 as f64,
+        cov[1 + NX] as f32 as f64,
+        cov[2 + 2 * NX] as f32 as f64,
+        cov[1] as f32 as f64,
+        cov[2 + NX] as f32 as f64,
+        cov[2] as f32 as f64,
+    ];
     Some(([out[0], out[1], out[2]], quality))
 }
 
@@ -1305,6 +1330,7 @@ fn ppp_res(
     dts: &[f64],
     x: &[f64],
     exc: &mut [bool],
+    iono_corr: Option<&mrtk_nav::pppiono::PppIonoCorr>,
 ) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>, [f64; 3]) {
     let n = obs.len();
     // fidelity: upstream ppppos tidecorr path — tidedisp displaces the receiver
@@ -1324,7 +1350,7 @@ fn ppp_res(
     let pos = ecef2pos(&rr);
     let mut v = Vec::new();
     let mut msat = Vec::new(); // satellite index per measurement row, for postfit exclusion
-    let mut h = vec![0.0; NX * n * NFREQ * 2];
+    let mut h = vec![0.0; NX * (n * NFREQ * 2 + MAXSAT)];
     let mut rvec = Vec::new();
     let mut nv = 0;
     let zazel0 = [0.0f64, std::f64::consts::PI / 2.0];
@@ -1568,6 +1594,28 @@ fn ppp_res(
             return (0, Vec::new(), Vec::new(), Vec::new(), rr);
         }
     }
+    // fidelity: ppp_res tail — prefit appends the MADOCA-PPP L6D virtual
+    // ionosphere constraints after ordinary measurement rejection and before R
+    // assembly. Postfit calls (post!=0 upstream) do not carry these rows.
+    if prefit && ppp.opt.ionocorr {
+        let rows = crate::iono_corr::const_iono_corr(
+            obs,
+            iono_corr,
+            exc,
+            &rr,
+            x,
+            &ppp.prev_qr,
+            &ppp.opt.pppopt,
+        );
+        for row in 0..rows.nv() {
+            let dst = nv * NX;
+            h[dst..dst + NX].copy_from_slice(&rows.h[row * NX..(row + 1) * NX]);
+            v.push(rows.v[row]);
+            rvec.push(rows.var[row]);
+            nv += 1;
+        }
+    }
+
     // assemble R as diagonal
     let mut rmat = vec![0.0; nv * nv];
     for (i2, vv) in rvec.iter().enumerate() {

@@ -63,11 +63,23 @@ impl Default for MionoRegion {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PppIonoCorr {
     pub t0: Vec<i64>,
     pub dly: Vec<f64>,
     pub std: Vec<f64>,
+}
+
+impl Default for PppIonoCorr {
+    fn default() -> Self {
+        // upstream allocates the MAXSAT correction table with nav_t/pppiono_t;
+        // an empty Vec here would not represent a valid correction store
+        PppIonoCorr {
+            t0: vec![0; MIONO_MAXSAT],
+            dly: vec![0.0; MIONO_MAXSAT],
+            std: vec![0.0; MIONO_MAXSAT],
+        }
+    }
 }
 
 /// fidelity: pppiono_t — correction + lazily-allocated region table
@@ -83,11 +95,7 @@ pub struct PppIono {
 impl Default for PppIono {
     fn default() -> Self {
         PppIono {
-            corr: PppIonoCorr {
-                t0: vec![0; MIONO_MAXSAT],
-                dly: vec![0.0; MIONO_MAXSAT],
-                std: vec![0.0; MIONO_MAXSAT],
-            },
+            corr: PppIonoCorr::default(),
             re: std::iter::repeat_with(|| None)
                 .take(MIONO_MAX_RID)
                 .collect(),

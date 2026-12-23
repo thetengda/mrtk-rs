@@ -124,6 +124,12 @@
 - 下一刀最小 red-green：`mrtk-ppp` 的 `const_iono_corr` core + prefit integration。upstream extern 可用 direct synthetic probe 精确比对 nv/v/H/var/bsys 与 gates；`ionocorr=off` 车道不变
 - 后续次序：generic SSR positioning primitives → realtime PMODE_PPP shell/conversion/prev_qr → SBF L6D+L6E MADOCA PPP-AR/IONO end-to-end；LG290P float oracle 另需 IFLC PPP combination，不作为第一 realtime oracle
 
+**P2 第三十七刀状态（12-23 MADOCA `const_iono_corr` PPP constraint core 落地）**：
+- `mrtk-ppp` 新增 upstream `const_iono_corr`：system-bias 估计、age/std/exclusion gates、`-IONOCORR_*` overrides、ENU `prev_qr` convergence skip 与 virtual rows v/H/var；`ionocorr/pppopt/prev_qr/correction` seam 已接入 prefit residual 尾部，postfit 不追加
+- upstream direct synthetic oracle：`nv=4` rows `(v,var,nz)` `(0,0.04,11)/(-0.0045,0.0484,70)/(0,0.0529,106)/(0.0045,0.0676,71)`，`bsys=0.3050/0.6065/0.7830`；override `nv=1,var=0.1`；small covariance skip、ENU anisotropic non-skip 均一致
+- synthetic PPP integration 证明 constraints 只在 `ionocorr=on` 时改变 iono states；`ionocorr=off` PPP/post lanes 与 aligned replay 守恒（122/122 `(Q,ns)` exact/max3d `0.000111m`）
+- 剩余：generic `satpos_ssr`、SSR `corr_meas`、realtime PMODE_PPP shell/receiver conversion、IFLC PPP、postprocessing MADOCA chain、SBF L6D+L6E end-to-end oracle
+
 **P2 第三十六刀状态（12-23 QGC HAS/B2B correction redirection 落地）**：
 - upstream service ownership 对齐：restart 先丢 stale HAS/B2B context，再按 `correction=gal-has(4)/bds-b2b(5)` 独占分配；server nav selection 同步 B2B→BDS B-CNAV1、PVS→GAL F/NAV（receiver-decoder-side CNAV selection 随缺失 SBF lane 延期）
 - QGC ret14/ret18 接入 service decode/completion copy：B2B raw message→`b2b_input_msg`，receiver-recovered HAS MT1→`has_input_msg`；copy gate 为 upstream input-update+iod consistency+1ms freshness，复制入 `nav.ssr_ch[0]` 并消费 service-side update

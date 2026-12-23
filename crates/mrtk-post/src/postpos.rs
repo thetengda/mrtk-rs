@@ -474,6 +474,8 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
         thresar: [pop.thresar[0], pop.thresar[1]],
         elmaskar: pop.elmaskar,
+        ionocorr: pop.ionocorr != 0,
+        pppopt: pop.pppopt.clone(),
         ..PppOptions::default()
     });
     // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m
@@ -668,7 +670,8 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
             }
         }
-        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr) {
+        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr, None)
+        {
             prev_sol = Some(rr);
             last_time = Some(time);
             out.push(Sol {

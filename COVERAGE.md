@@ -12,7 +12,7 @@ upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判�
 | claslib_ssr2obs/ssr2osr | 8 | ❌ 生成侧未移植（规格在 NFREQ3_PLAN.md） |
 | rtkrcv/rtkrcv_rt 实时 | 60 | ❌ 实时回放框架未建（最大单项缺口） |
 | igs_ppp/igs | 36 | 🟡 主干复现——变体未逐项 |
-| madoca | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 已勘察分解（先 const_iono_corr core），集成 harness 未建 |
+| madoca | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 的 const_iono_corr core+prefit integration 已落地，generic SSR primitives/realtime shell 与集成 harness 未建 |
 | has | 11 | ❌ 同上 |
 | b2b | 5 | ❌ 同上 |
 | pvs/recvbias/misc | ~10 | ❌ 未启动 |
@@ -46,7 +46,7 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 
 ## 下一窗口价值序（12-23 终态——详 TASKS.md 队列）
 1. 收敛瞬态跨引擎公共病+9 状态动力学手术（规格全档 NFREQ3_PLAN.md）
-2. rtksvr/stream 子系统（aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux/weekref rollover-anchor/raw CLAS non-PPP decode/QGC embedded RTCM mirror/MADOCA L6D ret16 redirection/MADOCA L6E SSR ownership-update/QGC HAS-B2B correction redirection 已收口；剩余完整 2ch merge/console/NMEA/stat/MADOCA positioning consumption/HAS-B2B positioning consumption/SBF HAS-B2B receiver staging/PVS 等实时面）
+2. rtksvr/stream 子系统（aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux/weekref rollover-anchor/raw CLAS non-PPP decode/QGC embedded RTCM mirror/MADOCA L6D ret16 redirection/MADOCA L6E SSR ownership-update/QGC HAS-B2B correction redirection 已收口；剩余完整 2ch merge/console/NMEA/stat/MADOCA SSR positioning primitives/realtime PPP shell/HAS-B2B positioning consumption/SBF HAS-B2B receiver staging/PVS 等实时面）
 3. ssr2obs 生成侧移植
 4. sf/f9p 垂直/l1cl5 稳态深水区
 
