@@ -438,6 +438,47 @@ fn tideopt_mask(mode: i32) -> i32 {
 }
 
 impl MeasAssembler {
+    /// raw observation inputs for the upstream udstate_ppp lane. Unlike the
+    /// corrected-measurement assembler this deliberately does not apply ISB or
+    /// correction-validity gates: upstream udbias/detslp run before correction
+    /// retrieval on the receiver observations themselves.
+    pub fn udstate_obs(obs: &[MeasObs], plan: &SigPlan) -> (BiasObs, Vec<SlipObs>, Vec<DdresObs>) {
+        let mut bias = vec![Vec::new(); NF];
+        let mut slips = Vec::new();
+        let mut sats = Vec::new();
+        for o in obs {
+            let Some((sys_enum, _)) = mrtk_io::sig::satno2sysprn(o.sat) else {
+                continue;
+            };
+            let sysc = navsys_code(sys_enum) as u32;
+            let mut lam = [0.0; NF];
+            for (f, lami) in lam.iter_mut().enumerate() {
+                *lami = sat_lambda(sysc, f, ' ', 0, Some(plan));
+                bias[f].push((o.sat, o.l[f], o.p[f], *lami));
+            }
+            slips.push(SlipObs {
+                sat: o.sat,
+                l: o.l.to_vec(),
+                lli: o.lli.to_vec(),
+                lam: lam.to_vec(),
+            });
+            // udion/udbias need the raw satellite list before corrected
+            // measurement assembly exists. Geometric fields stay zero: this
+            // vector is consumed only by the time-update half of the epoch.
+            sats.push(DdresObs {
+                sat: o.sat,
+                sys: sysc as i32,
+                y: vec![0.0; NF * 2],
+                e: [0.0; 3],
+                azel: [0.0; 2],
+                lam: lam.to_vec(),
+                lock: vec![0; NF],
+                slip: vec![0; NF],
+            });
+        }
+        (bias, slips, sats)
+    }
+
     /// fidelity: the per-epoch `clas_osr_satcorr_update` sweep in ppp_rtk_pos.
     /// It is deliberately outside the valid-observation loop: boundary state
     /// must advance even for satellites or epochs that later fail a residual

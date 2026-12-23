@@ -1,5 +1,20 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime udstate warmup/order fidelity（12-23——第二十一刀落地）
+
+**落地**：
+- realtime PPP-RTK 恢复 upstream `ppp_rtk_pos` 的真实顺序：每个 rover epoch 先运行 `udstate_ppp`（position/trop/bias/iono），再用更新后的 `rtk->x` 做 grid selection、correction retrieval 与 measurement assembly；改正尚不可用时 warmup 也持续推进，不再在首个 correction-valid epoch 冷启动滤波器
+- `ppp_rtk_epoch` 拆成 `ppp_rtk_time_update` 与 measurement/AR 半段；post-processing all-in-one 车道保持原接口，realtime rtksvr 使用 upstream 分裂车道
+- realtime `udbias/detslp/udion` 输入改用 raw rover observations，不用改正后测量快照；`udstate` 顺序校正为 upstream `udpos → udtrop → udbias → udion`
+- 删除对角-only `NO_RESEED` 反例实验：upstream 的大方差 reset 走 `initx`，同时重置 position/velocity/acceleration 并清空交叉协方差；Rust 现在让自然 `udpos` reset 发生，不再保留非物理 position-velocity cross-covariance
+**验证实录**：
+- 349 aligned replay 中 upstream trace `x(0)` 直接对照：TOW5717 warmup 后 Rust ECEF state 为 `(-3957237.4825,3310369.9770,3737530.1358)`，velocity `(0.0112,-0.0108,0.0094)`，与 upstream 显示精度逐位一致；TOW5718 acceleration `(0.0013,-0.0011,-0.0001)` 也逐位一致，位置差约 1.5cm
+- 同一 replay 在 5717-5736 float 期与 upstream oracle 位置差约数 mm 到 1cm；5718 原先由错误 cross-covariance 造成的 53m transient 消失
+- 修正 `udbias/udion` 顺序后 full-AR nb/ratio 进入 upstream 同量级：TOW5722 Rust nb14/ratio1.13/thres2.02，upstream PAR 首轮 nb12/ratio1.32/thres2.15；pair-set 差异仍是 task29 深水区，不用时间门伪造
+**延期/注意**：
+- aligned replay 仍未收官：`CORRMAT_T=0` 实验显示 Rust 会在 5722 经 PAR 错 fix；dropout 约 5755-5759 与 upstream 不符；base+delta composition、NFREQ3/Galileo slot 语义和 correction maturity 仍需 oracle 级裁决
+- 本刀提交不包含 `golden_rtksvr_aligned_replay_utest`、replay349 夹具或临时 probe；这些仍属 task28/29
+
 ## CLAS phase-windup/AR bookkeeping fidelity（12-23——第二十刀落地）
 
 **落地**：

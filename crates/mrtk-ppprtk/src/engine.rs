@@ -233,7 +233,7 @@ fn postfix_chi_sq(
     }
 }
 
-pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
+pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
     let nx = eng.layout.nx();
     let tt = if eng.prev_time == 0.0 {
         0.0
@@ -248,7 +248,7 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
     for ss in eng.ssat.iter_mut() {
         ss.vsat.fill(false);
     }
-    // ---- time update chain (fidelity: udstate_ppp order — pos/trop/iono/bias)
+    // ---- time update chain (fidelity: udstate_ppp order — pos/trop/bias/iono)
     let fresh = udpos(
         &mut eng.x,
         &mut eng.p,
@@ -258,27 +258,6 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         inp.dynamics,
         inp.stats_tconstiono,
     );
-    // experiment: upstream probe shows P0/P1/P2 pre-update exactly VAR_POS
-    // every epoch — positions re-seed variance-wise per epoch in the upstream
-    // kinematic lane (mechanism under forensic review — ledger). replicate the
-    // effect to test whether convergence behavior transforms
-    // fidelity: upstream kinematic-lane covariance inflation keeps the position
-    // correctable every epoch (probe: pre-update P diag == VAR_POS) — default on;
-    // NO_RESEED disables for forensic comparison
-    if std::env::var("VAR_DEBUG").is_ok() {
-        let v = (eng.p[0] + eng.p[1 + nx] + eng.p[2 + 2 * nx]) / 3.0;
-        eprintln!(
-            "VARDBG t={:.0} var={:.3} fresh={}",
-            inp.time_gps_s, v, fresh
-        );
-    }
-    if std::env::var("NO_RESEED").is_err() && !fresh {
-        for i in 0..3usize {
-            if i < nx {
-                eng.p[i + i * nx] = crate::udstate::VAR_POS;
-            }
-        }
-    }
     if eng.layout.nt > 0 {
         udtrop(
             &mut eng.x,
@@ -289,23 +268,6 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
             inp.std2_trop,
             inp.prn2_trop,
             inp.trop_estg,
-        );
-    }
-    if eng.layout.ni > 0 {
-        let obs_sats: Vec<i32> = inp.obs.iter().map(|o| o.sat).collect();
-        let els: Vec<f64> = eng.ssat.iter().map(|s| s.el).collect();
-        let outc_max: Vec<u32> = (0..300).map(|_| 0).collect();
-        udion(
-            &mut eng.x,
-            &mut eng.p,
-            &mut eng.q,
-            &eng.layout,
-            nx,
-            tt.max(1.0),
-            &obs_sats,
-            &els,
-            &outc_max,
-            &inp.udion_params,
         );
     }
     // slip detection then bias update
@@ -364,6 +326,38 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         eng.ssat[i].lock = sb.lock.clone();
         eng.ssat[i].outc = sb.outc.clone();
     }
+    if eng.layout.ni > 0 {
+        let obs_sats: Vec<i32> = inp.obs.iter().map(|o| o.sat).collect();
+        let els: Vec<f64> = eng.ssat.iter().map(|s| s.el).collect();
+        let outc_max: Vec<u32> = (0..300).map(|_| 0).collect();
+        udion(
+            &mut eng.x,
+            &mut eng.p,
+            &mut eng.q,
+            &eng.layout,
+            nx,
+            tt.max(1.0),
+            &obs_sats,
+            &els,
+            &outc_max,
+            &inp.udion_params,
+        );
+    }
+    // fidelity: rtkpos recomputes tt every rover epoch even when correction
+    // retrieval subsequently fails. Keep the epoch clock here so long correction
+    // outages propagate as repeated 1 s updates rather than one large jump.
+    eng.prev_time = inp.time_gps_s;
+    fresh
+}
+
+fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update: bool) {
+    let nx = eng.layout.nx();
+    let nf = inp.ddopt.nf;
+    let fresh = if run_time_update {
+        ppp_rtk_time_update(eng, inp)
+    } else {
+        false
+    };
     if fresh && inp.obs.is_empty() {
         eng.sol.stat = SOLQ_NONE;
         return;
@@ -1675,6 +1669,19 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         );
     }
     eng.prev_time = inp.time_gps_s;
+}
+
+/// one epoch of the PPP-RTK filter, including the upstream udstate_ppp time
+/// update. Existing post-processing callers use this all-in-one lane.
+pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
+    ppp_rtk_epoch_impl(eng, inp, true)
+}
+
+/// measurement/AR half of one epoch after `ppp_rtk_time_update` has already
+/// run. Realtime PPP-RTK needs this split because upstream performs the time
+/// update before correction retrieval and measurement assembly.
+pub fn ppp_rtk_epoch_after_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) {
+    ppp_rtk_epoch_impl(eng, inp, false)
 }
 
 fn lambda_search(

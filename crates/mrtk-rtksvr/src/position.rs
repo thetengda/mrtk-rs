@@ -278,65 +278,10 @@ impl RtkSvr {
         let single_stat = if sppok { SOLQ_SINGLE } else { SOLQ_NONE };
         let sol_time = self.sol.time;
         let t = obs.data[0].time.sec as f64 + obs.data[0].time.frac;
-        let seed_from_filter = self
-            .ppprtk_engine
-            .as_ref()
-            .map(|e| e.x.first().copied().unwrap_or(0.0) != 0.0)
-            .unwrap_or(false);
-        let seed_rr = if seed_from_filter {
-            let e = self.ppprtk_engine.as_ref().unwrap();
-            [e.x[0], e.x[1], e.x[2], 0.0, 0.0, 0.0]
-        } else {
-            self.sol.rr
-        };
-        let rr3 = [seed_rr[0], seed_rr[1], seed_rr[2]];
-        let pos = ecef2pos(&rr3);
-        if !self.prepare_clas_correction(0, [pos[0], pos[1]], t) {
-            self.sol.stat = single_stat;
-            return true;
-        }
-        let Some((corr, grid)) = self.clas_correction_snapshot(0) else {
-            self.sol.stat = single_stat;
-            return true;
-        };
         let meas_obs = self.rover_meas_obs(obs);
+        let (raw_bias_obs, raw_slip_obs, raw_ud_sats) =
+            mrtk_ppprtk::meas::MeasAssembler::udstate_obs(&meas_obs, &self.prcopt.sigplan);
         let elmin = self.prcopt.elmin;
-        let tidecorr = mrtk_ppprtk::meas::TideCfg {
-            mode: self.prcopt.tidecorr,
-            station_odisp: if self.prcopt.odisp[0].iter().any(|v| *v != 0.0) {
-                Some(self.prcopt.odisp[0].as_slice())
-            } else {
-                None
-            },
-            oloads: Some(self.oloads.as_slice()),
-        };
-        let epoch = {
-            let nav = &self.nav;
-            let plan = &self.prcopt.sigplan;
-            let rcv_pcv = self.rcv_pcv.as_ref();
-            let isb = self.isb.as_ref();
-            self.meas_asm.assemble_epoch(
-                &meas_obs,
-                &corr,
-                &grid,
-                nav,
-                plan,
-                rr3,
-                elmin,
-                &tidecorr,
-                self.prcopt.posopt,
-                rcv_pcv,
-                isb,
-            )
-        };
-        let Some(epoch) = epoch else {
-            self.sol.stat = single_stat;
-            return true;
-        };
-        let Some(engine) = self.ppprtk_engine.as_mut() else {
-            self.sol.stat = SOLQ_NONE;
-            return false;
-        };
         let nf = self.prcopt.nf.clamp(1, 3) as usize;
         let err_phase = if self.prcopt.err[1] > 0.0 {
             self.prcopt.err[1]
@@ -372,20 +317,7 @@ impl RtkSvr {
             }
             v
         };
-        let reasm_data = epoch.reasm.clone();
-        let tide_disp = epoch.tide_disp;
-        let time = obs.data[0].time;
-        let reasm_closure = move |rr_new: &[f64; 3]| -> Vec<mrtk_ppprtk::ddres::DdresObs> {
-            mrtk_ppprtk::meas::MeasAssembler::reassemble(
-                &reasm_data,
-                *rr_new,
-                tide_disp,
-                elmin,
-                time,
-            )
-            .0
-        };
-        let inp = mrtk_ppprtk::engine::EpochInput {
+        let mut inp = mrtk_ppprtk::engine::EpochInput {
             adaptive_iono: self.prcopt.ionoopt == 9,
             forgetion: if self.prcopt.forgetion > 0.0 {
                 self.prcopt.forgetion
@@ -406,11 +338,11 @@ impl RtkSvr {
             partial_ar: self.prcopt.posopt[6] != 0,
             dynamics: self.prcopt.dynamics != 0,
             time_gps_s: t,
-            sol_rr: seed_rr,
-            obs: epoch.obs,
-            bias_obs: epoch.bias_obs,
-            slip_obs: epoch.slip_obs,
-            tropmapf_base: epoch.tropmapf_base,
+            sol_rr: self.sol.rr,
+            obs: raw_ud_sats,
+            bias_obs: raw_bias_obs,
+            slip_obs: raw_slip_obs,
+            tropmapf_base: Vec::new(),
             ddopt: mrtk_ppprtk::ddres::DdresOpt {
                 nf,
                 iono_est: true,
@@ -499,9 +431,98 @@ impl RtkSvr {
                 30.0
             },
             minamb: self.prcopt.minamb.max(1) as usize,
-            reassemble: Some(&reasm_closure),
+            reassemble: None,
         };
-        mrtk_ppprtk::engine::ppp_rtk_epoch(engine, &inp);
+
+        // fidelity: udstate_ppp runs on every rover epoch before grid/correction
+        // retrieval, even when the correction bank cannot yet supply a usable
+        // snapshot. This warmup propagates the kinematic position/iono/trop/bias
+        // states from the first epochs instead of cold-seeding the filter at the
+        // first correction-valid epoch.
+        {
+            let Some(engine) = self.ppprtk_engine.as_mut() else {
+                self.sol.stat = SOLQ_NONE;
+                return false;
+            };
+            mrtk_ppprtk::engine::ppp_rtk_time_update(engine, &inp);
+        }
+        let filter_rr = self
+            .ppprtk_engine
+            .as_ref()
+            .map(|e| [e.x[0], e.x[1], e.x[2]])
+            .unwrap_or([0.0; 3]);
+        let rr3 = if filter_rr.iter().any(|v| *v != 0.0) {
+            filter_rr
+        } else {
+            [self.sol.rr[0], self.sol.rr[1], self.sol.rr[2]]
+        };
+        let pos = ecef2pos(&rr3);
+        if !self.prepare_clas_correction(0, [pos[0], pos[1]], t) {
+            self.sol.stat = single_stat;
+            return true;
+        }
+        let Some((corr, grid)) = self.clas_correction_snapshot(0) else {
+            self.sol.stat = single_stat;
+            return true;
+        };
+        let tidecorr = mrtk_ppprtk::meas::TideCfg {
+            mode: self.prcopt.tidecorr,
+            station_odisp: if self.prcopt.odisp[0].iter().any(|v| *v != 0.0) {
+                Some(self.prcopt.odisp[0].as_slice())
+            } else {
+                None
+            },
+            oloads: Some(self.oloads.as_slice()),
+        };
+        let epoch = {
+            let nav = &self.nav;
+            let plan = &self.prcopt.sigplan;
+            let rcv_pcv = self.rcv_pcv.as_ref();
+            let isb = self.isb.as_ref();
+            self.meas_asm.assemble_epoch(
+                &meas_obs,
+                &corr,
+                &grid,
+                nav,
+                plan,
+                rr3,
+                elmin,
+                &tidecorr,
+                self.prcopt.posopt,
+                rcv_pcv,
+                isb,
+            )
+        };
+        let Some(epoch) = epoch else {
+            self.sol.stat = single_stat;
+            return true;
+        };
+        let reasm_data = epoch.reasm.clone();
+        let tide_disp = epoch.tide_disp;
+        let time = obs.data[0].time;
+        let reasm_closure = move |rr_new: &[f64; 3]| -> Vec<mrtk_ppprtk::ddres::DdresObs> {
+            mrtk_ppprtk::meas::MeasAssembler::reassemble(
+                &reasm_data,
+                *rr_new,
+                tide_disp,
+                elmin,
+                time,
+            )
+            .0
+        };
+        inp.obs = epoch.obs;
+        inp.bias_obs = epoch.bias_obs;
+        inp.slip_obs = epoch.slip_obs;
+        inp.tropmapf_base = epoch.tropmapf_base;
+        inp.reassemble = Some(&reasm_closure);
+        {
+            let Some(engine) = self.ppprtk_engine.as_mut() else {
+                self.sol.stat = SOLQ_NONE;
+                return false;
+            };
+            mrtk_ppprtk::engine::ppp_rtk_epoch_after_time_update(engine, &inp);
+        }
+        let engine = self.ppprtk_engine.as_ref().unwrap();
         if engine.sol.stat == mrtk_ppprtk::engine::SOLQ_NONE {
             self.sol.stat = single_stat;
             return true;
