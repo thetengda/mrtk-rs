@@ -1649,16 +1649,14 @@ pub fn process_epoch(
             );
         }
     }
-    // store rover azel in ssat and increment lock counters for tracked sats
+    // store rover azel in ssat — fidelity: upstream increments lock ONLY in the
+    // post-filter ambiguity-control block (rtkpos.c:2150/vrs.c:2406); a second
+    // increment here doubled the rate and pairing opened ~2x early (epoch-1 fix
+    // vs upstream epoch-5)
     for i in 0..ns {
         let si = sat[i] as usize - 1;
         rtk.ssat[si].azel[0] = azel[iu[i] * 2];
         rtk.ssat[si].azel[1] = azel[1 + iu[i] * 2];
-        for k in 0..NFREQ {
-            if rover[iu[i]].l[k] != 0.0 && base[ir[i]].l[k] != 0.0 {
-                rtk.ssat[si].lock[k] += 1;
-            }
-        }
     }
     udbias(rtk, tt, rover, base, &sat, &iu, &ir, ns);
     // measurement update on local copies, iterating zdres+ddres+filter (fidelity: relpos)
