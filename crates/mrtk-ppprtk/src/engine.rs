@@ -49,6 +49,9 @@ pub struct PppRtkEngine {
     pub q: Vec<f64>,
     pub xa: Vec<f64>,
     pub pa: Vec<f64>,
+    /// row width of the last validated fixed-solution covariance in `pa`
+    /// (upstream rtk->na after resamb_LAMBDA); zero until a fix validates
+    pub na_ar: usize,
     /// time since last update
     pub tt: f64,
     /// per-satellite tracking state
@@ -88,6 +91,7 @@ impl PppRtkEngine {
             q: vec![0.0; nx * nx],
             xa: vec![0.0; nx],
             pa: vec![0.0; nx * nx],
+            na_ar: 0,
             tt: 0.0,
             ssat: (0..300)
                 .map(|_| crate::resamb::SsatAr {
@@ -1531,6 +1535,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                     for (i, &v) in res_final.xa.iter().enumerate() {
                         eng.xa[i] = v;
                     }
+                    eng.pa.fill(0.0);
+                    for (i, &v) in res_final.pa.iter().enumerate() {
+                        eng.pa[i] = v;
+                    }
+                    eng.na_ar = (res_final.pa.len() as f64).sqrt() as usize;
                     eng.sol.stat = SOLQ_FIX;
                     eng.float_count = 0;
                     // fidelity: successful validation marks the pair members

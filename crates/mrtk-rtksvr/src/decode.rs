@@ -303,6 +303,20 @@ impl RtkSvr {
     /// epoch (falling back to the latest L6 epoch), bridge short gaps from the
     /// backup snapshot and apply the resulting global SSR table. Measurement
     /// correction assembly itself is the next positioning lane.
+    /// clone the rover-epoch correction/grid snapshot prepared by
+    /// `prepare_clas_correction`; positioning consumes a stable copy while the
+    /// input thread's decoder state remains authoritative
+    pub fn clas_correction_snapshot(
+        &self,
+        ch: usize,
+    ) -> Option<(mrtk_clas::corr::ClasCorr, mrtk_clas::gridsel::ClasGrid)> {
+        let chst = self.clas.as_ref()?.get(ch)?;
+        if !chst.current.in_use {
+            return None;
+        }
+        Some((chst.current.clone(), chst.grid))
+    }
+
     pub fn prepare_clas_correction(&mut self, ch: usize, pos_llh: [f64; 2], obs_time: f64) -> bool {
         let nn = self.select_clas_grid(ch, pos_llh, 0);
         let mut snapshot = None;

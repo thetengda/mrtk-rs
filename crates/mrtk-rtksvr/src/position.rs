@@ -5,7 +5,7 @@
 //! solution record, rtksvr owns `sol` and the SPP warm-start state directly.
 
 use crate::svr::{RtkSvr, MAXSOLBUF};
-use mrtk_core::coord::CLIGHT;
+use mrtk_core::coord::{ecef2pos, CLIGHT};
 use mrtk_core::time::timeset;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_nav::satpos::NavSys;
@@ -17,6 +17,7 @@ use mrtk_stream::stream::{strwrite, tickget};
 pub const SOLQ_NONE: i32 = 0;
 pub const SOLQ_SINGLE: i32 = 5;
 pub const PMODE_SINGLE: i32 = 0;
+pub const PMODE_PPP_RTK: i32 = 9;
 const IONOOPT_BRDC: i32 = 1;
 const IONOOPT_IFLC: i32 = 3;
 const TROPOPT_SAAS: i32 = 1;
@@ -60,6 +61,13 @@ impl RtkSvr {
         if self.prcopt.mode != PMODE_SINGLE {
             return false;
         }
+        self.spp_seed(obs)
+    }
+
+    /// rover SPP seed shared by upstream rtkpos. PMODE_SINGLE returns here;
+    /// PPP-RTK uses the same solution as the filter cold-start seed and grid
+    /// anchor before entering the PPP-RTK measurement chain.
+    fn spp_seed(&mut self, obs: &Obs) -> bool {
         let spobs = self.rover_spp_obs(obs);
         if spobs.is_empty() {
             self.sol = Sol::default();
@@ -108,6 +116,316 @@ impl RtkSvr {
         true
     }
 
+    /// convert rover rows of the merged realtime epoch into the assembler's
+    /// observation shape. Receiver-native decoders already store upstream
+    /// OBSCODES indices in the configured semantic signal-plan slots.
+    fn rover_meas_obs(&self, obs: &Obs) -> Vec<mrtk_ppprtk::meas::MeasObs> {
+        obs.data
+            .iter()
+            .take(obs.n)
+            .filter(|d| d.rcv == 1)
+            .map(|d| mrtk_ppprtk::meas::MeasObs {
+                time: d.time,
+                sat: d.sat,
+                code: d.code,
+                l: d.l,
+                p: d.p,
+                lli: d.lli,
+            })
+            .collect()
+    }
+
+    /// fidelity: PMODE_PPP_RTK branch of rtkpos. The rover SPP seed is computed
+    /// first; correction preparation, zero-difference measurement assembly and
+    /// the persistent PPP-RTK filter then consume the same epoch. The current
+    /// lane is single-channel and uses the validated semantic-plan frequency
+    /// pair selection; l6mrg, ocean loading and satellite PCO remain documented
+    /// later-layer gaps rather than silent approximations.
+    pub fn rtkpos_ppprtk(&mut self, obs: &Obs) -> bool {
+        if self.prcopt.mode != PMODE_PPP_RTK {
+            return false;
+        }
+        if obs.n == 0 || !self.spp_seed(obs) {
+            self.sol.stat = SOLQ_NONE;
+            return false;
+        }
+        let sol_time = self.sol.time;
+        let t = obs.data[0].time.sec as f64 + obs.data[0].time.frac;
+        let seed_from_filter = self
+            .ppprtk_engine
+            .as_ref()
+            .map(|e| e.x.first().copied().unwrap_or(0.0) != 0.0)
+            .unwrap_or(false);
+        let seed_rr = if seed_from_filter {
+            let e = self.ppprtk_engine.as_ref().unwrap();
+            [e.x[0], e.x[1], e.x[2], 0.0, 0.0, 0.0]
+        } else {
+            self.sol.rr
+        };
+        let rr3 = [seed_rr[0], seed_rr[1], seed_rr[2]];
+        let pos = ecef2pos(&rr3);
+        if !self.prepare_clas_correction(0, [pos[0], pos[1]], t) {
+            self.sol.stat = SOLQ_SINGLE;
+            return true;
+        }
+        let Some((corr, grid)) = self.clas_correction_snapshot(0) else {
+            self.sol.stat = SOLQ_SINGLE;
+            return true;
+        };
+        let meas_obs = self.rover_meas_obs(obs);
+        let elmin = self.prcopt.elmin;
+        let tidecorr = self.prcopt.tidecorr != 0;
+        let epoch = {
+            let nav = &self.nav;
+            let plan = &self.prcopt.sigplan;
+            let rcv_pcv = self.rcv_pcv.as_ref();
+            let isb = self.isb.as_ref();
+            self.meas_asm.assemble_epoch(
+                &meas_obs,
+                &corr,
+                &grid,
+                nav,
+                plan,
+                rr3,
+                elmin,
+                tidecorr,
+                self.prcopt.posopt,
+                rcv_pcv,
+                isb,
+            )
+        };
+        let Some(epoch) = epoch else {
+            self.sol.stat = SOLQ_SINGLE;
+            return true;
+        };
+        let Some(engine) = self.ppprtk_engine.as_mut() else {
+            self.sol.stat = SOLQ_NONE;
+            return false;
+        };
+        let nf = self.prcopt.nf.clamp(1, 3) as usize;
+        let err_phase = if self.prcopt.err[1] > 0.0 {
+            self.prcopt.err[1]
+        } else {
+            0.01
+        };
+        let err_el = if self.prcopt.err[2] > 0.0 {
+            self.prcopt.err[2]
+        } else {
+            0.005
+        };
+        let eratio0 = if self.prcopt.eratio[0] > 0.0 {
+            self.prcopt.eratio[0]
+        } else {
+            50.0
+        };
+        let plan_for_var = self.prcopt.sigplan;
+        let varerr = move |sys: i32, el: f64, ty: i32, fidx: i32| -> f64 {
+            let sinel = el.sin().max(0.1);
+            let fact = if ty == 1 { eratio0 } else { 1.0 };
+            let a = fact * err_phase;
+            let b = fact * err_el;
+            let mut v = a * a + b * b / (sinel * sinel);
+            if ty == 0 && fidx > 0 {
+                let fnum = mrtk_io::sigplan::freq_idx2freq_num(
+                    sys as u32,
+                    fidx as usize,
+                    Some(&plan_for_var),
+                );
+                if fnum == 2 {
+                    v *= (2.55f64 / 1.55).powi(2);
+                }
+            }
+            v
+        };
+        let reasm_data = epoch.reasm.clone();
+        let tide_disp = epoch.tide_disp;
+        let time = obs.data[0].time;
+        let reasm_closure = move |rr_new: &[f64; 3]| -> Vec<mrtk_ppprtk::ddres::DdresObs> {
+            mrtk_ppprtk::meas::MeasAssembler::reassemble(
+                &reasm_data,
+                *rr_new,
+                tide_disp,
+                elmin,
+                time,
+            )
+            .0
+        };
+        let inp = mrtk_ppprtk::engine::EpochInput {
+            adaptive_iono: self.prcopt.ionoopt == 9,
+            forgetion: if self.prcopt.forgetion > 0.0 {
+                self.prcopt.forgetion
+            } else {
+                0.3
+            },
+            afgainion: if self.prcopt.afgainion > 0.0 {
+                self.prcopt.afgainion
+            } else {
+                3.0
+            },
+            elmaskhold: self.prcopt.elmaskhold,
+            varholdamb: if self.prcopt.varholdamb > 0.0 {
+                self.prcopt.varholdamb
+            } else {
+                0.001
+            },
+            partial_ar: self.prcopt.posopt[6] != 0,
+            dynamics: self.prcopt.dynamics != 0,
+            time_gps_s: t,
+            sol_rr: seed_rr,
+            obs: epoch.obs,
+            bias_obs: epoch.bias_obs,
+            slip_obs: epoch.slip_obs,
+            tropmapf_base: epoch.tropmapf_base,
+            ddopt: mrtk_ppprtk::ddres::DdresOpt {
+                nf,
+                iono_est: true,
+                trop_est: self.prcopt.tropopt >= 3,
+                trop_estg: self.prcopt.tropopt == 4,
+                glomodear: self.prcopt.glomodear,
+                qzsmodear: self.prcopt.qzsmodear,
+                lam_carr0: CLIGHT / 1.57542e9,
+                elmaskar: self.prcopt.elmaskar,
+            },
+            varerr: &varerr,
+            udion_params: mrtk_ppprtk::udstate::UdionParams {
+                std1: if self.prcopt.std[1] > 0.0 {
+                    self.prcopt.std[1]
+                } else {
+                    0.01
+                },
+                prn1: if self.prcopt.prn[1] > 0.0 {
+                    self.prcopt.prn[1]
+                } else {
+                    1e-3
+                },
+                prnionomax: if self.prcopt.prnionomax > 0.0 {
+                    self.prcopt.prnionomax
+                } else {
+                    0.05
+                },
+                maxout: self.prcopt.maxout.max(1) as u32,
+                adaptive: self.prcopt.ionoopt == 9,
+            },
+            udbias_params: mrtk_ppprtk::udstate::UdbiasParams {
+                maxout: self.prcopt.maxout.max(1) as u32,
+                minlock: self.prcopt.minlock.max(0),
+                prn0: if self.prcopt.prn[0] > 0.0 {
+                    self.prcopt.prn[0]
+                } else {
+                    1e-3
+                },
+                std0: if self.prcopt.std[0] > 0.0 {
+                    self.prcopt.std[0]
+                } else {
+                    100.0
+                },
+                modear_inst: false,
+                ionoopt_iflc: self.prcopt.ionoopt == IONOOPT_IFLC,
+            },
+            std2_trop: if self.prcopt.std[2] > 0.0 {
+                self.prcopt.std[2]
+            } else {
+                0.005
+            },
+            prn2_trop: if self.prcopt.prn[2] > 0.0 {
+                self.prcopt.prn[2]
+            } else {
+                1e-4
+            },
+            trop_estg: self.prcopt.tropopt == 4,
+            stats_tconstiono: if self.prcopt.stats_tconstiono > 0.0 {
+                self.prcopt.stats_tconstiono
+            } else {
+                100.0
+            },
+            thresslip: if self.prcopt.thresslip > 0.0 {
+                self.prcopt.thresslip
+            } else {
+                0.05
+            },
+            elmaskar: self.prcopt.elmaskar,
+            glomodear: self.prcopt.glomodear,
+            qzsmodear: self.prcopt.qzsmodear,
+            thresar: if self.prcopt.thresar[0] > 0.0 {
+                self.prcopt.thresar[0]
+            } else {
+                3.0
+            },
+            alphaar: self.prcopt.alphaar.clamp(0, 4) as usize,
+            thres_fix: if self.prcopt.maxinno_ext[4] > 0.0 {
+                self.prcopt.maxinno_ext[4]
+            } else {
+                5.0
+            },
+            posvar_ar_gate: self.prcopt.thresar[1],
+            maxinno: if self.prcopt.maxinno > 0.0 {
+                self.prcopt.maxinno
+            } else {
+                30.0
+            },
+            minamb: self.prcopt.minamb.max(1) as usize,
+            reassemble: Some(&reasm_closure),
+        };
+        mrtk_ppprtk::engine::ppp_rtk_epoch(engine, &inp);
+        if engine.sol.stat == mrtk_ppprtk::engine::SOLQ_NONE {
+            self.sol.stat = SOLQ_SINGLE;
+            return true;
+        }
+        let nx = engine.layout.nx();
+        let fixed = engine.sol.stat == mrtk_ppprtk::engine::SOLQ_FIX && engine.na_ar >= 3;
+        let mut qr = [0.0; 6];
+        if fixed {
+            let na = engine.na_ar;
+            if engine.pa.len() >= na * na {
+                qr = [
+                    engine.pa[0],
+                    engine.pa[1 + na],
+                    engine.pa[2 + 2 * na],
+                    engine.pa[1],
+                    engine.pa[1 + 2 * na],
+                    engine.pa[2],
+                ];
+            }
+        } else if nx >= 3 && engine.p.len() >= nx * nx {
+            qr = [
+                engine.p[0],
+                engine.p[1 + nx],
+                engine.p[2 + 2 * nx],
+                engine.p[nx],
+                engine.p[1 + 2 * nx],
+                engine.p[2 * nx],
+            ];
+        }
+        let rr_state = if fixed { &engine.xa } else { &engine.x };
+        self.sol = Sol {
+            time: sol_time,
+            rr: [rr_state[0], rr_state[1], rr_state[2], 0.0, 0.0, 0.0],
+            qr,
+            stat: engine.sol.stat,
+            ns: engine.sol.ns as i32,
+            age: {
+                let mut age = 1e4f64;
+                for d in obs.data.iter().take(obs.n).filter(|d| d.rcv == 1) {
+                    let si = (d.sat - 1) as usize;
+                    if si < crate::svr::MAXSAT {
+                        let ssr = &self.nav_ssr_ch[si];
+                        let ssr_t = ssr.t0[1].sec as f64 + ssr.t0[1].frac;
+                        if ssr_t > 0.0 {
+                            age = age.min(t - ssr_t);
+                        }
+                    }
+                }
+                if age == 1e4 {
+                    0.0
+                } else {
+                    age
+                }
+            },
+            ratio: engine.sol.ratio,
+        };
+        true
+    }
+
     /// fidelity: saveoutbuf — append as much solution text as fits in the
     /// output peek buffer; upstream silently truncates the tail when full
     fn saveoutbuf(&mut self, buff: &[u8], index: usize) {
@@ -148,7 +466,11 @@ impl RtkSvr {
                 continue;
             }
             let obs = self.merged_epoch(i);
-            let solved = self.rtkpos_single(&obs);
+            let solved = if self.prcopt.mode == PMODE_PPP_RTK {
+                self.rtkpos_ppprtk(&obs)
+            } else {
+                self.rtkpos_single(&obs)
+            };
             if solved && self.sol.stat != SOLQ_NONE {
                 let tt = tickget().saturating_sub(tick) as f64 / 1000.0 + DTTOL;
                 timeset(self.sol.time.timeadd(tt).gpst2utc());

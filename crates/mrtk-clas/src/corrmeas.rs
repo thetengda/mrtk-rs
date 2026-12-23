@@ -31,8 +31,8 @@ pub struct SsrSatState {
     /// correction epoch times: [0]=orbit [1]=clock [4]=cbias [5]=pbias
     pub t0: [f64; 6],
     /// per-signal biases indexed by smode-1
-    pub cbias: [f64; 68],
-    pub pbias: [f64; 68],
+    pub cbias: [f64; crate::ssr::MAXCODE],
+    pub pbias: [f64; crate::ssr::MAXCODE],
 }
 
 /// temporal-consistency outcome of the assembly gates
@@ -162,8 +162,8 @@ mod tests {
     fn fixture() -> (SsrSatState, Vec<StecSeries>) {
         let mut ssr = SsrSatState {
             t0: [1000.0, 1000.0, 0.0, 0.0, 1000.0, 1000.0],
-            cbias: [0.0; 68],
-            pbias: [0.0; 68],
+            cbias: [0.0; crate::ssr::MAXCODE],
+            pbias: [0.0; crate::ssr::MAXCODE],
         };
         ssr.cbias[0] = 0.1;
         ssr.pbias[0] = 0.2;

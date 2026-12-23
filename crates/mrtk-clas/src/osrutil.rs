@@ -84,7 +84,7 @@ pub fn count_nsig(smode: &[i32]) -> usize {
 // fidelity: clas_osr_bias_smode — exact code match wins when its phase bias is
 // valid; otherwise the first smode on the same frequency; exact is the fallback
 pub fn bias_smode(smode_row: &[i32], sys: i32, code: i32, pbias: &[f64], invalid: f64) -> i32 {
-    let nsig = count_nsig(smode_row).min(68);
+    let nsig = count_nsig(smode_row).min(crate::ssr::MAXCODE);
     let mut exact = 0i32;
     for &smode in smode_row.iter().take(nsig) {
         if smode != 0 && code == smode {

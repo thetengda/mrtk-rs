@@ -111,6 +111,17 @@ pub struct RtkSvr {
     /// PPP-RTK/L6 configurations; Rust keeps the same lazy Option rather than
     /// making every server carry the large atmospheric/bank state
     pub clas: Option<Vec<mrtk_clas::dispatch::ChannelState>>,
+    /// persistent PPP-RTK filter for PMODE_PPP_RTK (upstream rtk->x/P/ssat
+    /// ownership concentrated in rtk_t)
+    pub ppprtk_engine: Option<mrtk_ppprtk::engine::PppRtkEngine>,
+    /// persistent corrected-measurement assembly state (phase windup and
+    /// displacement compensation upstream keeps in the CLAS/OSR contexts)
+    pub meas_asm: mrtk_ppprtk::meas::MeasAssembler,
+    /// receiver antenna PCV selected by readant semantics; None when no
+    /// antenna file/type is configured
+    pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
+    /// receiver-dependent ISB table selected by setisb semantics
+    pub isb: Option<mrtk_clas::isb::IsbTable>,
     /// upstream nav.eph/geph/seph heap tables — sizes pinned by init
     pub nav_eph: Vec<Eph>,
     pub nav_geph: Vec<Geph>,
@@ -186,6 +197,10 @@ impl RtkSvr {
             nav_ssr_ch: vec![Ssr::default(); 2 * MAXSAT],
             clas_facility: [0; 2],
             clas: None,
+            ppprtk_engine: None,
+            meas_asm: mrtk_ppprtk::meas::MeasAssembler::default(),
+            rcv_pcv: None,
+            isb: None,
             /* fidelity: nav table allocation sizes — upstream n=MAXSAT*4,
             ng=NSATGLO*2, ns=NSATSBS*2 */
             nav_eph: vec![Eph::default(); MAXSAT * 4],

@@ -356,23 +356,61 @@ impl crate::svr::RtkSvr {
             &nmeapos,
             &prcopt,
         )?;
-        /* fidelity: rtkrcv loads the CLAS grid definition after rtksvrstart
+        /* fidelity: rtkrcv loads the CLAS auxiliary files after rtksvrstart
         under the server lock. The worker Arc is that lock/ownership boundary in
         Rust, so the same post-start ordering is preserved here. */
-        if !config.sys.filopt.grid.is_empty() {
-            match std::fs::read_to_string(&config.sys.filopt.grid)
-                .ok()
-                .and_then(|text| mrtk_clas::griddef::read_grid_def(&text))
-            {
-                Some(grid_pos) => {
-                    if let Some(worker) = &self.worker {
-                        worker.lock().unwrap().set_clas_grid_def(grid_pos);
+        if let Some(worker) = &self.worker {
+            let mut w = worker.lock().unwrap();
+            if !config.sys.filopt.grid.is_empty() {
+                match std::fs::read_to_string(&config.sys.filopt.grid)
+                    .ok()
+                    .and_then(|text| mrtk_clas::griddef::read_grid_def(&text))
+                {
+                    Some(grid_pos) => w.set_clas_grid_def(grid_pos),
+                    None => {
+                        // fidelity: rtkrcv reports the auxiliary-file failure but
+                        // leaves the started server running
+                        eprintln!("clas grid file error: {}", config.sys.filopt.grid);
                     }
                 }
-                None => {
-                    // fidelity: rtkrcv reports the auxiliary-file failure but
-                    // leaves the started server running
-                    eprintln!("clas grid file error: {}", config.sys.filopt.grid);
+            }
+            /* readant receiver half: read rcvantp, search the configured rover
+            antenna type and copy it into the processing state. Satellite PCV
+            loading into nav.pcvs is a later navigation-table lane. */
+            if !config.sys.filopt.rcvantp.is_empty() && !config.sys.prcopt.anttype[0].is_empty() {
+                match mrtk_models::antenna::read_antex(std::path::Path::new(
+                    &config.sys.filopt.rcvantp,
+                )) {
+                    Ok(pcvs) => {
+                        w.rcv_pcv = mrtk_models::antenna::searchpcv(
+                            0,
+                            &config.sys.prcopt.anttype[0],
+                            mrtk_core::time::Gtime::default(),
+                            &pcvs,
+                        )
+                        .cloned();
+                        if w.rcv_pcv.is_none() {
+                            eprintln!(
+                                "no antenna {} in {}",
+                                config.sys.prcopt.anttype[0], config.sys.filopt.rcvantp
+                            );
+                        }
+                    }
+                    Err(_) => eprintln!("antenna file open error {}", config.sys.filopt.rcvantp),
+                }
+            }
+            /* ISB correction table: upstream readisb + setisb keyed on the rover
+            receiver type. Base-station ISB is not part of the single-rover CLAS
+            lane. */
+            if config.sys.prcopt.isb == 1 && !config.sys.filopt.isb.is_empty() {
+                match std::fs::read_to_string(&config.sys.filopt.isb) {
+                    Ok(text) => {
+                        w.isb = Some(mrtk_clas::isb::IsbTable::parse(
+                            &text,
+                            &config.sys.prcopt.rectype[0],
+                        ));
+                    }
+                    Err(_) => eprintln!("isb file open error {}", config.sys.filopt.isb),
                 }
             }
         }

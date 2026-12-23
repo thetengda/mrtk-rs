@@ -1194,11 +1194,11 @@ fn main() {
             // fidelity: upstream indexes ssr bias arrays by (code-1) — the corr
             // snapshot is compressed-slot ordered, so expand into the
             // code-indexed layout corrmeas expects
-            let mut cbias_x = [-10000.0f64; 68];
-            let mut pbias_x = [-10000.0f64; 68];
-            for slot in 0..68usize {
+            let mut cbias_x = [-10000.0f64; mrtk_clas::ssr::MAXCODE];
+            let mut pbias_x = [-10000.0f64; mrtk_clas::ssr::MAXCODE];
+            for slot in 0..mrtk_clas::ssr::MAXCODE {
                 let sm = corr.smode[si][slot];
-                if sm > 0 && (sm as usize) <= 68 {
+                if sm > 0 && (sm as usize) <= mrtk_clas::ssr::MAXCODE {
                     let v = corr.cbias[si][slot];
                     if v > -9000.0 {
                         cbias_x[(sm - 1) as usize] = v;

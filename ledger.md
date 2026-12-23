@@ -1,5 +1,22 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr PPP-RTK corrected-measurement/epoch wiring（12-23——第十二刀落地）
+
+**落地**：
+- `mrtk-ppprtk::meas::MeasAssembler` 从 post probe 资产升为生产零差改正测量组装层：SSR-corrected satellite geometry/clock、trop/STEC grid interpolation、semantic frequency-pair selection、receiver PCV、ISB、phase windup、solid-tide displacement、compensated STEC displacement 与 SND-pass geometric reassembly；`compst/phw` 跨历元持久化
+- compressed CSSR bias arrays 通过 `smode` 展开到 upstream `(code-1)` indexed arrays 后再进 `corrmeas_assemble`；mrtk-clas 残余 68-wide bias/nsig 假设修正为 upstream `MAXCODE=70`
+- rtksvr `PMODE_PPP_RTK` branch 接线：rover SPP seed→filter/SPP seed position 的 grid selection→`prepare_clas_correction`→realtime `Obsd` semantic slots→corrected measurements→persistent `PppRtkEngine` epoch；solution rr/stat/ns/age/ratio 与 covariance 写回 `Sol`
+- upstream fixed-solution 输出语义补齐：`resamb` validated `xa/Pa` 存入 engine，SOLQ_FIX 输出用 `xa/Pa`（float 用 `x/P`）；solution time 保留 SPP clock-corrected `sol.time`
+- rtkrcv post-start auxiliary lane 扩展：receiver ATX readant/searchpcv 与 `isb=table` readisb/setisb；grid/ISB/PCV 均在 worker lock 内加载
+**验证实录**：
+- `golden_meas_utest`：2019239Q TOW230437 realtime catch-up bank→network7 四点格网，11 颗 correction-valid satellite；E27 correction terms 对 upstream yprobe oracle f0 `cpc/prc=2.930/4.213` vs `2.918/4.214`、f2 `2.321/5.631` vs `2.305/5.631`（cpc 容差 0.025m、prc 0.005m）；absolute y residual 因测试静态 seed 与 upstream hidden warm x 未同一化，仅作 0.15m shape/seed regression bound（不构成 bit-parity 声明）
+- `golden_rtksvr_ppprtk_utest`：rtksvr 内部对象按真实 rover epoch 从 SPP seed 进入 PPP-RTK filter，首个 correction-valid epoch 得 SOLQ_FLOAT、ns=11；真实下一秒 rover epoch 后 kinematic filter position continuous（非重初始化）
+**fidelity 例外/延期**：
+- 端到端 aligned raw rover+CLAS realtime replay fixture 仍缺；当前验收是真实 fixture 构造的 server-internal epoch wiring，不是完整 wall-clock multi-stream oracle
+- upstream enhanced SPP seed（TDCP/CN0/robust profile）、SIS/IODE adjustment、satellite PCO/PCV table、L2C phase-shift、ocean-loading/OTL、`check_grid_status_time`、2ch l6mrg、container L6 demux、local correction placeholder 以外矩阵仍未闭环
+- PPP-RTK assembler 当前限 validated single-channel GPS/Galileo/QZSS semantic-plan lane；`nf` 实际按 3-frequency lane 使用，广义 NFREQ5 多信号 lane 未声明
+**下一开门**：构造/采集时间对齐 raw rover+CLAS 多流 replay oracle，跑 upstream rtkrcv 对照 realtime 输出序列；随后补 enhanced SPP seed 与 satellite antenna table
+
 ## rtksvr CLAS current/backup epoch snapshot（12-23——第十一刀落地）
 
 **落地**：

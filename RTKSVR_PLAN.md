@@ -118,6 +118,11 @@
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
 
+**P2 第十二刀状态（12-23 PPP-RTK wiring 落地）**：
+- rover-epoch correction preparation 已接入 positioning lane；`MeasAssembler`/`PppRtkEngine` 成为 rtksvr persistent state，single-channel semantic-plan PPP-RTK 首历元可解并跨真实下一秒历元连续
+- receiver PCV/ISB/grid post-start auxiliary load 已接；fixed-solution `xa/Pa` covariance 输出语义已补
+- 仍缺 aligned raw rover+CLAS multi-stream replay oracle，因此当前证据是 server-internal constructed epoch wiring；l6mrg/container demux/enhanced SPP seed/satellite antenna table/ocean loading 仍按 ledger 延期
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

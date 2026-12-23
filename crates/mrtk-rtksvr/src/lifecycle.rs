@@ -114,6 +114,26 @@ impl RtkSvr {
         } else {
             self.clas = None;
         }
+        if prcopt.mode == 9 {
+            // fidelity: rtksvrstart resets rtk engine state on every start;
+            // CLAS PPP-RTK estimates STEC states, while trop state layout follows
+            // the configured tropopt estimation mode
+            self.ppprtk_engine = Some(mrtk_ppprtk::engine::PppRtkEngine::new_dyn(
+                prcopt.nf.max(1) as usize,
+                prcopt.dynamics != 0,
+                true,
+                if prcopt.tropopt == 3 {
+                    1
+                } else if prcopt.tropopt == 4 {
+                    2
+                } else {
+                    0
+                },
+            ));
+            self.meas_asm = mrtk_ppprtk::meas::MeasAssembler::default();
+        } else {
+            self.ppprtk_engine = None;
+        }
         /* open streams in order — first failure unwinds everything opened */
         for i in 0..8 {
             let mut rw = if i < 3 { STR_MODE_R } else { STR_MODE_W };

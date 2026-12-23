@@ -278,13 +278,33 @@ fn golden_rtksvr_config_loads_clas_grid_after_start() {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
             let grid = root.join("clas_grid.def");
             let l6 = root.join("clas_l6_first5.l6");
+            let ant = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../mrtk-models/tests/antenna_grid.atx");
+            let isb_path =
+                std::env::temp_dir().join(format!("mrtk-rtksvr-isb-{}.tbl", std::process::id()));
+            std::fs::write(
+                &isb_path,
+                "Trimble NetR9        CLAS                 J 1 P            -4.369897330\n",
+            )
+            .unwrap();
             let text = format!(
                 r##"
 [positioning]
 mode = "ppp-rtk"
 
+[positioning.clas]
+receiver_type = "Trimble NetR9"
+
+[positioning.clas.ambiguities]
+isb = "table"
+
+[antenna.rover]
+type = "TEST-RECEIVER"
+
 [files]
 cssr_grid = "{}"
+receiver_atx = "{}"
+isb_table = "{}"
 
 [streams.input.rover]
 type = "off"
@@ -312,6 +332,8 @@ path = ""
 format = "llh"
 "##,
                 grid.display(),
+                ant.display(),
+                isb_path.display(),
                 l6.display()
             );
             let cfg = mrtk_rtksvr::config::load_config_str(&text, true).unwrap();
@@ -326,12 +348,19 @@ format = "llh"
                         ch.grid_pos.gridsel,
                         ch.grid_pos.pos[7][16],
                         ch.grid_pos.pos[7][17],
+                        w.rcv_pcv.is_some(),
+                        w.isb
+                            .as_ref()
+                            .map(|t| t.bias('J', 1, 'P') != 0.0)
+                            .unwrap_or(false),
                     )
                 })
                 .expect("worker");
             svr.stop();
             mrtk_core::time::timereset();
             assert_eq!(loaded.0, 3, "compact grid definition format");
+            assert!(loaded.3, "receiver antenna PCV loaded after start");
+            assert!(loaded.4, "receiver ISB table loaded after start");
             assert!((loaded.1[0] - 35.85).abs() < 1e-9);
             assert!((loaded.1[1] - 140.03).abs() < 1e-9);
             assert!((loaded.2[0] - 36.39).abs() < 1e-9);
