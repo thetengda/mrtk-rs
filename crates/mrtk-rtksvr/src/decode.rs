@@ -6,13 +6,19 @@ use crate::svr::{RtkSvr, MAXOBSBUF, MAXSAT, NSATGLO};
 use mrtk_core::time::Gtime;
 use mrtk_nav::satpos::{satsys, NavSys};
 use mrtk_rcv::{
-    STRFMT_BINEX, STRFMT_CLAS, STRFMT_CRES, STRFMT_JAVAD, STRFMT_OEM3, STRFMT_OEM4, STRFMT_RTCM2,
-    STRFMT_RTCM3, STRFMT_SEPT, STRFMT_SS2,
+    STRFMT_BINEX, STRFMT_CLAS, STRFMT_CRES, STRFMT_DGS, STRFMT_JAVAD, STRFMT_OEM3, STRFMT_OEM4,
+    STRFMT_QGC, STRFMT_RTCM2, STRFMT_RTCM3, STRFMT_SEPT, STRFMT_SS2, STRFMT_UBX,
 };
 use mrtk_rtcm::msm::{Obs, Obsd, MAXOBS};
 use mrtk_stream::stream::{strgettime, strread, strwrite};
 
 const DTTOL: f64 = 0.025;
+
+/// fidelity: l6_container — receiver-native formats whose ret=10/16 are whole
+/// L6 frames awaiting service redirection rather than decoded SSR messages
+fn l6_container(format: i32) -> bool {
+    matches!(format, STRFMT_UBX | STRFMT_SEPT | STRFMT_DGS | STRFMT_QGC)
+}
 
 fn navsys_bit(sat: i32) -> i32 {
     match satsys(sat).0 {
@@ -393,9 +399,79 @@ impl RtkSvr {
         }
     }
 
-    /// fidelity: decoderaw observation/ephemeris/error lanes. The raw
-    /// STRFMT_CLAS correction lane is wired; container-stream L6 redirection,
-    /// HAS/B2B/MADOCA and update_global into nav remain later lanes.
+    /// redirect one receiver-container CLAS L6 frame into the upstream PRN/pattern
+    /// demux and feed all 250 bytes to the selected channel. Correction snapshots
+    /// are applied in completion order after the channel borrow ends.
+    fn redirect_clas_l6_frame(&mut self, frame: [u8; 250], tag: f64) {
+        if self.clas.is_none() {
+            return;
+        }
+        let (_ok, hdr) = mrtk_rcv::l6route::l6_parse_header(&frame);
+        let now = self.rover_time();
+        let routed = mrtk_clas::route::clas_route_l6frame(
+            &mut self.clas_router,
+            hdr.prn as i32,
+            hdr.ptn,
+            hdr.sf_ind,
+            tag,
+            self.prcopt.l6mrg,
+            now,
+        );
+        if routed < 0 {
+            return;
+        }
+        let ch_index = routed as usize;
+        let mut snapshots = Vec::new();
+        {
+            let ch = &mut self.clas.as_mut().unwrap()[ch_index];
+            mrtk_clas::dispatch::set_l6tag(ch, tag);
+            let week = if now.sec > 0 {
+                now.gpst_week()
+            } else {
+                ch.l6.week_base
+            };
+            for data in frame {
+                let before = ch.nret10;
+                mrtk_clas::dispatch::feed_byte(ch, data, week);
+                if ch.nret10 == before {
+                    continue;
+                }
+                let network = ch.grid.network;
+                if network > 0 {
+                    let fastfix = ch
+                        .bank
+                        .fastfix
+                        .get(network as usize)
+                        .copied()
+                        .unwrap_or(false);
+                    if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
+                        &ch.bank, ch.l6.time, network, fastfix,
+                    ) {
+                        ch.current = corr.clone();
+                        mrtk_clas::dispatch::check_grid_status(ch, &corr);
+                        snapshots.push(corr);
+                    }
+                } else if ch.bank.in_use {
+                    for net in 1..mrtk_clas::griddef::CLAS_MAX_NETWORK as i32 {
+                        let fastfix = ch.bank.fastfix.get(net as usize).copied().unwrap_or(false);
+                        if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
+                            &ch.bank, ch.l6.time, net, fastfix,
+                        ) {
+                            mrtk_clas::dispatch::check_grid_status(ch, &corr);
+                            snapshots.push(corr);
+                        }
+                    }
+                }
+            }
+        }
+        for corr in snapshots {
+            self.update_clas_global(&corr, ch_index);
+        }
+    }
+
+    /// fidelity: decoderaw observation/ephemeris/error lanes. Raw STRFMT_CLAS
+    /// and receiver-container CLAS L6 redirection are wired; HAS/B2B/MADOCA
+    /// service redirection remains a later lane.
     pub fn decoderaw(&mut self, index: usize) -> usize {
         let mut fobs = 0usize;
         let nb = self.nb[index].max(0) as usize;
@@ -433,17 +509,34 @@ impl RtkSvr {
                         let completed = ch.nret10 > service_before;
                         let mut snapshots = Vec::new();
                         if completed {
-                            /* bootstrap lane of upstream decoderaw: until grid
-                            resolution selects a network, scan every network and
-                            apply all successful global correction snapshots */
-                            for net in 1..mrtk_clas::griddef::CLAS_MAX_NETWORK as i32 {
-                                let fastfix =
-                                    ch.bank.fastfix.get(net as usize).copied().unwrap_or(false);
+                            /* fidelity: once grid resolution selects a network,
+                            correction arrival refreshes only that network; before
+                            selection upstream scans every network as bootstrap */
+                            let network = ch.grid.network;
+                            if network > 0 {
+                                let fastfix = ch
+                                    .bank
+                                    .fastfix
+                                    .get(network as usize)
+                                    .copied()
+                                    .unwrap_or(false);
                                 if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
-                                    &ch.bank, ch.l6.time, net, fastfix,
+                                    &ch.bank, ch.l6.time, network, fastfix,
                                 ) {
+                                    ch.current = corr.clone();
                                     mrtk_clas::dispatch::check_grid_status(ch, &corr);
                                     snapshots.push(corr);
+                                }
+                            } else if ch.bank.in_use {
+                                for net in 1..mrtk_clas::griddef::CLAS_MAX_NETWORK as i32 {
+                                    let fastfix =
+                                        ch.bank.fastfix.get(net as usize).copied().unwrap_or(false);
+                                    if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
+                                        &ch.bank, ch.l6.time, net, fastfix,
+                                    ) {
+                                        mrtk_clas::dispatch::check_grid_status(ch, &corr);
+                                        snapshots.push(corr);
+                                    }
                                 }
                             }
                         }
@@ -459,6 +552,32 @@ impl RtkSvr {
                         }
                     }
                 }
+                STRFMT_UBX => {
+                    let ret = mrtk_rcv::ubx::input_ubx(&mut self.ubx[index], data);
+                    if ret == 10 || ret == 16 {
+                        self.raw[index].l6tag = self.ubx[index].l6tag;
+                        self.raw[index].l6frame = self.ubx[index].l6frame;
+                    }
+                    ret
+                }
+                STRFMT_DGS => {
+                    let ret = self.dgs[index].input(data, None);
+                    if ret == 10 || ret == 16 {
+                        self.raw[index].l6tag = self.dgs[index].l6tag;
+                        self.raw[index].l6frame = self.dgs[index].l6frame;
+                        self.raw[index].ephsat = self.dgs[index].ephsat;
+                    }
+                    ret
+                }
+                STRFMT_QGC => {
+                    let ret = mrtk_rcv::qgc::input_qgc(&mut self.qgc[index], data);
+                    if ret == 10 || ret == 16 {
+                        self.raw[index].l6tag = self.qgc[index].l6tag;
+                        self.raw[index].l6frame = self.qgc[index].l6frame;
+                        self.raw[index].ephsat = self.qgc[index].ephsat;
+                    }
+                    ret
+                }
                 STRFMT_OEM4 | STRFMT_OEM3 | STRFMT_SS2 | STRFMT_CRES | STRFMT_JAVAD
                 | STRFMT_BINEX | STRFMT_SEPT => {
                     mrtk_rcv::input_raw(&mut self.raw[index], format, data)
@@ -466,33 +585,41 @@ impl RtkSvr {
                 _ => 0,
             };
 
-            match ret {
-                1 => {
-                    let obs = if matches!(format, STRFMT_RTCM2 | STRFMT_RTCM3) {
-                        self.rtcm[index].obs.clone()
-                    } else {
-                        self.raw[index].obs.clone()
-                    };
-                    self.update_obs(&obs, index, fobs);
-                    if fobs < MAXOBSBUF {
-                        fobs += 1;
-                    } else {
-                        self.prcout += 1;
+            let container_frame = (ret == 10 || ret == 16) && l6_container(format);
+            if !container_frame {
+                match ret {
+                    1 => {
+                        let obs = if matches!(format, STRFMT_RTCM2 | STRFMT_RTCM3) {
+                            self.rtcm[index].obs.clone()
+                        } else {
+                            self.raw[index].obs.clone()
+                        };
+                        self.update_obs(&obs, index, fobs);
+                        if fobs < MAXOBSBUF {
+                            fobs += 1;
+                        } else {
+                            self.prcout += 1;
+                        }
                     }
+                    2 => {
+                        let (ephsat, ephset) = if matches!(format, STRFMT_RTCM2 | STRFMT_RTCM3) {
+                            (self.rtcm[index].ephsat, self.rtcm[index].ephset as usize)
+                        } else {
+                            (self.raw[index].ephsat, self.raw[index].ephset as usize)
+                        };
+                        self.update_eph(ephsat, ephset, index);
+                    }
+                    7 => self.nmsg[index][5] += 1,
+                    10 | 15 => self.nmsg[index][7] += 1,
+                    17 => self.nmsg[index][8] += 1,
+                    -1 => self.nmsg[index][9] += 1,
+                    _ => {}
                 }
-                2 => {
-                    let (ephsat, ephset) = if matches!(format, STRFMT_RTCM2 | STRFMT_RTCM3) {
-                        (self.rtcm[index].ephsat, self.rtcm[index].ephset as usize)
-                    } else {
-                        (self.raw[index].ephsat, self.raw[index].ephset as usize)
-                    };
-                    self.update_eph(ephsat, ephset, index);
-                }
-                7 => self.nmsg[index][5] += 1,
-                10 | 15 => self.nmsg[index][7] += 1,
-                17 => self.nmsg[index][8] += 1,
-                -1 => self.nmsg[index][9] += 1,
-                _ => {}
+            }
+            if ret == 10 && l6_container(format) {
+                let frame = self.raw[index].l6frame;
+                let tag = self.raw[index].l6tag;
+                self.redirect_clas_l6_frame(frame, tag);
             }
         }
         let consumed = first_unconsumed.unwrap_or(nb);

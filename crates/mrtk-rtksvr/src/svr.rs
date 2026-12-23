@@ -97,6 +97,13 @@ pub struct RtkSvr {
     pub nmsg: [[u32; 12]; 3],
     pub raw: Box<[Raw]>,
     pub rtcm: Box<[Rtcm]>,
+    /// dedicated UBX byte-machine state; upstream shares raw_t/rtcm_t, while
+    /// this port keeps the L6-capable receiver protocol decoder separate
+    pub ubx: Box<[mrtk_rcv::ubx::UbxInput]>,
+    /// dedicated DGS L6-container byte-machine state
+    pub dgs: Box<[mrtk_rcv::dgs::DgsInput]>,
+    /// dedicated QGC byte-machine state for QGC frames plus embedded RTCM3
+    pub qgc: Box<[mrtk_rcv::qgc::QgcInput]>,
     pub sstat: Sstat,
     pub ftime: [Gtime; 3],
     pub files: [String; 3],
@@ -113,6 +120,8 @@ pub struct RtkSvr {
     /// PPP-RTK/L6 configurations; Rust keeps the same lazy Option rather than
     /// making every server carry the large atmospheric/bank state
     pub clas: Option<Vec<mrtk_clas::dispatch::ChannelState>>,
+    /// upstream clas_ctx L6 frame demux state shared across both channels
+    pub clas_router: mrtk_clas::route::ClasRouter,
     /// persistent PPP-RTK filter for PMODE_PPP_RTK (upstream rtk->x/P/ssat
     /// ownership concentrated in rtk_t)
     pub ppprtk_engine: Option<mrtk_ppprtk::engine::PppRtkEngine>,
@@ -163,6 +172,27 @@ impl RtkSvr {
             .into_boxed_slice()
     }
 
+    fn decoder_ubx_state() -> Box<[mrtk_rcv::ubx::UbxInput]> {
+        (0..3)
+            .map(|_| mrtk_rcv::ubx::UbxInput::default())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
+    fn decoder_dgs_state() -> Box<[mrtk_rcv::dgs::DgsInput]> {
+        (0..3)
+            .map(|_| mrtk_rcv::dgs::DgsInput::default())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
+    fn decoder_qgc_state() -> Box<[mrtk_rcv::qgc::QgcInput]> {
+        (0..3)
+            .map(|_| mrtk_rcv::qgc::QgcInput::default())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
     fn with_decoder_state(raw: Box<[Raw]>, rtcm: Box<[Rtcm]>) -> Self {
         RtkSvr {
             state: 0,
@@ -192,6 +222,9 @@ impl RtkSvr {
             nmsg: [[0; 12]; 3],
             raw,
             rtcm,
+            ubx: Self::decoder_ubx_state(),
+            dgs: Self::decoder_dgs_state(),
+            qgc: Self::decoder_qgc_state(),
             sstat: Sstat::default(),
             ftime: [Gtime::default(); 3],
             files: std::array::from_fn(|_| String::new()),
@@ -202,6 +235,7 @@ impl RtkSvr {
             nav_ssr_ch: vec![Ssr::default(); 2 * MAXSAT],
             clas_facility: [0; 2],
             clas: None,
+            clas_router: mrtk_clas::route::ClasRouter::new(),
             ppprtk_engine: None,
             meas_asm: mrtk_ppprtk::meas::MeasAssembler::default(),
             rcv_pcv: None,

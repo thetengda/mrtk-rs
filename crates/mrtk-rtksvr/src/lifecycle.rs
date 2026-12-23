@@ -5,7 +5,7 @@
 
 use crate::svr::*;
 use mrtk_opt::types::PrcOpt;
-use mrtk_rcv::STRFMT_CLAS;
+use mrtk_rcv::{STRFMT_CLAS, STRFMT_DGS, STRFMT_L6E, STRFMT_QGC, STRFMT_SEPT, STRFMT_UBX};
 use mrtk_stream::stream::{strclose, stropen, strsync, tickget, STR_FILE, STR_MODE_R, STR_MODE_W};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
@@ -102,6 +102,9 @@ impl RtkSvr {
             /* fidelity: init_raw/init_rtcm at every start — decoder state does
             not leak across an in-process restart */
             self.raw[i] = mrtk_rcv::sbf::Raw::default();
+            self.ubx[i] = mrtk_rcv::ubx::UbxInput::default();
+            self.dgs[i] = mrtk_rcv::dgs::DgsInput::default();
+            self.qgc[i] = mrtk_rcv::qgc::QgcInput::default();
             self.configure_raw_signal_options(i);
             mrtk_rtcm::rtcm::init_rtcm(&mut self.rtcm[i]);
         }
@@ -111,14 +114,21 @@ impl RtkSvr {
         self.sol = Default::default();
         self.spp_x = [0.0; crate::position::SPP_NX];
         self.obsdata = vec![mrtk_rtcm::msm::Obsd::default(); crate::svr::MAXOBSBUF];
-        /* fidelity: rtksvrstart allocates the CLAS decoder context only for
-        PPP-RTK L6 configurations. Container-stream L6 redirection is a later
-        lane; raw STRFMT_CLAS inputs are initialized here. */
-        if prcopt.mode == 9 && formats.contains(&STRFMT_CLAS) {
+        /* fidelity: rtksvrstart allocates the CLAS decoder context for raw
+        STRFMT_CLAS inputs, and for L6-capable receiver containers in PPP-RTK
+        mode. The demux router is part of that context and resets on restart. */
+        let l6_container_input = formats.iter().any(|f| {
+            matches!(
+                *f,
+                STRFMT_UBX | STRFMT_SEPT | STRFMT_DGS | STRFMT_QGC | STRFMT_L6E
+            )
+        });
+        if formats.contains(&STRFMT_CLAS) || (prcopt.mode == 9 && l6_container_input) {
             self.init_clas();
         } else {
             self.clas = None;
         }
+        self.clas_router = mrtk_clas::route::ClasRouter::new();
         if prcopt.mode == 9 {
             // fidelity: rtksvrstart resets rtk engine state on every start;
             // CLAS PPP-RTK estimates STEC states, while trop state layout follows

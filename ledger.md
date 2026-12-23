@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime container L6 redirection/demux fidelity（12-23——第三十刀落地）
+
+- upstream `l6_container` 语义接通：UBX/SEPT/DGS/QGC 的 ret10/16 是整帧 L6 待服务重定向，不再按普通 SSR message counter 进入 `update_svr`；ret10 CLAS frame 逐 250 bytes feed 入 CSSR byte machine，ret16 MADOCA/L6E 仍显式延期
+- `rtksvrstart` allocation 对齐 upstream：raw `STRFMT_CLAS` 输入无论 mode 都分配 CLAS context；PPP-RTK mode 下 UBX/SEPT/DGS/QGC/`STRFMT_L6E` 输入也分配；`ClasRouter` 作为 server context 一部分在 restart 时重置
+- upstream PRN/transmit-pattern demux 接通：single-channel lane 锁定首个 active CLAS PRN；`l6mrg=1` 时 pattern0/1 分别锁 ch0/ch1；frame time-tag 传入 byte-stream gap detection；correction completion 后 bootstrap 阶段扫描全 network，grid selection 后只刷新 selected network。raw `STRFMT_CLAS` 车道原先后者缺失，也随本刀补齐
+- regression evidence：`golden_rtksvr_container_l6_utest` 5/5。SBF `l6route_mcla.sbf` ch0 locks PRN199/ch1 idle 且 correction messages decode；UBX `l6route_d9c.ubx` dual lane ch0 PRN199/ch1 PRN194 且两通道均 decode；DGS `l6route_ma10p.dgs` first-active PRN195（与同 pattern PRN199 interleave 的 upstream single-channel 结果一致）；QGC spec example PRN195 decode；start allocation contract 覆盖 PPP+SEPT、non-PPP+SEPT、non-PPP+raw CLAS、PPP+RTCM3 四分支
+- conservation：aligned raw rover+CLAS replay regression 仍通过（含 raw selected-network 补齐后的完整车道）；container tests 本身 correction-only，不触发 rover epoch
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（356 passed）
+- 延期/例外：MADOCA/L6E ret16 redirection、HAS/B2B service redirection、完整 `l6mrg` multi-channel measurement merge/pbslip[ch]、console/NMEA/stat 仍后续；QGC embedded RTCM observation/ephemeris mirror 与 UBX observation lanes 尚未接入 rtksvr positioning（本刀只宣称 CLAS correction redirection）；GPS week reference 仍是 Rust `week_base+delta` 适配并随 feed 更新，upstream once-init/cross-channel `anchor_week_ref` rollover oracle 未闭环
+
 ## realtime valsol/RAIM FDE/IGG-III robust seed fidelity（12-23——第二十九刀落地）
 
 - upstream `valsol` 接通 realtime SPP seed：alpha=0.001 chi-square 表对标准化 residual vector（含 rank-constraint rows）验收；GDOP 只使用 `rescode` surviving satellites；`posopt[4]` 同时控制 validation 与 RAIM fallback，`maxgdop/ign_chierr` 按 upstream 接线
