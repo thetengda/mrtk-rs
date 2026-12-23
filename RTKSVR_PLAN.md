@@ -121,7 +121,12 @@
 **P2 第十二刀状态（12-23 PPP-RTK wiring 落地）**：
 - rover-epoch correction preparation 已接入 positioning lane；`MeasAssembler`/`PppRtkEngine` 成为 rtksvr persistent state，single-channel semantic-plan PPP-RTK 首历元可解并跨真实下一秒历元连续
 - receiver PCV/ISB/grid post-start auxiliary load 已接；fixed-solution `xa/Pa` covariance 输出语义已补
-- 仍缺 aligned raw rover+CLAS multi-stream replay oracle，因此当前证据是 server-internal constructed epoch wiring；l6mrg/container demux/enhanced SPP seed/satellite antenna table/ocean loading 仍按 ledger 延期
+- 仍缺 aligned raw rover+CLAS multi-stream replay oracle，因此当前证据是 server-internal constructed epoch wiring；l6mrg/container demux/enhanced SPP seed/satellite antenna table 仍按 ledger 延期
+
+**P2 第十三刀状态（12-23 tidecorr/OTL 落地）**：
+- upstream tidecorr 1/2/3 语义、`readblqgrid` network/gridpoint-keyed BLQ、Gmat/Emat grid ocean interpolation 与 `files.ocean_loading` worker-load 已闭环
+- upstream C probe 对照：239Q grid-OTL total ECEF 与 Rust assembled epoch 3e-10m 门内；mode3 rtksvr PPP-RTK 首历元/连续性测试守恒
+- 剩余：post harness nearest-four inverse-distance OTL 近似迁移、ERP/geterp、SIS/IODE、enhanced SPP seed、satellite antenna table、aligned oracle、2ch/container
 
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）

@@ -139,8 +139,8 @@ impl RtkSvr {
     /// first; correction preparation, zero-difference measurement assembly and
     /// the persistent PPP-RTK filter then consume the same epoch. The current
     /// lane is single-channel and uses the validated semantic-plan frequency
-    /// pair selection; l6mrg, ocean loading and satellite PCO remain documented
-    /// later-layer gaps rather than silent approximations.
+    /// pair selection; l6mrg and satellite PCO remain documented later-layer
+    /// gaps rather than silent approximations.
     pub fn rtkpos_ppprtk(&mut self, obs: &Obs) -> bool {
         if self.prcopt.mode != PMODE_PPP_RTK {
             return false;
@@ -174,7 +174,15 @@ impl RtkSvr {
         };
         let meas_obs = self.rover_meas_obs(obs);
         let elmin = self.prcopt.elmin;
-        let tidecorr = self.prcopt.tidecorr != 0;
+        let tidecorr = mrtk_ppprtk::meas::TideCfg {
+            mode: self.prcopt.tidecorr,
+            station_odisp: if self.prcopt.odisp[0].iter().any(|v| *v != 0.0) {
+                Some(self.prcopt.odisp[0].as_slice())
+            } else {
+                None
+            },
+            oloads: Some(self.oloads.as_slice()),
+        };
         let epoch = {
             let nav = &self.nav;
             let plan = &self.prcopt.sigplan;
@@ -188,7 +196,7 @@ impl RtkSvr {
                 plan,
                 rr3,
                 elmin,
-                tidecorr,
+                &tidecorr,
                 self.prcopt.posopt,
                 rcv_pcv,
                 isb,

@@ -15,6 +15,7 @@ pub mod interp;
 pub mod isb;
 pub mod l6;
 pub mod l6seq;
+pub mod oload;
 pub mod osrutil;
 pub mod route;
 pub mod satcorr;

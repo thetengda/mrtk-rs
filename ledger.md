@@ -1,5 +1,22 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr CLAS grid ocean-loading/tidecorr modes（12-23——第十三刀落地）
+
+**落地**：
+- upstream `tidecorr` switch 语义补齐：1=solid-only、2=solid+station OTL+pole、3=solid+CLAS-grid OTL+pole；此前 realtime assembler 对任意非零值统一施加 solid+pole，mode1 误加 pole tide 的 fidelity bug 已修
+- `mrtk-models::tides::tidedisp` 移植 upstream 聚合顺序（solid→station OTL→pole）；`tidedisp_solid` 的 pole tide 时刻同步改为 `tutc+erpv[2]`
+- `mrtk-clas::oload::read_blq_grid` 移植 `readblqgrid`：`net-gridno` site key、三条 comment 后 6×11 BLQ record、network/gridpoint-indexed harmonic table
+- `MeasAssembler` 接入 `ocean_tide_clasgrid`：四点格网用 upstream Gmat/Emat bilinear lane，非四点回退 upstream grid-weight weighted average，ENU→ECEF geocentric rotation；rtkrcv `files.ocean_loading` post-start auxiliary load 已接入 worker state
+**验证实录**：
+- upstream C probe（`readblqgrid`+`tide_oload`+upstream LAPACK column-major Gmat/Emat interpolation+`tidedisp(...,solid+pole)`）在 239Q receiver/epoch 得 grid-OTL total `[0.076023259992298,-0.036882984817692,-0.099711854308998]`；Rust assembled epoch 同向量 3e-10m 门内
+- network7 gridpoints 16/17/19/20 的 per-grid `tide_oload` 与 upstream C probe 显示 15 位一致；solid+pole base `[0.070368144140648,-0.029164643397562,-0.089921823032557]` 以 1e-12m 门入 `golden_astro_utest`
+- `golden_meas_utest` 改用 upstream conf 对应的 mode3 后，既有 yprobe correction-term oracle 仍全绿；`golden_rtksvr_ppprtk_utest` 在 mode3+小型 network7 BLQ fixture 下仍首历元 SOLQ_FLOAT/ns=11 且下一秒连续
+**fidelity 例外/延期**：
+- post `ppprtk_full` harness 仍有预先存在的 nearest-four inverse-distance OTL 近似；本次闭环的是生产 `MeasAssembler`/rtksvr lane，post harness 是否切换到 exact grid lane 需单独回归战役，不作为 silently shared behavior 改动
+- ERP file/`geterp` 尚未接 realtime Nav；当前与 upstream empty-ERP lane 相同地使用零 erpv/mean pole
+- SIS/IODE adjustment、enhanced SPP seed、satellite PCO/PCV table、2ch l6mrg、container L6 demux、aligned raw multi-stream oracle 仍在案
+**下一开门**：优先补 SIS/IODE adjustment 或构造 aligned raw rover+CLAS oracle；post harness exact-OTL 迁移须先隔离基线影响
+
 ## rtksvr PPP-RTK corrected-measurement/epoch wiring（12-23——第十二刀落地）
 
 **落地**：

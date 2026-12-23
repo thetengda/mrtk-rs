@@ -280,6 +280,7 @@ fn golden_rtksvr_config_loads_clas_grid_after_start() {
             let l6 = root.join("clas_l6_first5.l6");
             let ant = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../mrtk-models/tests/antenna_grid.atx");
+            let blq = root.join("clas_grid_small.blq");
             let isb_path =
                 std::env::temp_dir().join(format!("mrtk-rtksvr-isb-{}.tbl", std::process::id()));
             std::fs::write(
@@ -305,6 +306,7 @@ type = "TEST-RECEIVER"
 cssr_grid = "{}"
 receiver_atx = "{}"
 isb_table = "{}"
+ocean_loading = "{}"
 
 [streams.input.rover]
 type = "off"
@@ -334,6 +336,7 @@ format = "llh"
                 grid.display(),
                 ant.display(),
                 isb_path.display(),
+                blq.display(),
                 l6.display()
             );
             let cfg = mrtk_rtksvr::config::load_config_str(&text, true).unwrap();
@@ -353,6 +356,7 @@ format = "llh"
                             .as_ref()
                             .map(|t| t.bias('J', 1, 'P') != 0.0)
                             .unwrap_or(false),
+                        (w.oloads[6].gridnum, w.oloads[6].odisp[16][0]),
                     )
                 })
                 .expect("worker");
@@ -361,6 +365,8 @@ format = "llh"
             assert_eq!(loaded.0, 3, "compact grid definition format");
             assert!(loaded.3, "receiver antenna PCV loaded after start");
             assert!(loaded.4, "receiver ISB table loaded after start");
+            assert_eq!((loaded.5).0, 4, "four network-7 grid OTL records");
+            assert!(((loaded.5).1 - 0.00799).abs() < 1e-12);
             assert!((loaded.1[0] - 35.85).abs() < 1e-9);
             assert!((loaded.1[1] - 140.03).abs() < 1e-9);
             assert!((loaded.2[0] - 36.39).abs() < 1e-9);

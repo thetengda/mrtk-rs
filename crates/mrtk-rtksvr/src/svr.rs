@@ -122,6 +122,8 @@ pub struct RtkSvr {
     pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
     /// receiver-dependent ISB table selected by setisb semantics
     pub isb: Option<mrtk_clas::isb::IsbTable>,
+    /// network/gridpoint-keyed CLAS ocean-loading BLQ harmonics
+    pub oloads: Vec<mrtk_clas::oload::ClasOload>,
     /// upstream nav.eph/geph/seph heap tables — sizes pinned by init
     pub nav_eph: Vec<Eph>,
     pub nav_geph: Vec<Geph>,
@@ -201,6 +203,9 @@ impl RtkSvr {
             meas_asm: mrtk_ppprtk::meas::MeasAssembler::default(),
             rcv_pcv: None,
             isb: None,
+            oloads: (0..mrtk_clas::griddef::CLAS_MAX_NETWORK)
+                .map(|_| mrtk_clas::oload::ClasOload::default())
+                .collect(),
             /* fidelity: nav table allocation sizes — upstream n=MAXSAT*4,
             ng=NSATGLO*2, ns=NSATSBS*2 */
             nav_eph: vec![Eph::default(); MAXSAT * 4],

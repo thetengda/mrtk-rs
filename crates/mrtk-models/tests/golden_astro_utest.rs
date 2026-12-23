@@ -1,7 +1,7 @@
 //! fidelity: tests/utest/t_ppp.c utest1 — eci2ecef exact matrix, tolerance 1e-11.
 use mrtk_core::time::epoch2time;
 use mrtk_models::astro::{eci2ecef, sunmoonpos};
-use mrtk_models::tides::tidedisp_solid;
+use mrtk_models::tides::{tidedisp, tidedisp_solid};
 use std::f64::consts::PI;
 
 #[test]
@@ -54,5 +54,16 @@ fn utest3_tidedisp() {
             dr[i],
             dp[i]
         );
+    }
+
+    // upstream probe oracle: tidedisp(..., solid+pole) with an empty ERP table
+    // at the CLAS 239Q receiver/epoch (2019-08-27 16:00:19 UTC). Empty ERP
+    // still enables the mean-pole term upstream because erp itself is nonnull.
+    let t239 = epoch2time(&[2019.0, 8.0, 27.0, 16.0, 0.0, 19.0]);
+    let rr239 = [-3957240.1233, 3310370.8778, 3737527.7041];
+    let want = [0.070368144140648, -0.029164643397562, -0.089921823032557];
+    let got = tidedisp(t239, &rr239, 5, &[0.0; 3], None);
+    for i in 0..3 {
+        assert!((got[i] - want[i]).abs() < 1e-12, "solid+pole dr[{i}]");
     }
 }

@@ -185,6 +185,14 @@ fn first_valid_epoch_assembles_upstream_shaped_residuals() {
     ))
     .ok()
     .map(|text| mrtk_clas::isb::IsbTable::parse(&text, "Trimble NetR9"));
+    let oloads = mrtk_clas::oload::read_blq_grid(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../upstream_replay/work349/clas_grid.blq"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
     let mut asm = MeasAssembler::default();
     let epoch = asm
         .assemble_epoch(
@@ -195,7 +203,11 @@ fn first_valid_epoch_assembles_upstream_shaped_residuals() {
             &plan,
             rr,
             15.0f64.to_radians(),
-            true,
+            &mrtk_ppprtk::meas::TideCfg {
+                mode: 3,
+                oloads: Some(oloads.as_slice()),
+                ..Default::default()
+            },
             {
                 let mut posopt = [0; 13];
                 posopt[1] = 1;
@@ -207,6 +219,16 @@ fn first_valid_epoch_assembles_upstream_shaped_residuals() {
             isb.as_ref(),
         )
         .expect("assembled epoch");
+    assert_eq!(grid.network, 7);
+    assert_eq!(grid.index, [16, 17, 19, 20]);
+    // upstream oracle: mrtklib readblqgrid+tide_oload+Gmat/Emat interpolation
+    // plus tidedisp(..., solid+pole) at this receiver/epoch. Values differ from
+    // the exact upstream probe only through the printed matrix precision used
+    // to seed that probe, so the gate is 3e-10 m rather than bitwise.
+    let want_tide = [0.076023259992298, -0.036882984817692, -0.099711854308998];
+    for (got, want) in epoch.tide_disp.iter().zip(want_tide) {
+        assert!((got - want).abs() < 3e-10, "grid OTL+solid/pole tide");
+    }
     assert_eq!(
         epoch.obs.len(),
         11,

@@ -99,7 +99,7 @@ fn prepared_server(target: Gtime) -> (Box<RtkSvr>, Obs) {
     svr.prcopt.elmin = 15.0f64.to_radians();
     svr.prcopt.elmaskar = 20.0f64.to_radians();
     svr.prcopt.elmaskhold = 30.0f64.to_radians();
-    svr.prcopt.tidecorr = 1;
+    svr.prcopt.tidecorr = 3;
     svr.prcopt.posopt[1] = 1;
     svr.prcopt.posopt[2] = 1;
     svr.prcopt.posopt[6] = 1;
@@ -123,6 +123,14 @@ fn prepared_server(target: Gtime) -> (Box<RtkSvr>, Obs) {
 ",
         "Trimble NetR9",
     ));
+    svr.oloads = mrtk_clas::oload::read_blq_grid(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/clas_grid_small.blq"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
     (svr, obs)
 }
 

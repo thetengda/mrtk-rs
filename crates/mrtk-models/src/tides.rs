@@ -119,12 +119,73 @@ pub fn tidedisp_solid(tutc: Gtime, rr: &[f64; 3], opt: i32, erpv: &[f64; 3]) -> 
     // fidelity: tidedisp opt&4 — pole tide: enu displacement rotated to ecef
     // rows of E are the east/north/up unit vectors — ecef += E-row × enu-comp
     if opt & 4 != 0 {
-        let denu = tide_pole(tutc, &pos, erpv);
+        let tut = tutc.timeadd(erpv[2]);
+        let denu = tide_pole(tut, &pos, erpv);
         for i in 0..3 {
             dr[i] += e[i * 3] * denu[0] + e[i * 3 + 1] * denu[1] + e[i * 3 + 2] * denu[2];
         }
     }
     dr
+}
+
+/// full tidal displacement in ecef. fidelity: mrtk_tides.c tidedisp —
+/// opt bits 1=solid, 2=ocean loading, 4=pole, accumulated in upstream order.
+/// `odisp` is the station BLQ harmonic array; grid-interpolated OTL callers
+/// synthesize the displacement separately and therefore pass None here.
+pub fn tidedisp(
+    tutc: Gtime,
+    rr: &[f64; 3],
+    opt: i32,
+    erpv: &[f64; 3],
+    odisp: Option<&[f64]>,
+) -> [f64; 3] {
+    let tut = tutc.timeadd(erpv[2]);
+    let mut dr = [0.0; 3];
+    let r = (rr[0] * rr[0] + rr[1] * rr[1] + rr[2] * rr[2]).sqrt();
+    if r <= 0.0 {
+        return dr;
+    }
+    let pos = [(rr[2] / r).asin(), rr[1].atan2(rr[0])];
+    let e = xyz2enu2(&pos);
+    if opt & 1 != 0 {
+        let (rs, rm, gmst) = sunmoonpos(tutc, erpv);
+        let drt = tide_solid(&rs, &rm, &pos, &e, gmst, opt);
+        for i in 0..3 {
+            dr[i] += drt[i];
+        }
+    }
+    if opt & 2 != 0 {
+        if let Some(odisp) = odisp {
+            let denu = tide_oload(tut, odisp);
+            for i in 0..3 {
+                dr[i] += e[i * 3] * denu[0] + e[i * 3 + 1] * denu[1] + e[i * 3 + 2] * denu[2];
+            }
+        }
+    }
+    if opt & 4 != 0 {
+        let denu = tide_pole(tut, &pos, erpv);
+        for i in 0..3 {
+            dr[i] += e[i * 3] * denu[0] + e[i * 3 + 1] * denu[1] + e[i * 3 + 2] * denu[2];
+        }
+    }
+    dr
+}
+
+/// rotate a geocentric east/north/up displacement into ECEF using upstream
+/// xyz2enu row ordering. CLAS grid OTL is evaluated in ENU and accumulated by
+/// the caller, mirroring matmul("TN",E,denu) in tidedisp/ocean_tide_clasgrid.
+pub fn enu2ecef_geocentric(rr: &[f64; 3], denu: &[f64; 3]) -> [f64; 3] {
+    let r = (rr[0] * rr[0] + rr[1] * rr[1] + rr[2] * rr[2]).sqrt();
+    if r <= 0.0 {
+        return [0.0; 3];
+    }
+    let pos = [(rr[2] / r).asin(), rr[1].atan2(rr[0])];
+    let e = xyz2enu2(&pos);
+    let mut out = [0.0; 3];
+    for i in 0..3 {
+        out[i] = e[i * 3] * denu[0] + e[i * 3 + 1] * denu[1] + e[i * 3 + 2] * denu[2];
+    }
+    out
 }
 
 /// iers mean pole (mas). fidelity: iers_mean_pole — piecewise cubic/linear in

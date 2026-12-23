@@ -399,6 +399,18 @@ impl crate::svr::RtkSvr {
                     Err(_) => eprintln!("antenna file open error {}", config.sys.filopt.rcvantp),
                 }
             }
+            /* CLAS grid ocean-loading BLQ: upstream readblqgrid is likewise a
+            post-start auxiliary load. The table is keyed by network/gridpoint
+            and shared by every channel correction snapshot. */
+            if !config.sys.filopt.blq.is_empty() {
+                match std::fs::read_to_string(&config.sys.filopt.blq)
+                    .ok()
+                    .and_then(|text| mrtk_clas::oload::read_blq_grid(&text))
+                {
+                    Some(oloads) => w.oloads = oloads,
+                    None => eprintln!("blq grid file error: {}", config.sys.filopt.blq),
+                }
+            }
             /* ISB correction table: upstream readisb + setisb keyed on the rover
             receiver type. Base-station ISB is not part of the single-rover CLAS
             lane. */

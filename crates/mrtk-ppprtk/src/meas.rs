@@ -14,13 +14,14 @@ use mrtk_clas::corrmeas::{corrmeas_assemble, GridCtx, SsrSatState};
 use mrtk_clas::gridsel::ClasGrid;
 use mrtk_clas::interp::{get_sttv, trop_data_ratio, StecSeries};
 use mrtk_clas::isb::IsbTable;
+use mrtk_clas::oload::ClasOload;
 use mrtk_clas::zdres::{assemble_corrections, model_rows, prectrop_apply, shapiro};
 use mrtk_core::coord::{ecef2pos, geodist, satazel};
 use mrtk_core::time::{epoch2time, time2epoch, Gtime};
 use mrtk_io::sigplan::{freq_idx2freq_num, sat_lambda, SigPlan};
 use mrtk_models::antenna::{antmodel, Pcv};
 use mrtk_models::geoid::geoidh;
-use mrtk_models::tides::tidedisp_solid;
+use mrtk_models::tides::{enu2ecef_geocentric, tide_oload, tidedisp};
 use mrtk_nav::satpos::NavSys;
 use mrtk_nav::{ephclk::ephclk_with, satpos::satpos_eph, Nav};
 use mrtk_ppp::ppp::phase_windup;
@@ -93,6 +94,16 @@ pub struct ReasmSat {
     /// corrected phase/code observation pairs after ISB and frequency pairing
     pub cp_pr: [(f64, f64); NF],
     pub lam: Vec<f64>,
+}
+
+/// upstream tidal-correction inputs for one epoch. `mode` keeps the CLAS
+/// semantic values: 1 solid, 2 solid+station OTL+pole,
+/// 3 solid+CLAS-grid OTL+pole.
+#[derive(Default)]
+pub struct TideCfg<'a> {
+    pub mode: i32,
+    pub station_odisp: Option<&'a [f64]>,
+    pub oloads: Option<&'a [ClasOload]>,
 }
 
 pub struct MeasEpoch {
@@ -273,6 +284,69 @@ fn isb_bias(table: Option<&IsbTable>, sys: NavSys, freq_num: i32, typ: char) -> 
     }
 }
 
+/// fidelity: ocean_tide_clasgrid — evaluate BLQ harmonics at the selected
+/// gridpoints, bilinearly interpolate for four-point cells and otherwise use
+/// the upstream grid-weight weighted average, then rotate ENU displacement to ECEF.
+pub fn ocean_tide_clasgrid(
+    time: Gtime,
+    rr: &[f64; 3],
+    grid: &ClasGrid,
+    oloads: Option<&[ClasOload]>,
+) -> Option<[f64; 3]> {
+    let oloads = oloads?;
+    if grid.network <= 0 || grid.num == 0 || grid.num > 4 {
+        return None;
+    }
+    let oload = oloads.get((grid.network - 1) as usize)?;
+    if oload.gridnum == 0 {
+        return None;
+    }
+    let tutc = time.gpst2utc();
+    let mut denu_grid = [[0.0; 3]; 4];
+    for (i, denu) in denu_grid.iter_mut().enumerate().take(grid.num) {
+        let idx = grid.index[i];
+        let odisp = oload.odisp.get(idx)?;
+        *denu = tide_oload(tutc, odisp);
+    }
+    let mut denu = [0.0; 3];
+    if grid.num == 4 {
+        for comp in 0..3 {
+            let mut val = [0.0; 4];
+            let mut vali = [0.0; 4];
+            for j in 0..4 {
+                val[j] = denu_grid[j][comp];
+            }
+            for i in 0..4 {
+                for j in 0..4 {
+                    vali[i] += grid.gmat[i][j] * val[j];
+                }
+            }
+            for i in 0..4 {
+                denu[comp] += grid.emat[i] * vali[i];
+            }
+        }
+    } else {
+        for i in 0..grid.num.min(4) {
+            for comp in 0..3 {
+                denu[comp] += denu_grid[i][comp] * grid.weight[i];
+            }
+        }
+    }
+    Some(enu2ecef_geocentric(rr, &denu))
+}
+
+/// fidelity: mrtk_clas_osr.c tidecorr switch translation. Nonzero values
+/// other than 2/3 deliberately fall through to solid-only, including mode 1.
+fn tideopt_mask(mode: i32) -> i32 {
+    if mode == 2 {
+        7
+    } else if mode == 3 {
+        5
+    } else {
+        1
+    }
+}
+
 impl MeasAssembler {
     /// assemble one rover epoch. `rr_cur` is the current receiver position seed
     /// (the SPP seed upstream uses for `ppp_rtk_pos`). Returns `None` when the
@@ -287,7 +361,7 @@ impl MeasAssembler {
         plan: &SigPlan,
         rr_cur: [f64; 3],
         elmin: f64,
-        tidecorr: bool,
+        tidecorr: &TideCfg,
         posopt: [i32; 13],
         rcv_pcv: Option<&Pcv>,
         isb: Option<&IsbTable>,
@@ -297,17 +371,24 @@ impl MeasAssembler {
         }
         let time = obs[0].time;
         let t = time.sec as f64 + time.frac;
-        let rr_geo = if tidecorr {
+        let mut disp = [0.0; 3];
+        if tidecorr.mode != 0 {
             let tutc = time.gpst2utc();
-            let disp = tidedisp_solid(tutc, &rr_cur, 5, &[0.0; 3]);
-            [
-                rr_cur[0] + disp[0],
-                rr_cur[1] + disp[1],
-                rr_cur[2] + disp[2],
-            ]
-        } else {
-            rr_cur
-        };
+            let optmask = tideopt_mask(tidecorr.mode);
+            disp = tidedisp(tutc, &rr_cur, optmask, &[0.0; 3], tidecorr.station_odisp);
+            if tidecorr.mode == 3 {
+                if let Some(grid_otl) = ocean_tide_clasgrid(time, &rr_cur, grid, tidecorr.oloads) {
+                    for i in 0..3 {
+                        disp[i] += grid_otl[i];
+                    }
+                }
+            }
+        }
+        let rr_geo = [
+            rr_cur[0] + disp[0],
+            rr_cur[1] + disp[1],
+            rr_cur[2] + disp[2],
+        ];
         let tide_disp = [
             rr_geo[0] - rr_cur[0],
             rr_geo[1] - rr_cur[1],
@@ -653,5 +734,19 @@ impl MeasAssembler {
             );
         }
         (out, bias, mapfs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tideopt_mask;
+
+    #[test]
+    fn tidecorr_mode_masks_match_upstream_switch() {
+        assert_eq!(tideopt_mask(1), 1, "solid only");
+        assert_eq!(tideopt_mask(2), 7, "solid+station otl+pole");
+        assert_eq!(tideopt_mask(3), 5, "solid+clas-grid otl+pole");
+        assert_eq!(tideopt_mask(-1), 1, "upstream else arm is solid only");
+        assert_eq!(tideopt_mask(4), 1, "upstream else arm is solid only");
     }
 }
