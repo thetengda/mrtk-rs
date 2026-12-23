@@ -118,6 +118,8 @@ pub struct Raw {
     pub sigcfg_set: bool,
     pub opt: String,
     pub sigplan: SigPlan,
+    /// CLAS-lib QZSS L1 priority flag belonging to the io signal plan copy
+    pub sigplan_qzs_l1_claslib: bool,
     pub nbyte: usize,
     pub len: usize,
     pub buff: [u8; 8192],
@@ -165,6 +167,7 @@ impl Default for Raw {
             sigcfg_set: false,
             opt: String::new(),
             sigplan: sigplan_default(),
+            sigplan_qzs_l1_claslib: false,
             nbyte: 0,
             len: 0,
             buff: [0; 8192],

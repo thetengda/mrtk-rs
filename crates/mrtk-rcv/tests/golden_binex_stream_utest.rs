@@ -1,0 +1,101 @@
+//! fidelity: realtime input_bnx 0x7f-05 observation and decoded-navigation
+//! lanes against the upstream C decoder on the aligned day-349 NetR9 stream.
+//! The hard-coded first-epoch values below are the upstream C oracle printed
+//! with NFREQ=NEXOBS=5 and the CLAS semantic signal plan.
+
+use mrtk_rcv::sbf::Raw;
+use mrtk_rcv::{input_raw, STRFMT_BINEX};
+
+fn semantic_raw() -> Raw {
+    let mut raw = Raw::default();
+    let mut plan = mrtk_io::sigplan::SigPlan::default_layout();
+    mrtk_io::sigplan::apply_claslib_ppprtk_obsdef(&mut plan);
+    raw.sigplan.freq_num = plan.freq_num;
+    raw.sigplan.set = plan.set;
+    raw.sigplan_qzs_l1_claslib = plan.qzs_l1_claslib;
+    raw
+}
+
+fn data_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../upstream_replay/work349/0627349AB.bnx")
+}
+
+#[test]
+fn binex_stream_first_epoch_matches_upstream_c_oracle() {
+    let data = std::fs::read(data_path()).unwrap();
+    let mut raw = semantic_raw();
+    let mut first = None;
+    for &b in &data {
+        if input_raw(&mut raw, STRFMT_BINEX, b) == 1 {
+            first = Some((raw.time, raw.obs.n, raw.obs.data[..raw.obs.n].to_vec()));
+            break;
+        }
+    }
+    let (time, n, obs) = first.expect("first BINEX epoch");
+    assert_eq!(time.sec, 1_576_368_022);
+    assert_eq!(n, 26);
+
+    let glo = obs.iter().find(|o| o.sat == 41).unwrap();
+    assert_eq!(&glo.code[..2], &[1, 14]);
+    assert_eq!(&glo.p[..2], &[22506562.539, 22506563.063]);
+    assert_eq!(&glo.l[..2], &[120183806.48501264, 93476300.17983408]);
+    assert_eq!(&glo.snr[..2], &[43200, 40800]);
+
+    let gps = obs.iter().find(|o| o.sat == 30).unwrap();
+    assert_eq!(&gps.code[..3], &[1, 20, 26]);
+    assert_eq!(&gps.p[..3], &[22037140.344, 22037147.305, 22037147.395]);
+    assert_eq!(
+        &gps.l[..3],
+        &[115805955.98136649, 90238452.57752433, 86478494.86453764]
+    );
+    assert_eq!(&gps.snr[..3], &[44600, 36700, 52000]);
+
+    /* qzs_l1_claslib makes slot 0 prefer 1C over 1X, exactly as upstream */
+    let qzs = obs.iter().find(|o| o.sat == 102).unwrap();
+    assert_eq!(&qzs.code[..3], &[1, 18, 26]);
+    for (got, want) in qzs.p[..3]
+        .iter()
+        .zip([37344975.164, 37344979.355, 37344982.941])
+    {
+        assert!((got - want).abs() < 1e-6, "qzs pseudorange {got} vs {want}");
+    }
+    assert_eq!(
+        &qzs.l[..3],
+        &[196249191.50996014, 152921452.13834447, 146549726.8894066]
+    );
+    assert_eq!(&qzs.snr[..3], &[40200, 48600, 52200]);
+}
+
+#[test]
+fn binex_stream_decodes_all_epochs_and_nav_subrecords() {
+    let data = std::fs::read(data_path()).unwrap();
+    let mut raw = semantic_raw();
+    let mut epochs = 0usize;
+    let mut nav_messages = 0usize;
+    for &b in &data {
+        match input_raw(&mut raw, STRFMT_BINEX, b) {
+            1 => epochs += 1,
+            2 => nav_messages += 1,
+            _ => {}
+        }
+    }
+    assert_eq!(epochs, 7200);
+    assert_eq!(nav_messages, 131);
+    assert_eq!(raw.time.sec, 1_576_375_221);
+
+    let mut gps = 0;
+    let mut gal = 0;
+    let mut qzs = 0;
+    for eph in raw.nav_eph.iter().filter(|e| e.sat != 0) {
+        match eph.sat {
+            1..=32 => gps += 1,
+            60..=95 => gal += 1,
+            96..=105 => qzs += 1,
+            _ => {}
+        }
+    }
+    assert_eq!((gps, gal, qzs), (10, 20, 4));
+    assert!(raw.nav_eph.iter().any(|e| e.sat == 2 && e.iode == 56));
+    assert!(raw.nav_eph.iter().any(|e| e.sat == 96 && e.iode == 5));
+}

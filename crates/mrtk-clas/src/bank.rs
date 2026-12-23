@@ -397,6 +397,12 @@ pub fn get_close_orbit(bank: &BankCtrl, time: f64, network: i32, age: f64) -> Op
                     continue;
                 }
             }
+            // fidelity: realtime retrieval never uses an orbit correction
+            // timestamped after the observation epoch, even when it is the
+            // closest entry inside the 180 s window
+            if e.time_gps_s - time > 0.0 {
+                continue;
+            }
             pos = Some(i);
         }
         if pos.is_some() {

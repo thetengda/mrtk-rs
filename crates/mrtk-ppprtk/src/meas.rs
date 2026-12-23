@@ -582,7 +582,7 @@ impl MeasAssembler {
             }
             let tt = time.timeadd(-o.p[0] / CLIGHT);
             let ciode = corr.iode[isat];
-            let Some(eph) = nav.seleph(tt, sat, ciode).or_else(|| nav.eph_for(sat, tt)) else {
+            let Some(eph) = nav.seleph(tt, sat, ciode) else {
                 continue;
             };
             let Some(mut dts) = ephclk_with(tt, eph) else {

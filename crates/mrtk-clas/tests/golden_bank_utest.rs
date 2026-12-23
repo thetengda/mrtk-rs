@@ -169,3 +169,14 @@ fn scenario5_multi_signal_slot_ordering() {
         "L5Q code only — absent phase bias carries the invalid sentinel"
     );
 }
+
+#[test]
+fn realtime_orbit_lookup_never_selects_future_correction() {
+    let mut b = BankCtrl::default();
+    b.in_use = true;
+    fill_lost_frame(&mut b);
+    /* at T the T+30 orbit is closer than T-30, but upstream realtime
+    get_close_orbit rejects entries timestamped after the rover epoch */
+    let idx = get_close_orbit(&b, t0(), 0, 180.0).expect("past orbit selected");
+    assert_eq!(b.orbits[idx].time_gps_s, t0() - 30.0);
+}

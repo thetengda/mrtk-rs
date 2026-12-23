@@ -1,5 +1,26 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr streaming BINEX/realtime correction retrieval fidelity（12-23——第十七刀落地）
+
+**落地**：
+- realtime `input_bnx` 车道从观测-only 扩为 upstream record/subrecord dispatch：0x01-01 GPS、0x01-04/0x01-14 Galileo F/NAV-I/NAV、0x01-06 QZSS decoded ephemeris、0x7f-05 NetR9 observation stream；GPS/Galileo/QZSS ephemeris transmission time 按 upstream `adjweek` 锚到流 TOW
+- BINEX observation conversion 移植 upstream per-system 32-entry code table、`code2freq_idx/getcodepri` primary+NEXOBS spill slot 分配、phase-cycle→m 转换、SNR_UNIT quantization、LLI slip bit、GLONASS signed 4-bit frequency-channel extraction；semantic CLAS signal plan（含 `qzs_l1_claslib`）传入 raw decode lane，未配置 plan 时保持 receiver default layout
+- CLAS realtime orbit retrieval 修正为 upstream `get_close_orbit` 语义：即使未来 correction 在 ±180s 窗内且更接近，也绝不选择 timestamp 晚于 rover epoch 的 orbit entry
+- corrected-measurement broadcast reference selection 修正：只使用 `seleph(...,ciode)`（该函数内部已有 upstream `eph_prev` previous-IODE fallback）；删除额外 nearest-ephemeris fallback，避免 SSR IODE mismatch 时错误套用不匹配广播星历
+**验证实录**：
+- 新增 `golden_binex_stream_utest`：真实 day349 NetR9 `0627349AB.bnx` 逐字节 realtime feed，首个观测历元 time/n=26 及 GLO/GPS/QZSS code-P-L-SNR 槽位与 upstream C probe 显示精度一致；全文件得 7200 observation epochs、131 decoded-navigation return events、末历元 timestamp 与上游流末端一致，nav 唯一集 GPS10/GAL20（F/NAV+I/NAV 双 set）/QZS4
+- 新增 bank regression：T±30 双候选下 realtime lookup 在 T 选择过去 T-30 而非更近的未来 T+30
+- 既有 MALIB SPP closed-loop regression 暴露并锁住一个重要边界：手工 zero `PrcOpt.sigplan` 不得覆盖 receiver default signal layout；修正后 Galileo rows/ns/covariance oracle 全部恢复
+- 提交前全 workspace 验证：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（333 passed/0 failed）
+**勘察定论（aligned replay oracle 边界）**：
+- synthetic time-tag capture 每 1s 一条 250B L6 write-burst record；upstream/Rust `readfile` 每次 `strread` 最多推进到下一个 tag boundary，因此 correction catch-up 不是瞬时 bulk copy，而受 server cycle/positioning CPU cost 节制。x50/x200 下 first-float epoch 可漂移，不能作为 deterministic oracle；deterministic fixture 必须缩短/对齐 rover-correction start window 或降低 replay speed
+- upstream x50 trace 自身在 early replay 中显示 SSR age/no-ephemeris/trop correction error；不能把“修正应立即新鲜”当作理论先验。oracle 必须直接采 upstream 二进制输出而非推断应有行为
+**fidelity 例外/延期**：
+- aligned realtime PPP-RTK numerical oracle 仍未收官；当前只锁定 streaming BINEX decode 与 correction-retrieval 单元语义
+- compact CSSR `decode_cssr_head` 的 rollover guard 与 upstream `l6->time.time != 0` 条件有一处候选差异，尚未定罪；不得在无 oracle 的情况下先改
+- base+delta bias composition 在 realtime lane 的 upstream/Rust 差异仍未裁决；239Q frozen-truth post regression 曾因启用而退化，需独立 realtime/post 双 oracle
+**下一开门**：制作 60-90s 同起点 rover+CLAS deterministic replay fixture，低速/同速采收 upstream rtkrcv oracle，再接 rtksvr aligned multi-stream closed loop
+
 ## rtksvr enhanced SPP seed TDCP/residual rejection（12-23——第十六刀落地）
 
 **落地**：

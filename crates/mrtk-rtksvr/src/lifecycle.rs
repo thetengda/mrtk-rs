@@ -28,6 +28,11 @@ impl RtkSvr {
         let prcopt = &self.prcopt;
         self.raw[index].sigcfg = prcopt.sigcfg;
         self.raw[index].sigcfg_set = prcopt.sigcfg_set != 0;
+        if prcopt.sigplan.set {
+            self.raw[index].sigplan.freq_num = prcopt.sigplan.freq_num;
+            self.raw[index].sigplan.set = true;
+            self.raw[index].sigplan_qzs_l1_claslib = prcopt.sigplan.qzs_l1_claslib;
+        }
         self.raw[index].sigcfg_glo_g2_pref = if prcopt.sigcfg_set != 0 {
             prcopt.sigcfg[1]
                 .sig
