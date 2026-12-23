@@ -64,6 +64,15 @@
 - 测试：672-byte real-frame fixture 覆盖五类 decoded block 的卫星编号、半长轴、week/tow、BDT 转换、GLONASS fcn 与重复播报抑制
 - 明确延期：rover epoch→rtkpos/SPP→writesol 调度仍为下一开门
 
+**第五刀落地——SPP/writesol 最小定位闭环（12-23）**：
+- upstream `rtksvrthread` rover-epoch 调度前排移植：每个新 rover epoch merge 最新 base epoch→`rtkpos` 的 `PMODE_SINGLE` 分支→非空解 `timeset(sol.time+tt)`→`writesol`；upstream CPU-overload 计数行为按代码事实复现（计数但不 break）
+- realtime SPP 桥接：receiver-native `Obsd`→`SppObs`，`sol`/SPP warm-start state 由 rtksvr 持有（upstream `rtk.sol` 的 Rust 所有权适配）；`outsol` 写两路 solution stream+peek buffer+nsol ring，启动时写 LLH header
+- fidelity 修正连锁：PMODE_SINGLE 的 IFLC 改由 `ionoopt` 门控而非仅看 nf；`tropopt`/BRDC 门控接通；`[positioning].signals` 的 sigcfg 传入 raw decoder 并驱动 GPS/GLO/GAL/QZS per-band code selection；msm sigplan 补 Galileo row；SPP 上游测量权重/迭代细节同步收口（IFLC 3x 噪声、single-frequency ERR_CBIAS、OFF 模式先验方差、iteration-0 azel 清零/MIN_EL、QZSS 默认 slot1=L5、全 NX 收敛判据）
+- real-data oracle：25,668-byte MALIB SBF compact fixture（nearest-to-epoch decoded nav blocks 前置+8 个真实 MeasEpoch，附合成 time-tag）在同输入/同信号选择下跑 upstream `mrtk run`（mode=single、sateph=brdc、iono=dual-freq、trop=off、correction=off）得 8 历元参考
+- 当前对照：8/8 历元均 SOLQ_SINGLE 且 ns=14 与 upstream 全同；位置残差 max N 0.009m/E 0.019m/U 0.046m——闭环已真实可用且达 cm 级，但**非 bit-parity**，残余 mm/cm 差作为第一 realtime SPP 车道例外在案
+- 测试：确定性 decode→position 车道 + 自治 server-thread 文件输入→stream3 solution file 车道；上游 oracle 容差门、信号选择槽位、输出头/行数/Q/ns 全绿
+- 明确延期：covariance `qr`（soltocov/covenu 链）、null solution 1Hz、SOLF_STAT/outsolexs/monitor、base average、periodic command/NMEA、完整 rtkpos 多模式引擎、SPP 残差 bit-parity 定罪
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

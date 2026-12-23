@@ -113,6 +113,8 @@ pub struct Raw {
     pub selcode: [[u8; NFREQ + NEXOBS]; 256],
     /// fidelity: sigcfg[SYS row] minimal lane — GLONASS preferred codes by band
     pub sigcfg_glo_g2_pref: u8,
+    /// fidelity: raw->sigcfg — configured per-constellation preferred codes
+    pub sigcfg: [mrtk_io::sigplan::SigCfg; mrtk_io::sigplan::MRTK_NSYS],
     pub sigcfg_set: bool,
     pub opt: String,
     pub sigplan: SigPlan,
@@ -159,6 +161,7 @@ impl Default for Raw {
             lockt: [[0; NFREQ + NEXOBS]; 256],
             selcode: [[0; NFREQ + NEXOBS]; 256],
             sigcfg_glo_g2_pref: 0,
+            sigcfg: [mrtk_io::sigplan::SigCfg::default(); mrtk_io::sigplan::MRTK_NSYS],
             sigcfg_set: false,
             opt: String::new(),
             sigplan: sigplan_default(),
@@ -302,7 +305,15 @@ pub fn sig_tbl(sig: i32) -> (i32, u8) {
 
 /// fidelity: sig2idx — band slot by the signal plan with per-system priority
 /// chains; non-primary codes of a band fall to extended slots NFREQ+n
-pub fn sig2idx(sat: i32, sig: i32, opt: &str, plan: &SigPlan, code_out: &mut u8) -> i32 {
+pub fn sig2idx(
+    sat: i32,
+    sig: i32,
+    opt: &str,
+    plan: &SigPlan,
+    sigcfg: &[mrtk_io::sigplan::SigCfg; mrtk_io::sigplan::MRTK_NSYS],
+    sigcfg_set: bool,
+    code_out: &mut u8,
+) -> i32 {
     let sys = sys_of_sat(sat);
     if !(0..=SBF_MAXSIG).contains(&sig) {
         return -1;
@@ -312,6 +323,42 @@ pub fn sig2idx(sat: i32, sig: i32, opt: &str, plan: &SigPlan, code_out: &mut u8)
         return -1;
     }
     *code_out = code;
+    if sigcfg_set {
+        /* fidelity: mrtk_sigcfg_freq_idx — a configured constellation keeps
+        only the preferred code of each configured band; unconfigured systems
+        fall through to the legacy priority chain */
+        let cfg_idx = match sys as u32 {
+            mrtk_io::sigplan::SYS_GPS => 0,
+            mrtk_io::sigplan::SYS_GLO => 1,
+            mrtk_io::sigplan::SYS_GAL => 2,
+            mrtk_io::sigplan::SYS_QZS => 3,
+            mrtk_io::sigplan::SYS_SBS => 4,
+            mrtk_io::sigplan::SYS_CMP => 5,
+            mrtk_io::sigplan::SYS_IRN => 6,
+            _ => usize::MAX,
+        };
+        if cfg_idx != usize::MAX {
+            let cfg = &sigcfg[cfg_idx];
+            if cfg.nsig > 0 {
+                let freq_num = mrtk_io::sigplan::code2freq_num(code);
+                for ent in cfg.sig.iter().take(cfg.nsig) {
+                    if mrtk_io::sigplan::band_to_freq_num(sys as u32, ent.band) != freq_num {
+                        continue;
+                    }
+                    if ent.preferred_code == 0 || ent.preferred_code == code {
+                        let base = code2freq_idx_plan(sys, code, plan);
+                        return if (0..NFREQ as i32).contains(&base) {
+                            base
+                        } else {
+                            -1
+                        };
+                    }
+                    return -1;
+                }
+                return -1;
+            }
+        }
+    }
     let idx = code2freq_idx_plan(sys, code, plan);
     if sys == SYS_GPS {
         if opt.contains("-GL1W") && idx == 0 {
@@ -471,7 +518,15 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
             d1 = i4(&buff, p + 8) as f64 * 0.0001;
         }
         let mut code = 0u8;
-        let idx = sig2idx(sat, sig, &raw.opt.clone(), &raw.sigplan.clone(), &mut code);
+        let idx = sig2idx(
+            sat,
+            sig,
+            &raw.opt.clone(),
+            &raw.sigplan.clone(),
+            &raw.sigcfg,
+            raw.sigcfg_set,
+            &mut code,
+        );
         if idx >= 0 {
             let idx = idx as usize;
             if p1 != 0.0 {
@@ -524,6 +579,8 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
                     sig2,
                     &raw.opt.clone(),
                     &raw.sigplan.clone(),
+                    &raw.sigcfg,
+                    raw.sigcfg_set,
                     &mut code2,
                 );
                 if idx2 >= 0 {

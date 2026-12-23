@@ -278,6 +278,7 @@ fn procpos_single(
     }
     let opt = SppOptions {
         elmin,
+        use_iflc: nf >= 2,
         ..SppOptions::default()
     };
     let mut x0 = [0.0f64; 10];
@@ -366,7 +367,10 @@ fn procpos_rtk(
         minfix: pop.minfix,
     };
     let mut rtk = Rtk::new(base_pos, ropt);
-    let opt = SppOptions::default();
+    let opt = SppOptions {
+        use_iflc: false,
+        ..SppOptions::default()
+    };
     let mut out = Vec::new();
     for (robs, bobs) in re.values().zip(be.values()) {
         let spobs: Vec<SppObs> = robs

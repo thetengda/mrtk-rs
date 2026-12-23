@@ -21,6 +21,27 @@ impl RtkSvr {
         }
     }
 
+    /// fidelity: rtksvrstart raw/sigcfg propagation — configured signal
+    /// selection is authoritative for receiver-native per-band code selection
+    pub fn configure_raw_signal_options(&mut self, index: usize) {
+        let prcopt = &self.prcopt;
+        self.raw[index].sigcfg = prcopt.sigcfg;
+        self.raw[index].sigcfg_set = prcopt.sigcfg_set != 0;
+        self.raw[index].sigcfg_glo_g2_pref = if prcopt.sigcfg_set != 0 {
+            prcopt.sigcfg[1]
+                .sig
+                .iter()
+                .take(prcopt.sigcfg[1].nsig)
+                .find(|e| {
+                    mrtk_io::sigplan::band_to_freq_num(mrtk_io::sigplan::SYS_GLO, e.band) == 2
+                })
+                .map(|e| e.preferred_code)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+    }
+
     /// fidelity: rtksvrstart — returns errmsg on failure (upstream out-param)
     #[allow(clippy::too_many_arguments)]
     pub fn start(
@@ -75,11 +96,14 @@ impl RtkSvr {
             /* fidelity: init_raw/init_rtcm at every start — decoder state does
             not leak across an in-process restart */
             self.raw[i] = mrtk_rcv::sbf::Raw::default();
+            self.configure_raw_signal_options(i);
             mrtk_rtcm::rtcm::init_rtcm(&mut self.rtcm[i]);
         }
         for i in 0..2 {
             self.sbuf[i] = vec![0u8; self.buffsize as usize];
         }
+        self.sol = Default::default();
+        self.spp_x = [0.0; crate::position::SPP_NX];
         self.obsdata = vec![mrtk_rtcm::msm::Obsd::default(); crate::svr::MAXOBSBUF];
         /* open streams in order — first failure unwinds everything opened */
         for i in 0..8 {
@@ -101,6 +125,7 @@ impl RtkSvr {
         let (rover, corr) = self.stream.split_at_mut(1);
         strsync(&mut rover[0], &mut corr[0]);
         strsync(&mut rover[0], &mut corr[1]);
+        self.write_solution_headers();
 
         /* spawn the server thread. Rust ownership adaptation: the configured
         server object moves into an Arc<Mutex<_>> owned jointly by this control
@@ -126,7 +151,9 @@ impl RtkSvr {
                 let cycle_start = std::time::Instant::now();
                 {
                     let mut svr = thread_worker.lock().unwrap();
-                    svr.process_inputs_once();
+                    let tick = tickget();
+                    let fobs = svr.process_inputs_once();
+                    svr.process_positioning(fobs, tick);
                     let cputime = cycle_start.elapsed().as_millis() as i32;
                     if cputime > 0 {
                         svr.cputime = cputime;

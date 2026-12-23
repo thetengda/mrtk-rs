@@ -58,7 +58,10 @@ fn golden_rtk_series() {
     let repochs: Vec<_> = re.values().collect();
     let bepochs: Vec<_> = be.values().collect();
     let mut rtk = Rtk::new(rb, RtkOptions::default());
-    let opt = SppOptions::default();
+    let opt = SppOptions {
+        use_iflc: false,
+        ..SppOptions::default()
+    };
     let mut results = Vec::new();
     for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {
         let spobs: Vec<SppObs> = robs

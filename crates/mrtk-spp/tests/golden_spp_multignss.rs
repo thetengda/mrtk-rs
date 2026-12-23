@@ -42,7 +42,10 @@ fn golden_multignss_spp() {
             p2: 0.0,
         });
     }
-    let opt = SppOptions::default();
+    let opt = SppOptions {
+        use_iflc: false,
+        ..SppOptions::default()
+    };
     let ion = nav.ion_gps;
     let mut x0 = [0.0f64; 10];
     x0[0] = -3961912.6242;

@@ -6,6 +6,7 @@
 
 pub mod decode;
 pub mod lifecycle;
+pub mod position;
 pub mod rcvcmd;
 pub mod rcvevent;
 pub mod svr;

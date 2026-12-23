@@ -18,7 +18,15 @@ pub struct SppOptions {
     pub elmin: f64,      // elevation mask (rad)
     pub iono_brdc: bool, // Klobuchar on/off
     pub trop_saas: bool, // Saastamoinen on/off
-    pub err: [f64; 4],   // err[0..2]: a,b,c of a*(b²+c²/sin(el)) — upstream err[0..2]
+    /// upstream ionoopt==IONOOPT_IFLC gate; kept independent from nf so realtime
+    /// PMODE_SINGLE does not accidentally become dual-frequency merely because
+    /// two frequency slots were decoded
+    pub use_iflc: bool,
+    /// upstream IONOOPT_OFF/TROPOPT_OFF still carry fixed 5m/3m a-priori
+    /// variances even though the deterministic correction is zero
+    pub iono_off_error: bool,
+    pub trop_off_error: bool,
+    pub err: [f64; 4], // err[0..2]: a,b,c of a*(b²+c²/sin(el)) — upstream err[0..2]
     pub max_iter: usize,
 }
 
@@ -28,6 +36,9 @@ impl Default for SppOptions {
             elmin: 15.0f64.to_radians(),
             iono_brdc: true,
             trop_saas: true,
+            use_iflc: true,
+            iono_off_error: false,
+            trop_off_error: false,
             err: [100.0, 0.003, 0.003, 0.0],
             max_iter: 10,
         }
@@ -67,8 +78,14 @@ fn varerr(opt: &SppOptions, el: f64, sys: NavSys) -> f64 {
         _ => 1.0,
     };
     let el = el.max(5.0f64.to_radians());
+    // fidelity: varerr clamps the elevation-dependent term at MIN_EL=5deg,
+    // including the undefined azimuth/elevation of the first iteration
     let a = opt.err[0];
-    let varr = a * a * (opt.err[1] * opt.err[1] + opt.err[2] * opt.err[2] / el.sin());
+    let mut varr = a * a * (opt.err[1] * opt.err[1] + opt.err[2] * opt.err[2] / el.sin());
+    // fidelity: varerr — the ionosphere-free combination inflates code noise by 3x
+    if opt.use_iflc {
+        varr *= 9.0;
+    }
     fact * fact * varr
 }
 
@@ -198,13 +215,18 @@ fn rescode(
         if r <= 0.0 {
             continue;
         }
-        let (el, azel) = satazel(&pos, &e);
-        azels[i] = azel;
+        // fidelity: upstream leaves azel zeroed on iteration 0; the first
+        // elevation-dependent error therefore uses the MIN_EL clamp rather
+        // than the true elevation, and the elevation/SNR masks are not tested
+        let mut azel = [0.0; 2];
         let mut dion = 0.0;
         let mut vion = 0.0;
         let mut dtrp = 0.0;
         let mut vtrp = 0.0;
         if iter > 0 {
+            let (el, azel0) = satazel(&pos, &e);
+            azel = azel0;
+            azels[i] = azel;
             if el < opt.elmin {
                 continue;
             }
@@ -216,10 +238,14 @@ fn rescode(
                 let fact = (1.57542e9 / f1).powi(2);
                 dion *= fact;
                 vion *= fact * fact;
+            } else if opt.iono_off_error {
+                vion = 5.0f64.powi(2);
             }
             if opt.trop_saas {
                 dtrp = tropmodel(&pos, &azel, REL_HUMI);
                 vtrp = sqr(ERR_SAAS / (azel[1].sin() + 0.1));
+            } else if opt.trop_off_error {
+                vtrp = 3.0f64.powi(2);
             }
         }
         let p_raw = obs[i].p;
@@ -274,12 +300,21 @@ fn rescode(
         } else {
             (freq1_of(obs[i].sys), freq2_of(obs[i].sys))
         };
-        let (p, iono_free) = if obs[i].p2 != 0.0 && f2s > 0.0 {
+        // fidelity: prange — when IFLC is selected a missing second frequency
+        // rejects the satellite rather than silently downgrading to single-frequency
+        if opt.use_iflc && obs[i].p2 == 0.0 {
+            continue;
+        }
+        let (p, iono_free, vmeas) = if opt.use_iflc && f2s > 0.0 {
             let g1 = f1s * f1s;
             let g2 = f2s * f2s;
-            ((g1 * p_raw - g2 * obs[i].p2) / (g1 - g2), true)
+            ((g1 * p_raw - g2 * obs[i].p2) / (g1 - g2), true, 0.0)
         } else {
-            (p_raw - tgd_corr(obs[i].sys, eph), false)
+            (
+                p_raw - tgd_corr(obs[i].sys, eph),
+                false,
+                ERR_CBIAS * ERR_CBIAS,
+            )
         };
         if iono_free {
             dion = 0.0;
@@ -302,9 +337,7 @@ fn rescode(
         h.extend_from_slice(&row);
         vsat[i] = true;
         ns += 1;
-        // fidelity: rescode — single-frequency prange carries ERR_CBIAS as vmeas
-        let vari =
-            varerr(opt, azel[1], obs[i].sys) + sd[i].var + vion + vtrp + ERR_CBIAS * ERR_CBIAS;
+        let vari = varerr(opt, azel[1], obs[i].sys) + sd[i].var + vmeas + vion + vtrp;
         var.push(vari);
     }
     if std::env::var("SPP_DROP").is_ok() {
@@ -331,10 +364,12 @@ fn rescode(
 /// v1 signal plan (L1 C/A-family and B1I)
 fn freq2_of(sys: NavSys) -> f64 {
     match sys {
-        NavSys::Gps | NavSys::Qzs => 1.22760e9, // L2
-        NavSys::Glo => 1.24600e9,               // G2 (base, channel-dependent in reality)
-        NavSys::Gal => 1.17645e9,               // E5a
-        NavSys::Cmp => 1.17645e9,               // B2a-ish (approx for seed quality)
+        NavSys::Gps => 1.22760e9, // L2
+        // fidelity: default QZSS obsdef slot1 is L5; L2 occupies slot2
+        NavSys::Qzs => 1.17645e9,
+        NavSys::Glo => 1.24600e9, // G2 (base, channel-dependent in reality)
+        NavSys::Gal => 1.17645e9, // E5a
+        NavSys::Cmp => 1.17645e9, // B2a-ish (approx for seed quality)
         _ => 0.0,
     }
 }
@@ -388,13 +423,17 @@ fn lsq(h: &[f64], v: &[f64], var: &[f64], nx: usize) -> Option<(Vec<f64>, Mat)> 
     // normal equations: A = H' W H, b = H' W v
     let mut a = Mat::zeros(nx, nx);
     let mut b = vec![0.0; nx];
+    // fidelity: estpos first standardizes each row by its sigma and then
+    // solves an unweighted least-squares system; this is algebraically the
+    // same as H'WH but intentionally preserves upstream rounding order
     for i in 0..nv {
-        let w = 1.0 / var[i];
+        let sig = var[i].sqrt();
+        let vi = v[i] / sig;
         for c in 0..nx {
-            let hci = hc[i + c * nv];
-            b[c] += w * hci * v[i];
+            let hci = hc[i + c * nv] / sig;
+            b[c] += hci * vi;
             for d in 0..nx {
-                let cur = a.get(c, d) + w * hci * hc[i + d * nv];
+                let cur = a.get(c, d) + hci * (hc[i + d * nv] / sig);
                 a.set(c, d, cur);
             }
         }
@@ -412,10 +451,6 @@ fn lsq(h: &[f64], v: &[f64], var: &[f64], nx: usize) -> Option<(Vec<f64>, Mat)> 
         dx[c] = s;
     }
     Some((dx, a))
-}
-
-fn norm3(x: &[f64]) -> f64 {
-    (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt()
 }
 
 /// iterative single point positioning. fidelity: estpos iteration + pntpos driver
@@ -491,7 +526,9 @@ fn pntpos_core(
         for i in 0..NX {
             x[i] += dx[i];
         }
-        if norm3(&dx[0..3]) < 1e-4 {
+        // fidelity: upstream convergence norm spans all NX states, including
+        // receiver clock/system offsets — not only receiver position
+        if dx.iter().map(|v| v * v).sum::<f64>().sqrt() < 1e-4 {
             converged = true;
             *x0 = x;
             let dop = mrtk_core::coord::dops(&azels, opt.elmin);

@@ -73,6 +73,11 @@ pub struct RtkSvr {
     pub navsel: i32,
     pub nsbs: i32,
     pub nsol: i32,
+    /// Rust structural adaptation of upstream rtk.sol: the shared postprocessing
+    /// Rtk engine does not own solution output state, so the realtime server does
+    pub sol: Sol,
+    /// warm-started rover SPP solver state behind rtkpos' PMODE_SINGLE lane
+    pub spp_x: [f64; crate::position::SPP_NX],
     pub rtk: Rtk,
     /// fidelity: prcopt_t backing rtk.opt — kept whole because realtime
     /// stream filtering and correction routing need fields outside the
@@ -145,6 +150,8 @@ impl RtkSvr {
             navsel: 0,
             nsbs: 0,
             nsol: 0,
+            sol: Sol::default(),
+            spp_x: [0.0; crate::position::SPP_NX],
             rtk: Rtk::new([0.0; 3], mrtk_rtk::rtk::RtkOptions::default()),
             prcopt: PrcOpt::default(),
             nb: [0; 3],

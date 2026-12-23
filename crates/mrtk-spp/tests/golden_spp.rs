@@ -35,7 +35,16 @@ fn compare_first_epoch_vs_c_reference() {
         });
     }
     let (_sec, epobs) = epochs.iter().next().unwrap();
-    let sol = pntpos(epobs, &nav, &SppOptions::default(), &[0.0; 8]).expect("no solution");
+    let sol = pntpos(
+        epobs,
+        &nav,
+        &SppOptions {
+            use_iflc: false,
+            ..SppOptions::default()
+        },
+        &[0.0; 8],
+    )
+    .expect("no solution");
     println!(
         "rust rr={:.4},{:.4},{:.4} ns={}",
         sol.rr[0], sol.rr[1], sol.rr[2], sol.ns

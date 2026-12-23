@@ -45,7 +45,10 @@ fn spp_first_epochs_real() {
             p2: 0.0,
         });
     }
-    let opt = SppOptions::default();
+    let opt = SppOptions {
+        use_iflc: false,
+        ..SppOptions::default()
+    };
     let ion = [0.0f64; 8]; // default Klobuchar params
     let mut solutions = 0;
     let mut first_pos: Option<[f64; 3]> = None;

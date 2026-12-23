@@ -23,6 +23,7 @@ pub const LLI_HALFC: u8 = 0x02;
 
 pub const SYS_GPS: i32 = 1;
 pub const SYS_GLO: i32 = 4;
+pub const SYS_GAL: i32 = 8;
 pub const SYS_CMP: i32 = 32;
 pub const SYS_QZS: i32 = 16;
 
@@ -68,6 +69,7 @@ fn sigplan_row(sys: i32) -> usize {
     match sys {
         SYS_GPS => 0,
         SYS_GLO => 1,
+        SYS_GAL => 2,
         SYS_QZS => 3,
         SYS_CMP => 5,
         _ => usize::MAX,

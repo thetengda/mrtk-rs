@@ -81,7 +81,10 @@ fn spp_series_within_tolerance_of_c_reference() {
             p2: 0.0,
         });
     }
-    let opt = SppOptions::default();
+    let opt = SppOptions {
+        use_iflc: false,
+        ..SppOptions::default()
+    };
     let mut errs = Vec::new();
     let mut horiz = Vec::new();
     for ((_sec, _n), epobs) in epochs.iter() {

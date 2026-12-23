@@ -1,5 +1,21 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr SPP/writesol 最小定位闭环（12-23 12:35 CST——第五刀落地）
+
+**落地**：
+- upstream `rtksvrthread` rover-epoch 调度前排：新 rover epoch→merge 最新 base epoch→`rtkpos`/`PMODE_SINGLE` SPP→`timeset(sol.time+tick elapsed+DTTOL)`→`writesol`；CPU-overload 计数按 upstream 代码事实复现（注释写 break 但实际不 break——不作“修复”）
+- realtime 输出链：`outsol` 写 stream3/4、镜像 solution peek buffer、追加 nsol ring；start 写 LLH header；`sol` 与 SPP warm-start state 由 rtksvr 持有（upstream `rtk.sol` 的 Rust 所有权适配）
+- PMODE_SINGLE 测量门控 fidelity：`ionoopt==IFLC` 才消费第二频伪距/IF 组合，`ionoopt==BRDC` 才启用 Klobuchar，`tropopt==SAAS` 才启用 Saastamoinen；`SppOptions` 增 `use_iflc` 门，post 车道默认行为不变
+- 上游 SPP core 细节同步收口：IFLC 噪声方差乘 `SQR(3)`、single-frequency 才加 `ERR_CBIAS`、IONO/TROP OFF 仍加 5m/3m 先验方差、IFLC 缺第二频即排除而非降级单频、iteration-0 azel 保持零并走 MIN_EL clamp、QZSS 默认 slot1=L5、收敛范数覆盖全部 NX 状态、estpos 先行 sigma 标准化
+- receiver-native 信号选择 fidelity：rtksvrstart 将 `prcopt.sigcfg` 传进 raw decoder，SBF `sig2idx` 按 upstream `mrtk_sigcfg_freq_idx` 只保留 configured band 的 preferred code；msm sigplan 补 Galileo row（原缺 row 致实时车道 GAL 全灭）
+**验证实录**：
+- compact real-data fixture `malib_sbf_posseed.sbf`（25,668 byte）：MALIB 真实流中按观测历元就近选取的 decoded nav blocks 前置+8 个真实 MeasEpoch；附合成 `.tag` 供 upstream replay。人工前置顺序只为压缩测试体量，不代表原文件 ephemeris acquisition 时序
+- upstream oracle：同一 fixture+time-tag，MRTKLIB `mrtk run` 配置 mode=single、sateph=brdc、iono=dual-freq、trop=off、correction=off、systems GPS/GLO/GAL/QZS、signals G1C/G2W/R1C/R2C/E1C/E5Q/J1C/J5Q，输出 `malib_sbf_posseed_upstream_if.pos` 8 历元
+- Rust 确定性车道：8/8 epoch 均 SOLQ_SINGLE、ns=14 与 upstream 全同；信号槽断言 GPS slot1=2W/GLO slot1=2C/GAL slot1=5Q/QZS slot1=5Q；自治 server-thread 车道文件输入→stream3 输出 8 行+header
+- 数值对照 upstream oracle：max abs residual N 0.009m/E 0.019m/U 0.046m；**仍非 bit-parity，残余 mm/cm 差例外在案**——第一闭环证明调度/星历/输出链真实贯通；iteration-0 的 upstream 残差与 sigma 已逐卫星对齐到 0.001m 显示精度，剩余差集中到迭代/LAPACK 数值链或更细微 measurement arithmetic order
+**明确延期**：covariance `qr`（soltocov/covenu 链，当前如实置零非伪造）、null solution 1Hz、SOLF_STAT/outsolexs/monitor、base average、periodic command/NMEA、完整 rtkpos 多模式、SBF ionosphere/UTC 参数入 nav、SPP bit-parity 残差定罪
+**下一开门**：残余 mm/cm 差继续以 upstream oracle 为靶，对照 `estpos` LAPACK 操作序与 measurement arithmetic order；随后接 conf/toml 加载或 PPPRTK 流式化
+
 ## rtksvr SBF 全星座 decoded-navigation（12-23 13:10 CST——第四刀落地）
 
 **落地**：
