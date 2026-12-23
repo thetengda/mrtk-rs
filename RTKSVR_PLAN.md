@@ -56,6 +56,14 @@
 - 结构修正：raw/rtcm decoder state 按 upstream 大对象纪律落 heap slice，start 控制 facade 不再构造 upstream 尺寸 decoder arrays；SBF `subfrm` 容量对齐 upstream 380 byte/satellite
 - real-data blocker 证据：MALIB obsnav SBF 全文件 decode 仅持久化 QZSS 星历——GPS/GLO/GAL/BDS decoded-ephemeris block coverage 系真实定位闭环前排缺口
 
+**第四刀落地——SBF 全星座 decoded-navigation blocks（12-23）**：
+- upstream `decode_gpsnav/glonav/galnav/bdsnav` 移植并接线：GPSNav 5891、GLONav 4004、GALNav 4002、BDSNav 4081；QZSNav 4095 的 `adjust_WN10` 位拼接误差修正为 upstream 模运算语义
+- raw navigation store 对齐 upstream：Eph 4 组（current/previous×I/NAV+F/NAV）、Geph current/previous、GLONASS frequency-channel 表；rtksvr `update_eph` raw-GLO 车道接通
+- fidelity 修正：BDT week/tow 原先错用 GPS epoch——现按 upstream BDT0=2006-01-01，再加固定 14s 转 GPST；RTCM `adjgpsweek` 的当前时间改走 replay-adjusted `timeget`
+- 真实数据证据：MALIB obsnav SBF 37MB 直通后 current set 持 GPS/GLO/GAL/QZS/BDS 星历（raw decoder nmsg：3660 obs、112 eph、24 GLO eph）——真实 SPP 闭环的数据 blocker 已解除
+- 测试：672-byte real-frame fixture 覆盖五类 decoded block 的卫星编号、半长轴、week/tow、BDT 转换、GLONASS fcn 与重复播报抑制
+- 明确延期：rover epoch→rtkpos/SPP→writesol 调度仍为下一开门
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

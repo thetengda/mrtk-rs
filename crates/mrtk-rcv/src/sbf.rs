@@ -128,8 +128,12 @@ pub struct Raw {
     pub ssr: Vec<crate::mcssr::Ssr>,
     /// fidelity: rtcm->buff of the last routed L6 frame (250 bytes)
     pub l6frame: [u8; 250],
-    /// fidelity: raw->nav.eph — LNAV ephemeris store indexed sat-1
+    /// fidelity: raw->nav.eph — ephemeris store indexed sat-1+MAXSAT*set
     pub nav_eph: Vec<mrtk_nav::eph::Eph>,
+    /// fidelity: raw->nav.geph — GLONASS ephemeris store indexed prn-1
+    pub nav_geph: Vec<mrtk_nav::eph::Geph>,
+    /// fidelity: raw->nav.glo_fcn — GLONASS frequency channel+8 by PRN
+    pub glo_fcn: [u8; 27],
     /// fidelity: raw->subfrm — upstream 380-byte assembly capacity per satellite;
     /// the LNAV lane currently uses five 30-byte slots
     pub subfrm: [[u8; 380]; 256],
@@ -166,7 +170,9 @@ impl Default for Raw {
             mcssr: crate::mcssr::Mcssr::default(),
             ssr: vec![crate::mcssr::Ssr::default(); crate::mcssr::MAXSAT],
             l6frame: [0; 250],
-            nav_eph: vec![mrtk_nav::eph::Eph::default(); 231],
+            nav_eph: vec![mrtk_nav::eph::Eph::default(); 231 * 4],
+            nav_geph: vec![mrtk_nav::eph::Geph::default(); 27 * 2],
+            glo_fcn: [0; 27],
             subfrm: [[0; 380]; 256],
             ephset: 0,
             cres_win: [0; 4],
@@ -195,6 +201,38 @@ fn i4(b: &[u8], i: usize) -> i32 {
 }
 fn u4(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+/* convert N-bit week number to full week — fidelity: adjust_WN10/12/14 */
+fn adjust_wn10(ref_wn: i32, wn: i32) -> i32 {
+    let mut offset = (ref_wn % 1024) - wn;
+    if offset > 512 {
+        offset -= 1024;
+    }
+    if offset < -511 {
+        offset += 1024;
+    }
+    ref_wn + offset
+}
+fn adjust_wn12(ref_wn: i32, wn: i32) -> i32 {
+    let mut offset = (ref_wn % 4096) - wn;
+    if offset > 2048 {
+        offset -= 4096;
+    }
+    if offset < -2047 {
+        offset += 4096;
+    }
+    ref_wn + offset
+}
+fn adjust_wn14(ref_wn: i32, wn: i32) -> i32 {
+    let mut offset = (ref_wn % 8192) - wn;
+    if offset > 4096 {
+        offset -= 8192;
+    }
+    if offset < -4095 {
+        offset += 8192;
+    }
+    ref_wn + offset
 }
 
 /// fidelity: rtk_crc16 (crc-16/ccitt-false seed 0) over the block body
@@ -632,8 +670,12 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
     }
     raw.time = Gtime::gpst(week as i32, tow as f64 * 0.001);
     match type_ {
+        4002 => decode_galnav(raw),
+        4004 => decode_glonav(raw),
         4027 => decode_measepoch(raw),
         4066 => decode_rawca(raw, SYS_QZS),
+        4081 => decode_bdsnav(raw),
+        5891 => decode_gpsnav(raw),
         4069 | 4270 | 4271 => decode_qzsrawl6(raw),
         4095 => decode_qzssnav(raw),
         _ => 0,
@@ -737,6 +779,262 @@ fn satsys_of(sat: i32) -> i32 {
     }
 }
 
+/// fidelity: decode_gpsnav — SBF GPSNav (5891) decoded ephemeris block
+fn decode_gpsnav(raw: &mut Raw) -> i32 {
+    if raw.len < 140 {
+        return -1;
+    }
+    let b = raw.buff;
+    let prn = u1(&b, 14) as i32;
+    let sat = mrtk_rtcm::msm::satno_of(SYS_GPS, prn);
+    if sat == 0 || !(1..=37).contains(&prn) {
+        return -1;
+    }
+    let week = u2(&b, 12) as i32;
+    let mut eph = mrtk_nav::eph::Eph {
+        code: u1(&b, 18) as i32,
+        sva: u1(&b, 19) as i32,
+        svh: u1(&b, 20) as i32,
+        flag: u1(&b, 21) as i32,
+        iodc: u2(&b, 22) as i32,
+        iode: u1(&b, 24) as i32,
+        fit: if u1(&b, 26) != 0 { 6.0 } else { 4.0 },
+        ..Default::default()
+    };
+    eph.tgd[0] = r4(&b, 28) as f64;
+    let tocs = u4(&b, 32) as f64;
+    eph.f2 = r4(&b, 36) as f64;
+    eph.f1 = r4(&b, 40) as f64;
+    eph.f0 = r4(&b, 44) as f64;
+    eph.crs = r4(&b, 48) as f64;
+    eph.deln = r4(&b, 52) as f64 * std::f64::consts::PI;
+    eph.m0 = r8(&b, 56) * std::f64::consts::PI;
+    eph.cuc = r4(&b, 64) as f64;
+    eph.e = r8(&b, 68);
+    eph.cus = r4(&b, 76) as f64;
+    eph.a = r8(&b, 80).powi(2);
+    eph.toes = u4(&b, 88) as f64;
+    eph.cic = r4(&b, 92) as f64;
+    eph.omg0 = r8(&b, 96) * std::f64::consts::PI;
+    eph.cis = r4(&b, 104) as f64;
+    eph.i0 = r8(&b, 108) * std::f64::consts::PI;
+    eph.crc = r4(&b, 116) as f64;
+    eph.omg = r8(&b, 120) * std::f64::consts::PI;
+    eph.omgd = r4(&b, 128) as f64 * std::f64::consts::PI;
+    eph.idot = r4(&b, 132) as f64 * std::f64::consts::PI;
+    let now = mrtk_rtcm::ephdec::timeget();
+    eph.week = mrtk_rtcm::ephdec::adjgpsweek(week, now);
+    eph.toe = Gtime::gpst(
+        mrtk_rtcm::ephdec::adjgpsweek(adjust_wn10(week, u2(&b, 138) as i32), now),
+        eph.toes,
+    );
+    eph.toc = Gtime::gpst(
+        mrtk_rtcm::ephdec::adjgpsweek(adjust_wn10(week, u2(&b, 136) as i32), now),
+        tocs,
+    );
+    eph.ttr = raw.time;
+    if !raw.opt.contains("-EPHALL") {
+        let prev = &raw.nav_eph[(sat - 1) as usize];
+        if eph.iode == prev.iode && eph.iodc == prev.iodc {
+            return 0;
+        }
+    }
+    eph.sat = sat;
+    raw.nav_eph[(sat - 1) as usize] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_glonav — SBF GLONav (4004) decoded ephemeris block
+fn decode_glonav(raw: &mut Raw) -> i32 {
+    if raw.len < 96 {
+        return -1;
+    }
+    let b = raw.buff;
+    let prn = u1(&b, 14) as i32 - 37;
+    let sat = mrtk_rtcm::msm::satno_of(SYS_GLO, prn);
+    if sat == 0 || !(1..=24).contains(&prn) {
+        return -1;
+    }
+    let week = u2(&b, 12) as i32;
+    let mut eph = mrtk_nav::eph::Geph {
+        frq: u1(&b, 15) as i32 - 8,
+        ..Default::default()
+    };
+    for k in 0..3 {
+        eph.pos[k] = r8(&b, 16 + k * 8) * 1000.0;
+        eph.vel[k] = r4(&b, 40 + k * 4) as f64 * 1000.0;
+        eph.acc[k] = r4(&b, 52 + k * 4) as f64 * 1000.0;
+    }
+    eph.gamn = r4(&b, 64) as f64;
+    eph.taun = r4(&b, 68) as f64;
+    eph.dtaun = r4(&b, 72) as f64;
+    let toes = u4(&b, 76) as f64;
+    let week_toes = adjust_wn10(week, u2(&b, 80) as i32);
+    eph.age = u1(&b, 84) as i32;
+    eph.svh = (u1(&b, 85) >> 2) as i32;
+    eph.iode = u2(&b, 86) as i32;
+    eph.sva = u2(&b, 94) as i32;
+    eph.tof = Gtime::gpst(week, u4(&b, 8) as f64 * 0.001);
+    eph.toe = Gtime::gpst(week_toes, toes);
+    if !raw.opt.contains("-EPHALL") && eph.iode == raw.nav_geph[(prn - 1) as usize].iode {
+        return 0;
+    }
+    eph.sat = sat;
+    raw.nav_geph[(prn - 1) as usize] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    raw.glo_fcn[(prn - 1) as usize] = (eph.frq + 8) as u8;
+    2
+}
+
+/// fidelity: decode_galnav — SBF GALNav (4002) decoded ephemeris block;
+/// F/NAV goes to ephemeris set 1 like GALRawFNAV
+fn decode_galnav(raw: &mut Raw) -> i32 {
+    if raw.len < 149 {
+        return -1;
+    }
+    let b = raw.buff;
+    let prn = u1(&b, 14) as i32 - 70;
+    let sat = mrtk_rtcm::msm::satno_of(SYS_GAL, prn);
+    if sat == 0 || !(1..=36).contains(&prn) {
+        return -1;
+    }
+    let mut eph = mrtk_nav::eph::Eph {
+        week: u2(&b, 12) as i32,
+        ..Default::default()
+    };
+    let code = u1(&b, 15) as i32;
+    if code != 2 && code != 16 {
+        return -1;
+    }
+    eph.code = if code == 2 {
+        (1 << 0) | (1 << 2) | (1 << 9)
+    } else {
+        (1 << 1) | (1 << 8)
+    };
+    eph.a = r8(&b, 16).powi(2);
+    eph.m0 = r8(&b, 24) * std::f64::consts::PI;
+    eph.e = r8(&b, 32);
+    eph.i0 = r8(&b, 40) * std::f64::consts::PI;
+    eph.omg = r8(&b, 48) * std::f64::consts::PI;
+    eph.omg0 = r8(&b, 56) * std::f64::consts::PI;
+    eph.omgd = r4(&b, 64) as f64 * std::f64::consts::PI;
+    eph.idot = r4(&b, 68) as f64 * std::f64::consts::PI;
+    eph.deln = r4(&b, 72) as f64 * std::f64::consts::PI;
+    eph.cuc = r4(&b, 76) as f64;
+    eph.cus = r4(&b, 80) as f64;
+    eph.crc = r4(&b, 84) as f64;
+    eph.crs = r4(&b, 88) as f64;
+    eph.cic = r4(&b, 92) as f64;
+    eph.cis = r4(&b, 96) as f64;
+    eph.toes = u4(&b, 100) as f64;
+    let tocs = u4(&b, 104) as f64;
+    eph.f2 = r4(&b, 108) as f64;
+    eph.f1 = r4(&b, 112) as f64;
+    eph.f0 = r8(&b, 116);
+    let week_toe = adjust_wn12(eph.week, u2(&b, 124) as i32);
+    let week_toc = adjust_wn12(eph.week, u2(&b, 126) as i32);
+    eph.iode = u2(&b, 128) as i32;
+    eph.iodc = 0;
+    let health = u2(&b, 130) as i32;
+    let mut svh = 0;
+    if health & 0x001 != 0 {
+        svh |= (health >> 1) & 7;
+    }
+    if health & 0x010 != 0 {
+        svh |= ((health >> 5) & 7) << 6;
+    }
+    if health & 0x100 != 0 {
+        svh |= ((health >> 9) & 7) << 3;
+    }
+    eph.svh = svh;
+    let sva = u1(&b, if code == 2 { 134 } else { 133 }) as i32;
+    eph.sva = if sva == 255 { 0 } else { sva };
+    if r4(&b, 136) != -2e10f32 {
+        eph.tgd[0] = r4(&b, 136) as f64;
+    }
+    if r4(&b, 140) != -2e10f32 {
+        eph.tgd[1] = r4(&b, 140) as f64;
+    }
+    eph.fit = 0.0;
+    eph.toe = Gtime::gpst(week_toe, eph.toes);
+    eph.toc = Gtime::gpst(week_toc, tocs);
+    eph.ttr = Gtime::gpst(eph.week, u4(&b, 8) as f64 * 0.001);
+    let set = if code == 16 { 1usize } else { 0usize };
+    let idx = (sat - 1) as usize + 231 * set;
+    if !raw.opt.contains("-EPHALL") && eph.iode == raw.nav_eph[idx].iode {
+        return 0;
+    }
+    eph.sat = sat;
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = set as i32;
+    2
+}
+
+/// fidelity: decode_bdsnav — SBF BDSNav (4081) decoded ephemeris block
+fn decode_bdsnav(raw: &mut Raw) -> i32 {
+    if raw.len < 140 {
+        return -1;
+    }
+    let b = raw.buff;
+    let prn = u1(&b, 14) as i32 - 140;
+    let sat = mrtk_rtcm::msm::satno_of(SYS_CMP, prn);
+    if sat == 0 || !(1..=63).contains(&prn) {
+        return -1;
+    }
+    let mut eph = mrtk_nav::eph::Eph {
+        code: 0,
+        sva: u1(&b, 18) as i32,
+        svh: u1(&b, 19) as i32,
+        iodc: u1(&b, 20) as i32,
+        iode: u1(&b, 21) as i32,
+        ..Default::default()
+    };
+    eph.tgd[0] = r4(&b, 24) as f64;
+    if r4(&b, 28) != -2e10f32 {
+        eph.tgd[1] = r4(&b, 28) as f64;
+    }
+    let tocs = u4(&b, 32) as f64;
+    eph.f2 = r4(&b, 36) as f64;
+    eph.f1 = r4(&b, 40) as f64;
+    eph.f0 = r4(&b, 44) as f64;
+    eph.crs = r4(&b, 48) as f64;
+    eph.deln = r4(&b, 52) as f64 * std::f64::consts::PI;
+    eph.m0 = r8(&b, 56) * std::f64::consts::PI;
+    eph.cuc = r4(&b, 64) as f64;
+    eph.e = r8(&b, 68);
+    eph.cus = r4(&b, 76) as f64;
+    eph.a = r8(&b, 80).powi(2);
+    eph.toes = u4(&b, 88) as f64;
+    eph.cic = r4(&b, 92) as f64;
+    eph.omg0 = r8(&b, 96) * std::f64::consts::PI;
+    eph.cis = r4(&b, 104) as f64;
+    eph.i0 = r8(&b, 108) * std::f64::consts::PI;
+    eph.crc = r4(&b, 116) as f64;
+    eph.omg = r8(&b, 120) * std::f64::consts::PI;
+    eph.omgd = r4(&b, 128) as f64 * std::f64::consts::PI;
+    eph.idot = r4(&b, 132) as f64 * std::f64::consts::PI;
+    let week = u2(&b, 12) as i32 - 1356; /* GPS week -> approx BDS week */
+    let week_toc = adjust_wn14(week, u2(&b, 136) as i32);
+    let week_toe = adjust_wn14(week, u2(&b, 138) as i32);
+    eph.week = week_toe;
+    eph.fit = 0.0;
+    eph.toe = Gtime::bdt(week_toe, eph.toes).bdt2gpst();
+    eph.toc = Gtime::bdt(week_toc, tocs).bdt2gpst();
+    eph.ttr = raw.time;
+    if !raw.opt.contains("-EPHALL") && eph.iode == raw.nav_eph[(sat - 1) as usize].iode {
+        return 0;
+    }
+    eph.sat = sat;
+    raw.nav_eph[(sat - 1) as usize] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
 /// fidelity: decode_qzssnav — SBF QZSNav (4095) decoded ephemeris block;
 /// angles scaled by PI, week via adjust_WN10
 fn decode_qzssnav(raw: &mut Raw) -> i32 {
@@ -780,29 +1078,12 @@ fn decode_qzssnav(raw: &mut Raw) -> i32 {
     eph.omg = r8(&b, 120) * std::f64::consts::PI;
     eph.omgd = r4(&b, 128) as f64 * std::f64::consts::PI;
     eph.idot = r4(&b, 132) as f64 * std::f64::consts::PI;
-    /* adjust_WN10: 10-bit week expanded against the reference week */
-    let adjust_wn10 = |w10: i32, refw: i32| -> i32 {
-        let mut w = refw & !0x3FF | (w10 & 0x3FF);
-        if w < refw - 512 {
-            w += 1024;
-        } else if w >= refw + 512 {
-            w -= 1024;
-        }
-        w
-    };
     eph.week = adjust_wn10(week, u2(&b, 136) as i32);
     eph.toe = Gtime::gpst(adjust_wn10(week, u2(&b, 138) as i32), eph.toes);
     eph.toc = Gtime::gpst(eph.week, toc);
     eph.ttr = raw.time;
-    if !raw.opt.contains("-EPHALL") {
-        let prev = &raw.nav_eph[(sat - 1) as usize];
-        if eph.iode == prev.iode
-            && eph.iodc == prev.iodc
-            && eph.toe.timediff(&prev.toe) == 0.0
-            && eph.toc.timediff(&prev.toc) == 0.0
-        {
-            return 0;
-        }
+    if !raw.opt.contains("-EPHALL") && eph.iode == raw.nav_eph[(sat - 1) as usize].iode {
+        return 0;
     }
     eph.sat = sat;
     raw.nav_eph[(sat - 1) as usize] = eph;

@@ -195,7 +195,7 @@ impl RtkSvr {
                 let received = if rtcm_format {
                     self.rtcm[index].nav_geph.get(src_idx).copied()
                 } else {
-                    None
+                    self.raw[index].nav_geph.get(src_idx).copied()
                 };
                 if let Some(geph1) = received {
                     let cur = (prn - 1) as usize;

@@ -1,5 +1,16 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr SBF 全星座 decoded-navigation（12-23 13:10 CST——第四刀落地）
+
+**落地**：
+- upstream `decode_gpsnav/glonav/galnav/bdsnav` 移植并接线：GPSNav 5891、GLONav 4004、GALNav 4002、BDSNav 4081；块扫描实证 MALIB real stream 中原有数据但 Rust 忽略（5891×13、4004×24、4002×70、4081×24、4095×8）
+- raw navigation store 对齐 upstream 形态：Eph `MAXSAT*4`（current/previous×I/NAV+F/NAV）、Geph current/previous、GLONASS frequency-channel 表；rtksvr `update_eph` raw-GLO 车道接通
+- 两处基础 fidelity 修正：BDT week/tow 从错误的 GPS epoch 改 upstream BDT0=2006-01-01（再 +14s 转 GPST）；RTCM/SBF `adjgpsweek` 的当前时钟改走 replay-adjusted `timeget`
+- QZSNav 4095 `adjust_WN10` 修正为 upstream 模运算；decoded-QZS duplicate suppression 按 upstream 仅比 iode，raw-subframe `decode_eph` 保持 iode+iodc+toe+toc 全判据
+**验证实录**：672-byte real-frame fixture（取自 MALIB 首帧）覆盖五类 decoded block，断言卫星编号、半长轴、week/tow、BDT 转换、GLONASS fcn、重复播报抑制；BDT core roundtrip 单测绿；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿；workspace 309 tests passed
+**real-data 证据**：MALIB obsnav SBF 37MB 直通 decode：nmsg `[3660,112,...,24,...,6...]`，current/previous nav store 持 GPS/GLO/GAL/QZS/BDS 星历——真实定位闭环的数据 blocker 解除
+**下一开门**：rover epoch→merge base→SPP→writesol/nsol 最小调度闭环
+
 ## rtksvr 真实 server-thread 输入闭环（12-23 12:45 CST——第三刀落地）
 
 **落地**：

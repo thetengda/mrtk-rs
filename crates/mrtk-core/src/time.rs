@@ -43,6 +43,7 @@ const LEAPS: &[(i32, i32, i32, f64)] = &[
 ];
 
 const GPST0: [f64; 6] = [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0];
+const BDT0: [f64; 6] = [2006.0, 1.0, 1.0, 0.0, 0.0, 0.0];
 
 static TIME_OFFSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -262,6 +263,15 @@ mod tests {
     }
 
     #[test]
+    fn bdt_epoch_and_gpst_offset() {
+        let bdt = Gtime::bdt(972, 385200.0);
+        assert_eq!(bdt.time2bdt(), (972, 385200.0));
+        let gpst = bdt.bdt2gpst();
+        assert_eq!(gpst.gpst_week(), 2328);
+        assert!((gpst.tow() - 385214.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn timeset_shifts_process_clock() {
         timereset();
         let target = Gtime::from_epoch(&[2024.0, 6.0, 1.0, 12.0, 0.0, 0.0]).unwrap();
@@ -286,12 +296,26 @@ impl Gtime {
     pub fn bdt2gpst(&self) -> Gtime {
         self.timadd(14.0)
     }
-    /// fidelity: time2bdt — (week, tow) in the BDT frame (same week count)
+    /// fidelity: time2bdt — (week, tow) in the BDT frame, whose week zero is
+    /// 2006-01-01 rather than the GPS epoch
     pub fn time2bdt(&self) -> (i32, f64) {
-        self.time2gpst()
+        let t0 = epoch2time(&BDT0);
+        let sec = self.sec - t0.sec;
+        let w = (sec / (86400 * 7)) as i32;
+        (w, (sec - w as i64 * 86400 * 7) as f64 + self.frac)
     }
     /// fidelity: bdt2time
     pub fn bdt(week: i32, tow: f64) -> Gtime {
-        Gtime::gpst(week, tow)
+        let t0 = epoch2time(&BDT0);
+        let tow = if !(-1e9..=1e9).contains(&tow) {
+            0.0
+        } else {
+            tow
+        };
+        let isec = tow as i64;
+        Gtime {
+            sec: t0.sec + 86400 * 7 * week as i64 + isec,
+            frac: tow - isec as f64,
+        }
     }
 }

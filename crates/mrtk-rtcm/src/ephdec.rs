@@ -48,14 +48,8 @@ pub fn getbitg(buff: &[u8], pos: usize, len: usize) -> f64 {
 
 /// fidelity: timeget — current system time as Gtime (unix seconds + fraction)
 pub fn timeget() -> Gtime {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    /* upstream timeget returns utc-frame seconds; utc2gpst converts at use */
-    Gtime {
-        sec: now.as_secs() as i64,
-        frac: now.subsec_nanos() as f64 * 1e-9,
-    }
+    /* upstream timeget is the process-global replay-adjusted UTC clock */
+    mrtk_core::time::timeget()
 }
 
 /// fidelity: adjgpsweek — expand the broadcast week against the current time
