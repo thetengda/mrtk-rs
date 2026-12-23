@@ -128,6 +128,10 @@
 - upstream C probe 对照：239Q grid-OTL total ECEF 与 Rust assembled epoch 3e-10m 门内；mode3 rtksvr PPP-RTK 首历元/连续性测试守恒
 - 剩余：post harness nearest-four inverse-distance OTL 近似迁移、ERP/geterp、enhanced SPP seed、satellite antenna table、aligned oracle、2ch/container
 
+**P2 第十五刀状态（12-23 enhanced SPP seed CN0 weighting 落地）**：
+- `varerr` Sigma-epsilon C/N0 term 与 rtksvr PPP-RTK/VRS seed overlay 已对齐 upstream；`golden_rtksvr_ppprtk_utest` 仍绿
+- 剩余：TDCP velocity/Doppler fallback/cycle-slip/jump rejection、seed residual rejection overlay、phase-bias slip repair、satellite antenna table、aligned oracle、2ch/container
+
 **P2 第十四刀状态（12-23 SIS/IODE adjustment 落地）**：
 - per-epoch `clas_osr_satcorr_update` sweep、25s→5s boundary tracking、`adjust_cpc/prc` 与 previous-IODE `adjust_r_dts` 已接入 `MeasAssembler`；`posopt[9]` disable 语义守恒
 - integrated real-observation/nav test：受控 correction boundary 下启用/禁用车道 L1 CPC/PRC 差精确等于 `-currsis`；same-IODE 不进 previous-IODE geometry branch；upstream unreachable week-wrap branch 按原样复制并登记

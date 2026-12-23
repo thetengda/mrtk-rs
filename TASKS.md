@@ -49,7 +49,7 @@
 - ppprtk 车道回归净（final_master 含全部修复——RMS 0.066304 实证）
 
 ## 队列（价值序——12-23 午修正）
-1. **rtksvr/stream 子系统**（~60 测试——最大剩余面——P1 流式壳+P2 文件流同步/真实 server-thread 输入解码/SBF decoded-nav/SPP-writesol/conf-toml 流配置/SPP covariance-time 输出/CLAS 改正到达+snapshot/update_global+grid selection/current-backup+PPPRTK corrected-measurement/epoch wiring+tidecorr/grid-OTL+SIS-IODE adjustment 已落地：BnxReplay/bnx_epoch_to_obs/rtkrun+time-tag/strsync/rtksvrthread read-decode/epoch merge+五星座星历自取+真实 MALIB SPP 输出+L6 bank/global SSR/gridstat/current snapshot 即时入库+single-channel PPP-RTK filter 首历元贯通——余：aligned multi-stream realtime oracle/SPP bit-parity/enhanced seed/phase-bias slip repair/多 channel/console）
+1. **rtksvr/stream 子系统**（~60 测试——最大剩余面——P1 流式壳+P2 文件流同步/真实 server-thread 输入解码/SBF decoded-nav/SPP-writesol/conf-toml 流配置/SPP covariance-time 输出/CLAS 改正到达+snapshot/update_global+grid selection/current-backup+PPPRTK corrected-measurement/epoch wiring+tidecorr/grid-OTL+SIS-IODE adjustment+enhanced-seed CN0 weighting 已落地：BnxReplay/bnx_epoch_to_obs/rtkrun+time-tag/strsync/rtksvrthread read-decode/epoch merge+五星座星历自取+真实 MALIB SPP 输出+L6 bank/global SSR/gridstat/current snapshot 即时入库+single-channel PPP-RTK filter 首历元贯通——余：aligned multi-stream realtime oracle/SPP bit-parity/enhanced seed TDCP-jump-residual/phase-bias slip repair/多 channel/console）
 2. **ssr2obs/ssr2rtcm 生成侧移植**（规格+golden artifact 交叉验证链已备——vrs 全链复现最后缺环）
 3. RTK 广度票：NF3 语义（per-frequency eratio）·QZSS 激活（脚手架待命）·Galileo 扩展·eclipse/RAIM 移植
 4. madoca/has/b2b/igs 广度线（解码器在——集成 harness 未建）

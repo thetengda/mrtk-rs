@@ -9,6 +9,7 @@ use mrtk_core::coord::{ecef2pos, CLIGHT};
 use mrtk_core::time::timeset;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_nav::satpos::NavSys;
+use mrtk_opt::types::PrcOpt;
 use mrtk_post::sol::{outsol, solhead, Sol};
 use mrtk_rtcm::msm::{Obs, SNR_UNIT};
 use mrtk_spp::spp::{pntpos_with_init, SppObs, SppOptions, NX};
@@ -18,10 +19,36 @@ pub const SOLQ_NONE: i32 = 0;
 pub const SOLQ_SINGLE: i32 = 5;
 pub const PMODE_SINGLE: i32 = 0;
 pub const PMODE_PPP_RTK: i32 = 9;
+pub const PMODE_VRS_RTK: i32 = 12;
 const IONOOPT_BRDC: i32 = 1;
 const IONOOPT_IFLC: i32 = 3;
 const TROPOPT_SAAS: i32 = 1;
 const DTTOL: f64 = 0.025;
+
+/// fidelity: rtkpos SPP-option setup. PPP-RTK/VRS force the broadcast
+/// ephemeris seed lane and SEEDENH_BASE overlays the upstream Sigma-epsilon
+/// C/N0 weighting parameters.
+fn spp_solver_options(prcopt: &PrcOpt) -> SppOptions {
+    let mut opt = SppOptions {
+        elmin: prcopt.elmin,
+        iono_brdc: prcopt.ionoopt == IONOOPT_BRDC,
+        trop_saas: prcopt.tropopt == TROPOPT_SAAS,
+        use_iflc: prcopt.ionoopt == IONOOPT_IFLC,
+        iono_off_error: prcopt.ionoopt == 0,
+        trop_off_error: prcopt.tropopt == 0,
+        /* upstream pntpos iterates to its fixed MAXITR=10; prcopt.niter is
+        the relative-positioning iteration count, not the SPP solver cap */
+        ..Default::default()
+    };
+    opt.err.copy_from_slice(&prcopt.err);
+    if (prcopt.mode == PMODE_PPP_RTK || prcopt.mode == PMODE_VRS_RTK)
+        && prcopt.enhanced_spp_seed >= 1
+    {
+        opt.err[5] = 50.0;
+        opt.err[6] = 0.5;
+    }
+    opt
+}
 
 impl RtkSvr {
     /// Convert one merged realtime epoch into the rover-only SPP observation
@@ -73,18 +100,7 @@ impl RtkSvr {
             self.sol = Sol::default();
             return false;
         }
-        let mut opt = SppOptions {
-            elmin: self.prcopt.elmin,
-            iono_brdc: self.prcopt.ionoopt == IONOOPT_BRDC,
-            trop_saas: self.prcopt.tropopt == TROPOPT_SAAS,
-            use_iflc: self.prcopt.ionoopt == IONOOPT_IFLC,
-            iono_off_error: self.prcopt.ionoopt == 0,
-            trop_off_error: self.prcopt.tropopt == 0,
-            /* upstream pntpos iterates to its fixed MAXITR=10; prcopt.niter is
-            the relative-positioning iteration count, not the SPP solver cap */
-            ..Default::default()
-        };
-        opt.err.copy_from_slice(&self.prcopt.err[..4]);
+        let opt = spp_solver_options(&self.prcopt);
         let ion = self.nav.ion_gps;
         // fidelity: estpos warm-starts only xyz from the previous solution;
         // receiver clock and inter-system offset states restart at zero each epoch
@@ -506,3 +522,26 @@ impl RtkSvr {
 /// solver state array shape used by mrtk-spp; exported for the server struct
 /// without exposing the engine's internal indexing to callers
 pub const SPP_NX: usize = NX;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spp_options_enable_cn0_weighting_only_for_clas_enhanced_seed() {
+        let mut prc = PrcOpt::default();
+        prc.mode = PMODE_PPP_RTK;
+        prc.enhanced_spp_seed = 1;
+        let opt = spp_solver_options(&prc);
+        assert_eq!((opt.err[5], opt.err[6]), (50.0, 0.5));
+
+        prc.enhanced_spp_seed = 0;
+        let opt = spp_solver_options(&prc);
+        assert_eq!((opt.err[5], opt.err[6]), (0.0, 0.0));
+
+        prc.enhanced_spp_seed = 1;
+        prc.mode = PMODE_SINGLE;
+        let opt = spp_solver_options(&prc);
+        assert_eq!((opt.err[5], opt.err[6]), (0.0, 0.0));
+    }
+}

@@ -1,5 +1,19 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr enhanced SPP seed CN0 weighting（12-23——第十五刀第一片落地）
+
+**落地**：
+- `mrtk-spp::varerr` 移植 upstream #116 P1 Sigma-epsilon C/N0 measurement weighting：`err[6]>0 && snr>0` 时按 `fact*err[6]` 与 `10^(0.1*max(err[5]-snr,0))` 增加伪距方差；`err[6]=0` 或无 SNR 时保持原 elevation-only lane
+- `SppOptions.err` 扩展为 upstream `prcopt.err[8]` 全宽；rtksvr `spp_solver_options` 复现 `rtkpos` PPP-RTK/VRS seed overlay：`SEEDENH_BASE` 下强制 `err[5]=50.0/err[6]=0.5`，PMODE_SINGLE 或 seedenh=off 不启用
+**验证实录**：
+- 单元 oracle 直接锁定 upstream 公式：GPS、`err0=0` 隔离 C/N0 项后 snr=50 方差 0.25、snr=40 方差 2.5、snr=0 或 err6=0 方差 0；rtksvr option wiring 单测覆盖 PPP-RTK on / seedenh-off / PMODE_SINGLE off 三分支
+- realtime `golden_rtksvr_ppprtk_utest` 在启用 CN0 weighting 后仍首历元 SOLQ_FLOAT/ns=11 且下一秒连续
+- 提交前全 workspace 验证：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（328 passed/0 failed）
+**fidelity 例外/延期**：
+- 本刀只完成 enhanced seed 的 CN0 measurement weighting；upstream TDCP velocity+Doppler fallback+cycle-slip+jump rejection、seed residual rejection（20m/7sat default overlay）、robust opt-in 仍未接
+- aligned raw rover+CLAS arrival-time oracle、phase-bias slip repair、satellite PCO/PCV、2ch l6mrg/container demux 仍在案
+**下一开门**：继续 enhanced SPP seed 的 TDCP velocity/jump-rejection lane，并按 upstream seed overlay 补 residual-rejection 参数
+
 ## rtksvr PPP-RTK SIS/IODE adjustment（12-23——第十四刀落地）
 
 **落地**：

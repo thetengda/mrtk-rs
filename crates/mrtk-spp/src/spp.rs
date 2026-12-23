@@ -26,7 +26,7 @@ pub struct SppOptions {
     /// variances even though the deterministic correction is zero
     pub iono_off_error: bool,
     pub trop_off_error: bool,
-    pub err: [f64; 4], // err[0..2]: a,b,c of a*(b²+c²/sin(el)) — upstream err[0..2]
+    pub err: [f64; 8], // upstream prcopt err: [0..2] elevation, [4] doppler, [5]/[6] C/N0
     pub max_iter: usize,
 }
 
@@ -39,7 +39,7 @@ impl Default for SppOptions {
             use_iflc: true,
             iono_off_error: false,
             trop_off_error: false,
-            err: [100.0, 0.003, 0.003, 0.0],
+            err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
             max_iter: 10,
         }
     }
@@ -74,7 +74,7 @@ pub struct SppObs {
 
 const ERR_CBIAS: f64 = 0.3; // fidelity: prange single-freq measurement error std (m)
 
-fn varerr(opt: &SppOptions, el: f64, sys: NavSys) -> f64 {
+fn varerr(opt: &SppOptions, el: f64, snr: f64, sys: NavSys) -> f64 {
     let fact = match sys {
         NavSys::Glo => 1.5,
         NavSys::Sbs => 3.0,
@@ -89,7 +89,16 @@ fn varerr(opt: &SppOptions, el: f64, sys: NavSys) -> f64 {
     if opt.use_iflc {
         varr *= 9.0;
     }
-    fact * fact * varr
+    varr *= fact * fact;
+
+    // fidelity: upstream #116 P1 Sigma-epsilon C/N0 term. Disabled when
+    // err[6]<=0 and skipped when the receiver reports no C/N0.
+    if opt.err[6] > 0.0 && snr > 0.0 {
+        let e = fact * opt.err[6];
+        let d = (opt.err[5] - snr).max(0.0);
+        varr += e * e * 10.0f64.powf(0.1 * d);
+    }
+    varr
 }
 
 /// transmission-time satellite position/clock bundle. Public so precise-orbit
@@ -340,7 +349,7 @@ fn rescode(
         h.extend_from_slice(&row);
         vsat[i] = true;
         ns += 1;
-        let vari = varerr(opt, azel[1], obs[i].sys) + sd[i].var + vmeas + vion + vtrp;
+        let vari = varerr(opt, azel[1], obs[i].snr, obs[i].sys) + sd[i].var + vmeas + vion + vtrp;
         var.push(vari);
     }
     if std::env::var("SPP_DROP").is_ok() {
@@ -569,6 +578,25 @@ fn pntpos_core(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn varerr_cn0_sigma_epsilon_matches_upstream_formula() {
+        let mut opt = SppOptions::default();
+        // isolate the C/N0 term from the elevation-only part
+        opt.err[0] = 0.0;
+        opt.err[5] = 50.0;
+        opt.err[6] = 0.5;
+        let el = 30.0f64.to_radians();
+        let at_ref = varerr(&opt, el, 50.0, NavSys::Gps);
+        let low = varerr(&opt, el, 40.0, NavSys::Gps);
+        let absent = varerr(&opt, el, 0.0, NavSys::Gps);
+        assert!((at_ref - 0.25).abs() < 1e-12, "{at_ref}");
+        assert!((low - 2.5).abs() < 1e-12, "{low}");
+        assert_eq!(absent, 0.0);
+
+        opt.err[6] = 0.0;
+        assert_eq!(varerr(&opt, el, 40.0, NavSys::Gps), 0.0);
+    }
 
     #[test]
     fn lsq_identity_system() {
