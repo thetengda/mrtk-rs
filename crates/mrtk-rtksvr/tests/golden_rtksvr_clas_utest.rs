@@ -23,7 +23,7 @@ fn prepare(bytes: &[u8]) -> Box<RtkSvr> {
     svr.raw[0].time = rover_time;
     svr.rtcm[0].time = rover_time;
     svr.init_clas();
-    svr.buff[2] = vec![0u8; 4096];
+    svr.buff[2] = vec![0u8; bytes.len().max(8192)];
     svr.buff[2][..bytes.len()].copy_from_slice(bytes);
     svr.nb[2] = bytes.len() as i32;
     svr
@@ -148,6 +148,150 @@ fn golden_rtksvr_clas_rate_limit_preserves_unconsumed_tail() {
                 next,
                 "unconsumed tail remains byte-for-byte at buffer start"
             );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn golden_rtksvr_clas_grid_selection_after_realtime_decode() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let bytes = std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/data/clas_l6_first70.l6"),
+            )
+            .unwrap();
+            let grid_text = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/clas_grid.def"),
+            )
+            .unwrap();
+            let grid_pos = mrtk_clas::griddef::read_grid_def(&grid_text).unwrap();
+            let mut svr = prepare(&bytes);
+            /* this selection fixture intentionally decodes a longer window in
+            one shot; move the rover reference ahead so the upstream 60 s input
+            rate-limit (tested separately) does not truncate the fixture */
+            let rover_time = Gtime::gpst(2068, 230500.0);
+            svr.raw[0].time = rover_time;
+            svr.rtcm[0].time = rover_time;
+            svr.set_clas_grid_def(grid_pos);
+            assert_eq!(svr.decoderaw(2), 0);
+            assert_eq!(svr.nb[2], 0);
+            let channels = svr.clas.as_ref().unwrap();
+            assert_eq!(
+                channels[0].grid_stat[7].iter().filter(|&&x| x != 0).count(),
+                22,
+                "network-7 gridpoints became valid from realtime snapshots"
+            );
+            assert_eq!(
+                channels[0].grid_stat[8].iter().filter(|&&x| x != 0).count(),
+                20,
+                "network-8 gridpoints became valid from realtime snapshots"
+            );
+            assert_eq!(
+                channels[0].grid_stat[2].iter().filter(|&&x| x != 0).count(),
+                11,
+                "network-2 compact-grid status is tracked independently"
+            );
+
+            let pos = [36.068749578f64.to_radians(), 140.128344322f64.to_radians()];
+            let n = svr.select_clas_grid(0, pos, 0);
+            let grid = svr.clas.as_ref().unwrap()[0].grid;
+            assert_eq!(n, 4, "MALIB position selects a four-point grid cell");
+            assert_eq!(grid.network, 7);
+            assert_eq!(grid.index, [16, 17, 19, 20]);
+            let want_w = [
+                0.38705337710126225,
+                0.2722097267042057,
+                0.17875946710763027,
+                0.16197742908690183,
+            ];
+            for (got, want) in grid.weight.iter().zip(want_w) {
+                assert!((got - want).abs() < 1e-12, "inverse-distance weight");
+            }
+            assert!((grid.emat[0] - 0.218749578).abs() < 1e-9);
+            assert!((grid.emat[1] - 0.098344322).abs() < 1e-9);
+            assert!(grid.gmat.iter().flatten().any(|v| v.abs() > 0.0));
+
+            /* upstream network selection is sticky: even when a more northern
+            network-8 grid is closer, a resolved network-7 state does not hop */
+            let n2 = svr.select_clas_grid(0, [37.0f64.to_radians(), 140.0f64.to_radians()], 0);
+            assert!(n2 > 0);
+            assert_eq!(svr.clas.as_ref().unwrap()[0].grid.network, 7);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn golden_rtksvr_config_loads_clas_grid_after_start() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+            let grid = root.join("clas_grid.def");
+            let l6 = root.join("clas_l6_first5.l6");
+            let text = format!(
+                r##"
+[positioning]
+mode = "ppp-rtk"
+
+[files]
+cssr_grid = "{}"
+
+[streams.input.rover]
+type = "off"
+path = ""
+format = "sbf"
+
+[streams.input.base]
+type = "off"
+path = ""
+format = "rtcm3"
+
+[streams.input.correction]
+type = "file"
+path = "{}"
+format = "clas"
+
+[streams.output.stream1]
+type = "off"
+path = ""
+format = "llh"
+
+[streams.output.stream2]
+type = "off"
+path = ""
+format = "llh"
+"##,
+                grid.display(),
+                l6.display()
+            );
+            let cfg = mrtk_rtksvr::config::load_config_str(&text, true).unwrap();
+            assert_eq!(cfg.sys.prcopt.mode, 9);
+            assert_eq!(cfg.sys.filopt.grid, grid.display().to_string());
+            let mut svr = RtkSvr::new();
+            svr.start_with_config(&cfg).expect("ppp-rtk server start");
+            let loaded = svr
+                .with_worker(|w| {
+                    let ch = &w.clas.as_ref().expect("clas state")[0];
+                    (
+                        ch.grid_pos.gridsel,
+                        ch.grid_pos.pos[7][16],
+                        ch.grid_pos.pos[7][17],
+                    )
+                })
+                .expect("worker");
+            svr.stop();
+            mrtk_core::time::timereset();
+            assert_eq!(loaded.0, 3, "compact grid definition format");
+            assert!((loaded.1[0] - 35.85).abs() < 1e-9);
+            assert!((loaded.1[1] - 140.03).abs() < 1e-9);
+            assert!((loaded.2[0] - 36.39).abs() < 1e-9);
+            assert!((loaded.2[1] - 140.03).abs() < 1e-9);
         })
         .unwrap()
         .join()

@@ -9,6 +9,19 @@ const MAX_GRID_CACHE: usize = 8;
 const MAX_DIST_KM: f64 = 100.0;
 const RE_WGS84: f64 = 6_378_137.0;
 const D2R: f64 = std::f64::consts::PI / 180.0;
+const R2D: f64 = 180.0 / std::f64::consts::PI;
+
+/// fidelity: clas_grid_t — selected surrounding gridpoints and interpolation
+/// weights/matrices. Arrays keep upstream's fixed four-point capacity.
+#[derive(Clone, Copy, Default)]
+pub struct ClasGrid {
+    pub gmat: [[f64; 4]; 4],
+    pub weight: [f64; 4],
+    pub emat: [f64; 4],
+    pub index: [usize; 4],
+    pub network: i32,
+    pub num: usize,
+}
 
 /// one candidate grid point
 #[derive(Clone, Copy, Default)]
@@ -40,7 +53,10 @@ pub fn pickup_candidates(
             break;
         }
         for (i, gp) in grid_pos[inet].iter().enumerate() {
-            if (gp[0] + 1.0).abs() < 1e-4 && (gp[1] + 1.0).abs() < 1e-4 {
+            if (gp[0] + 1.0).abs() < 1e-4
+                && (gp[1] + 1.0).abs() < 1e-4
+                && (gp[2] + 1.0).abs() < 1e-4
+            {
                 break; // sentinel-terminated list
             }
             if gp[2].abs() > 1e-4
@@ -102,7 +118,7 @@ pub fn find_grid_surround(cands: &[GridInfo]) -> Vec<usize> {
             break;
         }
     }
-    let Some(s2) = second else { return Vec::new() };
+    let Some(s2) = second else { return picked };
     picked.push(s2);
     let dd12 = [
         (cands[s2].pos[0] - fpos[0]) * D2R,
@@ -130,7 +146,11 @@ pub fn find_grid_surround(cands: &[GridInfo]) -> Vec<usize> {
             }
         }
     }
-    let Some(s3) = third else { return picked };
+    let Some(s3) = third else {
+        // upstream falls back to the single nearest point when no surround
+        // triangle exists; the first+second pair is not interpolable
+        return vec![first];
+    };
     picked.push(s3);
     // fourth point: closes the rectangle
     for (i, c) in cands.iter().enumerate().skip(1) {
@@ -210,6 +230,86 @@ pub fn bilinear_gmat_emat(
     let dlon = user_lon_deg - sel[0].pos[1];
     let emat = [dlat, dlon, dlat * dlon, 1.0];
     Some((inv, emat))
+}
+
+/// fidelity: clas_get_grid_index — scan both channels, keep the sticky network
+/// once chosen, select one/three/four surrounding points and compute upstream
+/// inverse-distance or barycentric weights. `pos_llh` is radians as in upstream.
+pub fn select_grid(
+    channels: &[crate::dispatch::ChannelState],
+    grid: &mut ClasGrid,
+    pos_llh: [f64; 2],
+    gridsel: i32,
+) -> usize {
+    let mut by_ch = Vec::new();
+    for ch in channels {
+        by_ch.push(pickup_candidates(
+            &ch.grid_pos.pos,
+            &ch.grid_stat,
+            grid.network,
+            pos_llh,
+        ));
+    }
+    if by_ch.is_empty() {
+        return 0;
+    }
+    let ch = if by_ch.len() > 1 && by_ch[1].len() > by_ch[0].len() {
+        1
+    } else {
+        0
+    };
+    let cands = &by_ch[ch];
+    if cands.is_empty() {
+        return 0;
+    }
+    let picked = if cands.len() >= 3 && cands[0].network <= 12 {
+        if gridsel == 0 || cands[0].weight > gridsel as f64 {
+            find_grid_surround(cands)
+        } else {
+            vec![0]
+        }
+    } else {
+        vec![0]
+    };
+    if picked.is_empty() {
+        return 0;
+    }
+    let n = picked.len().min(4);
+    let sel: Vec<GridInfo> = picked.iter().take(n).map(|&i| cands[i]).collect();
+    if n == 3 {
+        grid.weight[..3].copy_from_slice(&calc_3points_weight(
+            [pos_llh[0] * R2D, pos_llh[1] * R2D],
+            &sel,
+        ));
+    } else {
+        let sum: f64 = sel.iter().map(|g| 1.0 / g.weight).sum();
+        for (i, g) in sel.iter().enumerate() {
+            grid.weight[i] = 1.0 / (g.weight * sum);
+        }
+    }
+    if n == 4 {
+        if let Some((gmat, _)) = bilinear_gmat_emat(&sel, pos_llh[0] * R2D, pos_llh[1] * R2D) {
+            for r in 0..4 {
+                for c in 0..4 {
+                    grid.gmat[r][c] = gmat[r][c];
+                }
+            }
+        }
+    }
+    let dlat = pos_llh[0] * R2D - sel[0].pos[0];
+    let dlon = pos_llh[1] * R2D - sel[0].pos[1];
+    grid.emat = [dlat, dlon, dlat * dlon, 1.0];
+    if grid.network == 0 {
+        grid.network = sel[0].network;
+    }
+    for i in 0..4 {
+        grid.index[i] = if i < n { sel[i].index } else { 0 };
+        if i >= n {
+            grid.weight[i] = 0.0;
+        }
+    }
+    grid.num = n;
+    n
 }
 
 // 4x4 inverse by Gauss-Jordan with partial pivoting — matches matinv semantics

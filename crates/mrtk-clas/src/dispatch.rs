@@ -28,6 +28,10 @@ pub struct ChannelState {
     pub last_subtype: i32,
     /// grid positions per network (from grid definition file)
     pub grid_pos: crate::griddef::GridPos,
+    /// upstream ctx.grid_stat[ch][network][gridpoint], zero until checked
+    pub grid_stat: Vec<Vec<i32>>,
+    /// upstream per-channel grid interpolation selection state
+    pub grid: crate::gridsel::ClasGrid,
     pub si_data: [u64; 4],
     /// fidelity: cssr_t si_cnt/si_sz — ST10 service-information counter and block size
     pub si_cnt: i32,
@@ -50,6 +54,8 @@ impl Default for ChannelState {
             attempts: [0; 16],
             last_subtype: 0,
             grid_pos: crate::griddef::GridPos::default(),
+            grid_stat: vec![vec![0; crate::atmos::CLAS_MAX_GP]; crate::griddef::CLAS_MAX_NETWORK],
+            grid: crate::gridsel::ClasGrid::default(),
             si_data: [0; 4],
             si_cnt: 0,
             si_sz: 0,
@@ -579,6 +585,53 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
 /// discard rule; write before feeding the frame's bytes
 pub fn set_l6tag(ch: &mut ChannelState, tag: f64) {
     ch.l6.ftag = tag;
+}
+
+/// fidelity: clas_check_grid_status — trop validity plus at least eight valid
+/// STEC entries make a gridpoint usable. Successful retrieval also ends the
+/// network's initial fastfix window once the requested correction time reaches
+/// the trop epoch.
+pub fn check_grid_status(ch: &mut ChannelState, corr: &crate::corr::ClasCorr) {
+    if !corr.in_use
+        || corr.network <= 0
+        || corr.network as usize >= crate::griddef::CLAS_MAX_NETWORK
+    {
+        return;
+    }
+    let network = corr.network as usize;
+    if corr.orbit_time == 0.0 || corr.trop_time == 0.0 {
+        for stat in ch.grid_stat[network].iter_mut() {
+            *stat = 0;
+        }
+        return;
+    }
+    if ch.bank.fastfix[network] && corr.update_time - corr.trop_time >= 0.0 {
+        ch.bank.fastfix[network] = false;
+    }
+    for (i, stat) in ch.grid_stat[network]
+        .iter_mut()
+        .enumerate()
+        .take(corr.gridnum.max(0) as usize)
+    {
+        let valid_zwd = corr
+            .zwd
+            .get(i)
+            .and_then(|z| z.data.as_ref())
+            .map(|d| d.valid)
+            .unwrap_or(0);
+        if valid_zwd == 0 {
+            *stat = 0;
+            continue;
+        }
+        let valid = corr.stec.get(i).map(|s| s.data.len()).unwrap_or(0);
+        *stat = if valid >= 8 { 1 } else { 0 };
+    }
+    for stat in ch.grid_stat[network]
+        .iter_mut()
+        .skip(corr.gridnum.max(0) as usize)
+    {
+        *stat = 0;
+    }
 }
 
 /// feed one byte — returns messages decoded when a frame completes

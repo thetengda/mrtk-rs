@@ -102,6 +102,14 @@
 - 测试证据：2019239Q 首 5 frames 后 network2 realtime snapshot gridnum=11、STEC 110、valid ZWD 11；channel0 14 颗卫星 orbit/clock 更新、13 颗 bias 更新，sat14 deph=(-0.3104,+0.6976,+0.3968)、dclk=-0.1536、pbias slot0=-6.189 精确断言
 - 明确延期：fastfix per-network 状态迁移、`clas_check_grid_status`、grid-definition 载入/network selection/local current snapshot、bias base composition upstream-oracle  adjudication、container L6 redirection、PppRtkPipeline 定位闭环
 
+**第十刀落地——CLAS grid definition/status/network selection（12-23）**：
+- `BankCtrl.fastfix[CLAS_MAX_NETWORK]` 从硬编码初始 true 升为 upstream 动态状态；`clas_check_grid_status` 在 realtime snapshot scan 中按 orbit+trop 存在、ZWD valid、STEC>=8 更新 per-network grid status，并按 trop epoch 结束 fastfix 初始窗口
+- `file-cssrgridfile`/`files.cssr_grid` 配置在 rtkrcv post-start auxiliary lane 载入；upstream 是共享 grid table，Rust 因 channel ownership 每 channel 复制同一 `GridPos`（语义等价，结构差异登记）
+- `clas_get_grid_index` wrapper 落地：双 channel candidate scan、nearest/rectangular 3-4 point selection、inverse-distance/barycentric weight、bilinear Gmat/Emat、network sticky
+- 测试证据：2019239Q 首 70 frames（L6 time 1566921665）后 net7 valid grids=22、net8=20、net2=11；MALIB pos(36.068749578,140.128344322) 选 network7 index[16,17,19,20]、weights[0.3870533771,0.2722097267,0.1787594671,0.1619774291]；北移到(37,140) 仍 sticky network7
+- 测试 caveat：该 selection fixture 为单 shot 解码把 rover reference 前移以避开 60s rate-limit；rate-limit 本身由独立测试覆盖。真实多流 pacing/到达同步仍是后续 server-thread lane
+- 明确延期：grid selection 尚未接入 rover-epoch PppRtk positioning；current/backup correction snapshot、`check_grid_status_time`、local trop/STEC interpolation、ocean loading、container L6 demux 未闭环
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

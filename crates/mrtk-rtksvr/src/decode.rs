@@ -279,6 +279,36 @@ impl RtkSvr {
         self.clas_facility[ch] = corr.facility;
     }
 
+    /// select and store the upstream per-channel CLAS grid interpolation state
+    /// at a rover position. The scan itself reads both channels; the sticky
+    /// selected network and interpolation matrices belong to the requested
+    /// output channel, as upstream clas_get_grid_index does.
+    pub fn select_clas_grid(&mut self, ch: usize, pos_llh: [f64; 2], gridsel: i32) -> usize {
+        let Some(channels) = self.clas.as_mut() else {
+            return 0;
+        };
+        if ch >= channels.len() {
+            return 0;
+        }
+        let mut grid = channels[ch].grid;
+        let n = mrtk_clas::gridsel::select_grid(channels, &mut grid, pos_llh, gridsel);
+        if n > 0 {
+            channels[ch].grid = grid;
+        }
+        n
+    }
+
+    /// fidelity: the rtkrcv post-start auxiliary grid-definition load. Upstream
+    /// shares one grid table across the CLAS context; Rust stores a copy per
+    /// channel because each channel owns its decoder state.
+    pub fn set_clas_grid_def(&mut self, grid_pos: mrtk_clas::griddef::GridPos) {
+        if let Some(channels) = self.clas.as_mut() {
+            for ch in channels {
+                ch.grid_pos = grid_pos.clone();
+            }
+        }
+    }
+
     /// allocate the two upstream CLAS decode channels. The large atmospheric
     /// and bank rows are already heap vectors inside ChannelState, so this is
     /// safe before the configured server moves into its worker thread.
@@ -334,10 +364,13 @@ impl RtkSvr {
                             /* bootstrap lane of upstream decoderaw: until grid
                             resolution selects a network, scan every network and
                             apply all successful global correction snapshots */
-                            for net in 1..32 {
+                            for net in 1..mrtk_clas::griddef::CLAS_MAX_NETWORK as i32 {
+                                let fastfix =
+                                    ch.bank.fastfix.get(net as usize).copied().unwrap_or(false);
                                 if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
-                                    &ch.bank, ch.l6.time, net, true,
+                                    &ch.bank, ch.l6.time, net, fastfix,
                                 ) {
+                                    mrtk_clas::dispatch::check_grid_status(ch, &corr);
                                     snapshots.push(corr);
                                 }
                             }

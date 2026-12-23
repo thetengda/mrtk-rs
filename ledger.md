@@ -1,5 +1,19 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr CLAS grid definition/status/network selection（12-23——第十刀落地）
+
+**落地**：
+- `BankCtrl.fastfix[CLAS_MAX_NETWORK]` 成为 upstream 动态状态；`clas_check_grid_status` 接入 realtime bootstrap scan，按 orbit+trop/ZWD/STEC>=8 更新 grid validity 并结束 fastfix 初始窗口
+- `file-cssrgridfile`/`files.cssr_grid` 按 rtkrcv post-start auxiliary lane 载入；upstream 共享 grid table，Rust 因 channel ownership 每 channel 复制同一 `GridPos`（结构差异，语义等价）
+- `clas_get_grid_index` wrapper 落地：双 channel scan、surround selection、inverse-distance/barycentric weights、bilinear Gmat/Emat、network sticky
+**验证实录**：
+- 2019239Q 首 70 frames（L6 time 1566921665）后 channel0 gridstat：net7 valid=22、net8=20、net2=11
+- MALIB pos(36.068749578,140.128344322) 选择 network7 index[16,17,19,20]、weights[0.3870533771,0.2722097267,0.1787594671,0.1619774291]；北移(37,140) 后仍 sticky network7
+- `clas_grid.def` TOML post-start load 有独立集成测试
+**测试 caveat**：selection fixture 单 shot 解码前移 rover reference 以避开 60s rate-limit；rate-limit 已由独立测试覆盖。真实多流 pacing/到达同步仍是后续 lane
+**明确延期**：grid selection 尚未接入 rover-epoch PppRtk positioning；current/backup snapshot、`check_grid_status_time`、local trop/STEC interpolation、ocean loading、container L6 demux 未闭环
+**下一开门**：在 rover epoch 用解算位置调用 grid selection，接入 current correction snapshot/local interpolation 到 PppRtkEngine
+
 ## rtksvr CLAS realtime snapshot/update_global（12-23——第九刀落地）
 
 **落地**：

@@ -355,6 +355,27 @@ impl crate::svr::RtkSvr {
             config.rcv.nmeareq,
             &nmeapos,
             &prcopt,
-        )
+        )?;
+        /* fidelity: rtkrcv loads the CLAS grid definition after rtksvrstart
+        under the server lock. The worker Arc is that lock/ownership boundary in
+        Rust, so the same post-start ordering is preserved here. */
+        if !config.sys.filopt.grid.is_empty() {
+            match std::fs::read_to_string(&config.sys.filopt.grid)
+                .ok()
+                .and_then(|text| mrtk_clas::griddef::read_grid_def(&text))
+            {
+                Some(grid_pos) => {
+                    if let Some(worker) = &self.worker {
+                        worker.lock().unwrap().set_clas_grid_def(grid_pos);
+                    }
+                }
+                None => {
+                    // fidelity: rtkrcv reports the auxiliary-file failure but
+                    // leaves the started server running
+                    eprintln!("clas grid file error: {}", config.sys.filopt.grid);
+                }
+            }
+        }
+        Ok(())
     }
 }

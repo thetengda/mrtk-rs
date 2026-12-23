@@ -8,6 +8,7 @@ use crate::atmos::CLAS_MAX_GP;
 // network 14+ has no bank row home (the net14 utest semantics)
 pub const CLAS_MAX_NETWORK: usize = 13;
 
+#[derive(Clone)]
 pub struct GridPos {
     /// [network][gridpoint] = {lat_deg, lon_deg, alt_m}; sentinel -1.0 marks end
     pub pos: Vec<Vec<[f64; 3]>>,

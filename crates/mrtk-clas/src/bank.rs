@@ -79,6 +79,8 @@ pub struct BankCtrl {
     pub next_clock: usize,
     pub next_bias: usize,
     pub next_trop: usize,
+    /// upstream fastfix[CLAS_MAX_NETWORK], initialized true for every network
+    pub fastfix: [bool; CLAS_MAX_NETWORK],
     /// network separation bitmap — bit (net-1) set when net-specific combos arrive
     pub separation: u32,
     pub in_use: bool,
@@ -100,6 +102,7 @@ impl Default for BankCtrl {
             next_clock: 0,
             next_bias: 0,
             next_trop: 0,
+            fastfix: [true; CLAS_MAX_NETWORK],
             separation: 0,
             in_use: true,
         }
