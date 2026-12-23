@@ -81,7 +81,11 @@ fn binex_stream_decodes_all_epochs_and_nav_subrecords() {
         }
     }
     assert_eq!(epochs, 7200);
-    assert_eq!(nav_messages, 131);
+    /* upstream C returns 163 decoded-navigation updates on this stream. 31 of
+    those are GLONASS 0x01-02 records, whose decoder lane is still pending; the
+    implemented GPS/Galileo/QZSS lane therefore has 132, including the IODE-zero
+    GPS30 first ephemeris sentinel regression. */
+    assert_eq!(nav_messages, 132);
     assert_eq!(raw.time.sec, 1_576_375_221);
 
     let mut gps = 0;
@@ -95,7 +99,8 @@ fn binex_stream_decodes_all_epochs_and_nav_subrecords() {
             _ => {}
         }
     }
-    assert_eq!((gps, gal, qzs), (10, 20, 4));
+    assert_eq!((gps, gal, qzs), (11, 20, 4));
     assert!(raw.nav_eph.iter().any(|e| e.sat == 2 && e.iode == 56));
     assert!(raw.nav_eph.iter().any(|e| e.sat == 96 && e.iode == 5));
+    assert!(raw.nav_eph.iter().any(|e| e.sat == 30 && e.iode == 0));
 }

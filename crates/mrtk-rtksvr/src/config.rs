@@ -328,6 +328,16 @@ impl crate::svr::RtkSvr {
     /// complete here.
     pub fn start_with_config(&mut self, config: &RtkRcvConfig) -> Result<(), String> {
         let mut prcopt = config.sys.prcopt.clone();
+        /* fidelity: resolve_correction CORR_AUTO inference for the realtime
+        correction-source lane; the full mode/correction validity matrix is a
+        later configuration lane. */
+        if prcopt.correction == -1 {
+            prcopt.correction = if prcopt.mode == 9 || prcopt.mode == 12 {
+                6 // CORR_QZS_CLAS
+            } else {
+                0 // CORR_NONE
+            };
+        }
         apply_obsdef(&mut prcopt, MRTK_OBSDEF_PPPSIG);
         let mut formats = [
             config.rcv.strfmt[0],

@@ -157,6 +157,17 @@ pub struct Raw {
 
 impl Default for Raw {
     fn default() -> Self {
+        /* fidelity: init_raw eph0={0,-1,-1}/geph0={0,-1} — sentinel IODEs keep
+        a genuine first ephemeris with IODE zero from looking unchanged. */
+        let eph0 = mrtk_nav::eph::Eph {
+            iode: -1,
+            iodc: -1,
+            ..Default::default()
+        };
+        let geph0 = mrtk_nav::eph::Geph {
+            iode: -1,
+            ..Default::default()
+        };
         Raw {
             time: Gtime::default(),
             obs: Obs::default(),
@@ -176,8 +187,8 @@ impl Default for Raw {
             mcssr: crate::mcssr::Mcssr::default(),
             ssr: vec![crate::mcssr::Ssr::default(); crate::mcssr::MAXSAT],
             l6frame: [0; 250],
-            nav_eph: vec![mrtk_nav::eph::Eph::default(); 231 * 4],
-            nav_geph: vec![mrtk_nav::eph::Geph::default(); 27 * 2],
+            nav_eph: vec![eph0; 231 * 4],
+            nav_geph: vec![geph0; 27 * 2],
             glo_fcn: [0; 27],
             subfrm: [[0; 380]; 256],
             ephset: 0,

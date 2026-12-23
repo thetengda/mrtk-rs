@@ -114,6 +114,28 @@ impl RtkSvr {
                 if matches!(sys, NavSys::Sbs | NavSys::Irn) {
                     return None;
                 }
+                let sysbit = match sys {
+                    NavSys::Gps => 0x01,
+                    NavSys::Sbs => 0x02,
+                    NavSys::Glo => 0x04,
+                    NavSys::Gal => 0x08,
+                    NavSys::Qzs => 0x10,
+                    NavSys::Cmp => 0x20,
+                    NavSys::Irn => 0x40,
+                };
+                if self.prcopt.navsys & sysbit == 0 {
+                    return None;
+                }
+                /* fidelity: iflc_freq2_idx — CLAS PPP-RTK uses slot 2 for
+                Galileo/SBAS because the semantic CLAS plan reserves slot 1. */
+                let second = if seed_uses_iflc(&self.prcopt)
+                    && self.prcopt.correction == 6
+                    && matches!(sys, NavSys::Gal | NavSys::Sbs)
+                {
+                    2
+                } else {
+                    1
+                };
                 Some(SppObs {
                     time: d.time,
                     sat: d.sat,
@@ -121,7 +143,7 @@ impl RtkSvr {
                     p: d.p[0],
                     snr: d.snr[0] as f64 * SNR_UNIT,
                     p2: if self.prcopt.nf >= 2 && seed_uses_iflc(&self.prcopt) {
-                        d.p[1]
+                        d.p[second]
                     } else {
                         0.0
                     },
