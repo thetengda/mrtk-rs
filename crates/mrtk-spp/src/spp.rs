@@ -38,6 +38,17 @@ pub struct SppOptions {
     /// upstream rejethres/rejeminsat iterative large-residual seed rejection
     pub rejethres: f64,
     pub rejeminsat: usize,
+    /// upstream posopt[4] (raim_fde): validate the converged solution and,
+    /// when validation/estimation fails with at least six input satellites,
+    /// retry by excluding one satellite at a time
+    pub raim_fde: bool,
+    /// upstream maxgdop/ign_chierr validation controls
+    pub maxgdop: f64,
+    pub ign_chierr: bool,
+    /// upstream prcopt.robust/robustk IGG-III pseudorange reweighting;
+    /// zero keeps the default lane bit-identical
+    pub robust: i32,
+    pub robustk: [f64; 2],
     /// signal-plan secondary frequency overrides (Hz); <=0 uses the upstream
     /// default-layout frequencies. realtime sigcfg can place QZSS L2 in slot1
     /// while the default layout has L5 there.
@@ -60,6 +71,11 @@ impl Default for SppOptions {
             thresdop: 0.0,
             rejethres: 0.0,
             rejeminsat: 7,
+            raim_fde: false,
+            maxgdop: 30.0,
+            ign_chierr: false,
+            robust: 0,
+            robustk: [1.5, 4.0],
             freq2_qzs: 0.0,
             max_iter: 10,
         }
@@ -529,6 +545,34 @@ fn sys_index_or_base(sys: NavSys) -> Option<usize> {
     }
 }
 
+/// IGG-III three-segment equivalent-weight factor. fidelity: upstream #116 P2
+fn igg3_weight(rt: f64, k0: f64, k1: f64) -> f64 {
+    let a = rt.abs();
+    if a <= k0 {
+        return 1.0;
+    }
+    if a <= k1 {
+        let t = (k1 - a) / (k1 - k0);
+        return (k0 / a) * t * t;
+    }
+    0.0
+}
+
+/// median of absolute values. fidelity: upstream median_abs scratch semantics
+fn median_abs(x: &[f64]) -> f64 {
+    if x.is_empty() {
+        return 0.0;
+    }
+    let mut work: Vec<f64> = x.iter().map(|v| v.abs()).collect();
+    work.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = work.len();
+    if n % 2 == 1 {
+        work[n / 2]
+    } else {
+        0.5 * (work[n / 2 - 1] + work[n / 2])
+    }
+}
+
 /// weighted least squares solve. fidelity: estpos core — normal equations H'WH dx = H'Wv
 #[allow(clippy::needless_range_loop)]
 fn lsq(h: &[f64], v: &[f64], var: &[f64], nx: usize) -> Option<(Vec<f64>, Mat)> {
@@ -927,9 +971,46 @@ struct CoreOut {
     solution: SppSolution,
     azels: Vec<[f64; 2]>,
     vsat: Vec<bool>,
+    resp: Vec<f64>,
 }
 
-fn pntpos_core(
+/// chi-square(n) table at alpha=0.001. fidelity: mrtk_spp.c chisqr
+const CHISQR: [f64; 100] = [
+    10.8, 13.8, 16.3, 18.5, 20.5, 22.5, 24.3, 26.1, 27.9, 29.6, 31.3, 32.9, 34.5, 36.1, 37.7, 39.3,
+    40.8, 42.3, 43.8, 45.3, 46.8, 48.3, 49.7, 51.2, 52.6, 54.1, 55.5, 56.9, 58.3, 59.7, 61.1, 62.5,
+    63.9, 65.2, 66.6, 68.0, 69.3, 70.7, 72.1, 73.4, 74.7, 76.0, 77.3, 78.6, 80.0, 81.3, 82.6, 84.0,
+    85.4, 86.7, 88.0, 89.3, 90.6, 91.9, 93.3, 94.7, 96.0, 97.4, 98.7, 100.0, 101.0, 102.0, 103.0,
+    104.0, 105.0, 107.0, 108.0, 109.0, 110.0, 112.0, 113.0, 114.0, 115.0, 116.0, 118.0, 119.0,
+    120.0, 122.0, 123.0, 125.0, 126.0, 127.0, 128.0, 129.0, 131.0, 132.0, 133.0, 134.0, 135.0,
+    137.0, 138.0, 139.0, 140.0, 142.0, 143.0, 144.0, 145.0, 147.0, 148.0, 149.0,
+];
+
+/// validate a converged solution. fidelity: upstream valsol — chi-square over
+/// the standardized residual vector (including rank constraints), then GDOP
+/// over satellites surviving rescode.
+fn valsol(azels: &[[f64; 2]], vsat: &[bool], opt: &SppOptions, v: &[f64]) -> bool {
+    let nv = v.len();
+    let vv: f64 = v.iter().map(|x| x * x).sum();
+    if nv > NX {
+        if let Some(cs) = CHISQR.get(nv - NX - 1) {
+            if vv > *cs && !opt.ign_chierr {
+                return false;
+            }
+        }
+    }
+    let mut valid_azels = Vec::new();
+    for (i, valid) in vsat.iter().enumerate() {
+        if *valid {
+            valid_azels.push(azels[i]);
+        }
+    }
+    let dop = mrtk_core::coord::dops(&valid_azels, opt.elmin);
+    dop[0] > 0.0 && dop[0] <= opt.maxgdop
+}
+
+/// upstream estpos without the outer RAIM retry. Returns Some only for a
+/// converged and (when enabled) validated solution.
+fn estpos_core(
     obs: &[SppObs],
     sd: &[SatData],
     nav: &Nav,
@@ -939,13 +1020,11 @@ fn pntpos_core(
 ) -> Option<CoreOut> {
     let time = obs[0].time;
     let mut x = *x0;
-    let mut converged = false;
     let mut azels = vec![[0.0; 2]; obs.len()];
     let mut vsat = vec![false; obs.len()];
     let mut resp = vec![0.0; obs.len()];
     let mut outp = vec![false; 300];
     let mut nv_prev = 0usize;
-    let mut ns = 0;
 
     for iter in 0..opt.max_iter {
         if iter > 0 && nv_prev > opt.rejeminsat && opt.rejethres > 0.0 {
@@ -955,12 +1034,62 @@ fn pntpos_core(
         azels = az;
         vsat = vs;
         resp = rs;
-        ns = n;
+        let ns = n;
         nv_prev = v.len();
-        if ns < 4 {
+        // fidelity: upstream tests the residual row count including the
+        // rank-deficiency constraints, not only the satellite count
+        if nv_prev < NX {
             return None;
         }
-        let Some((dx, q)) = lsq(&h, &v, &var, NX) else {
+
+        // fidelity: upstream standardizes rows before robust weighting and
+        // validates the pre-robust standardized residuals.
+        let vstd: Vec<f64> = v
+            .iter()
+            .zip(var.iter())
+            .map(|(vi, vari)| vi / vari.sqrt())
+            .collect();
+
+        // fidelity: upstream #116 P2 — IGG-III robust re-weighting applies
+        // from the second Gauss-Newton step to the pseudorange rows only,
+        // after sigma standardization.
+        let gated = opt.robust == 1 && iter >= 1 && ns >= 5;
+        let ls = if gated {
+            let k0 = if opt.robustk[0] > 0.0 {
+                opt.robustk[0]
+            } else {
+                1.5
+            };
+            let k1 = if opt.robustk[1] > 0.0 {
+                opt.robustk[1]
+            } else {
+                4.0
+            };
+            let mut s0 = 1.4826 * median_abs(&vstd[..ns]);
+            if s0 < 1.0 {
+                s0 = 1.0;
+            }
+            let mut vlsq = vstd.clone();
+            let mut hlsq = vec![0.0; h.len()];
+            for (j, row) in h.chunks(NX).enumerate() {
+                let sig = var[j].sqrt();
+                for (k, value) in row.iter().enumerate() {
+                    hlsq[j * NX + k] = value / sig;
+                }
+            }
+            for j in 0..ns {
+                let w = igg3_weight(vstd[j] / s0, k0, k1).sqrt();
+                vlsq[j] *= w;
+                for k in 0..NX {
+                    hlsq[j * NX + k] *= w;
+                }
+            }
+            let ones = vec![1.0; vlsq.len()];
+            lsq(&hlsq, &vlsq, &ones, NX)
+        } else {
+            lsq(&h, &v, &var, NX)
+        };
+        let Some((dx, q)) = ls else {
             return None;
         };
         for i in 0..NX {
@@ -969,8 +1098,13 @@ fn pntpos_core(
         // fidelity: upstream convergence norm spans all NX states, including
         // receiver clock/system offsets — not only receiver position
         if dx.iter().map(|v| v * v).sum::<f64>().sqrt() < 1e-4 {
-            converged = true;
+            // upstream writes the converged state to sol before validation;
+            // even a rejected solution therefore becomes the next warm start
+            // when no RAIM retry succeeds.
             *x0 = x;
+            if opt.raim_fde && !valsol(&azels, &vsat, opt, &vstd) {
+                return None;
+            }
             let dop = mrtk_core::coord::dops(&azels, opt.elmin);
             return Some(CoreOut {
                 solution: SppSolution {
@@ -991,32 +1125,120 @@ fn pntpos_core(
                     dops: dop,
                     vel: [0.0; 3],
                     qv: [0.0; 6],
-                    converged,
+                    converged: true,
                     rejected: false,
                 },
                 azels,
                 vsat,
+                resp,
             });
         }
     }
-    *x0 = x;
-    let dop = mrtk_core::coord::dops(&azels, opt.elmin);
-    Some(CoreOut {
-        solution: SppSolution {
-            time,
-            rr: [x[0], x[1], x[2]],
-            dtr: x[3..3 + NT].try_into().unwrap(),
-            qr: [0.0; 6],
-            ns,
-            dops: dop,
-            vel: [0.0; 3],
-            qv: [0.0; 6],
-            converged,
-            rejected: false,
-        },
-        azels,
-        vsat,
-    })
+    // fidelity: upstream estpos returns failure when MAXITR is exhausted; it
+    // does not expose the non-converged partial state as a solution
+    None
+}
+
+/// upstream raim_fde — retry estimation with one input satellite excluded at
+/// a time and keep the lowest post-exclusion pseudorange RMS.
+fn raim_fde(
+    obs: &[SppObs],
+    sd: &[SatData],
+    nav: &Nav,
+    opt: &SppOptions,
+    ion_gps: &[f64; 8],
+    x0: &mut [f64; NX],
+) -> Option<CoreOut> {
+    let n = obs.len();
+    let mut best_rms = 100.0;
+    let mut best: Option<(CoreOut, [f64; NX])> = None;
+
+    for excluded in 0..n {
+        let mut obs_e = Vec::with_capacity(n - 1);
+        let mut sd_e = Vec::with_capacity(n - 1);
+        for j in 0..n {
+            if j == excluded {
+                continue;
+            }
+            obs_e.push(obs[j]);
+            sd_e.push(SatData {
+                rs: sd[j].rs,
+                rsv: sd[j].rsv,
+                dts: sd[j].dts,
+                ddts: sd[j].ddts,
+                var: sd[j].var,
+                ok: sd[j].ok,
+            });
+        }
+        // fidelity: upstream sol_e is zero-initialized for every exclusion
+        // retry; the fallback does not warm-start from the failed solution
+        let mut xe = [0.0; NX];
+        let Some(out) = estpos_core(&obs_e, &sd_e, nav, opt, ion_gps, &mut xe) else {
+            continue;
+        };
+        let mut rms_e = 0.0;
+        let mut nvsat = 0usize;
+        for (valid, residual) in out.vsat.iter().zip(out.resp.iter()) {
+            if *valid {
+                rms_e += residual * residual;
+                nvsat += 1;
+            }
+        }
+        if nvsat < 5 {
+            continue;
+        }
+        rms_e = (rms_e / nvsat as f64).sqrt();
+        if rms_e > best_rms {
+            continue;
+        }
+
+        // map the reduced-row outputs back to the original observation rows
+        let mut azels = vec![[0.0; 2]; n];
+        let mut vsat = vec![false; n];
+        let mut resp = vec![0.0; n];
+        let mut k = 0usize;
+        for j in 0..n {
+            if j == excluded {
+                continue;
+            }
+            azels[j] = out.azels[k];
+            vsat[j] = out.vsat[k];
+            resp[j] = out.resp[k];
+            k += 1;
+        }
+        best = Some((
+            CoreOut {
+                solution: out.solution,
+                azels,
+                vsat,
+                resp,
+            },
+            xe,
+        ));
+        best_rms = rms_e;
+    }
+
+    let (out, xe) = best?;
+    *x0 = xe;
+    Some(out)
+}
+
+/// upstream estpos plus the optional outer RAIM FDE retry.
+fn pntpos_core(
+    obs: &[SppObs],
+    sd: &[SatData],
+    nav: &Nav,
+    opt: &SppOptions,
+    ion_gps: &[f64; 8],
+    x0: &mut [f64; NX],
+) -> Option<CoreOut> {
+    if let Some(out) = estpos_core(obs, sd, nav, opt, ion_gps, x0) {
+        return Some(out);
+    }
+    if opt.raim_fde && obs.len() >= 6 {
+        return raim_fde(obs, sd, nav, opt, ion_gps, x0);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1040,6 +1262,151 @@ mod tests {
 
         opt.err[6] = 0.0;
         assert_eq!(varerr(&opt, el, 40.0, NavSys::Gps), 0.0);
+    }
+
+    fn synthetic_upstream_geometry(outlier: f64) -> (Vec<SppObs>, Vec<SatData>, [f64; 3]) {
+        // Same ten-satellite geometry and +100 m sat-3 outlier as the temporary
+        // upstream mrtk_spp.c probe used to harvest the oracle values below.
+        let pos = [35.0f64.to_radians(), 139.0f64.to_radians(), 50.0];
+        let truth = mrtk_core::coord::pos2ecef(&pos);
+        let azel = [
+            [0.0f64, 70.0],
+            [90.0, 55.0],
+            [180.0, 60.0],
+            [270.0, 50.0],
+            [45.0, 35.0],
+            [225.0, 40.0],
+            [30.0, 65.0],
+            [135.0, 45.0],
+            [240.0, 62.0],
+            [315.0, 52.0],
+        ];
+        let mut obs = Vec::new();
+        let mut sd = Vec::new();
+        for (i, [az_deg, el_deg]) in azel.iter().enumerate() {
+            let az = az_deg.to_radians();
+            let el = el_deg.to_radians();
+            let enu = [el.cos() * az.sin(), el.cos() * az.cos(), el.sin()];
+            let ecef = mrtk_core::coord::enu2ecef(&pos, &enu);
+            let rs = [
+                truth[0] + 20.0e6 * ecef[0],
+                truth[1] + 20.0e6 * ecef[1],
+                truth[2] + 20.0e6 * ecef[2],
+            ];
+            let (r, _) = geodist(&rs, &truth);
+            obs.push(SppObs {
+                time: Gtime {
+                    sec: 1000,
+                    ..Default::default()
+                },
+                sat: (i + 1) as i32,
+                sys: NavSys::Gps,
+                p: r + if i == 2 { outlier } else { 0.0 },
+                snr: 45.0,
+                ..Default::default()
+            });
+            sd.push(SatData {
+                rs,
+                rsv: [0.0; 3],
+                dts: 0.0,
+                ddts: 0.0,
+                var: 0.0,
+                ok: true,
+            });
+        }
+        (obs, sd, truth)
+    }
+
+    fn synthetic_options(robust: i32, raim_fde: bool) -> SppOptions {
+        SppOptions {
+            elmin: 10.0f64.to_radians(),
+            iono_brdc: false,
+            trop_saas: false,
+            use_iflc: false,
+            iono_off_error: true,
+            trop_off_error: true,
+            robust,
+            raim_fde,
+            ..Default::default()
+        }
+    }
+
+    fn solve_synthetic(outlier: f64, robust: i32, raim_fde: bool) -> (SppSolution, f64) {
+        let (obs, sd, truth) = synthetic_upstream_geometry(outlier);
+        let nav = Nav::default();
+        let ion = [0.0; 8];
+        let opt = synthetic_options(robust, raim_fde);
+        let mut x0 = [0.0; NX];
+        x0[0] = truth[0] + 5.0;
+        x0[1] = truth[1] - 4.0;
+        x0[2] = truth[2] + 3.0;
+        let sol = pntpos_ext(&obs, &sd, &nav, &opt, &ion, &mut x0).expect("synthetic solution");
+        let err = ((sol.rr[0] - truth[0]).powi(2)
+            + (sol.rr[1] - truth[1]).powi(2)
+            + (sol.rr[2] - truth[2]).powi(2))
+        .sqrt();
+        (sol, err)
+    }
+
+    #[test]
+    fn valsol_raim_match_upstream_synthetic_outlier_oracle() {
+        // upstream direct-estpos probe: clean err=8e-9/ns=10; +100 m outlier
+        // fails validation (vv=198.0>22.5), then RAIM exclusion recovers
+        // err=1e-9/ns=9. The recovered solution is the public observable.
+        let (clean, clean_err) = solve_synthetic(0.0, 0, true);
+        assert_eq!(clean.ns, 10);
+        assert!(clean_err < 5e-8, "clean err {clean_err}");
+
+        let (sol, err) = solve_synthetic(100.0, 0, true);
+        assert_eq!(sol.ns, 9, "RAIM should exclude the corrupted satellite");
+        assert!(err < 5e-8, "RAIM-recovered err {err}");
+    }
+
+    #[test]
+    fn valsol_honors_upstream_ignore_chi_and_gdop_oracles() {
+        // upstream direct-estpos probe: ign_chierr accepts the +100 m outlier
+        // epoch with err=81.035561823/ns=10 even though vv=198.0>22.5.
+        let (obs, sd, truth) = synthetic_upstream_geometry(100.0);
+        let nav = Nav::default();
+        let ion = [0.0; 8];
+        let mut opt = synthetic_options(0, true);
+        opt.ign_chierr = true;
+        let mut x0 = [0.0; NX];
+        x0[0] = truth[0] + 5.0;
+        x0[1] = truth[1] - 4.0;
+        x0[2] = truth[2] + 3.0;
+        let sol = pntpos_ext(&obs, &sd, &nav, &opt, &ion, &mut x0).expect("ign-chi solution");
+        assert_eq!(sol.ns, 10);
+        let err = ((sol.rr[0] - truth[0]).powi(2)
+            + (sol.rr[1] - truth[1]).powi(2)
+            + (sol.rr[2] - truth[2]).powi(2))
+        .sqrt();
+        assert!(err > 10.0, "ign-chi accepts corrupted solution err {err}");
+
+        // upstream clean/low-gdop probe: gdop=3.8 exceeds maxgdop=1 and the
+        // solution is rejected; one-at-a-time exclusion cannot repair GDOP.
+        let (obs, sd, truth) = synthetic_upstream_geometry(0.0);
+        let mut opt = synthetic_options(0, true);
+        opt.maxgdop = 1.0;
+        let mut x0 = [0.0; NX];
+        x0[0] = truth[0] + 5.0;
+        x0[1] = truth[1] - 4.0;
+        x0[2] = truth[2] + 3.0;
+        assert!(pntpos_ext(&obs, &sd, &nav, &opt, &ion, &mut x0).is_none());
+    }
+
+    #[test]
+    fn igg3_robust_matches_upstream_synthetic_outlier_oracle() {
+        // upstream direct-estpos probe with validation disabled: ordinary LSQ
+        // leaves err=81.035561823 m, while robust=1 recovers err=5e-9 m.
+        let (_, plain_err) = solve_synthetic(100.0, 0, false);
+        assert!(
+            plain_err > 10.0,
+            "corrupted ordinary solution err {plain_err}"
+        );
+        let (robust, robust_err) = solve_synthetic(100.0, 1, false);
+        assert_eq!(robust.ns, 10);
+        assert!(robust_err < 5e-8, "robust recovered err {robust_err}");
     }
 
     #[test]

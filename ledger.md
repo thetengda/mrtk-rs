@@ -1,5 +1,17 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime valsol/RAIM FDE/IGG-III robust seed fidelity（12-23——第二十九刀落地）
+
+- upstream `valsol` 接通 realtime SPP seed：alpha=0.001 chi-square 表对标准化 residual vector（含 rank-constraint rows）验收；GDOP 只使用 `rescode` surviving satellites；`posopt[4]` 同时控制 validation 与 RAIM fallback，`maxgdop/ign_chierr` 按 upstream 接线
+- upstream `raim_fde` 接通：estimation 或 validation 失败且输入卫星数>=6 时逐颗排除重试；每次 retry 的 `sol_e` 从零冷启动，不用失败解 warm-start；以 post-exclusion pseudorange RMS 选择最优，azel/vsat/resp 映射回原始 observation rows，供 TDCP velocity 继续使用
+- estpos 控制流同步收口：upstream 检查的是含 constraints 的 `nv<NX` 而非裸卫星数；MAXITR 耗尽不再把 non-converged partial state 冒充 solution 返回
+- upstream IGG-III robust 接通：第 2 个 Gauss-Newton step 起且 ns>=5 时，对 pseudorange rows 用 `1.4826*MAD`（下限1）和 k0/k1 三段权重；validation 始终使用 pre-robust standardized residuals，避免 robust down-weighting 击败 acceptance gate。realtime `pos1-robust/robustk` 直通，`enhanced_spp_seed=cn0+tdcp+robust` 按 upstream 强制 k0=1.5/k1=4.0
+- oracle 证据：temporary upstream direct-`estpos` probe（10 星 synthetic geometry，probe 未入库）输出——clean err=8e-9/ns=10；+100m sat3 outlier 时 chi `vv=198.0>cs=22.5` 拒绝，RAIM recovered err=1e-9/ns=9；validation-off ordinary LSQ err=81.035561823，robust recovered err=5e-9/ns=10；`ign_chierr` 接受同一 outlier 解；clean+maxgdop=1 因 gdop=3.8 拒绝。Rust public `pntpos_ext` 同几何 regressions 全过，recovered error gate 收紧到 5e-8
+- red-green：实现前 Rust 对 RAIM oracle 仍返回 ns=10，robust oracle err≈81.07m；落地后 6/6 mrtk-spp unit/oracle tests 全绿
+- conservation：aligned replay349 regression、MALIB realtime SPP deterministic/config display-parity lanes 均保持绿；默认 `raim_fde=false/robust=0` 车道行为不变
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（351 passed）
+- 延期/例外：postprocessing harness 尚未把 PrcOpt 的 raim/robust 配置传入 legacy post lanes；upstream direct probe 是临时诊断工具未入库，持久证据以 Rust synthetic oracle literals、本 ledger 数值与 upstream 源码对照为准；2ch/container/console/NMEA/stat 仍后续
+
 ## realtime SPP display parity fidelity（12-23——第二十八刀落地）
 
 - 根因定罪：upstream `satposs` 对所有星座统一执行 broadcast-clock transmission-time iteration（先用 `t-p/c`，经 `ephclk/geph2clk` 求 clock，再把 transmission time 前移）；Rust GLONASS 分支原先以“dts linear in t”为由直接在 `t-p/c` 评估 `geph2pos`，漏掉该 clock shift。高精度对照显示 GLO 卫星位置/伪距残差达 mm-cm 级并投影成几乎恒定的 receiver ECEF translation，正是 MALIB realtime SPP max N 0.009m/E 0.019m/U 0.046m 的来源

@@ -81,6 +81,11 @@ fn spp_solver_options(prcopt: &PrcOpt) -> SppOptions {
     }
     opt.rejethres = prcopt.rejethres;
     opt.rejeminsat = prcopt.rejeminsat.max(0) as usize;
+    opt.raim_fde = prcopt.posopt[4] != 0;
+    opt.maxgdop = prcopt.maxgdop;
+    opt.ign_chierr = prcopt.ign_chierr != 0;
+    opt.robust = prcopt.robust;
+    opt.robustk = prcopt.robustk;
     if prcopt.mode == PMODE_PPP_RTK || prcopt.mode == PMODE_VRS_RTK {
         if opt.rejethres == 0.0 {
             opt.rejethres = 20.0;
@@ -94,6 +99,10 @@ fn spp_solver_options(prcopt: &PrcOpt) -> SppOptions {
             opt.tdcp = true;
             opt.tdcpjump = 5.0;
             opt.thresdop = 1.0;
+            if prcopt.enhanced_spp_seed == 2 {
+                opt.robust = 1;
+                opt.robustk = [1.5, 4.0];
+            }
         }
     }
     opt
@@ -744,7 +753,28 @@ mod tests {
         assert!(opt.tdcp);
         assert_eq!((opt.tdcpjump, opt.thresdop), (5.0, 1.0));
         assert_eq!((opt.rejethres, opt.rejeminsat), (20.0, 7));
+        assert!(!opt.raim_fde && !opt.ign_chierr);
+        assert_eq!((opt.robust, opt.robustk), (0, [0.0, 0.0]));
 
+        prc.posopt[4] = 1;
+        prc.maxgdop = 17.0;
+        prc.ign_chierr = 1;
+        prc.robust = 1;
+        prc.robustk = [2.0, 5.0];
+        let opt = spp_solver_options(&prc);
+        assert!(opt.raim_fde && opt.ign_chierr);
+        assert_eq!(opt.maxgdop, 17.0);
+        assert_eq!((opt.robust, opt.robustk), (1, [2.0, 5.0]));
+
+        prc.enhanced_spp_seed = 2;
+        let opt = spp_solver_options(&prc);
+        assert_eq!((opt.robust, opt.robustk), (1, [1.5, 4.0]));
+
+        prc.posopt[4] = 0;
+        prc.maxgdop = 30.0;
+        prc.ign_chierr = 0;
+        prc.robust = 0;
+        prc.robustk = [0.0, 0.0];
         prc.enhanced_spp_seed = 0;
         let opt = spp_solver_options(&prc);
         assert_eq!((opt.err[5], opt.err[6]), (0.0, 0.0));
