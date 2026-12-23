@@ -4,4 +4,5 @@ pub mod ntrip;
 pub mod ntripc;
 pub mod stream;
 
+pub mod replay;
 pub mod serial;
