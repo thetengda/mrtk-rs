@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime residual rejection/vsat lifecycle fidelity（12-23——第二十三刀补）
+
+**落地**：
+- `residual_test` 恢复 upstream per-component threshold：`maxinno_ext[0]` individual、`[1]` dispersive、`[2]` non-dispersive 独立覆盖 scalar fallback；删除非 upstream `DISP_REJ` env gate
+- multi-frequency validation 按 upstream wavelength table逐频计算 gamma，并保留 upstream 的 `FREQ1/FREQ2` dispersive scale；低 carrier-retention (`cnt/cnt2<0.5`) 的 chi=100 fallback 已补齐
+- `vsat` lifecycle 对齐 upstream：`ddres` 一形成 DD residual 就在 `residual_test/filter2` 前置位；rejection 清除后不再被后置 bookkeeping 无条件复活，lock/outc 只统计 validity surviving rejection 的频点
+- realtime rtksvr 的 TOML rejection 配置现在真正传入引擎；postprocessing harness 显式使用 claslib `[2,3,3]` 阈值
+**验证实录**：
+- 新增3个 residual regression：individual component rejection、multi-frequency both-slot rejection、low-retention chi=100 全绿；workspace fmt/clippy/342 tests 绿
+- ignored replay349 x10 probe：transition 缩为 `(5700 single18)→(5717 float13)→(5738 fix13)→(5749/5752-5755 dropout)→(5756 fix13)→(5772 fix12)`；upstream 为 `5737 fix13→5776 fix12→5809 float12`。23/122 rows `(Q,ns)` 不同，max3d `0.283m`（TOW5797）；end-of-window false-fix 与 inter-frequency 早失星仍非 parity
+**延期/注意**：
+- 下一高价值缺口收敛为 upstream MAXREF reference retry、SND float validation失败时 x/P restore、TRD nonlinear post-fix residual validation、phase-bias `pbslip`；不能用当前 ignored replay 的局部改善宣称 parity
+
 ## realtime causal CLAS scheduling/filter fidelity（12-23——第二十三刀）
 
 **落地**：

@@ -455,6 +455,7 @@ impl RtkSvr {
             } else {
                 30.0
             },
+            maxinno_ext: self.prcopt.maxinno_ext,
             minamb: self.prcopt.minamb.max(1) as usize,
             // fidelity: realtime CLAS input is causal; correction maturity must
             // emerge from arrival/bank scheduling, not from the batch harness's

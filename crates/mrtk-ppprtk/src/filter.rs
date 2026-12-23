@@ -270,6 +270,74 @@ mod tests {
         assert!(matinv_cm(&mut a, 2));
         assert!((a[0] - 1.0).abs() < 1e-12 && (a[3] - 1.0).abs() < 1e-12);
     }
+
+    #[test]
+    fn residual_component_threshold_rejects_and_low_count_chi_is_100() {
+        let vflg = [1u32 << 8];
+        let v = [3.0];
+        let q = [1.0];
+        let out = residual_test(
+            &vflg,
+            &v,
+            &q,
+            1,
+            30.0,
+            [2.0, 3.0, 3.0, 0.0, 5.0],
+            3,
+            &crate::state::CHISQR,
+            3,
+            |_, _| true,
+        );
+        assert!(out.iv.is_empty());
+        assert_eq!(out.rejected_phase, vec![(0, 0)]);
+        assert_eq!(out.chisq, 100.0);
+    }
+
+    #[test]
+    fn residual_multifrequency_validation_rejects_both_slots() {
+        let vflg = [(1u32 << 8), (1u32 << 8) | 1];
+        let v = [0.0, 2.0];
+        let q = [1.0, 0.0, 0.0, 1.0];
+        let out = residual_test(
+            &vflg,
+            &v,
+            &q,
+            2,
+            30.0,
+            [30.0, 3.0, 3.0, 0.0, 5.0],
+            3,
+            &crate::state::CHISQR,
+            3,
+            |_, _| true,
+        );
+        assert!(out.iv.is_empty());
+        assert!(out.rejected_phase.contains(&(0, 0)));
+        assert!(out.rejected_phase.contains(&(0, 1)));
+    }
+
+    #[test]
+    fn residual_low_carrier_retention_sets_chi_100() {
+        let vflg = [1u32 << 8, 2u32 << 8, 3u32 << 8];
+        let v = [0.0; 3];
+        let mut q = vec![0.0; 9];
+        q[0] = 1.0;
+        q[4] = 1.0;
+        q[8] = 1.0;
+        let out = residual_test(
+            &vflg,
+            &v,
+            &q,
+            3,
+            30.0,
+            [30.0, 0.0, 0.0, 0.0, 5.0],
+            3,
+            &crate::state::CHISQR,
+            3,
+            |sat, _| sat == 0,
+        );
+        assert_eq!(out.iv.len(), 1);
+        assert_eq!(out.chisq, 100.0);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -291,18 +359,42 @@ pub fn residual_test(
     v: &[f64],
     q: &[f64],
     m: usize,
-    inno: f64,
+    maxinno: f64,
+    maxinno_ext: [f64; 5],
+    nf: usize,
     chisqr_table: &[f64],
     np: usize,
     phase_vsat_ok: impl Fn(usize, usize) -> bool,
 ) -> ResidTestOut {
-    // fidelity: upstream multi-frequency dispersive/non-dispersive validation
-    // FIRST — inter-frequency inconsistency (iono modeling error) kills both
-    // frequencies of the satellite before individual gating. conf: l1_l2=2.0
-    // dispersive=3.0 non_dispersive=3.0 (maxinno_ext 1/2)
-    let nf = 3usize;
+    // fidelity: upstream per-component rejection thresholds. rejionno1/2/3
+    // override the scalar maxinno fallback independently.
+    let inno0 = if maxinno_ext[0] > 0.0 {
+        maxinno_ext[0]
+    } else {
+        maxinno
+    };
+    let inno1 = if maxinno_ext[1] > 0.0 {
+        maxinno_ext[1]
+    } else {
+        maxinno
+    };
+    let inno2 = if maxinno_ext[2] > 0.0 {
+        maxinno_ext[2]
+    } else {
+        maxinno
+    };
+    let clight = 299_792_458.0;
+    let lam_carr = [
+        clight / 1.57542e9,
+        clight / 1.22760e9,
+        clight / 1.17645e9,
+        clight / 1.27875e9,
+        clight / 1.20714e9,
+        clight / 1.191795e9,
+    ];
     let mut resc = vec![0.0f64; 300 * nf];
     let mut resp = vec![0.0f64; 300 * nf];
+    let mut cnt2 = 0usize;
     for i in 0..m {
         let sat2 = ((vflg[i] >> 8) & 0xFF) as usize;
         let ty = ((vflg[i] >> 4) & 0xF) as usize;
@@ -310,16 +402,9 @@ pub fn residual_test(
         if ty == 0 && (1..=300).contains(&sat2) && freq < nf {
             resc[(sat2 - 1) * nf + freq] = v[i];
             resp[(sat2 - 1) * nf + freq] = q[i + i * m];
+            cnt2 += 1;
         }
     }
-    let dispersive_on = std::env::var("DISP_REJ").is_ok();
-    let inno1 = if dispersive_on { 3.0f64 } else { 0.0 }; // dispersive — conf; negative in noisy-filter state, gated
-    let inno2 = if dispersive_on { 3.0f64 } else { 0.0 }; // non-dispersive — conf
-    let gamma = {
-        let l1 = 299792458.0 / 1.57542e9;
-        let l2 = 299792458.0 / 1.22760e9;
-        (l2 * l2) / (l1 * l1)
-    };
     let frat = 1.57542e9 / 1.22760e9;
     let mut dispersive_rej: Vec<(usize, usize)> = Vec::new();
     for si in 0..300 {
@@ -329,6 +414,7 @@ pub fn residual_test(
             if resp[si * nf + qi] == 0.0 || resp[si * nf + qj] == 0.0 {
                 continue;
             }
+            let gamma = (lam_carr[qj] * lam_carr[qj]) / (lam_carr[qi] * lam_carr[qi]);
             let v0 = resc[si * nf + qi];
             let v1 = resc[si * nf + qj];
             let q0 = resp[si * nf + qi];
@@ -353,7 +439,7 @@ pub fn residual_test(
         let ty = ((vflg[i] >> 4) & 0xF) as usize;
         let freq = (vflg[i] & 0xF) as usize;
         let qdiag = q[i + i * m];
-        let pass = qdiag == 0.0 || inno == 0.0 || v[i] * v[i] < qdiag * inno * inno;
+        let pass = qdiag == 0.0 || inno0 == 0.0 || v[i] * v[i] < qdiag * inno0 * inno0;
         if pass {
             if ty == 0 {
                 if !phase_vsat_ok(sat2 - 1, freq) {
@@ -363,7 +449,7 @@ pub fn residual_test(
                     rejected_phase.push((sat2 - 1, freq));
                     continue;
                 }
-                vv += v[i] * v[i] / qdiag.max(1e-30);
+                vv += v[i] * v[i] / qdiag;
                 cnt += 1;
             }
             iv.push(i);
@@ -373,6 +459,8 @@ pub fn residual_test(
     }
     let chisq = if cnt > np {
         vv / chisqr_table[cnt - np - 1].max(1e-30)
+    } else if (cnt as f64 / cnt2.max(1) as f64) < 0.5 {
+        100.0
     } else {
         0.0
     };

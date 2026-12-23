@@ -2222,6 +2222,7 @@ fn main() {
             thres_fix: 5.0,
             posvar_ar_gate: 0.0,
             maxinno: 30.0,
+            maxinno_ext: [2.0, 3.0, 3.0, 0.0, 5.0],
             minamb: 4,
             corrmat_t: std::env::var("CORRMAT_T")
                 .ok()
@@ -2328,6 +2329,7 @@ fn main() {
                         thres_fix: 5.0,
                         posvar_ar_gate: inp.posvar_ar_gate,
                         maxinno: inp.maxinno,
+                        maxinno_ext: inp.maxinno_ext,
                         minamb: inp.minamb,
                         corrmat_t: inp.corrmat_t,
                         reassemble: None,

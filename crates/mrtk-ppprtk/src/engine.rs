@@ -171,6 +171,9 @@ pub struct EpochInput<'a> {
     pub thres_fix: f64,
     pub posvar_ar_gate: f64,
     pub maxinno: f64,
+    /// upstream pos2-rejionno1..5; [0..2] drive individual/dispersive/
+    /// non-dispersive rejection, [4] is surfaced separately as thres_fix.
+    pub maxinno_ext: [f64; 5],
     pub minamb: usize,
     /// correction-maturity emulation in seconds. Batch harnesses that preload
     /// future corrections use this to approximate upstream rotation maturity;
@@ -516,6 +519,15 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
             eng.x[0]
         );
     }
+    // fidelity: upstream ddres marks vsat as soon as a DD residual is formed,
+    // before residual_test/filter2 reads and possibly clears it. Lock/outc are
+    // still updated later and only for slots whose validity survives rejection.
+    for &(sat, f) in &out.vsat {
+        let si = (sat - 1) as usize;
+        if si < eng.ssat.len() && f < eng.ssat[si].vsat.len() {
+            eng.ssat[si].vsat[f] = true;
+        }
+    }
     let r = crate::ddres::ddcov(&out.nb, &out.ri, &out.rj, nv);
     // fidelity: filter2 — residual-test rejection before the update; the
     // accepted subset rebuilds v/H/R and only those rows enter the gain
@@ -545,9 +557,17 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         &q_full,
         nv,
         inp.maxinno,
+        inp.maxinno_ext,
+        inp.ddopt.nf,
         &crate::state::CHISQR,
         if inp.dynamics { 9 } else { 3 },
-        |_sat, _freq| true,
+        |sat, freq| {
+            eng.ssat
+                .get(sat)
+                .and_then(|sb| sb.vsat.get(freq))
+                .copied()
+                .unwrap_or(false)
+        },
     );
     // fidelity-candidate: residual_test is invoked per validation pass — the
     // final pass can have cnt<=np yielding exactly 0.0 and erasing the
@@ -817,7 +837,9 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
     for &(sat, f) in &out.vsat {
         let si = (sat - 1) as usize;
         if si < eng.ssat.len() && f < eng.ssat[si].vsat.len() {
-            eng.ssat[si].vsat[f] = true;
+            if !eng.ssat[si].vsat[f] {
+                continue;
+            }
             eng.ssat[si].lock[f] += 1;
             eng.ssat[si].outc[f] = 0;
             if std::env::var("LOCKDBG").is_ok()

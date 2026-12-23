@@ -144,8 +144,8 @@
 
 **P2 第二十三刀状态（12-23 causal replay scheduling/filter fidelity 落地）**：
 - upstream 60s rate-limited CLAS tail 的 lossy drop、SSR finite-difference clock、meas-mode geometry-free compensation、filter active-state compaction、posterior/vsat-aware fixed-validation chi 已落地；非 upstream worst-row iterative re-update 删除，realtime causal lane 禁用 batch `CORRMAT_T` lookahead hack
-- replay349 122-epoch fixture+x10 upstream oracle 已入库；x2/x10 oracle `(Q,ns)` 序列一致，首历元 measurement/residual 已缩到 1e-6m 级，但 exact fix sequence 未 parity：当前 Rust 首 fix 5738（upstream 5737）、25/122 `(Q,ns)` mismatches、max3d 0.269m，ignored WIP 明确记录
-- 剩余：dropout/early-ns12/5809 float-recovery、per-component residual rejection 贯穿、MAXREF retry/nonlinear TRD、pbslip、deterministic stream stepping、2ch/container/console
+- replay349 122-epoch fixture+x10 upstream oracle 已入库；x2/x10 oracle `(Q,ns)` 序列一致，首历元 measurement/residual 已缩到 1e-6m 级，但 exact fix sequence 未 parity。per-component residual rejection/vsat lifecycle 补刀后：当前 Rust 首 fix 5738（upstream 5737）、23/122 `(Q,ns)` mismatches、max3d 0.283m，ignored WIP 明确记录
+- 剩余：dropout/early-ns12/5809 float-recovery、MAXREF retry、SND x/P restore、TRD nonlinear post-fix validation、pbslip、deterministic stream stepping、2ch/container/console
 
 **P2 第二十二刀状态（12-23 outage/AR validation fidelity 落地）**：
 - upstream `udbias` unconditional outage increment、`udion` active-frequency-pair reset、PAR ratio-pass/fixed-status 两阶段与 innovation-covariance chi normalization 已对齐；raw warmup 不再被误判为 correction-valid tracking
