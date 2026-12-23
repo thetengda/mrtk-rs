@@ -118,6 +118,13 @@
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
 
+**P2 第三十六刀状态（12-23 QGC HAS/B2B correction redirection 落地）**：
+- upstream service ownership 对齐：restart 先丢 stale HAS/B2B context，再按 `correction=gal-has(4)/bds-b2b(5)` 独占分配；server nav selection 同步 B2B→BDS B-CNAV1、PVS→GAL F/NAV（receiver-decoder-side CNAV selection 随缺失 SBF lane 延期）
+- QGC ret14/ret18 接入 service decode/completion copy：B2B raw message→`b2b_input_msg`，receiver-recovered HAS MT1→`has_input_msg`；copy gate 为 upstream input-update+iod consistency+1ms freshness，复制入 `nav.ssr_ch[0]` 并消费 service-side update
+- regression：真实 `qgc_lg290p.bin` B2B GPS PRN1 exact values 贯通；synthetic HAS orbit-only negative（iod mismatch 不复制/update pending）+clock positive（orbit/clock copy/update consumed）；allocation/restart contract 绿
+- conservation：aligned raw rover+CLAS replay max3d 0.000111 不变
+- 剩余：SBF HAS page staging/BDSRawB2b/BDSCNav1、HAS/B2B positioning consumption、PVS、MADOCA positioning consumption、RTCM3 SSR decoder、station antenna mirror、UBX observation lanes、完整 2ch measurement merge/pbslip[ch]、console/NMEA/stat
+
 **P2 第三十五刀状态（12-23 MADOCA/L6E ret15 SSR ownership/update 落地）**：
 - upstream `rtksvr_ssr_applicable/update_ssr` 对齐：HAS/B2B/PVS correction owner 与 CLAS owner gate、orbit/clock iod consistency、current/previous broadcast IODE gate、`nav.ssr_ch[0]` copy 与 `nmsg[7]` 计数全部接入 realtime `decoderaw`
 - production input ownership adaptation 登记：Rust protocol decoder SSR stores 分离在 Raw/UBX/DGS/QGC/raw-L6E state，update boundary 按 format 选择；DGS production lane 现在无外部 hook 也会用自身 store decode L6E SSR

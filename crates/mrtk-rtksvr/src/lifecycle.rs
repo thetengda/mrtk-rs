@@ -131,6 +131,25 @@ impl RtkSvr {
         }
         self.clas_router = mrtk_clas::route::ClasRouter::new();
         self.mcssr_init = false;
+        /* fidelity: rtksvrstart correction-service ownership. Stale HAS/B2B
+        decoder state is dropped on every restart, then reallocated only for
+        the selected correction source so one service cannot overwrite another. */
+        self.has = None;
+        self.b2b = None;
+        if prcopt.correction == 4 {
+            self.has = Some(mrtk_nav::has::Has::default());
+        }
+        if prcopt.correction == 5 {
+            self.b2b = Some(mrtk_nav::b2b::B2b::default());
+        }
+        /* fidelity: rtksvrstart setseleph — B2B corrections reference B-CNAV1
+        and SouthPAN PVS references Galileo F/NAV. Rust indexes eph_sel in
+        upstream system order gps,glo,gal,qzs,cmp,irn. Receiver-decoder-side
+        selection remains tied to the missing SBF CNAV/raw-B2B lane. */
+        self.nav
+            .setseleph(4, if prcopt.correction == 5 { 1 } else { 0 });
+        self.nav
+            .setseleph(2, if prcopt.correction == 7 { 1 } else { 0 });
         /* fidelity: rtksvrstart MADOCA iono allocation — stale decoder/store
         state is dropped on every restart, then reallocated only for
         CORR_QZS_MADOCA(3) + ionocorr + IONOOPT_EST(4). */

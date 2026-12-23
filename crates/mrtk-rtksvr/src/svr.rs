@@ -131,6 +131,10 @@ pub struct RtkSvr {
     /// upstream rtksvr mdciono per-PRN MADOCA L6D iono decoder slots.
     /// Allocated only for correction=qzs-madoca + iono correction + est-stec.
     pub mdciono: Option<Vec<mrtk_rcv::miono::MdcL6d>>,
+    /// upstream rtksvr Galileo HAS correction decoder context
+    pub has: Option<mrtk_nav::has::Has>,
+    /// upstream rtksvr BeiDou PPP-B2b correction decoder context
+    pub b2b: Option<mrtk_nav::b2b::B2b>,
     /// persistent PPP-RTK filter for PMODE_PPP_RTK (upstream rtk->x/P/ssat
     /// ownership concentrated in rtk_t)
     pub ppprtk_engine: Option<mrtk_ppprtk::engine::PppRtkEngine>,
@@ -255,6 +259,8 @@ impl RtkSvr {
             clas: None,
             clas_router: mrtk_clas::route::ClasRouter::new(),
             mdciono: None,
+            has: None,
+            b2b: None,
             ppprtk_engine: None,
             meas_asm: mrtk_ppprtk::meas::MeasAssembler::default(),
             rcv_pcv: None,

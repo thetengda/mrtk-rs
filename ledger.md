@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## QGC HAS/B2B correction redirection fidelity（12-23——第三十六刀落地）
+
+- upstream `rtksvrstart` ownership 对齐：每次 restart 先丢弃 stale HAS/B2B decoder context；仅 `correction=gal-has(4)` 分配 HAS、`correction=bds-b2b(5)` 分配 PPP-B2b。server nav ephemeris selection 同步按 upstream 设置：B2B→BDS B-CNAV1、PVS→Galileo F/NAV；receiver-decoder-side CNAV selection 仍与缺失的 SBF BDSRawB2b/BDSCNav1 receiver-coverage lane 一并延期
+- upstream ret14/ret18 service redirection 对齐：QGC receiver-staged PPP-B2b raw message 输入 `b2b_input_msg`，QGC-RAW-HASE6 已恢复 MT1 bytes 输入 `has_input_msg`；decode completion(ret10) 后只在 input-side `update` 置位、`iod[0]==iod[1]` 且 correction epoch 不新于 receiver message time 超过 1ms 时复制到 `nav.ssr_ch[0]`，复制消费 input-side update flag
+- Rust ownership adaptation 登记：upstream QGC decode state 与 raw state 同体，Rust QGC receiver state 独立持有 `b2b_*`/`has_*` staging；service decoder already stores upstream `ssr_t` shape，因此 copy 不做数值转换
+- red-green 证据：golden 初版因 `RtkSvr` 无 `has/b2b` 字段编译失败（E0609 unknown-field，10 errors）；落地后 3/3 focused tests 绿。真实 `qgc_lg290p.bin` B2B lane 贯通 GPS PRN1：iod=(2,2)、orbit/clock t0=1795509413/1795509444、deph=(-0.1408,+1.4912,-0.3904)、dclk0=-0.3232、vendor=B2B；synthetic QGC HAS mask+orbit-only 先验证 iod mismatch 不复制且 update 保持 pending，clock 到达后 deph=(-0.25,-0.40,-0.20)、dclk0=+0.20 复制并消费 update
+- conservation：aligned raw rover+CLAS replay regression 仍通过（max3d 0.000111）；final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（145 suites, 372 passed）
+- 本刀范围只覆盖 QGC HAS ret18/B2B ret14 receiver-recovered service redirection；SBF HAS page staging ret13、SBF BDSRawB2b/BDSCNav1 decode、HAS/B2B positioning consumption、PVS、RTCM3 SSR decoder、MADOCA positioning consumption、完整 2ch measurement merge、console/NMEA/stat 仍后续
+
 ## MADOCA/L6E ret15 SSR ownership/update fidelity（12-23——第三十五刀落地）
 
 - upstream `rtksvr_ssr_applicable` 对齐：`correction=gal-has(4)/bds-b2b(5)/southpan-pvs(7)` 时这些 decoder 独占 `nav.ssr_ch[0]`；CLAS context 存在时 MADOCA container ret15 与 raw `STRFMT_L6E` ret10 均不得覆盖 CLAS table。普通 receiver-container ret10/16 仍按 `l6_container` 跳过该 SSR 计数/复制车道

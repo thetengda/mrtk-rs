@@ -730,10 +730,66 @@ impl RtkSvr {
         }
     }
 
+    /// fidelity: the shared HAS/B2B service-copy gate. Upstream copies a
+    /// completed HAS/B2B correction only when orbit and clock IODs agree and
+    /// the correction epoch is not newer than the receiver message time; the
+    /// input-side update flag is consumed by the copy.
+    fn copy_service_ssr(
+        nav_ssr: &mut [mrtk_nav::has::Ssr],
+        service_ssr: &mut [mrtk_nav::has::Ssr],
+        time: Gtime,
+    ) {
+        for i in 0..nav_ssr.len().min(service_ssr.len()) {
+            if service_ssr[i].update == 0
+                || service_ssr[i].iod[0] != service_ssr[i].iod[1]
+                || time.timediff(&service_ssr[i].t0[0]) < -1e-3
+            {
+                continue;
+            }
+            nav_ssr[i] = service_ssr[i].clone();
+            service_ssr[i].update = 0;
+        }
+    }
+
+    /// fidelity: rtksvrthread PPP-B2b ret14 service redirection. The QGC
+    /// receiver staging lane is the currently ported producer; upstream SBF
+    /// BDSRawB2b staging remains a separate receiver-coverage lane.
+    fn redirect_qgc_b2b(&mut self, index: usize) {
+        if self.b2b.is_none() {
+            return;
+        }
+        let prn = self.qgc[index].b2b_prn;
+        let msg = self.qgc[index].b2b_msg;
+        let time = self.qgc[index].b2b_time;
+        let b2b = self.b2b.as_mut().unwrap();
+        if mrtk_nav::b2b::b2b_input_msg(b2b, prn, &msg, time) == 10 {
+            Self::copy_service_ssr(&mut self.nav_ssr_ch, &mut b2b.ssr, time);
+        }
+    }
+
+    /// fidelity: rtksvrthread receiver-recovered HAS ret18 redirection. A
+    /// QGC-RAW-HASE6 frame already contains the Reed-Solomon recovered MT1
+    /// bytes, so it bypasses page collection exactly as upstream does.
+    fn redirect_qgc_has(&mut self, index: usize) {
+        if self.has.is_none() {
+            return;
+        }
+        let prn = self.qgc[index].has_prn;
+        let time = self.qgc[index].has_time;
+        let msg = mrtk_rcv::qgc::qgc_has_msg(&self.qgc[index]).map(|m| m.to_vec());
+        let Some(msg) = msg else {
+            return;
+        };
+        let has = self.has.as_mut().unwrap();
+        if mrtk_nav::has::has_input_msg(has, prn, &msg, time) == 10 {
+            Self::copy_service_ssr(&mut self.nav_ssr_ch, &mut has.ssr, time);
+        }
+    }
+
     /// fidelity: decoderaw observation/ephemeris/SSR lanes. Raw STRFMT_CLAS,
-    /// receiver-container CLAS L6 redirection, MADOCA L6D ret16 redirection and
-    /// MADOCA/raw-L6E SSR update are wired; HAS/B2B service redirection remains
-    /// a later lane.
+    /// receiver-container CLAS L6 redirection, MADOCA L6D ret16 redirection,
+    /// MADOCA/raw-L6E SSR update and QGC HAS/B2B service redirection are wired.
+    /// SBF HAS page/B2B staging remains a later receiver-coverage lane.
     pub fn decoderaw(&mut self, index: usize) -> usize {
         let mut fobs = 0usize;
         let nb = self.nb[index].max(0) as usize;
@@ -932,6 +988,12 @@ impl RtkSvr {
                 let frame = self.raw[index].l6frame;
                 let tag = self.raw[index].l6tag;
                 self.redirect_madoca_l6_frame(index, frame, tag);
+            }
+            if ret == 14 && format == STRFMT_QGC {
+                self.redirect_qgc_b2b(index);
+            }
+            if ret == 18 && format == STRFMT_QGC {
+                self.redirect_qgc_has(index);
             }
         }
         let consumed = first_unconsumed.unwrap_or(nb);
