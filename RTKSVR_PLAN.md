@@ -30,7 +30,15 @@
 - rtkrun 端到端：流式消费→SPP→pos——239Q 3598 历元贯通
 - 残余：conf/toml 加载·rinex 流支持·多引擎接线（PPPRTK 引擎流式化改造——状态跨历元存续系 P2 前提）
 
-### P2——多流同步+改正流（提取边界勘查定稿 12-23）
+### P2——多流同步+改正流（第一刀落地 12-23）
+**已落地——文件流同步底座**：
+- `STR_FILE` 真读写接通（原先仅打开句柄，`strread/strwrite` 恒 0）
+- upstream time-tag 回放：`::T`/`::+start`/`::x speed`/`::P=4|8` 解析、tag 头/记录读写、master tick 门控、EOF 释放尾部
+- upstream 回放时间框架：`timeget/timeset/timereset` 进程级偏移已补入 core；读取 tag 时重置到采集时刻，按 tag tick 推进，供解码/rtcm 时间戳同帧
+- `strsync` 正典语义：stream0 rover 为 master，stream1/2 为 slave，按 tag 初始 tick 差偏移；`rtksvrstart` 已接线
+- 测试：time-tag 窗口/`+start` 偏移/master-slave 角色与符号偏移/tag 写出布局/plain RW 全绿；rtksvr lifecycle 增 input_sync 集成车道
+- 延期在案：路径关键字展开（`reppath`）、swap-file 轮转、空路径 stdin/stdout——均非 rtkrcv CLAS 回放主路径
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

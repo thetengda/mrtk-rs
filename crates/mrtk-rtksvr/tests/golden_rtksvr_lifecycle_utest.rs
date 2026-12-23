@@ -6,7 +6,9 @@
 
 use mrtk_opt::types::PrcOpt;
 use mrtk_rtksvr::svr::*;
-use mrtk_stream::stream::{strclose, strinit, stropen, Stream, STR_FILE, STR_MODE_R, STR_MODE_W};
+use mrtk_stream::stream::{
+    strclose, stropen, Stream, STR_FILE, STR_MODE_R, STR_MODE_W, TIMETAGH_LEN,
+};
 
 fn opts() -> (PrcOpt, [i32; 8], [String; 8], [i32; 3]) {
     let prcopt = PrcOpt::default();
@@ -30,6 +32,19 @@ fn wait_running(svr: &RtkSvr) {
     while svr.state() == 0 {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+}
+
+fn write_tag(path: &std::path::Path, tick_f: u32) {
+    let mut tag = Vec::new();
+    let mut head = [0u8; TIMETAGH_LEN];
+    head[..7].copy_from_slice(b"TIMETAG");
+    head[TIMETAGH_LEN - 4..].copy_from_slice(&tick_f.to_le_bytes());
+    tag.extend_from_slice(&head);
+    tag.extend_from_slice(&0u32.to_le_bytes());
+    tag.extend_from_slice(&0.0f64.to_le_bytes());
+    tag.extend_from_slice(&0u32.to_le_bytes());
+    tag.extend_from_slice(&1u32.to_le_bytes());
+    std::fs::write(format!("{}.tag", path.display()), tag).unwrap();
 }
 
 #[test]
@@ -172,5 +187,44 @@ fn run() {
         }
         svr.stop();
         assert_eq!(svr.state(), 0);
+    }
+    /* case input_sync: rtksvrstart assigns rover=master and both correction
+    inputs slave roles with the upstream initial-tag tick offsets */
+    {
+        let dir = std::env::temp_dir().join(format!("rtksvr_sync_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = ["rover.bin", "corr1.bin", "corr2.bin"];
+        let tickfs = [100u32, 40, 120];
+        for (name, tickf) in names.iter().zip(tickfs) {
+            let path = dir.join(name);
+            std::fs::write(&path, b"x").unwrap();
+            write_tag(&path, tickf);
+        }
+        let mut svr = RtkSvr::new();
+        let (prcopt, mut strs, mut paths, formats) = opts();
+        for i in 0..3 {
+            strs[i] = STR_FILE;
+            paths[i] = format!("{}::T", dir.join(names[i]).display());
+        }
+        start(&mut svr, &prcopt, &strs, &paths, &formats).expect("start");
+        assert_eq!(
+            svr.stream[0].fp.as_ref().unwrap().repmode,
+            0,
+            "rover master"
+        );
+        assert_eq!(svr.stream[1].fp.as_ref().unwrap().repmode, 1, "corr1 slave");
+        assert_eq!(svr.stream[2].fp.as_ref().unwrap().repmode, 1, "corr2 slave");
+        assert_eq!(
+            svr.stream[1].fp.as_ref().unwrap().offset,
+            60,
+            "corr1 offset"
+        );
+        assert_eq!(
+            svr.stream[2].fp.as_ref().unwrap().offset,
+            -20,
+            "corr2 wrapping signed offset"
+        );
+        svr.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

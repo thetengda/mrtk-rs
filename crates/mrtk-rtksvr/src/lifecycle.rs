@@ -5,7 +5,7 @@
 
 use crate::svr::*;
 use mrtk_opt::types::PrcOpt;
-use mrtk_stream::stream::{strclose, stropen, STR_FILE, STR_MODE_R, STR_MODE_W};
+use mrtk_stream::stream::{strclose, stropen, strsync, STR_FILE, STR_MODE_R, STR_MODE_W};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
@@ -85,6 +85,12 @@ impl RtkSvr {
                 return Err(errmsg);
             }
         }
+        /* fidelity: sync input streams — rover is the time-tag master and the
+        base/correction files replay against its process-global master tick */
+        let (rover, corr) = self.stream.split_at_mut(1);
+        strsync(&mut rover[0], &mut corr[0]);
+        strsync(&mut rover[0], &mut corr[1]);
+
         /* spawn the server thread — shared atomic is the authoritative state */
         let shared = Arc::new(AtomicI32::new(1));
         self.state_shared = Some(shared.clone());

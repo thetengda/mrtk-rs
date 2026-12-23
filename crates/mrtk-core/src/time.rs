@@ -44,6 +44,50 @@ const LEAPS: &[(i32, i32, i32, f64)] = &[
 
 const GPST0: [f64; 6] = [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0];
 
+static TIME_OFFSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn time_offset() -> f64 {
+    f64::from_bits(TIME_OFFSET.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+fn system_time_utc() -> Gtime {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    Gtime {
+        sec: now.as_secs() as i64,
+        frac: now.subsec_nanos() as f64 * 1e-9,
+    }
+}
+
+/// fidelity: mrtk_time.c timeget — current UTC plus the process-global replay
+/// offset. Upstream documents this mechanism as non-reentrant.
+pub fn timeget() -> Gtime {
+    system_time_utc().timeadd(time_offset())
+}
+
+/// fidelity: mrtk_time.c timeset — shift the process-global UTC clock toward
+/// `t` by accumulating the difference from the current adjusted time
+pub fn timeset(t: Gtime) {
+    use std::sync::atomic::Ordering;
+    let delta = t.timediff(&timeget());
+    loop {
+        let old = TIME_OFFSET.load(Ordering::SeqCst);
+        let new = (f64::from_bits(old) + delta).to_bits();
+        if TIME_OFFSET
+            .compare_exchange(old, new, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            break;
+        }
+    }
+}
+
+/// fidelity: mrtk_time.c timereset
+pub fn timereset() {
+    TIME_OFFSET.store(0.0f64.to_bits(), std::sync::atomic::Ordering::SeqCst);
+}
+
 /// fidelity: mrtk_time.c:113 epoch2time
 pub fn epoch2time(ep: &[f64; 6]) -> Gtime {
     const DOY: [i32; 12] = [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
@@ -215,6 +259,15 @@ mod tests {
         let t = Gtime::gpst(2309, 259200.0);
         assert_eq!(t.gpst_week(), 2309);
         assert!((t.tow() - 259200.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn timeset_shifts_process_clock() {
+        timereset();
+        let target = Gtime::from_epoch(&[2024.0, 6.0, 1.0, 12.0, 0.0, 0.0]).unwrap();
+        timeset(target);
+        assert!(timeget().timediff(&target).abs() < 0.2);
+        timereset();
     }
 }
 

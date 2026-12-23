@@ -30,6 +30,291 @@ pub struct Ftp {
     pub topts: [i32; 4],
 }
 
+pub const TIMETAGH_LEN: usize = 64;
+static TICK_MASTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// fidelity: file_t replay state — time-tag paced file streams. Path keyword
+/// expansion and swap-file rotation are application-layer deferrals; the
+/// real-time replay semantics used by rtkrcv tests are complete here.
+pub struct FilePort {
+    pub file: std::fs::File,
+    pub tag: Option<std::fs::File>,
+    pub timetag: bool,
+    pub repmode: i32,
+    pub offset: i32,
+    pub size_fpos: usize,
+    pub time: mrtk_core::time::Gtime,
+    pub wtime: mrtk_core::time::Gtime,
+    pub tick: u32,
+    pub tick_f: u32,
+    pub tick_n: u32,
+    pub fpos_n: u64,
+    pub start: f64,
+    pub speed: f64,
+}
+
+#[derive(Clone, Copy, Default)]
+struct FileOpts {
+    timetag: bool,
+    start: f64,
+    speed: f64,
+    swapintv: f64,
+    size_fpos: usize,
+}
+
+/// fidelity: openfile path options — filepath[::T[::+start][::xspeed]
+/// [::S=swapintv][::P={4|8}]]
+fn decode_file_path(path: &str) -> (String, FileOpts) {
+    let mut opt = FileOpts {
+        speed: 1.0,
+        size_fpos: 4,
+        ..FileOpts::default()
+    };
+    let Some(first) = path.find("::") else {
+        return (path.to_string(), opt);
+    };
+    let openpath = path[..first].to_string();
+    let mut rest = &path[first..];
+    while let Some(stripped) = rest.strip_prefix("::") {
+        let end = stripped.find("::").unwrap_or(stripped.len());
+        let item = &stripped[..end];
+        if item.starts_with('T') {
+            opt.timetag = true;
+        } else if let Some(v) = item.strip_prefix('+') {
+            opt.start = v.parse().unwrap_or(0.0);
+        } else if let Some(v) = item.strip_prefix('x') {
+            opt.speed = v.parse().unwrap_or(1.0);
+        } else if let Some(v) = item.strip_prefix("S=") {
+            opt.swapintv = v.parse().unwrap_or(0.0);
+        } else if let Some(v) = item.strip_prefix("P=") {
+            opt.size_fpos = v.parse().unwrap_or(4);
+        }
+        rest = &stripped[end..];
+    }
+    if opt.start <= 0.0 {
+        opt.start = 0.0;
+    }
+    if opt.swapintv <= 0.0 {
+        opt.swapintv = 0.0;
+    }
+    if opt.size_fpos != 8 {
+        opt.size_fpos = 4;
+    }
+    (openpath, opt)
+}
+
+fn read_exact_or_end(tag: &mut std::fs::File, buf: &mut [u8]) -> bool {
+    use std::io::Read;
+    tag.read_exact(buf).is_ok()
+}
+
+fn timeget_gpst() -> mrtk_core::time::Gtime {
+    mrtk_core::time::timeget().utc2gpst()
+}
+
+/// fidelity: openfile_ time-tag header handling. The GPST calendar fields are
+/// preserved for consumers, but replay ordering depends only on tick records.
+fn open_file_port(path: &str, mode: i32, msg: &mut String) -> Option<FilePort> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let (openpath, opt) = decode_file_path(path);
+    let mut file = if mode & STR_MODE_R != 0 {
+        std::fs::File::open(&openpath)
+    } else {
+        if let Some(parent) = std::path::Path::new(&openpath).parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        std::fs::File::create(&openpath)
+    }
+    .ok()?;
+
+    let tick = tickget() as u32;
+    let mut tick_f = tick;
+    let mut time = timeget_gpst();
+    let mut tag = None;
+    if opt.timetag {
+        let tagpath = format!("{openpath}.tag");
+        if mode & STR_MODE_R != 0 {
+            let mut tg = match std::fs::File::open(&tagpath) {
+                Ok(tg) => tg,
+                Err(_) => {
+                    *msg = format!("tag open error: {tagpath}");
+                    return None;
+                }
+            };
+            let mut head = [0u8; TIMETAGH_LEN];
+            let mut time_time = [0u8; 4];
+            let mut time_sec = [0u8; 8];
+            if tg.read_exact(&mut head).is_ok()
+                && tg.read_exact(&mut time_time).is_ok()
+                && tg.read_exact(&mut time_sec).is_ok()
+            {
+                tick_f =
+                    u32::from_le_bytes(head[TIMETAGH_LEN - 4..TIMETAGH_LEN].try_into().unwrap());
+                time = mrtk_core::time::Gtime {
+                    sec: u32::from_le_bytes(time_time) as i64,
+                    frac: f64::from_le_bytes(time_sec),
+                };
+            } else {
+                tick_f = 0;
+                let _ = tg.seek(SeekFrom::Start(TIMETAGH_LEN as u64 + 12));
+            }
+            /* fidelity: replay files reset the process-global UTC clock to the
+            original capture time so consumers timestamp decoded data in the
+            replayed time frame */
+            mrtk_core::time::timeset(time.gpst2utc());
+            tag = Some(tg);
+        } else {
+            let mut tg = match std::fs::File::create(&tagpath) {
+                Ok(tg) => tg,
+                Err(_) => {
+                    *msg = format!("tag open error: {tagpath}");
+                    return None;
+                }
+            };
+            let mut head = [0u8; TIMETAGH_LEN];
+            let label = b"TIMETAG mrtk-rs";
+            head[..label.len()].copy_from_slice(label);
+            head[TIMETAGH_LEN - 4..TIMETAGH_LEN].copy_from_slice(&tick_f.to_le_bytes());
+            if tg.write_all(&head).is_err() {
+                *msg = format!("tag write error: {tagpath}");
+                return None;
+            }
+            let gpst = time;
+            if tg
+                .write_all(&(gpst.sec as u32).to_le_bytes())
+                .and_then(|_| tg.write_all(&gpst.frac.to_le_bytes()))
+                .is_err()
+            {
+                *msg = format!("tag write error: {tagpath}");
+                return None;
+            }
+            tag = Some(tg);
+        }
+    } else if mode & STR_MODE_W != 0 && mode & STR_MODE_R == 0 {
+        let _ = std::fs::remove_file(format!("{openpath}.tag"));
+    }
+    let _ = file.flush();
+    Some(FilePort {
+        file,
+        tag,
+        timetag: opt.timetag,
+        repmode: 0,
+        offset: 0,
+        size_fpos: opt.size_fpos,
+        time,
+        wtime: time,
+        tick,
+        tick_f,
+        tick_n: 0,
+        fpos_n: 0,
+        start: opt.start,
+        speed: opt.speed,
+    })
+}
+
+/// fidelity: readfile — time tags delimit the next write burst; reads are
+/// nonblocking and stop at the first not-yet-due boundary
+fn readfile(port: &mut FilePort, buff: &mut [u8], msg: &mut String) -> i32 {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut nmax = buff.len() as u64;
+    if port.tag.is_some() {
+        let t = if port.repmode != 0 {
+            TICK_MASTER
+                .load(std::sync::atomic::Ordering::SeqCst)
+                .wrapping_add(port.offset as u32)
+        } else {
+            let elapsed = (tickget() as u32).wrapping_sub(port.tick) as f64 * port.speed
+                + port.start * 1000.0;
+            let t = elapsed as u32;
+            TICK_MASTER.store(t, std::sync::atomic::Ordering::SeqCst);
+            t
+        };
+        while (port.tick_n.wrapping_sub(t) as i32) <= 0 {
+            let mut tb = [0u8; 4];
+            let mut fb = [0u8; 8];
+            let Some(tag) = port.tag.as_mut() else { break };
+            if !read_exact_or_end(tag, &mut tb)
+                || !read_exact_or_end(tag, &mut fb[..port.size_fpos])
+            {
+                port.tick_n = u32::MAX;
+                let pos = port.file.stream_position().unwrap_or(0);
+                port.fpos_n = port.file.seek(SeekFrom::End(0)).unwrap_or(0);
+                let _ = port.file.seek(SeekFrom::Start(pos));
+                break;
+            }
+            port.tick_n = u32::from_le_bytes(tb);
+            port.fpos_n = if port.size_fpos == 4 {
+                u32::from_le_bytes(fb[..4].try_into().unwrap()) as u64
+            } else {
+                u64::from_le_bytes(fb)
+            };
+        }
+        if port.tick_n == u32::MAX {
+            *msg = "end".to_string();
+        } else {
+            *msg = format!("T{:+.1}s", t as f64 * 0.001);
+            port.wtime = port.time.timeadd(t as i32 as f64 * 0.001);
+            mrtk_core::time::timeset(
+                port.time
+                    .gpst2utc()
+                    .timeadd(port.tick_n as i32 as f64 * 0.001),
+            );
+        }
+        let pos = port.file.stream_position().unwrap_or(0);
+        nmax = nmax.min(port.fpos_n.saturating_sub(pos));
+    }
+    if nmax == 0 {
+        return 0;
+    }
+    let n = nmax.min(buff.len() as u64) as usize;
+    match port.file.read(&mut buff[..n]) {
+        Ok(nr) => nr as i32,
+        Err(_) => 0,
+    }
+}
+
+/// fidelity: writefile — bytes are flushed immediately and each write burst
+/// appends a (tick,file-position) record when time tagging is enabled
+fn writefile(port: &mut FilePort, buff: &[u8]) -> i32 {
+    use std::io::{Seek, Write};
+    if port.file.write_all(buff).is_err() {
+        return 0;
+    }
+    let _ = port.file.flush();
+    port.wtime = timeget_gpst();
+    let fpos = port.file.stream_position().unwrap_or(0);
+    if let Some(tag) = port.tag.as_mut() {
+        let tick = (tickget() as u32).wrapping_sub(port.tick);
+        let _ = tag.write_all(&tick.to_le_bytes());
+        if port.size_fpos == 4 {
+            let _ = tag.write_all(&(fpos as u32).to_le_bytes());
+        } else {
+            let _ = tag.write_all(&fpos.to_le_bytes());
+        }
+        let _ = tag.flush();
+    }
+    buff.len() as i32
+}
+
+/// fidelity: strsync — the first tagged file is the replay master; the second
+/// follows the process-global master tick plus the initial-tag offset
+pub fn strsync(stream1: &mut Stream, stream2: &mut Stream) {
+    if stream1.type_ != STR_FILE || stream2.type_ != STR_FILE {
+        return;
+    }
+    let (Some(f1), Some(f2)) = (stream1.fp.as_mut(), stream2.fp.as_mut()) else {
+        return;
+    };
+    if f1.tag.is_none() || f2.tag.is_none() {
+        return;
+    }
+    f1.repmode = 0;
+    f2.repmode = 1;
+    f2.offset = f1.tick_f.wrapping_sub(f2.tick_f) as i32;
+}
+
 /// fidelity: stream_t (counter/path subset — port object is a trait object
 /// keyed by stream type as the consumers are ported)
 #[derive(Default)]
@@ -45,8 +330,8 @@ pub struct Stream {
     pub msg: String,
     pub ftp: Option<Box<Ftp>>,
     pub serial: Option<Box<crate::serial::Serial>>,
-    /// fidelity: file_t — open file handle of STR_FILE streams
-    pub fp: Option<std::fs::File>,
+    /// fidelity: file_t — open file port of STR_FILE streams
+    pub fp: Option<Box<FilePort>>,
     pub tact: u64,
     pub tick_i: u64,
     pub tick_o: u64,
@@ -131,26 +416,17 @@ pub fn stropen(s: &mut Stream, type_: i32, mode: i32, path: &str) -> bool {
                 false
             }
         },
-        STR_FILE => {
-            /* fidelity: openfile — read needs an existing file; write creates
-            (fails through a non-directory parent, e.g. regular-file/sub) */
-            let r = if mode & STR_MODE_R != 0 {
-                std::fs::File::open(path)
-            } else {
-                std::fs::File::create(path)
-            };
-            match r {
-                Ok(f) => {
-                    s.fp = Some(f);
-                    s.state = 1;
-                    true
-                }
-                Err(_) => {
-                    s.state = -1;
-                    false
-                }
+        STR_FILE => match open_file_port(path, mode, &mut s.msg) {
+            Some(fp) => {
+                s.fp = Some(Box::new(fp));
+                s.state = 1;
+                true
             }
-        }
+            None => {
+                s.state = -1;
+                false
+            }
+        },
         STR_FTP | STR_HTTP => {
             let (addr, file, user, passwd, topts) = decodeftppath(path);
             if addr.is_empty() {
@@ -181,7 +457,11 @@ pub fn strclose(s: &mut Stream) {
         crate::serial::closeserial(ser);
     }
     s.ftp = None;
-    s.fp = None;
+    if s.fp.take().is_some() {
+        /* fidelity: closefile — file-stream teardown resets the process-global
+        replay clock even when several streams were opened */
+        mrtk_core::time::timereset();
+    }
     s.state = 0;
 }
 
@@ -194,6 +474,10 @@ pub fn strwrite(s: &mut Stream, buff: &[u8]) -> i32 {
     let ns = match s.type_ {
         STR_SERIAL => match s.serial.as_mut() {
             Some(ser) => crate::serial::writeserial(ser, buff),
+            None => return 0,
+        },
+        STR_FILE => match s.fp.as_mut() {
+            Some(fp) => writefile(fp, buff),
             None => return 0,
         },
         _ => return 0,
@@ -220,6 +504,10 @@ pub fn strread(s: &mut Stream, buff: &mut [u8]) -> i32 {
     let nr = match s.type_ {
         STR_SERIAL => match s.serial.as_ref() {
             Some(ser) => crate::serial::readserial(ser, buff),
+            None => return 0,
+        },
+        STR_FILE => match s.fp.as_mut() {
+            Some(fp) => readfile(fp, buff, &mut s.msg),
             None => return 0,
         },
         _ => return 0,
@@ -250,6 +538,13 @@ pub fn strstat(s: &Stream, msg: Option<&mut String>) -> i32 {
             Some(ser) => crate::serial::stateserial(ser),
             None => return s.state,
         },
+        STR_FILE => {
+            if s.fp.is_some() {
+                2
+            } else {
+                s.state
+            }
+        }
         _ => 0,
     };
     if state == 2 && tickget() - s.tact <= TINTACT {

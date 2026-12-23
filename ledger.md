@@ -1,5 +1,17 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr P2 文件流同步底座（12-23 11:20 CST——第一刀落地）
+
+**落地**：
+- `STR_FILE` 真读写接通；原先 `stropen` 仅持句柄而 `strread/strwrite` 恒 0
+- upstream time-tag 回放：`::T`/`::+start`/`::x speed`/`::P=4|8`、tag 头/记录读写、master tick 门控、EOF 尾部释放
+- upstream 回放时钟：`timeget/timeset/timereset` 进程级偏移补入 core；tag 打开重置到采集时刻、读取按 tag tick 推进、关闭复位
+- `strsync`/`rtksvrstart` 接线：rover 为 master，两路 correction 为 slave，偏移取初始 tag tick 差（含 wrapping 符号语义）
+**验证**：`cargo fmt --check`=0·`cargo clippy --workspace -- -D warnings`=0·`cargo test --workspace`=0（305 passed）——stream 8/8、rtksvr lifecycle input_sync 集成车道绿
+**前置修复**：master CI 已因全 workspace rustfmt 失败；`a87a11d style: normalize workspace rustfmt` 单独收口（非算法改动）
+**延期在案**：`reppath` 路径关键字、swap-file 轮转、stdin/stdout 空路径、实际 decode-dispatch 循环、`PppRtkPipeline` 驱动层搬迁
+**下一开门**：rtksvrthread 输入读取/raw decode/obs epoch 调度最小闭环——以 upstream rtkrcv 回放判据而非 post 判据验收
+
 ## ★★★ NFREQ=3 手术验证突破（12-23 07:50——战役转折日）
 
 **双数据集裁决**（分支 devin/nfreq3——master 保绿）：

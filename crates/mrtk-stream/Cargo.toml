@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 libc = "0.2"
+mrtk-core = { path = "../mrtk-core" }
 mrtk-rcv = { path = "../mrtk-rcv" }
