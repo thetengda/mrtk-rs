@@ -1,5 +1,21 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime nonlinear validation/floatcnt fidelity（12-23——第二十四刀前置落地）
+
+**落地**：
+- SND float validation 恢复 upstream `filter2(..., flg=1)` 的精确语义：postfit DD residuals 用 compaction 后 innovation covariance 重新跑 `residual_test`；chi>=100 且已无 reference retry 可用时恢复 pre-update `x/P` 并判 measurement failure，不再静默接受污染更新
+- TRD fixed validation 恢复 upstream nonlinear 路径：在 fixed `xa` 重新组装 zero-difference measurements、形成 DD residuals，再用 float posterior `xp/Pp` 和原 H/R 走 stage2 validation；只有 nonlinear reassembly 不可用的旧 harness 才回退线性近似
+- realtime TOML 的 `misc-floatcnt/float_count=15` 接通 PPP-RTK engine：连续 FLOAT 达到阈值时在下个 epoch 的 `udstate` 前只清零 x、保留 covariance、清空 `tupd`，并 suppress 本次 mass-reseed 的 `pbreset`；measurement failure 也按 upstream 清零 x/tupd。注意：旧 postprocessing ledger 中“floatcnt 死键”结论只适用于该 legacy conf 车道，realtime TOML trace 已实证 upstream 在 TOW5732 触发 `float persisted 15 epochs`
+- upstream `MAXREF` 常数修正为 2，并为 reference retry 预备 ddres reference-selection 记录/排除接口；retry 主体尚未接通
+- `udion` outage reset 恢复 `clas_osr_selfreqpair` 的真实频点选择：GPS/QZSS 只检查 slot0/1、Galileo 检查 slot0/2；nominal-but-unselected GPS slot2/L5 不再让共享 ionosphere state 每历元永久重置。该缺陷的星座指纹与 oracle 完全吻合（Galileo y 几乎重合、GPS/QZSS 偏离更大）
+**验证实录**：
+- full workspace fmt/clippy/342 tests 绿；ignored replay349 从 TOW5724 false-fix 大幅收敛到仅 3/122 rows `(Q,ns)` 不同：TOW5775 Rust `(1,12)` vs upstream `(1,13)`，TOW5809-5810 Rust `(1,12)` vs upstream `(2,12)`；全部 122 epochs 有解且 max3d 仅 `0.0186m`（TOW5794）。exact sequence 仍未 parity，不伪装通过
+- upstream x10 level3 临时 `yb` probe（源码已恢复）决定性 narrowing：TOW5724 round1 sat97 的 reduced integer vector 与 Rust 完全相同；upstream ratio `1.95<thres2.32`、Rust `2.38>thres`，因此分歧不在 LAMBDA integer search/threshold/candidate order，而在 float DD `y` 与/或 covariance shape
+- 同组证据：full/reduced `y` 多数差仅 0.001-0.05cy，reduced covariance diagonal Rust 约低 1-7%；Galileo entries几乎重合，GPS/QZSS entries差更大，指向 L1/L2 correction/state evolution 或 covariance-shape 深水区
+**延期/注意**：
+- 临时 `PARTRIAL_DEBUG/fullb/parb` 输出已移除，不作为生产 instrumentation 提交；`MAXREF` reference retry、`pbslip`、restamb lock/fix bookkeeping 仍未完成
+- replay349 exact status sequence 仍未通过：剩余深水区缩窄为 5775 单 epoch 早失一颗星，以及 5809-5810 upstream correction-gap/float dropout 未复现；task29 保持 open
+
 ## realtime residual rejection/vsat lifecycle fidelity（12-23——第二十三刀补）
 
 **落地**：

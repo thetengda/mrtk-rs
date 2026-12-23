@@ -54,6 +54,9 @@ pub struct DdresOut {
     /// semantics: lock/outc bookkeeping keys off residual formation, not mere
     /// observation presence (12-22 upstream line-3149 evidence)
     pub vsat: Vec<(i32, usize)>,
+    /// selected reference satellite per (system group, frequency/code slot),
+    /// used by the upstream MAXREF validation retry to exclude prior choices
+    pub refs: Vec<(usize, usize, i32)>,
 }
 
 // fidelity: test_sys — system selector bitmask mapping of the m loop index
@@ -96,6 +99,7 @@ pub fn ddres_single_channel(
     opt: &DdresOpt,
     nx: usize,
     tropmapf_base: &[f64],
+    ref_exclude: &[(usize, usize, i32)],
     varerr_fn: impl Fn(i32, f64, i32, i32) -> f64, // (sys, el, type, freq_num) -> variance; type 0 phase 1 code
 ) -> DdresOut {
     let nf = opt.nf;
@@ -109,6 +113,7 @@ pub fn ddres_single_channel(
         resc: Vec::new(),
         resp: Vec::new(),
         vsat: Vec::new(),
+        refs: Vec::new(),
     };
     // per-obs iono mapping + trop partials
     let pos_llh = crate::ddres::ecef2pos_min(x);
@@ -160,6 +165,12 @@ pub fn ddres_single_channel(
                 if !validobs(&o.y, nf, f) {
                     continue;
                 }
+                if ref_exclude
+                    .iter()
+                    .any(|&(m2, f2, sat2)| m2 == m && f2 == f && sat2 == o.sat)
+                {
+                    continue;
+                }
                 // upstream zdres-level vsat: valid corrected measurement present
                 if f < nf && !out.vsat.iter().any(|&(s2, f2)| s2 == o.sat && f2 == f) {
                     out.vsat.push((o.sat, f));
@@ -193,6 +204,7 @@ pub fn ddres_single_channel(
             }
             let Some(ii) = iref else { continue };
             let sati = obs[ii].sat;
+            out.refs.push((m, f, sati));
             let lami = obs[ii].lam.get(f % nf).copied().unwrap_or(0.0);
             // single differences against the reference
             for (j, o) in obs.iter().enumerate() {

@@ -461,6 +461,7 @@ impl RtkSvr {
             // emerge from arrival/bank scheduling, not from the batch harness's
             // lookahead-emulation gate.
             corrmat_t: 0.0,
+            floatcnt: self.prcopt.floatcnt,
             reassemble: None,
         };
 

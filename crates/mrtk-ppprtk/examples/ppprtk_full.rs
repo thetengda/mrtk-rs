@@ -2228,6 +2228,10 @@ fn main() {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(60.0),
+            // fidelity: the post-processing legacy-conf lane never loads
+            // misc-floatcnt upstream; realtime TOML passes its parsed value
+            // separately in mrtk-rtksvr.
+            floatcnt: 0,
             reassemble: if std::env::var("NO_SNDPASS").is_ok() {
                 None
             } else {
@@ -2332,6 +2336,7 @@ fn main() {
                         maxinno_ext: inp.maxinno_ext,
                         minamb: inp.minamb,
                         corrmat_t: inp.corrmat_t,
+                        floatcnt: inp.floatcnt,
                         reassemble: None,
                     };
                     ppp_rtk_epoch(&mut eng, &inp2);
