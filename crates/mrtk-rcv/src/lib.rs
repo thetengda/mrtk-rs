@@ -2,6 +2,48 @@
 #![allow(clippy::needless_range_loop)]
 
 //! receiver raw protocol decoders — fidelity: src/data/rcv/*
+
+/// fidelity: mrtk_rcvraw.h STRFMT_* stream format numbers
+pub const STRFMT_RTCM2: i32 = 0;
+pub const STRFMT_RTCM3: i32 = 1;
+pub const STRFMT_OEM4: i32 = 2;
+pub const STRFMT_OEM3: i32 = 3;
+pub const STRFMT_UBX: i32 = 4;
+pub const STRFMT_SS2: i32 = 5;
+pub const STRFMT_CRES: i32 = 6;
+pub const STRFMT_STQ: i32 = 7;
+pub const STRFMT_JAVAD: i32 = 8;
+pub const STRFMT_NVS: i32 = 9;
+pub const STRFMT_BINEX: i32 = 10;
+pub const STRFMT_RT17: i32 = 11;
+pub const STRFMT_SEPT: i32 = 12;
+pub const STRFMT_RINEX: i32 = 13;
+pub const STRFMT_SP3: i32 = 14;
+pub const STRFMT_RNXCLK: i32 = 15;
+pub const STRFMT_SBAS: i32 = 16;
+pub const STRFMT_NMEA: i32 = 17;
+pub const STRFMT_STAT: i32 = 20;
+pub const STRFMT_L6E: i32 = 21;
+pub const STRFMT_CLAS: i32 = 22;
+pub const STRFMT_DGS: i32 = 23;
+pub const STRFMT_QGC: i32 = 24;
+
+/// fidelity: input_raw — byte dispatch for receiver-native formats. UBX,
+/// DGS, QGC, STQ, NVS and RT17 keep their dedicated/incomplete input-state
+/// lanes and are not collapsed into this shared Raw facade yet.
+pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
+    match format {
+        STRFMT_OEM4 => novatel::input_oem4(raw, data),
+        STRFMT_OEM3 => novatel::input_oem3(raw, data),
+        STRFMT_SS2 => ss2::input_ss2(raw, data),
+        STRFMT_CRES => cres::input_cres(raw, data),
+        STRFMT_JAVAD => javad::input_javad(raw, data),
+        STRFMT_BINEX => binex::input_bnx(raw, data),
+        STRFMT_SEPT => sbf::input_sbf(raw, data),
+        _ => 0,
+    }
+}
+
 pub mod sbf;
 
 pub mod l6route;

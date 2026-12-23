@@ -2416,7 +2416,7 @@ pub fn finalize(s: &mut SysOpts) {
                 (false, tok)
             };
             if let Some(sat) = satid2no(id) {
-                if (1..=221).contains(&sat) {
+                if (1..=231).contains(&sat) {
                     s.prcopt.exsats[(sat - 1) as usize] = if inc { 2 } else { 1 };
                 }
             }

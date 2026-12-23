@@ -2,7 +2,7 @@
 
 use mrtk_core::time::Gtime;
 use mrtk_nav::eph::{Eph, Geph, Nav};
-use mrtk_opt::types::SolOpt;
+use mrtk_opt::types::{PrcOpt, SolOpt};
 use mrtk_post::sol::Sol;
 use mrtk_rcv::sbf::Raw;
 use mrtk_rtcm::msm::Obs;
@@ -13,7 +13,7 @@ use mrtk_stream::stream::Stream;
 pub const MAXSOLBUF: usize = 256;
 pub const MAXOBSBUF: usize = 128;
 pub const MAXSTRRTK: usize = 8;
-pub const MAXSAT: usize = 221;
+pub const MAXSAT: usize = 231;
 pub const NSATGLO: usize = 27;
 pub const NSATSBS: usize = 39;
 pub const MAXSBSMSG: usize = 32;
@@ -74,6 +74,10 @@ pub struct RtkSvr {
     pub nsbs: i32,
     pub nsol: i32,
     pub rtk: Rtk,
+    /// fidelity: prcopt_t backing rtk.opt — kept whole because realtime
+    /// stream filtering and correction routing need fields outside the
+    /// postprocessing RtkOptions subset
+    pub prcopt: PrcOpt,
     pub nb: [i32; 3],
     pub nsb: [i32; 2],
     pub npb: [i32; 3],
@@ -89,7 +93,7 @@ pub struct RtkSvr {
     pub ftime: [Gtime; 3],
     pub files: [String; 3],
     /// fidelity: obs[3][MAXOBSBUF] — ring buffers of observation epochs
-    pub obs: Vec<Vec<Obs>>,
+    pub obs: Vec<Obs>,
     pub nav: Nav,
     /// upstream nav.eph/geph/seph heap tables — sizes pinned by init
     pub nav_eph: Vec<Eph>,
@@ -130,6 +134,7 @@ impl RtkSvr {
             nsbs: 0,
             nsol: 0,
             rtk,
+            prcopt: PrcOpt::default(),
             nb: [0; 3],
             nsb: [0; 2],
             npb: [0; 3],
@@ -144,7 +149,7 @@ impl RtkSvr {
             sstat: Sstat::default(),
             ftime: [Gtime::default(); 3],
             files: std::array::from_fn(|_| String::new()),
-            obs: std::iter::repeat_with(|| std::iter::repeat_with(Obs::default).take(1).collect())
+            obs: std::iter::repeat_with(Obs::default)
                 .take(3 * MAXOBSBUF)
                 .collect(),
             nav: Nav::default(),
@@ -190,6 +195,7 @@ impl Default for RtkSvr {
             nsbs: 0,
             nsol: 0,
             rtk: Rtk::new([0.0; 3], mrtk_rtk::rtk::RtkOptions::default()),
+            prcopt: PrcOpt::default(),
             nb: [0; 3],
             nsb: [0; 2],
             npb: [0; 3],
@@ -204,7 +210,7 @@ impl Default for RtkSvr {
             sstat: Sstat::default(),
             ftime: [Gtime::default(); 3],
             files: std::array::from_fn(|_| String::new()),
-            obs: std::iter::repeat_with(|| std::iter::repeat_with(Obs::default).take(1).collect())
+            obs: std::iter::repeat_with(Obs::default)
                 .take(3 * MAXOBSBUF)
                 .collect(),
             nav: Nav::default(),

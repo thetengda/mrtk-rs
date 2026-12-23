@@ -1,0 +1,286 @@
+//! fidelity: rtksvrthread input/decode lanes — byte accumulation, decoderaw,
+//! update_obs/update_eph. Correction-service routing (CLAS/HAS/B2B/MADOCA),
+//! positioning and solution output remain later P2/P3 lanes.
+
+use crate::svr::{RtkSvr, MAXOBSBUF, MAXSAT, NSATGLO};
+use mrtk_core::time::Gtime;
+use mrtk_nav::satpos::{satsys, NavSys};
+use mrtk_rcv::{
+    STRFMT_BINEX, STRFMT_CRES, STRFMT_JAVAD, STRFMT_OEM3, STRFMT_OEM4, STRFMT_RTCM2, STRFMT_RTCM3,
+    STRFMT_SEPT, STRFMT_SS2,
+};
+use mrtk_rtcm::msm::{Obs, Obsd, MAXOBS};
+use mrtk_stream::stream::{strgettime, strread, strwrite};
+
+const DTTOL: f64 = 0.025;
+
+fn navsys_bit(sat: i32) -> i32 {
+    match satsys(sat).0 {
+        NavSys::Gps => 0x01,
+        NavSys::Sbs => 0x02,
+        NavSys::Glo => 0x04,
+        NavSys::Gal => 0x08,
+        NavSys::Qzs => 0x10,
+        NavSys::Cmp => 0x20,
+        NavSys::Irn => 0x40,
+    }
+}
+
+/// fidelity: sortobs/cmpobs — time within DTTOL ties, then receiver, then sat
+pub fn sortobs(obs: &mut Obs) {
+    obs.data[..obs.n].sort_by(|a, b| {
+        let tt = a.time.timediff(&b.time);
+        if tt.abs() > DTTOL {
+            return if tt < 0.0 {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+        }
+        a.rcv.cmp(&b.rcv).then_with(|| a.sat.cmp(&b.sat))
+    });
+}
+
+impl RtkSvr {
+    /// fidelity: the input-stream read portion of rtksvrthread. Bytes are
+    /// appended after nb[i], mirrored to the log stream, and copied into the
+    /// peek buffer. Returns the byte counts read from the three inputs.
+    pub fn read_inputs(&mut self) -> [i32; 3] {
+        let mut reads = [0; 3];
+        for i in 0..3 {
+            let start = self.nb[i].max(0) as usize;
+            if start >= self.buff[i].len() {
+                continue;
+            }
+            let (inputs, logs) = self.stream.split_at_mut(i + 5);
+            let input = &mut inputs[i];
+            let log = &mut logs[0];
+            let n = strread(input, &mut self.buff[i][start..]);
+            if n <= 0 {
+                continue;
+            }
+            let nusize = n as usize;
+            strwrite(log, &self.buff[i][start..start + nusize]);
+            self.nb[i] += n;
+            let room = (self.buffsize as usize).saturating_sub(self.npb[i].max(0) as usize);
+            let npeek = nusize.min(room).min(
+                self.pbuf[i]
+                    .len()
+                    .saturating_sub(self.npb[i].max(0) as usize),
+            );
+            if npeek > 0 {
+                let dst = self.npb[i].max(0) as usize;
+                self.pbuf[i][dst..dst + npeek].copy_from_slice(&self.buff[i][start..start + npeek]);
+                self.npb[i] += npeek as i32;
+            }
+            reads[i] = n;
+        }
+        reads
+    }
+
+    /// One synchronous turn of the rtksvrthread input/decode pipeline: drain
+    /// all input streams, mirror logs/peek buffers, then decode all queued
+    /// bytes. The autonomous thread and positioning scheduler build on this
+    /// same primitive rather than carrying a second decode path.
+    pub fn process_inputs_once(&mut self) -> [usize; 3] {
+        self.read_inputs();
+        [self.decoderaw(0), self.decoderaw(1), self.decoderaw(2)]
+    }
+
+    /// fidelity: rover-epoch scheduling lane of rtksvrthread — concatenate one
+    /// rover epoch with the newest base epoch into the double-width working
+    /// observation buffer consumed by rtkpos. Empty rover epochs are visible
+    /// to the caller but contain no rows, matching upstream's skip guard.
+    pub fn merged_epoch(&self, rover_epoch: usize) -> Obs {
+        let mut obs = Obs {
+            n: 0,
+            data: vec![Obsd::default(); MAXOBS * 2],
+        };
+        if rover_epoch >= MAXOBSBUF {
+            return obs;
+        }
+        let rover = &self.obs[rover_epoch];
+        for &data in rover.data.iter().take(rover.n.min(MAXOBS * 2)) {
+            obs.data[obs.n] = data;
+            obs.n += 1;
+        }
+        let base = &self.obs[MAXOBSBUF];
+        for &data in base.data.iter().take(base.n) {
+            if obs.n >= MAXOBS * 2 {
+                break;
+            }
+            obs.data[obs.n] = data;
+            obs.n += 1;
+        }
+        obs
+    }
+
+    /// fidelity: update_obs — filter excluded/disabled satellites, stamp rcv,
+    /// store one epoch in the ring and sort it. `iobs` is the epoch slot of
+    /// this decoder pass, exactly as upstream passes the pre-increment fobs.
+    pub fn update_obs(&mut self, obs: &Obs, index: usize, iobs: usize) {
+        if iobs < MAXOBSBUF {
+            let mut n = 0usize;
+            let cell_index = index * MAXOBSBUF + iobs;
+            for &src in obs.data.iter().take(obs.n) {
+                let mut data = src;
+                let sat = data.sat;
+                if !(1..=MAXSAT as i32).contains(&sat) {
+                    continue;
+                }
+                if self.prcopt.exsats[(sat - 1) as usize] == 1
+                    || navsys_bit(sat) & self.prcopt.navsys == 0
+                {
+                    continue;
+                }
+                data.rcv = index as i32 + 1;
+                self.obs[cell_index].data[n] = data;
+                n += 1;
+            }
+            self.obs[cell_index].n = n;
+            sortobs(&mut self.obs[cell_index]);
+        }
+        self.nmsg[index][0] += 1;
+    }
+
+    /* upstream nav.eph/geph are pointers into the rtksvr-owned allocation. Rust
+    keeps the fixed rtksvr layout for fidelity but must mirror it into the
+    dynamic Nav facade consumed by the positioning engines. */
+    fn refresh_nav_tables(&mut self) {
+        self.nav.eph = self.nav_eph.clone();
+        self.nav.geph = self.nav_geph.clone();
+    }
+
+    /// fidelity: update_eph — current/previous ephemeris set replacement.
+    /// GLONASS raw-side navigation storage is still an upstream-port gap, so
+    /// the GLO lane currently applies to RTCM inputs only.
+    pub fn update_eph(&mut self, ephsat: i32, ephset: usize, index: usize) {
+        if !(1..=MAXSAT as i32).contains(&ephsat) {
+            self.nmsg[index][1] += 1;
+            return;
+        }
+        let (sys, prn) = satsys(ephsat);
+        if sys != NavSys::Glo {
+            if self.navsel == 0 || self.navsel == index as i32 + 1 {
+                let src_idx = (ephsat - 1) as usize + MAXSAT * ephset;
+                let cur = (ephsat - 1) as usize + MAXSAT * ephset;
+                let prev = (ephsat - 1) as usize + MAXSAT * (2 + ephset);
+                let rtcm_format = matches!(self.format[index], STRFMT_RTCM2 | STRFMT_RTCM3);
+                let received = if rtcm_format {
+                    self.rtcm[index].nav_eph.get(src_idx).copied()
+                } else {
+                    self.raw[index].nav_eph.get(src_idx).copied()
+                };
+                if let Some(eph1) = received {
+                    let eph2 = self.nav_eph[cur];
+                    let eph3 = self.nav_eph[prev];
+                    if eph2.ttr.sec == 0
+                        || (eph1.iode != eph3.iode && eph1.iode != eph2.iode)
+                        || (eph1.toe.timediff(&eph3.toe) != 0.0
+                            && eph1.toe.timediff(&eph2.toe) != 0.0)
+                        || (eph1.toc.timediff(&eph3.toc) != 0.0
+                            && eph1.toc.timediff(&eph2.toc) != 0.0)
+                    {
+                        self.nav_eph[prev] = eph2;
+                        self.nav_eph[cur] = eph1;
+                        self.refresh_nav_tables();
+                    }
+                }
+            }
+            self.nmsg[index][1] += 1;
+        } else {
+            if self.navsel == 0 || self.navsel == index as i32 + 1 {
+                let rtcm_format = matches!(self.format[index], STRFMT_RTCM2 | STRFMT_RTCM3);
+                let src_idx = (prn - 1) as usize;
+                let received = if rtcm_format {
+                    self.rtcm[index].nav_geph.get(src_idx).copied()
+                } else {
+                    None
+                };
+                if let Some(geph1) = received {
+                    let cur = (prn - 1) as usize;
+                    let prev = cur + NSATGLO;
+                    let geph2 = self.nav_geph[cur];
+                    let geph3 = self.nav_geph[prev];
+                    if geph2.tof.sec == 0 || (geph1.iode != geph3.iode && geph1.iode != geph2.iode)
+                    {
+                        self.nav_geph[prev] = geph2;
+                        self.nav_geph[cur] = geph1;
+                        self.refresh_nav_tables();
+                    }
+                }
+            }
+            self.nmsg[index][6] += 1;
+        }
+    }
+
+    /// fidelity: decoderaw observation/ephemeris/error lanes. The service-
+    /// correction dispatch of upstream decoderaw is deliberately not collapsed
+    /// into this first lane; unsupported return classes still advance nmsg in
+    /// their upstream slots where the counter exists.
+    pub fn decoderaw(&mut self, index: usize) -> usize {
+        let mut fobs = 0usize;
+        let nb = self.nb[index].max(0) as usize;
+        for i in 0..nb {
+            let data = self.buff[index][i];
+            let format = self.format[index];
+            let ret = match format {
+                STRFMT_RTCM2 => mrtk_rtcm::rtcm2::input_rtcm2(&mut self.rtcm[index], data),
+                STRFMT_RTCM3 => mrtk_rtcm::rtcm::input_rtcm3(&mut self.rtcm[index], data),
+                STRFMT_OEM4 | STRFMT_OEM3 | STRFMT_SS2 | STRFMT_CRES | STRFMT_JAVAD
+                | STRFMT_BINEX | STRFMT_SEPT => {
+                    mrtk_rcv::input_raw(&mut self.raw[index], format, data)
+                }
+                _ => 0,
+            };
+
+            match ret {
+                1 => {
+                    let obs = if matches!(format, STRFMT_RTCM2 | STRFMT_RTCM3) {
+                        self.rtcm[index].obs.clone()
+                    } else {
+                        self.raw[index].obs.clone()
+                    };
+                    self.update_obs(&obs, index, fobs);
+                    if fobs < MAXOBSBUF {
+                        fobs += 1;
+                    } else {
+                        self.prcout += 1;
+                    }
+                }
+                2 => {
+                    let (ephsat, ephset) = if matches!(format, STRFMT_RTCM2 | STRFMT_RTCM3) {
+                        (self.rtcm[index].ephsat, self.rtcm[index].ephset as usize)
+                    } else {
+                        (self.raw[index].ephsat, self.raw[index].ephset as usize)
+                    };
+                    self.update_eph(ephsat, ephset, index);
+                }
+                7 => self.nmsg[index][5] += 1,
+                10 | 15 => self.nmsg[index][7] += 1,
+                17 => self.nmsg[index][8] += 1,
+                -1 => self.nmsg[index][9] += 1,
+                _ => {}
+            }
+        }
+        self.nb[index] = 0;
+        fobs
+    }
+
+    /// fidelity: rover_time — RTCM rover time comes from rtcm[0], receiver-raw
+    /// rover time from raw[0]
+    pub fn rover_time(&self) -> Gtime {
+        if matches!(self.format[0], STRFMT_RTCM2 | STRFMT_RTCM3) {
+            self.rtcm[0].time
+        } else {
+            self.raw[0].time
+        }
+    }
+
+    /// fidelity: rtksvrstart initial raw/rtcm time seeding for one input stream
+    pub fn seed_input_time(&mut self, index: usize) {
+        let time = strgettime(&self.stream[index]);
+        self.raw[index].time = time;
+        self.rtcm[index].time = time;
+    }
+}

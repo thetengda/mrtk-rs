@@ -298,6 +298,17 @@ fn writefile(port: &mut FilePort, buff: &[u8]) -> i32 {
     buff.len() as i32
 }
 
+/// fidelity: strgettime — a tagged/plain file stream reports its replay start
+/// time; every other stream reports the current adjusted clock in GPST
+pub fn strgettime(stream: &Stream) -> mrtk_core::time::Gtime {
+    if stream.type_ == STR_FILE && stream.mode & STR_MODE_R != 0 {
+        if let Some(fp) = stream.fp.as_ref() {
+            return fp.time.timeadd(fp.start);
+        }
+    }
+    timeget_gpst()
+}
+
 /// fidelity: strsync — the first tagged file is the replay master; the second
 /// follows the process-global master tick plus the initial-tag offset
 pub fn strsync(stream1: &mut Stream, stream2: &mut Stream) {

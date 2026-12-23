@@ -39,6 +39,15 @@
 - 测试：time-tag 窗口/`+start` 偏移/master-slave 角色与符号偏移/tag 写出布局/plain RW 全绿；rtksvr lifecycle 增 input_sync 集成车道
 - 延期在案：路径关键字展开（`reppath`）、swap-file 轮转、空路径 stdin/stdout——均非 rtkrcv CLAS 回放主路径
 
+**第二刀落地——输入读取/raw decode/epoch 合并基元（12-23）**：
+- upstream `rtksvrthread` 输入段移植为同步基元：`read_inputs` 追加字节、镜像 log stream、维护 peek buffer；`process_inputs_once` 一次 drain+decode 三输入
+- upstream `decoderaw` 首发车道：RTCM2/3 + receiver-native 分发（OEM3/4/SS2/CRES/JAVAD/BINEX/SBF）；`input_raw` 格式常量与共享 Raw facade 已补
+- upstream `update_obs`：exsats/navsys 过滤、`rcv` 戳印、3xMAXOBSBUF epoch ring、`sortobs` time/rcv/sat 排序；`Obsd.rcv` 字段补齐
+- upstream epoch 调度前排：`merged_epoch` 将 rover epoch 与最新 base epoch 合并到 2xMAXOBS 工作 buffer（rtkpos 消费形态）
+- `update_eph` current/previous 替换逻辑+Nav facade 桥接；`strgettime` 与启动时 raw/rtcm 时间播种补齐
+- fidelity 修正：MRTKLIB `MAXSAT=231`（含 LEO）与 `prcopt.exsats[231]`，替换骨架期 RTKLIB 旧值 221
+- 明确延期：自治 rtksvrthread 所有权/锁架构、rtkpos/writesol 调度、CLAS/HAS/B2B/MADOCA correction routing、SP3/RNXCLK decodefile、UBX/DGS/QGC/STQ/NVS/RT17 独立输入状态合并
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

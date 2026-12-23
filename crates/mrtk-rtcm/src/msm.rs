@@ -184,6 +184,9 @@ pub fn code2freq(sys: i32, code: u8, fcn: i32) -> f64 {
 pub struct Obsd {
     pub time: Gtime,
     pub sat: i32,
+    /// fidelity: obsd_t.rcv — receiver index (1 rover, 2 base) assigned when
+    /// the real-time server merges input streams
+    pub rcv: i32,
     pub code: [u8; NFREQ + NEXOBS],
     pub l: [f64; NFREQ + NEXOBS],
     pub p: [f64; NFREQ + NEXOBS],
@@ -197,6 +200,7 @@ impl Default for Obsd {
         Obsd {
             time: Gtime::default(),
             sat: 0,
+            rcv: 0,
             code: [0; NFREQ + NEXOBS],
             l: [0.0; NFREQ + NEXOBS],
             p: [0.0; NFREQ + NEXOBS],
@@ -207,6 +211,7 @@ impl Default for Obsd {
     }
 }
 
+#[derive(Clone)]
 pub struct Obs {
     pub n: usize,
     pub data: Vec<Obsd>,

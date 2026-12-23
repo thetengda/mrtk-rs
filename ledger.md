@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr P2 输入解码基元（12-23 12:05 CST——第二刀落地）
+
+**落地**：
+- `rtksvrthread` 输入段同步基元：`read_inputs` drain 三输入、镜像 log stream、维护 peek buffer；`process_inputs_once` 一次读取+decode
+- `decoderaw` 首发车道：RTCM2/3 + OEM3/4/SS2/CRES/JAVAD/BINEX/SBF 分发；upstream `STRFMT_*` 常量与共享 `input_raw` facade 补齐
+- `update_obs`：exsats/navsys 过滤、`rcv` 戳印、epoch ring 存储、time/rcv/sat 排序；`Obsd.rcv` 补齐
+- `merged_epoch`：rover epoch + 最新 base epoch 合并为 2xMAXOBS rtkpos 工作形态；空 rover epoch 保持上游 skip 语义
+- `update_eph` current/previous 替换、raw/rtcm 启动时间播种、`strgettime`；fixed rtksvr nav 表向动态 `Nav` facade 桥接
+**fidelity 修正**：MRTKLIB `MAXSAT=231`（含 LEO）与 `prcopt.exsats[231]`——骨架期 221 系 RTKLIB 旧边界；legacy exsat 解析同步放宽
+**验证**：`cargo fmt --all --check`=0·`cargo clippy --workspace -- -D warnings`=0·`cargo test --workspace`=0（307 passed）——新增 rtksvr decode 2/2：SBF 文件输入→log mirror→obs ring→base merge、碎片输入 decoder state 续帧
+**明确延期**：自治 rtksvrthread 所有权/锁架构、rtkpos/writesol 调度、CLAS/HAS/B2B/MADOCA correction routing、SP3/RNXCLK decodefile、UBX/DGS/QGC/STQ/NVS/RT17 独立输入状态合并
+**下一开门**：把同步基元迁入真实 server thread（Rust 所有权安全架构先行），再接 rtkpos/writesol 最小定位闭环
+
 ## rtksvr P2 文件流同步底座（12-23 11:20 CST——第一刀落地）
 
 **落地**：

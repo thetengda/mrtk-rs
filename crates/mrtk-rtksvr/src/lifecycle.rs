@@ -56,6 +56,7 @@ impl RtkSvr {
         self.nsbs = 0;
         self.nsol = 0;
         self.prcout = 0;
+        self.prcopt = prcopt.clone();
         if prcopt.initrst != 0 {
             self.nave = 0;
             self.rb_ave = [0.0; 3];
@@ -68,6 +69,13 @@ impl RtkSvr {
             self.buff[i] = vec![0u8; self.buffsize as usize];
             self.pbuf[i] = vec![0u8; self.buffsize as usize];
             self.nmsg[i] = [0; 12];
+            for j in 0..crate::svr::MAXOBSBUF {
+                self.obs[i * crate::svr::MAXOBSBUF + j].n = 0;
+            }
+            /* fidelity: init_raw/init_rtcm at every start — decoder state does
+            not leak across an in-process restart */
+            self.raw[i] = mrtk_rcv::sbf::Raw::default();
+            mrtk_rtcm::rtcm::init_rtcm(&mut self.rtcm[i]);
         }
         for i in 0..2 {
             self.sbuf[i] = vec![0u8; self.buffsize as usize];
@@ -83,6 +91,9 @@ impl RtkSvr {
                 let errmsg = format!("str{} open error path={}", i + 1, paths[i]);
                 self.cleanup(i);
                 return Err(errmsg);
+            }
+            if i < 3 {
+                self.seed_input_time(i);
             }
         }
         /* fidelity: sync input streams — rover is the time-tag master and the
