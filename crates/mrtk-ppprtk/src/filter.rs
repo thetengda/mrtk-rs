@@ -113,6 +113,61 @@ pub fn filter2_update(
     if m == 0 {
         return None;
     }
+    // fidelity: upstream filter2 first compacts the state vector to
+    // x[i] != 0 && P[i,i] > 0. Zero-valued not-yet-initialized ionosphere or
+    // ambiguity states can still carry variance/covariance; including them in
+    // the full dense update lets that covariance leak corrections into states
+    // upstream deliberately leaves untouched, and feeds back into the active
+    // covariance. Compact here and scatter the update back below.
+    let mut ix = Vec::new();
+    for i in 0..n {
+        if x[i] != 0.0 && p[i + i * n] > 0.0 {
+            ix.push(i);
+        }
+    }
+    if ix.is_empty() {
+        return None;
+    }
+    let nc = ix.len();
+    let mut xc = vec![0.0; nc];
+    let mut pc = vec![0.0; nc * nc];
+    let mut hc = vec![0.0; nc * m];
+    for (ci, &oi) in ix.iter().enumerate() {
+        xc[ci] = x[oi];
+        for (cj, &oj) in ix.iter().enumerate() {
+            pc[ci + cj * nc] = p[oi + oj * n];
+        }
+        for row in 0..m {
+            hc[ci + row * nc] = h[oi + row * n];
+        }
+    }
+    let compact = filter2_update_dense(&xc, &pc, &hc, v, r, nc, m)?;
+    let mut xp = x.to_vec();
+    let mut pp = p.to_vec();
+    for (ci, &oi) in ix.iter().enumerate() {
+        xp[oi] = compact.xp[ci];
+        for (cj, &oj) in ix.iter().enumerate() {
+            pp[oi + oj * n] = compact.pp[ci + cj * nc];
+        }
+    }
+    Some(FilterOut {
+        q_inv: compact.q_inv,
+        xp,
+        pp,
+        accepted: m,
+        iv: (0..m).collect(),
+    })
+}
+
+fn filter2_update_dense(
+    x: &[f64],
+    p: &[f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    n: usize,
+    m: usize,
+) -> Option<FilterOut> {
     // F = P·H  (P n×n, H n×m column-major as upstream)
     let f = matmul(p, h, n, n, m);
     // Q = H'·F + R — H'·F is m×m: use tn form
@@ -189,11 +244,24 @@ mod tests {
 
     #[test]
     fn scalar_update() {
-        // n=1 state, m=1 measurement: x=0 P=1, H=1, v=2, R=1
-        // K = 1/(1+1) = 0.5, xp = 1, Pp = (1-0.5)²·1 + 0.5²·1 = 0.5
-        let out = filter2_update(&[0.0], &[1.0], &[1.0], &[2.0], &[1.0], 1, 1).unwrap();
-        assert!((out.xp[0] - 1.0).abs() < 1e-12, "xp {}", out.xp[0]);
+        // n=1 state, m=1 measurement: x=1 P=1, H=1, v=2, R=1
+        // K = 1/(1+1) = 0.5, xp = 2, Pp = (1-0.5)²·1 + 0.5²·1 = 0.5
+        let out = filter2_update(&[1.0], &[1.0], &[1.0], &[2.0], &[1.0], 1, 1).unwrap();
+        assert!((out.xp[0] - 2.0).abs() < 1e-12, "xp {}", out.xp[0]);
         assert!((out.pp[0] - 0.5).abs() < 1e-12, "pp {}", out.pp[0]);
+    }
+
+    #[test]
+    fn zero_state_with_covariance_stays_unupdated() {
+        // fidelity: upstream filter2 compaction. State 1 is active; state 2 is
+        // zero but covaries with it. The compact update must not invent a
+        // correction in the zero state, however strong that covariance is.
+        let x = [1.0, 0.0];
+        let p = [1.0, 0.9, 0.9, 1.0];
+        let h = [1.0, 0.0];
+        let out = filter2_update(&x, &p, &h, &[2.0], &[1.0], 2, 1).unwrap();
+        assert_eq!(out.xp[1], 0.0);
+        assert!((out.xp[0] - 2.0).abs() < 1e-12);
     }
 
     #[test]

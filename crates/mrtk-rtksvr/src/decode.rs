@@ -497,12 +497,14 @@ impl RtkSvr {
         }
         let consumed = first_unconsumed.unwrap_or(nb);
         if consumed < nb {
-            let remain = nb - consumed;
-            self.buff[index].copy_within(consumed..nb, 0);
-            self.nb[index] = remain as i32;
-        } else {
-            self.nb[index] = 0;
+            // fidelity: upstream decoderaw memmoves the rate-limited tail but
+            // then unconditionally clears nb[index] at function exit. The
+            // apparent preservation is therefore dead code in the C baseline:
+            // the bytes are dropped. This lossy scheduling is observable in the
+            // correction bank — it slows ring turnover enough that the sparse
+            // network-7 phase-bias base survives for the next 30 s orbit slot.
         }
+        self.nb[index] = 0;
         fobs
     }
 

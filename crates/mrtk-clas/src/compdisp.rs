@@ -29,6 +29,8 @@ pub struct CompState {
     /// displacement rate coefficient per sat×(freq-1) — upstream layout
     /// comp_coef[isat + (i-1)*MAXSAT]
     pub comp_coef: [f64; MAXSAT * NFREQ],
+    /// sticky carrier-slip flags for meas-mode geometry-free compensation
+    pub comp_slip: [u8; MAXSAT * NFREQ],
 }
 
 impl Default for CompState {
@@ -41,6 +43,7 @@ impl Default for CompState {
             comp_iono0: [0.0; MAXSAT],
             comp_ionom: [0.0; MAXSAT],
             comp_coef: [0.0; MAXSAT * NFREQ],
+            comp_slip: [0; MAXSAT * NFREQ],
         }
     }
 }
@@ -178,6 +181,73 @@ pub fn compensatedisp(
     comp_l
 }
 
+/// fidelity: clas_osr_compensatedisp posopt[5]!=1 lane (`meas`). The reference
+/// is the geometry-free carrier combination observed when a new STEC correction
+/// epoch is first used; compL distributes the current minus reference GF phase
+/// difference over the frequency pair by 1/(1-fi²) and fi²/(1-fi²).
+#[allow(clippy::too_many_arguments)]
+pub fn compensatedisp_meas(
+    st: &mut CompState,
+    stec_data_time: Option<f64>,
+    time: f64,
+    sat: i32,
+    carrier_cycles: &[f64],
+    lam: &[f64],
+    slip: &[u32],
+    pbreset: &[bool],
+) -> [f64; NFREQ] {
+    let mut comp_l = [0.0f64; NFREQ];
+    let isat = (sat - 1) as usize;
+    if isat >= MAXSAT {
+        return comp_l;
+    }
+    let oft_b = isat * NFREQ;
+    let nf = carrier_cycles.len().min(NFREQ);
+
+    if let Some(stec_time) = stec_data_time {
+        if stec_time - st.comp_t0[isat] > 0.0 {
+            for i in 0..nf {
+                st.comp_b0[oft_b + i] = carrier_cycles[i] * lam.get(i).copied().unwrap_or(0.0);
+                st.comp_slip[oft_b + i] = 0;
+            }
+            st.comp_tm[isat] = st.comp_t0[isat];
+            st.comp_t0[isat] = stec_time;
+        }
+    }
+    let _ = time;
+
+    for i in 0..nf {
+        if slip.get(i).copied().unwrap_or(0) > 0 {
+            st.comp_slip[oft_b + i] = 1;
+        }
+    }
+    for i in 1..nf {
+        let (qi, qj) = (0usize, i);
+        if lam.get(qi).copied().unwrap_or(0.0) <= 0.0 || lam.get(qj).copied().unwrap_or(0.0) <= 0.0
+        {
+            continue;
+        }
+        let fi = lam[qj] / lam[qi];
+        let li = carrier_cycles[qi];
+        let lj = carrier_cycles[qj];
+        if st.comp_slip[oft_b + qi] != 0
+            || st.comp_slip[oft_b + qj] != 0
+            || li * lam[qi] == 0.0
+            || lj * lam[qj] == 0.0
+            || pbreset.get(qi).copied().unwrap_or(false)
+            || pbreset.get(qj).copied().unwrap_or(false)
+        {
+            continue;
+        }
+        let dgf = li * lam[qi] - lj * lam[qj] - (st.comp_b0[oft_b + qi] - st.comp_b0[oft_b + qj]);
+        if comp_l[qi] == 0.0 {
+            comp_l[qi] = 1.0 / (1.0 - fi * fi) * dgf;
+        }
+        comp_l[qj] = fi * fi / (1.0 - fi * fi) * dgf;
+    }
+    comp_l
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +272,66 @@ mod tests {
         );
         assert_eq!(out, [0.0; NFREQ]);
         assert_eq!(st.comp_t0[0], 1000.0);
+    }
+
+    #[test]
+    fn meas_mode_tracks_geometry_free_carrier_displacement() {
+        let mut st = CompState::default();
+        let lam = [0.19, 0.24421, 0.0];
+        let first = [100.0, 200.0, 0.0];
+        let out = compensatedisp_meas(
+            &mut st,
+            Some(1000.0),
+            1000.0,
+            1,
+            &first,
+            &lam,
+            &[0, 0, 0],
+            &[false, false, false],
+        );
+        assert_eq!(out, [0.0; NFREQ], "reference epoch has zero displacement");
+
+        let second = [100.1, 200.2, 0.0];
+        let out = compensatedisp_meas(
+            &mut st,
+            Some(1000.0),
+            1001.0,
+            1,
+            &second,
+            &lam,
+            &[0, 0, 0],
+            &[false, false, false],
+        );
+        assert!((out[0] - 0.045767363978444074).abs() < 1e-12, "{}", out[0]);
+        assert!((out[1] - 0.07560936397844621).abs() < 1e-12, "{}", out[1]);
+    }
+
+    #[test]
+    fn meas_mode_new_stec_epoch_references_current_carrier() {
+        let mut st = CompState::default();
+        let lam = [0.19, 0.24421, 0.0];
+        compensatedisp_meas(
+            &mut st,
+            Some(1000.0),
+            1000.0,
+            1,
+            &[100.0, 200.0, 0.0],
+            &lam,
+            &[0, 0, 0],
+            &[false, false, false],
+        );
+        let out = compensatedisp_meas(
+            &mut st,
+            Some(1030.0),
+            1030.0,
+            1,
+            &[101.0, 202.0, 0.0],
+            &lam,
+            &[0, 0, 0],
+            &[false, false, false],
+        );
+        assert_eq!(out, [0.0; NFREQ]);
+        assert_eq!(st.comp_t0[0], 1030.0);
     }
 
     #[test]

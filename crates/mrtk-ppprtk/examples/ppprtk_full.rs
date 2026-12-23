@@ -2223,6 +2223,10 @@ fn main() {
             posvar_ar_gate: 0.0,
             maxinno: 30.0,
             minamb: 4,
+            corrmat_t: std::env::var("CORRMAT_T")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(60.0),
             reassemble: if std::env::var("NO_SNDPASS").is_ok() {
                 None
             } else {
@@ -2325,6 +2329,7 @@ fn main() {
                         posvar_ar_gate: inp.posvar_ar_gate,
                         maxinno: inp.maxinno,
                         minamb: inp.minamb,
+                        corrmat_t: inp.corrmat_t,
                         reassemble: None,
                     };
                     ppp_rtk_epoch(&mut eng, &inp2);

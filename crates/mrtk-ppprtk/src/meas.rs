@@ -8,7 +8,7 @@
 //! and residual formation. Persistent pieces that upstream keeps in
 //! `clas_osr_ctx_t` live in [`MeasAssembler`].
 
-use mrtk_clas::compdisp::{compensatedisp, CompState};
+use mrtk_clas::compdisp::{compensatedisp, compensatedisp_meas, CompState};
 use mrtk_clas::corr::ClasCorr;
 use mrtk_clas::corrmeas::{corrmeas_assemble, GridCtx, SsrSatState};
 use mrtk_clas::gridsel::ClasGrid;
@@ -363,7 +363,16 @@ fn ephpos6(time: Gtime, eph: &Eph) -> Option<([f64; 6], [f64; 2])> {
     for c in 0..3 {
         rs6[3 + c] = (sp1.rs[c] - sp0.rs[c]) / dt;
     }
-    Some((rs6, [sp0.dts, (sp1.dts - sp0.dts) / dt]))
+    // fidelity: satpos_ssr does not reuse the analytic broadcast relativistic
+    // clock term. It recomputes the clock from the ephemeris polynomial and the
+    // finite-difference velocity as -2·dot(r,v)/c² before adding the SSR clock.
+    // The analytic and finite-difference forms differ by centimetres of range,
+    // enough to move CLAS float ambiguities and PAR ratios.
+    let tk = time.timediff(&eph.toc);
+    let mut dts = eph.f0 + eph.f1 * tk + eph.f2 * tk * tk;
+    dts -= 2.0 * (rs6[0] * rs6[3] + rs6[1] * rs6[4] + rs6[2] * rs6[5]) / (CLIGHT * CLIGHT);
+    let drift = eph.f1 + 2.0 * eph.f2 * tk;
+    Some((rs6, [dts, drift]))
 }
 
 fn rac_frame(rs6: &[f64; 6]) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
@@ -556,6 +565,7 @@ impl MeasAssembler {
         posopt: [i32; 13],
         rcv_pcv: Option<&Pcv>,
         isb: Option<&IsbTable>,
+        ssat: Option<&[crate::resamb::SsatAr]>,
     ) -> Option<MeasEpoch> {
         if obs.is_empty() {
             return None;
@@ -742,22 +752,47 @@ impl MeasAssembler {
                     p3[f] -= isb_bias(isb, sys_enum, fr, 'P');
                 }
             }
-            let pbreset = vec![false; NF];
-            let comp = compensatedisp(
-                &mut self.compst,
-                series
-                    .get(index[0])
-                    .and_then(|s| s.data.iter().find(|d| d.sat == sat))
-                    .map(|d| d.time_gps_s),
-                t,
-                sat,
-                osr.iono,
-                &osr.pbias,
-                &lam_full,
-                &pbreset,
-                sysc,
-                &corr.smode[isat],
-            );
+            let stec_data_time = series
+                .get(index[0])
+                .and_then(|s| s.data.iter().find(|d| d.sat == sat))
+                .map(|d| d.time_gps_s);
+            let mut slip_state = [0u32; NF];
+            let mut pbreset = [false; NF];
+            if let Some(states) = ssat {
+                if let Some(state) = states.get(isat) {
+                    for f in 0..NF {
+                        slip_state[f] = state.slip.get(f).copied().unwrap_or(0);
+                        pbreset[f] = state.pbreset.get(f).copied().unwrap_or(false);
+                    }
+                }
+            }
+            let comp = if posopt[5] == 2 {
+                compensatedisp_meas(
+                    &mut self.compst,
+                    stec_data_time,
+                    t,
+                    sat,
+                    &o.l,
+                    &lam_full,
+                    &slip_state,
+                    &pbreset,
+                )
+            } else if posopt[5] == 1 {
+                compensatedisp(
+                    &mut self.compst,
+                    stec_data_time,
+                    t,
+                    sat,
+                    osr.iono,
+                    &osr.pbias,
+                    &lam_full,
+                    &pbreset,
+                    sysc,
+                    &corr.smode[isat],
+                )
+            } else {
+                [0.0; NF]
+            };
             let mut comp_l = [0.0; NF];
             comp_l.copy_from_slice(&comp);
             let mut antr = [0.0; NF];
@@ -1175,6 +1210,7 @@ mod tests {
                     posopt,
                     None,
                     None,
+                    None,
                 )
                 .is_some(),
                 "25 s boundary epoch assembles"
@@ -1195,6 +1231,7 @@ mod tests {
                     0.0,
                     &super::TideCfg::default(),
                     posopt,
+                    None,
                     None,
                     None,
                 )

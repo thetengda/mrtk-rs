@@ -102,6 +102,7 @@ impl PppRtkEngine {
                     sys: 0,
                     lock: vec![0; nf.max(3)],
                     slip: vec![0; nf.max(3)],
+                    pbreset: vec![false; nf.max(3)],
                     vsat: vec![false; nf.max(3)],
                     el: 0.0,
                     fix: vec![0; nf.max(2)],
@@ -171,6 +172,11 @@ pub struct EpochInput<'a> {
     pub posvar_ar_gate: f64,
     pub maxinno: f64,
     pub minamb: usize,
+    /// correction-maturity emulation in seconds. Batch harnesses that preload
+    /// future corrections use this to approximate upstream rotation maturity;
+    /// causal realtime input must pass 0 because arrival scheduling itself is
+    /// the maturity mechanism.
+    pub corrmat_t: f64,
     /// upstream SND-pass reassembly: rebuild measurement residuals with the
     /// post-update receiver position (fidelity: zdres recompute on xp). The
     /// callback captures the harness correction context; geometric terms
@@ -183,13 +189,15 @@ pub struct EpochInput<'a> {
 /// until the multi-channel lane is validated)
 /// fixed-solution validation chi-square — upstream TRD-pass approximation:
 /// posterior residuals v_post = v - H·(x_upd - x_pre), then adjusted for the
-/// fixed state xa: v_fix = v_post - H·(xa - x_upd), normalized by the noise
-/// diagonal over carrier rows only
+/// fixed state xa: v_fix = v_post - H·(xa - x_upd), normalized by the posterior
+/// innovation-covariance diagonal over carrier rows only
 #[allow(clippy::too_many_arguments)]
 fn postfix_chi_sq(
     v_acc: &[f64],
     h_acc: &[f64],
-    qacc_diag: &[f64],
+    r_post: &[f64],
+    p_post: &[f64],
+    ssat: &[crate::resamb::SsatAr],
     vflg: &[u32],
     iv: &[usize],
     xa: &[f64],
@@ -211,6 +219,18 @@ fn postfix_chi_sq(
         if ty != 0 {
             continue;
         }
+        // fidelity: residual_test ignores carrier rows whose satellite/frequency
+        // is not valid in the current AR set. PAR temporarily clears vsat for
+        // the excluded satellite; including those rows here overstates chi and
+        // rejects exactly the valid reduced-ambiguity fixes upstream accepts.
+        let sat2 = ((fl >> 8) & 0xFF) as usize;
+        let freq = (fl & 0xF) as usize;
+        if sat2 == 0
+            || sat2 > ssat.len()
+            || !ssat[sat2 - 1].vsat.get(freq).copied().unwrap_or(false)
+        {
+            continue;
+        }
         let mut vf = v_acc.get(row).copied().unwrap_or(0.0);
         for c in 0..nx {
             let d = x_upd.get(c).copied().unwrap_or(0.0) - x_pre.get(c).copied().unwrap_or(0.0);
@@ -222,7 +242,22 @@ fn postfix_chi_sq(
                 vf -= h_acc.get(c + row * nx).copied().unwrap_or(0.0) * dxa;
             }
         }
-        let q = qacc_diag.get(row).copied().unwrap_or(1.0).max(1e-6);
+        // fidelity: post-fix residual_test recomputes its innovation covariance
+        // from the POSTERIOR float covariance Pp (filter2(..., flg=2) receives
+        // xp/Pp as its state inputs). Using the prefit Q inflates the diagonal
+        // and makes false integer candidates look consistent.
+        let hidx: Vec<usize> = (0..nx)
+            .filter(|&c| h_acc.get(c + row * nx).copied().unwrap_or(0.0) != 0.0)
+            .collect();
+        let mut q = 0.0;
+        for &i in &hidx {
+            let hi = h_acc[i + row * nx];
+            for &j in &hidx {
+                q += hi * p_post.get(i + j * nx).copied().unwrap_or(0.0) * h_acc[j + row * nx];
+            }
+        }
+        let rrow = r_post.get(row + row * kacc).copied().unwrap_or(1.0);
+        q = (q + rrow).max(1e-6);
         vv += vf * vf / q;
         cnt += 1;
     }
@@ -325,6 +360,8 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
     for (i, sb) in ssat_bias.iter().enumerate() {
         eng.ssat[i].lock = sb.lock.clone();
         eng.ssat[i].outc = sb.outc.clone();
+        eng.ssat[i].slip = sb.slip.clone();
+        eng.ssat[i].pbreset = sb.pbreset.clone();
     }
     if eng.layout.ni > 0 {
         let obs_sats: Vec<i32> = inp.obs.iter().map(|o| o.sat).collect();
@@ -543,10 +580,6 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         }
     }
     let (v_acc, h_acc, r_acc) = crate::filter::select_rows(&out.v, &h, &r, &rt.iv, nx, nv);
-    // fidelity: residual_test/filter2 validates v² against the diagonal of
-    // the innovation covariance Q=H'PH+R, not the measurement-noise matrix R.
-    // Keep the accepted-row diagonal for the fixed-solution TRD validation.
-    let qacc_diag: Vec<f64> = rt.iv.iter().map(|&row| q_full[row + row * nv]).collect();
     let kacc = rt.iv.len();
     if kacc == 0 {
         eng.sol.stat = SOLQ_NONE;
@@ -612,7 +645,6 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         }
     }
     let pre_x = eng.x.clone();
-    let pre_p = eng.p.clone();
     let moved = ((upd.xp[0] - pre_x[0]).powi(2)
         + (upd.xp[1] - pre_x[1]).powi(2)
         + (upd.xp[2] - pre_x[2]).powi(2))
@@ -727,114 +759,6 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                 "pfchi t={:.0} chi={:.3} cnt={}",
                 inp.time_gps_s, eng.postfit_chi, cnt
             );
-        }
-    }
-    // fidelity: upstream chi-driven iterative rejection — the SND pass validates
-    // postfit residuals; if chi fails, the pre-update state is RESTORED and the
-    // update redone without the worst measurement. linear-model implementation:
-    // postfit residuals via the exact identity, retry up to 2 times
-    if std::env::var("NO_ITERREJ").is_err() {
-        for _iter in 0..2 {
-            if eng.postfit_chi < 1.0 || kacc < 6 {
-                break;
-            }
-            // find worst normalized postfit carrier row
-            let dx: Vec<f64> = (0..nx).map(|i| eng.x[i] - pre_x[i]).collect();
-            let mut worst: Option<(usize, f64)> = None;
-            for (row, vr) in v_acc.iter().enumerate().take(kacc) {
-                let fl = if rt.iv[row] < out.vflg.len() {
-                    out.vflg[rt.iv[row]]
-                } else {
-                    0
-                };
-                let ty = (fl >> 4) & 0xF;
-                if ty != 0 {
-                    continue;
-                }
-                let mut corr = 0.0;
-                for (c, &dc) in dx.iter().enumerate().take(nx) {
-                    let hv = h_acc.get(c + row * nx).copied().unwrap_or(0.0);
-                    if hv != 0.0 {
-                        corr += hv * dc;
-                    }
-                }
-                let vp = vr - corr;
-                let q = r_acc
-                    .get(row + row * kacc)
-                    .copied()
-                    .unwrap_or(1.0)
-                    .max(1e-6);
-                let norm = vp * vp / q;
-                if worst.is_none_or(|w| norm > w.1) {
-                    worst = Some((row, norm));
-                }
-            }
-            let Some((wrow, wnorm)) = worst else { break };
-            if wnorm < 9.0 {
-                break; // worst row within 3-sigma — chi inflation is diffuse
-            }
-            // restore pre-update state and redo without the worst row
-            eng.x = pre_x.clone();
-            eng.p = pre_p.clone();
-            let fl = out.vflg[rt.iv[wrow]];
-            let si = ((fl >> 8) & 0xFF) as usize;
-            let fr = (fl & 0xF) as usize;
-            if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
-                eng.ssat[si].vsat[fr] = false;
-            }
-            let mut iv2 = rt.iv.clone();
-            iv2.retain(|&x| x != rt.iv[wrow]);
-            if iv2.len() < 4 {
-                break;
-            }
-            let (v_a2, h_a2, r_a2) = crate::filter::select_rows(&out.v, &h, &r, &iv2, nx, nv);
-            let Some(upd2) = filter2_update(&eng.x, &eng.p, &h_a2, &v_a2, &r_a2, nx, iv2.len())
-            else {
-                break;
-            };
-            eng.x = upd2.xp;
-            eng.p = upd2.pp;
-            // recompute postfit chi over the new set
-            let dx2: Vec<f64> = (0..nx).map(|i| eng.x[i] - pre_x[i]).collect();
-            let mut vv = 0.0;
-            let mut cnt = 0usize;
-            for (row, vr) in v_a2.iter().enumerate().take(iv2.len()) {
-                let fl = if iv2[row] < out.vflg.len() {
-                    out.vflg[iv2[row]]
-                } else {
-                    0
-                };
-                if ((fl >> 4) & 0xF) != 0 {
-                    continue;
-                }
-                let mut corr = 0.0;
-                for (c, &dc) in dx2.iter().enumerate().take(nx) {
-                    let hv = h_a2.get(c + row * nx).copied().unwrap_or(0.0);
-                    if hv != 0.0 {
-                        corr += hv * dc;
-                    }
-                }
-                let vp = vr - corr;
-                let q = r_a2
-                    .get(row + row * iv2.len())
-                    .copied()
-                    .unwrap_or(1.0)
-                    .max(1e-6);
-                vv += vp * vp / q;
-                cnt += 1;
-            }
-            let np = 3usize;
-            eng.postfit_chi = if cnt > np {
-                vv / crate::state::CHISQR[(cnt - np - 1).min(crate::state::CHISQR.len() - 1)]
-            } else {
-                0.0
-            };
-            if std::env::var("ITERREJ_DEBUG").is_ok() {
-                eprintln!(
-                    "iterrej t={:.0} dropped row{} (norm {:.1}) chi now {:.2}",
-                    inp.time_gps_s, wrow, wnorm, eng.postfit_chi
-                );
-            }
         }
     }
     // experiment: upstream runs a second filter pass per epoch (SND stage) —
@@ -996,10 +920,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         // T=30/45 experiments cure the startup but lose late-rise satellite lotteries
         // (terminal U -0.177) — 60s matches the physical rotation period.
         // CORRMAT_T=0 disables (experiment path).
-        let corrmat_t: f64 = std::env::var("CORRMAT_T")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(60.0);
+        let corrmat_t: f64 = inp.corrmat_t;
         let mut pairs = pairs;
         if corrmat_t > 0.0 {
             let mut fi = Vec::new();
@@ -1300,7 +1221,9 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                 let postfix_chi = postfix_chi_sq(
                     &v_acc,
                     &h_acc,
-                    &qacc_diag,
+                    &r_acc,
+                    &eng.p,
+                    &eng.ssat,
                     &out.vflg,
                     &rt.iv,
                     &res.xa,
@@ -1443,7 +1366,9 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                                     let chi2 = postfix_chi_sq(
                                         &v_acc,
                                         &h_acc,
-                                        &qacc_diag,
+                                        &r_acc,
+                                        &eng.p,
+                                        &eng.ssat,
                                         &out.vflg,
                                         &rt.iv,
                                         &res2.xa,

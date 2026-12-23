@@ -456,6 +456,10 @@ impl RtkSvr {
                 30.0
             },
             minamb: self.prcopt.minamb.max(1) as usize,
+            // fidelity: realtime CLAS input is causal; correction maturity must
+            // emerge from arrival/bank scheduling, not from the batch harness's
+            // lookahead-emulation gate.
+            corrmat_t: 0.0,
             reassemble: None,
         };
 
@@ -520,6 +524,7 @@ impl RtkSvr {
             let plan = &self.prcopt.sigplan;
             let rcv_pcv = self.rcv_pcv.as_ref();
             let isb = self.isb.as_ref();
+            let ssat_state = self.ppprtk_engine.as_ref().map(|e| e.ssat.clone());
             self.meas_asm.assemble_epoch(
                 &meas_obs,
                 &corr,
@@ -532,6 +537,7 @@ impl RtkSvr {
                 self.prcopt.posopt,
                 rcv_pcv,
                 isb,
+                ssat_state.as_deref(),
             )
         };
         let Some(epoch) = epoch else {

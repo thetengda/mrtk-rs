@@ -113,7 +113,7 @@ fn golden_rtksvr_clas_correction_arrival_decode() {
 }
 
 #[test]
-fn golden_rtksvr_clas_rate_limit_preserves_unconsumed_tail() {
+fn golden_rtksvr_clas_rate_limit_drops_unconsumed_tail() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
         .spawn(|| {
@@ -124,8 +124,9 @@ fn golden_rtksvr_clas_rate_limit_preserves_unconsumed_tail() {
             assert_eq!(ch0time, 1_566_921_600.0);
             let nmsg11_first = svr.clas.as_ref().unwrap()[0].nmsg[11];
 
-            // move the rover 100 s behind decoded L6 time: upstream leaves the
-            // entire next chunk queued rather than overwriting young bank rows
+            // move the rover 100 s behind decoded L6 time. Upstream performs a
+            // memmove for the unconsumed tail but then unconditionally clears
+            // nb[index] at decoderaw exit, so the bytes are observably dropped.
             let late_rover_time = Gtime::gpst(2068, 230300.0);
             svr.raw[0].time = late_rover_time;
             svr.rtcm[0].time = late_rover_time;
@@ -134,19 +135,13 @@ fn golden_rtksvr_clas_rate_limit_preserves_unconsumed_tail() {
             svr.nb[2] = next.len() as i32;
             svr.decoderaw(2);
             assert_eq!(
-                svr.nb[2],
-                next.len() as i32,
-                "60 s rate-limit leaves the correction chunk unconsumed"
+                svr.nb[2], 0,
+                "60 s rate-limit tail is dropped with the rest of the input chunk"
             );
             assert_eq!(
                 svr.clas.as_ref().unwrap()[0].nmsg[11],
                 nmsg11_first,
                 "no later correction subtype decoded while rate-limited"
-            );
-            assert_eq!(
-                &svr.buff[2][..next.len()],
-                next,
-                "unconsumed tail remains byte-for-byte at buffer start"
             );
         })
         .unwrap()

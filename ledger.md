@@ -1,5 +1,24 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime causal CLAS scheduling/filter fidelity（12-23——第二十三刀）
+
+**落地**：
+- raw CLAS `decoderaw` 60s rate-limit 恢复 upstream 的**损失语义**：C baseline 虽 memmove 未消费尾部，但函数出口无条件 `nb[index]=0`，尾部实际丢弃；该调度会减慢 correction bank ring turnover，network-7 sparse phase-bias base 因而能活到下一 30s orbit slot。既有测试已改成 upstream drop 回归
+- SSR satellite clock 恢复 `satpos_ssr` 的 finite-difference velocity relativistic term（`-2·dot(r,v)/c²`），不再复用 analytic broadcast clock；`iono_compensation="meas"` 改走 geometry-free carrier displacement，并接入当前 `slip/pbreset` tracking state
+- `filter2` 恢复 upstream active-state compaction（`x[i]!=0 && P[i,i]>0`）：零值但未初始化/带协方差的 iono/bias state 不再被 Kalman update 误拖动
+- fixed-solution validation chi 改用 posterior float covariance 形成的 innovation diagonal，并按 upstream `residual_test` 跳过 PAR 临时排除卫星的 carrier rows
+- 删除非 upstream 的 worst-measurement iterative re-update 实验；batch-only `CORRMAT_T` maturity emulation 从引擎移到 postprocessing 调用侧，causal realtime rtksvr 固定为 0——实时车道的 maturity 必须由来流/bank scheduling 自然形成
+- replay349 deterministic fixture 与 upstream x10 oracle 已入库（122 epochs，TOW5700-5821）；experimental exact-parity test 仍以 ignored WIP 保留，未伪装通过
+**验证实录**：
+- oracle 边界：upstream x2 与 x10 的122 common rows `(Q,ns)` 序列零差异，transition 均为 `(5700,(5,18))→(5717,(2,13))→(5737,(1,13))→(5776,(1,12))→(5809,(2,12))`；118 rows 显示值全同，最大显示差仅 TOW5758 height `0.0001`
+- TOW5717 corrected satellite position/clock probe 与 upstream 9-12位显示值一致；TOW5718 corrected measurement components最大差约 `5.3e-8m`；首个 correction-valid epoch DD residuals 最大差 `6.199e-6m`，残余分歧定位到 filter/state/AR/stream scheduling 而非 measurement assembly
+- LAPACK 负证据：临时 FFI 复刻 upstream `dgemm/dgetrf/dgetri` operation sequence 后，TOW5718/5722 bias-state差与内置 dense path在 probe 精度内完全相同，状态分歧不能归因于 Rust matrix inversion
+- 当前 ignored aligned replay（x10）：Rust spans `(5717-5737 float13)→(5738-5749 fix13)→short dropouts→(5770-5821 fix12)`；upstream oracle `(5717-5736 float13)→(5737-5775 fix13)→(5776-5808 fix12)→(5809-5821 float12)`。25/122 rows `(Q,ns)` 不同，首个 fix 晚1 epoch，max3d `0.269m`（TOW5771）
+**延期/注意**：
+- task29 未结案：5750/5752-5755 dropout、5770-5775 早失一颗星、5809 后未按 upstream 回落 float，以及5771 27cm position excursion 仍是 realtime correction/AR 深水区
+- 下一批高价值嫌犯：upstream per-component residual rejection（`maxinno_ext[0..2]` 未正确贯穿且 dispersive validation 曾被 env-gate 关闭）、MAXREF reference retry/nonlinear TRD residual recompute、`pbslip`、deterministic stream-stepping/pacing
+- upstream MRTKLIB 工作树临时 probe 已全部恢复；本刀不提交 `ephprobe/clasprobe` 临时 examples
+
 ## realtime outage/AR validation fidelity（12-23——第二十二刀）
 
 **落地**：
