@@ -595,6 +595,42 @@ impl RtkSvr {
                 }
                 STRFMT_QGC => {
                     let ret = mrtk_rcv::qgc::input_qgc(&mut self.qgc[index], data);
+                    /* fidelity: rtcm_to_raw — the embedded RTCM3 decoder is the
+                    decode-side store, while decoderaw/update_svr consume the
+                    receiver-raw lane. Mirror the completed observation,
+                    ephemeris and clock exactly as upstream input_qgc does. */
+                    match ret {
+                        1 => {
+                            self.raw[index].obs = self.qgc[index].rtcm.obs.clone();
+                            self.raw[index].time = self.qgc[index].rtcm.time;
+                        }
+                        2 => {
+                            let sat = self.qgc[index].rtcm.ephsat;
+                            let set = self.qgc[index].rtcm.ephset;
+                            self.raw[index].ephsat = sat;
+                            self.raw[index].ephset = set;
+                            let (sys, prn) = satsys(sat);
+                            if sys == NavSys::Glo {
+                                let idx = (prn - 1).max(0) as usize;
+                                if let (Some(&src), Some(dst)) = (
+                                    self.qgc[index].rtcm.nav_geph.get(idx),
+                                    self.raw[index].nav_geph.get_mut(idx),
+                                ) {
+                                    *dst = src;
+                                }
+                            } else if sat > 0 {
+                                let src_idx = (sat - 1) as usize;
+                                let dst_idx = src_idx + MAXSAT * set.max(0) as usize;
+                                if let (Some(&src), Some(dst)) = (
+                                    self.qgc[index].rtcm.nav_eph.get(src_idx),
+                                    self.raw[index].nav_eph.get_mut(dst_idx),
+                                ) {
+                                    *dst = src;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
                     if ret == 10 || ret == 16 {
                         self.raw[index].l6tag = self.qgc[index].l6tag;
                         self.raw[index].l6frame = self.qgc[index].l6frame;

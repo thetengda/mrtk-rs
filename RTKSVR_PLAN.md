@@ -118,10 +118,15 @@
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
 
+**P2 第三十三刀状态（12-23 QGC embedded RTCM mirror 落地）**：
+- upstream `rtcm_to_raw` 对齐：QGC embedded RTCM3 completed observation/time 与 ephemeris 从内部 RTCM decode store mirror 到 receiver-raw lane，`decoderaw/update_obs/update_eph` 可消费
+- red-green：NAV-TIME + RTCM3 prefix production `decoderaw` 实现前 rover buffer 无观测；落地后 rover ring/rover clock/server nav table 贯通
+- 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、station antenna mirror、UBX observation lanes、console/NMEA/stat
+
 **P2 第三十二刀状态（12-23 raw CLAS non-PPP decode fidelity 落地）**：
 - upstream raw `STRFMT_CLAS` decode 只要求 CLAS context 存在，不按 positioning mode gate；allocation 已无论 mode 对齐，本刀移除 decode 侧残余 PPP-mode gate
 - red-green：非 PPP mode 下 raw L6 fixture 实现前 mask/orbit/clock counters 全 0；落地后正常 decode，raw/container focused regressions 守恒
-- 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、QGC embedded RTCM obs/eph mirror、UBX observation lanes、console/NMEA/stat
+- 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、UBX observation lanes、console/NMEA/stat
 
 **P2 第三十一刀状态（12-23 CLAS week reference fidelity 落地）**：
 - `feed_byte` 不再每字节覆写 `week_base`；feed-time week 只做未初始化 fallback。subtype rollover delta 与 shared base 组合在 decode/bank write 全链一致，跨周不再双加一周

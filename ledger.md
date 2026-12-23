@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## QGC embedded RTCM observation/ephemeris mirror fidelity（12-23——第三十三刀落地）
+
+- upstream `input_qgc(raw, rtcm, data)` 的 `rtcm_to_raw` 在 embedded RTCM3 ret1/ret2 时把 observation/time 与 ephemeris 写回 receiver-raw state；Rust `QgcInput` 内部 RTCM decoder 虽已 decode，rtksvr 原先只消费 L6 redirection 字段，导致 QGC rover epoch/ephemeris 对 `decoderaw/update_svr` 不可见
+- red-green 证据：`golden_rtksvr_qgc_embedded_rtcm_obs_eph_mirror` 用 NAV-TIME + GMSD7 RTCM3 prefix（1077/1087/1117/1127/1019）驱动 production `decoderaw`。实现前 embedded RTCM observation 不到 rtksvr rover buffer；落地后 observation ring、receiver-raw rover clock 与 server ephemeris table 均贯通。测试启用全系统 mask 以避免 upstream `update_obs` 的 GPS-only 默认配置过滤掉该 prefix 首先完成的 GLONASS epoch
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（142 suites, 361 passed）
+- 本刀范围只覆盖 QGC embedded RTCM observation/time/ephemeris mirror；station antenna mirror、UBX observation lanes、MADOCA/L6E ret16 service redirection、HAS/B2B、完整 2ch measurement merge/pbslip[ch]、console/NMEA/stat 仍后续
+
 ## raw STRFMT_CLAS non-PPP decode fidelity（12-23——第三十二刀落地）
 
 - upstream 证据：`decoderaw` 的 raw `STRFMT_CLAS` 分支只检查 `svr->clas`，不按 positioning mode gate；`rtksvrstart` 也对 raw CLAS 输入无论 mode 分配 context。Rust allocation 此前已对齐，decode 仍错误地在非 PPP-RTK mode 返回 0
