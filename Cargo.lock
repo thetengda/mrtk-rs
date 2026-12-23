@@ -186,12 +186,14 @@ name = "mrtk-rtksvr"
 version = "0.1.0"
 dependencies = [
  "mrtk-core",
+ "mrtk-io",
  "mrtk-nav",
  "mrtk-opt",
  "mrtk-post",
  "mrtk-rcv",
  "mrtk-rtcm",
  "mrtk-rtk",
+ "mrtk-spp",
  "mrtk-stream",
 ]
 

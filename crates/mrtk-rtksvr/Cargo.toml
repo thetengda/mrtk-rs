@@ -12,3 +12,5 @@ mrtk-rtk = { path = "../mrtk-rtk" }
 mrtk-stream = { path = "../mrtk-stream" }
 mrtk-opt = { path = "../mrtk-opt" }
 mrtk-post = { path = "../mrtk-post" }
+mrtk-io = { path = "../mrtk-io" }
+mrtk-spp = { path = "../mrtk-spp" }
