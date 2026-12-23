@@ -399,6 +399,22 @@ impl RtkSvr {
         }
     }
 
+    /// allocate the upstream per-PRN MADOCA L6D decoder slots together with
+    /// nav.pppiono. Rust infallible allocation collapses upstream's calloc
+    /// failure fallback; both objects still appear or disappear together.
+    pub fn init_madoca_iono(&mut self) {
+        if self.mdciono.is_none() {
+            self.mdciono = Some(
+                std::iter::repeat_with(mrtk_rcv::miono::MdcL6d::default)
+                    .take(mrtk_rcv::miono::MIONO_MAX_PRN)
+                    .collect(),
+            );
+        }
+        if self.nav.pppiono.is_none() {
+            self.nav.pppiono = Some(mrtk_nav::pppiono::PppIono::default());
+        }
+    }
+
     /// fidelity: initialize the shared CLAS GPS week reference once from the
     /// rover clock. Later rover weeks never overwrite it; rollover increments
     /// live in per-subtype week_ref deltas.
@@ -490,9 +506,91 @@ impl RtkSvr {
         }
     }
 
-    /// fidelity: decoderaw observation/ephemeris/error lanes. Raw STRFMT_CLAS
-    /// and receiver-container CLAS L6 redirection are wired; HAS/B2B/MADOCA
-    /// service redirection remains a later lane.
+    /// Rust type adaptation between the byte-side MADOCA decoder region and
+    /// the navigation-side correction store. Upstream shares one miono_region_t;
+    /// this port's pre-existing rcv/nav split uses MAXSAT=231 integer-flag
+    /// decoder tables and MAXSAT=255 boolean/integer-second nav tables, so the
+    /// copy boundary converts representation without changing decoded values.
+    fn miono_region_to_nav(src: &mrtk_rcv::miono::MionoRegion) -> mrtk_nav::pppiono::MionoRegion {
+        let mut dst = mrtk_nav::pppiono::MionoRegion {
+            rvalid: src.rvalid != 0,
+            ralert: src.ralert != 0,
+            narea: src.narea,
+            ..Default::default()
+        };
+        for (src_area, dst_area) in src.area.iter().zip(dst.area.iter_mut()) {
+            dst_area.avalid = src_area.avalid != 0;
+            dst_area.sid = src_area.sid;
+            dst_area.type_ = src_area.type_;
+            dst_area.ref_ = src_area.ref_;
+            dst_area.span = src_area.span;
+            for (src_sat, dst_sat) in src_area.sat.iter().zip(dst_area.sat.iter_mut()) {
+                dst_sat.t0_time = src_sat.t0.sec;
+                dst_sat.sqi = src_sat.sqi;
+                dst_sat.coef = src_sat.coef;
+            }
+        }
+        dst
+    }
+
+    /// fidelity: rtksvrthread MADOCA ret16 service redirection. A whole
+    /// receiver-container L6 frame is routed by its header PRN into the PRN's
+    /// L6D decoder slot. The GPST week is anchored once from the freshest raw
+    /// stream time; every one of the 250 container bytes is fed, and completed
+    /// valid regions are copied into nav.pppiono before the decoder-side
+    /// accumulation state is invalidated for the next coverage/correction set.
+    fn redirect_madoca_l6_frame(&mut self, index: usize, frame: [u8; 250], tag: f64) {
+        let Some(slot_count) = self.mdciono.as_ref().map(Vec::len) else {
+            return;
+        };
+        let j = mrtk_rcv::miono::iono_slot_of(frame[4]);
+        if j < 0 || j as usize >= slot_count {
+            return;
+        }
+        let j = j as usize;
+        if self.mdciono.as_ref().unwrap()[0].time.sec == 0 {
+            let t = if self.raw[index].time.sec != 0 {
+                self.raw[index].time
+            } else {
+                self.raw[0].time
+            };
+            if t.sec != 0 {
+                for md in self.mdciono.as_mut().unwrap().iter_mut() {
+                    mrtk_rcv::miono::init_miono(md, t);
+                    md.time = t;
+                    md.nbyte = 0;
+                    md.re.rvalid = 0;
+                    md.opt = self.prcopt.pppopt.clone();
+                }
+            }
+        }
+        if self.mdciono.as_ref().unwrap()[0].time.sec == 0 {
+            return;
+        }
+        let md = &mut self.mdciono.as_mut().unwrap()[j];
+        md.ftag = tag;
+        for data in frame {
+            if mrtk_rcv::miono::input_qzssl6d(md, data) != 10 || md.re.rvalid == 0 {
+                continue;
+            }
+            let rid = md.rid;
+            let region = Self::miono_region_to_nav(&md.re);
+            if let Some(pppiono) = self.nav.pppiono.as_mut() {
+                mrtk_nav::pppiono::pppiono_set_region(pppiono, rid, &region);
+            }
+            md.re.rvalid = 0;
+            for area in md.re.area.iter_mut() {
+                area.avalid = 0;
+                for sat in area.sat.iter_mut() {
+                    sat.t0.sec = 0;
+                }
+            }
+        }
+    }
+
+    /// fidelity: decoderaw observation/ephemeris/error lanes. Raw STRFMT_CLAS,
+    /// receiver-container CLAS L6 redirection and MADOCA L6D ret16 redirection
+    /// are wired; HAS/B2B service redirection remains a later lane.
     pub fn decoderaw(&mut self, index: usize) -> usize {
         let mut fobs = 0usize;
         let nb = self.nb[index].max(0) as usize;
@@ -680,6 +778,11 @@ impl RtkSvr {
                 let frame = self.raw[index].l6frame;
                 let tag = self.raw[index].l6tag;
                 self.redirect_clas_l6_frame(frame, tag);
+            }
+            if ret == 16 && l6_container(format) {
+                let frame = self.raw[index].l6frame;
+                let tag = self.raw[index].l6tag;
+                self.redirect_madoca_l6_frame(index, frame, tag);
             }
         }
         let consumed = first_unconsumed.unwrap_or(nb);

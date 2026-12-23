@@ -83,6 +83,9 @@ pub struct Nav {
     /// previous-epoch ephemerides, 2 slots per satellite — fidelity: nav->eph_prev;
     /// seleph falls back to them for SSR iode matching when current records don't
     pub eph_prev: Vec<Eph>,
+    /// MADOCA-PPP ionospheric correction store — fidelity: nav->pppiono.
+    /// Upstream allocates it only for realtime MADOCA iono configurations.
+    pub pppiono: Option<crate::pppiono::PppIono>,
 }
 
 impl Nav {

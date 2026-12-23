@@ -179,7 +179,8 @@ fn decode_miono_coverage(
     i += 1;
     let iod = getbitu(&mi.buff, i, 4) as i32;
     i += 4;
-    i += 8; /* Region ID (read past — upstream consumes without storing) */
+    *_rid = getbitu(&mi.buff, i, 8) as i32;
+    i += 8; /* Region ID */
     let ralert = getbitu(&mi.buff, i, 1) as i32;
     i += 1;
     let corlen = getbitu(&mi.buff, i, 16) as usize;

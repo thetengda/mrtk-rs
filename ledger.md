@@ -1,5 +1,17 @@
 # mrtk-rs M0+M1 execution ledger
 
+## MADOCA/L6D ret16 realtime redirection fidelity（12-23——第三十四刀落地）
+
+- upstream `rtksvrthread` 对齐：`l6_container` input 的 ret16 不再是孤立 decode 产物，而是 250-byte L6D frame；按 frame byte4 PRN 经 L6 PRN table 选择 MADOCA iono slot（200→0/201→1），首个有效 raw/rover time 只锚定一次 GPST week，随后逐字节 feed `input_qzssl6d`
+- upstream store/invalidate 语义落地：completed message 且 decoder region valid 时，按 `mdcl6d->rid` 拷贝进 `nav.pppiono` 对应 region slot；随后 decoder-side accumulation state 清 `rvalid`、全部 `avalid` 与全部 satellite `t0.time`，为下一组 coverage/correction 重新累积
+- lifecycle allocation 对齐：`rtksvrstart` 每次先丢弃旧 MADOCA state；仅 `correction=CORR_QZS_MADOCA(3)`、`ionocorr!=0`、`ionoopt=IONOOPT_EST(4)` 时重新分配 `mdciono` 与 `nav.pppiono`
+- 连锁 fidelity 修复：Rust MT1 coverage decoder 原先读过但丢弃 8-bit Region ID，导致所有 region 落 rid0；upstream `decode_miono_coverage` 明确写 `*rid`，已补齐。真实 fixture 证明 Region ID 1/3/4 分别落入对应 `nav.pppiono` slot，而非 rid0 混叠
+- Rust ownership/type adaptation 登记：upstream decoder/nav 共用同一 `miono_region_t`；Rust rcv/nav 两侧既有类型宽度与表示不同（rcv MAXSAT231+int flags+`Gtime`，nav MAXSAT255+bool flags+integer seconds），rtksvr 在拷贝边界做显式转换，不改变 decoded values
+- red-green 证据：`golden_rtksvr_sbf_madoca_l6d_ret16_region_store` 用真实 `l6route_iono.sbf` 驱动 production `decoderaw`。实现前 `nav.pppiono` 无 region；落地后 rid1/3/4 store 贯通、valid area 与 satellite STEC timestamp 存在、post-copy invalidation 可断言。allocation contract 覆盖 `(3,1,4)` 分配及三个负分支；restart regression 证明 stale decoder/store 不跨 start 泄漏
+- conservation：aligned raw rover+CLAS replay regression 仍通过；container CLAS lane 5/5、MADOCA focused tests 3/3 与 full workspace tests 全绿
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（143 suites, 364 passed）
+- 本刀范围只覆盖 MADOCA L6D ret16 service redirection/store；MADOCA positioning consumption（`miono_get_corr` 入 PPP）、MADOCA L6E SSR ret15、HAS/B2B、station antenna mirror、UBX observation lanes、完整 2ch measurement merge/pbslip[ch]、console/NMEA/stat 仍后续
+
 ## QGC embedded RTCM observation/ephemeris mirror fidelity（12-23——第三十三刀落地）
 
 - upstream `input_qgc(raw, rtcm, data)` 的 `rtcm_to_raw` 在 embedded RTCM3 ret1/ret2 时把 observation/time 与 ephemeris 写回 receiver-raw state；Rust `QgcInput` 内部 RTCM decoder 虽已 decode，rtksvr 原先只消费 L6 redirection 字段，导致 QGC rover epoch/ephemeris 对 `decoderaw/update_svr` 不可见

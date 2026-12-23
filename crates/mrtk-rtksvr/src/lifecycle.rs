@@ -129,6 +129,14 @@ impl RtkSvr {
             self.clas = None;
         }
         self.clas_router = mrtk_clas::route::ClasRouter::new();
+        /* fidelity: rtksvrstart MADOCA iono allocation — stale decoder/store
+        state is dropped on every restart, then reallocated only for
+        CORR_QZS_MADOCA(3) + ionocorr + IONOOPT_EST(4). */
+        self.mdciono = None;
+        self.nav.pppiono = None;
+        if prcopt.correction == 3 && prcopt.ionocorr != 0 && prcopt.ionoopt == 4 {
+            self.init_madoca_iono();
+        }
         if prcopt.mode == 9 {
             // fidelity: rtksvrstart resets rtk engine state on every start;
             // CLAS PPP-RTK estimates STEC states, while trop state layout follows

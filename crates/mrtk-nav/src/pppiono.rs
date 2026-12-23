@@ -14,14 +14,14 @@ const D2R: f64 = std::f64::consts::PI / 180.0;
 const R2D: f64 = 180.0 / std::f64::consts::PI;
 const FREQ1: f64 = 1.57542e9;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct MionoSat {
     pub t0_time: i64, // correction time (gps seconds; 0 = none)
     pub sqi: i32,     // SSR STEC quality indicator
     pub coef: [f64; 6],
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct MionoArea {
     pub avalid: bool,
     pub sid: i32, // shape id {0 rectangle, else circle}
@@ -44,7 +44,7 @@ impl Default for MionoArea {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct MionoRegion {
     pub rvalid: bool,
     pub ralert: bool,
@@ -63,7 +63,7 @@ impl Default for MionoRegion {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PppIonoCorr {
     pub t0: Vec<i64>,
     pub dly: Vec<f64>,
@@ -71,6 +71,7 @@ pub struct PppIonoCorr {
 }
 
 /// fidelity: pppiono_t — correction + lazily-allocated region table
+#[derive(Clone, Debug)]
 pub struct PppIono {
     pub corr: PppIonoCorr,
     pub re: Vec<Option<Box<MionoRegion>>>,
