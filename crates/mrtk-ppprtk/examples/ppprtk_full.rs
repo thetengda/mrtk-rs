@@ -1960,6 +1960,7 @@ fn main() {
                 lam: lams,
                 lock: vec![0; 3],
                 slip: vec![0; 3],
+                pbias_slip: vec![0.0; 3],
             });
             // reassembly capture: per-satellite geometric inputs for the
             // upstream SND-pass re-linearization (reassemble with updated rr)
@@ -2134,6 +2135,7 @@ fn main() {
                     lam: rsat.lam.clone(),
                     lock: vec![0; 3],
                     slip: vec![0; 3],
+                    pbias_slip: vec![0.0; 3],
                 });
             }
             out

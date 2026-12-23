@@ -46,6 +46,20 @@ type StecGridBuild = (
 );
 pub type BiasObs = Vec<Vec<(i32, f64, f64, f64)>>;
 
+fn pbias_slip_repair(prev_key: f64, key: f64, lam: f64, dt_pbias: f64) -> f64 {
+    if lam <= 0.0 || dt_pbias == 0.0 || dt_pbias.abs() >= 120.0 {
+        return 0.0;
+    }
+    let dcpc = key - prev_key;
+    if dcpc >= 95.0 * lam && dcpc < 105.0 * lam {
+        -100.0
+    } else if dcpc <= -95.0 * lam && dcpc > -105.0 * lam {
+        100.0
+    } else {
+        0.0
+    }
+}
+
 fn navsys_code(sys: NavSys) -> i32 {
     match sys {
         NavSys::Gps => 0x01,
@@ -128,6 +142,13 @@ pub struct MeasAssembler {
     compst: CompState,
     phw: [f64; MAXSAT],
     sis: [[SisState; MAXSAT]; 2],
+    /// upstream prtk_ctx.cpc/pt0 phase-bias continuity history for the
+    /// single-channel realtime lane. Keys are semantic frequency slots and
+    /// internal satellite indexes; values are `orbit-clock+CPC` in metres.
+    cpc_hist: [[f64; MAXSAT]; NF],
+    pt0_hist: [f64; MAXSAT],
+    last_facility: i32,
+    pbias_suppress: bool,
 }
 
 impl Default for MeasAssembler {
@@ -136,6 +157,10 @@ impl Default for MeasAssembler {
             compst: CompState::default(),
             phw: [0.0; MAXSAT],
             sis: std::array::from_fn(|_| std::array::from_fn(|_| SisState::default())),
+            cpc_hist: [[0.0; MAXSAT]; NF],
+            pt0_hist: [0.0; MAXSAT],
+            last_facility: -1,
+            pbias_suppress: false,
         }
     }
 }
@@ -483,6 +508,7 @@ impl MeasAssembler {
                 lam: lam.to_vec(),
                 lock: vec![0; NF],
                 slip: vec![0; NF],
+                pbias_slip: vec![0.0; NF],
             });
         }
         (bias, slips, sats)
@@ -570,6 +596,18 @@ impl MeasAssembler {
         if obs.is_empty() {
             return None;
         }
+        // fidelity: upstream nav->filreset suppresses pbias repair for the
+        // epoch that detects a correction-facility change, while zdres still
+        // rewrites continuity for satellites it processes. The wider engine
+        // state reset remains a separate rtksvr queue item.
+        if self.last_facility != corr.facility {
+            if self.last_facility != -1 {
+                self.pbias_suppress = true;
+            }
+            self.last_facility = corr.facility;
+        }
+        let suppress_pbias = self.pbias_suppress;
+        self.pbias_suppress = false;
         let time = obs[0].time;
         let t = time.sec as f64 + time.frac;
         self.update_sis_states(time, corr, nav, rr_cur, posopt[9] != 0, 0);
@@ -841,6 +879,7 @@ impl MeasAssembler {
             let mut prc = [0.0; NF];
             let mut cpc = [0.0; NF];
             let mut cp_pr = [(0.0, 0.0); NF];
+            let mut pbias_slip = [0.0; NF];
             let mut yv = vec![0.0; 6];
             for f in 0..NF {
                 let active = f == 0 || (mask & (1 << (f - 1))) != 0;
@@ -899,12 +938,33 @@ impl MeasAssembler {
                 };
                 prc[f] = prc_model + geom_delta;
                 cpc[f] = cpc_model + geom_delta;
+
+                // fidelity: upstream zdres ±100-cycle phase-bias slip repair.
+                // The continuity key is the SSR orbit/clock correction plus
+                // the fully adjusted CPC correction. A phase-bias generation
+                // jump younger than 120 s whose key jumps by 100±5 wavelengths
+                // produces a one-shot ambiguity correction in ddres.
+                let (orb_det, clk_det) = if scis.tow == time.tow() {
+                    (scis.orb, scis.clk)
+                } else {
+                    (0.0, 0.0)
+                };
+                let cpc_key = orb_det - clk_det + cpc[f];
+                let pbias_abs = corr.time[isat][5];
+                let dt_pbias = pbias_abs - self.pt0_hist[isat];
+                pbias_slip[f] = if suppress_pbias {
+                    0.0
+                } else {
+                    pbias_slip_repair(self.cpc_hist[f][isat], cpc_key, lam_full[f], dt_pbias)
+                };
+                self.cpc_hist[f][isat] = cpc_key;
                 let (modl_ph, modl_pr) = model_rows(r_model, dts_model, &model_corr);
                 cp_pr[f] = (l3[f], p3[f]);
                 yv[f] = l3[f] * lam_full[f] - modl_ph;
                 yv[3 + f] = p3[f] - modl_pr;
                 bias_obs[f].push((sat, l3[f], p3[f], lam_full[f]));
             }
+            self.pt0_hist[isat] = corr.time[isat][5];
             ddobs.push(DdresObs {
                 sat,
                 sys: sysc,
@@ -914,6 +974,7 @@ impl MeasAssembler {
                 lam: lam_full.to_vec(),
                 lock: vec![0; NF],
                 slip: vec![0; NF],
+                pbias_slip: pbias_slip.to_vec(),
             });
             slip_obs.push(SlipObs {
                 sat,
@@ -1001,6 +1062,7 @@ impl MeasAssembler {
                 lam: sat.lam.clone(),
                 lock: vec![0; NF],
                 slip: vec![0; NF],
+                pbias_slip: vec![0.0; NF],
             });
             mapfs.push(
                 mrtk_models::atmos::nmf(time, &[posll[0], posll[1], posll[2]], &[azel[0], azel[1]])
@@ -1013,7 +1075,18 @@ impl MeasAssembler {
 
 #[cfg(test)]
 mod tests {
-    use super::{tideopt_mask, MeasAssembler};
+    use super::{pbias_slip_repair, tideopt_mask, MeasAssembler};
+
+    #[test]
+    fn pbias_slip_repair_matches_upstream_window_and_signs() {
+        let lam = 0.19;
+        assert_eq!(pbias_slip_repair(0.0, 100.0 * lam, lam, 30.0), -100.0);
+        assert_eq!(pbias_slip_repair(0.0, -100.0 * lam, lam, 30.0), 100.0);
+        assert_eq!(pbias_slip_repair(0.0, 94.9 * lam, lam, 30.0), 0.0);
+        assert_eq!(pbias_slip_repair(0.0, 105.0 * lam, lam, 30.0), 0.0);
+        assert_eq!(pbias_slip_repair(0.0, 100.0 * lam, lam, 0.0), 0.0);
+        assert_eq!(pbias_slip_repair(0.0, 100.0 * lam, lam, 120.0), 0.0);
+    }
     use mrtk_clas::corr::ClasCorr;
     use mrtk_core::time::Gtime;
 
@@ -1240,7 +1313,7 @@ mod tests {
         };
 
         let (enabled_epoch, enabled_asm) = run_lane(false);
-        let (disabled_epoch, _) = run_lane(true);
+        let (disabled_epoch, mut disabled_asm) = run_lane(true);
         let sc = enabled_asm.sis[0][25];
         assert_eq!(sc.currtow, 230460.0);
         assert_eq!(sc.previode, 44, "same-IODE hop: no adjust_r_dts branch");
@@ -1266,6 +1339,106 @@ mod tests {
             "prc delta {} want {want_delta}",
             enabled.prc[0] - disabled.prc[0]
         );
+
+        // upstream zdres repair integration: hold the measurement epoch and
+        // orbit/clock generation fixed, advance only the phase-bias generation
+        // by 25 s, and jump the L1 phase bias by exactly 100 wavelengths. The
+        // first assembly emits -100 cycles; repeating the same generation is
+        // one-shot and emits no further repair.
+        let mut corr_jump = make_corr(230460.0, 230460.0, 0.20);
+        corr_jump.time[25][4] = abs(230455.0);
+        corr_jump.time[25][5] = abs(230455.0);
+        corr_jump.stec[0].data[0].time_gps_s = abs(230455.0);
+        let lam1 = super::sat_lambda(1, 0, ' ', 0, Some(&plan));
+        corr_jump.pbias[25][0] += 100.0 * lam1;
+        let ep2 = obs_at(230460.0);
+        let mut posopt = [0; 13];
+        posopt[9] = 1;
+        let jumped = disabled_asm
+            .assemble_epoch(
+                &ep2,
+                &corr_jump,
+                &grid,
+                &nav,
+                &plan,
+                rr,
+                0.0,
+                &super::TideCfg::default(),
+                posopt,
+                None,
+                None,
+                None,
+            )
+            .expect("phase-bias jump epoch assembles");
+        let pbias = &jumped
+            .obs
+            .iter()
+            .find(|o| o.sat == 26)
+            .expect("jumped sat26")
+            .pbias_slip;
+        assert_eq!(
+            pbias[0], -100.0,
+            "positive +100cy key jump repairs negative"
+        );
+        let repeated = disabled_asm
+            .assemble_epoch(
+                &ep2,
+                &corr_jump,
+                &grid,
+                &nav,
+                &plan,
+                rr,
+                0.0,
+                &super::TideCfg::default(),
+                posopt,
+                None,
+                None,
+                None,
+            )
+            .expect("same phase-bias generation reassembles");
+        let pbias = &repeated
+            .obs
+            .iter()
+            .find(|o| o.sat == 26)
+            .expect("repeated sat26")
+            .pbias_slip;
+        assert_eq!(
+            pbias[0], 0.0,
+            "repair is one-shot per phase-bias generation"
+        );
+
+        // upstream filreset: even if the same +100cy generation jump occurs,
+        // a correction-facility change re-anchors continuity and suppresses
+        // cross-facility repair.
+        let mut corr_facility = corr_jump.clone();
+        corr_facility.facility = 1;
+        corr_facility.time[25][4] = abs(230460.0);
+        corr_facility.time[25][5] = abs(230460.0);
+        corr_facility.stec[0].data[0].time_gps_s = abs(230460.0);
+        corr_facility.pbias[25][0] += 100.0 * lam1;
+        let facility_epoch = disabled_asm
+            .assemble_epoch(
+                &ep2,
+                &corr_facility,
+                &grid,
+                &nav,
+                &plan,
+                rr,
+                0.0,
+                &super::TideCfg::default(),
+                posopt,
+                None,
+                None,
+                None,
+            )
+            .expect("facility-change epoch assembles");
+        let pbias = &facility_epoch
+            .obs
+            .iter()
+            .find(|o| o.sat == 26)
+            .expect("facility-change sat26")
+            .pbias_slip;
+        assert_eq!(pbias[0], 0.0, "no repair across a facility change");
     }
 
     #[test]

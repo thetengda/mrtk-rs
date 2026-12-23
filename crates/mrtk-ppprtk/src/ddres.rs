@@ -25,6 +25,10 @@ pub struct DdresObs {
     pub lock: Vec<i32>,
     /// slip flags per frequency (bit2 = reference disqualifier)
     pub slip: Vec<u32>,
+    /// first-pass phase-bias slip correction in cycles per frequency slot.
+    /// Upstream zdres writes these into the epoch-local `pbslip` state; ddres
+    /// consumes them only for satellites that actually enter DD residuals.
+    pub pbias_slip: Vec<f64>,
 }
 
 pub struct DdresOpt {
@@ -57,6 +61,12 @@ pub struct DdresOut {
     /// selected reference satellite per (system group, frequency/code slot),
     /// used by the upstream MAXREF validation retry to exclude prior choices
     pub refs: Vec<(usize, usize, i32)>,
+    /// phase-bias slip corrections consumed while forming these residuals:
+    /// (satellite, frequency, cycles). Upstream uses them only inside residual
+    /// formation and then restores xp from rtk->x before filter2; the caller
+    /// clears the epoch-local work copy. A later MAXREF attempt redetects the
+    /// repair in zdres instead of reusing this consumed entry.
+    pub pbias_applied: Vec<(i32, usize, f64)>,
 }
 
 // fidelity: test_sys — system selector bitmask mapping of the m loop index
@@ -89,6 +99,15 @@ fn validobs(y: &[f64], _nf: usize, f: usize) -> bool {
     y.get(f).copied().unwrap_or(0.0) != 0.0
 }
 
+fn take_pbias(work: &mut [(i32, usize, f64)], sat: i32, f: usize) -> f64 {
+    let Some((_, _, v)) = work.iter_mut().find(|(s2, f2, _)| *s2 == sat && *f2 == f) else {
+        return 0.0;
+    };
+    let out = *v;
+    *v = 0.0;
+    out
+}
+
 /// core residual formation — single-channel lane (l6mrg off).
 /// x = state vector, trop inputs precomputed per obs (m_w_base per obs).
 #[allow(clippy::too_many_arguments)]
@@ -114,7 +133,18 @@ pub fn ddres_single_channel(
         resp: Vec::new(),
         vsat: Vec::new(),
         refs: Vec::new(),
+        pbias_applied: Vec::new(),
     };
+    let mut pbias_work: Vec<(i32, usize, f64)> = obs
+        .iter()
+        .flat_map(|o| {
+            o.pbias_slip
+                .iter()
+                .enumerate()
+                .map(|(f, &v)| (o.sat, f, v))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     // per-obs iono mapping + trop partials
     let pos_llh = crate::ddres::ecef2pos_min(x);
     let im: Vec<f64> = obs
@@ -205,6 +235,14 @@ pub fn ddres_single_channel(
             let Some(ii) = iref else { continue };
             let sati = obs[ii].sat;
             out.refs.push((m, f, sati));
+            let pbias_i = if f < nf {
+                take_pbias(&mut pbias_work, sati, f)
+            } else {
+                0.0
+            };
+            if pbias_i != 0.0 {
+                out.pbias_applied.push((sati, f, pbias_i));
+            }
             let lami = obs[ii].lam.get(f % nf).copied().unwrap_or(0.0);
             // single differences against the reference
             for (j, o) in obs.iter().enumerate() {
@@ -213,6 +251,19 @@ pub fn ddres_single_channel(
                 }
                 let satj = o.sat;
                 let lamj = o.lam.get(f % nf).copied().unwrap_or(0.0);
+                // fidelity: valid_zd_sig — pbslip is consumed only after the
+                // satellite pair has passed system/observation/wavelength gates.
+                if lami <= 0.0 || lamj <= 0.0 {
+                    continue;
+                }
+                let pbias_j = if f < nf {
+                    take_pbias(&mut pbias_work, satj, f)
+                } else {
+                    0.0
+                };
+                if pbias_j != 0.0 {
+                    out.pbias_applied.push((satj, f, pbias_j));
+                }
                 let yi = obs[ii].y[f];
                 let yj = o.y[f];
                 let mut v = yi - yj;
@@ -240,8 +291,11 @@ pub fn ddres_single_channel(
                 }
                 if f < nf {
                     // phase — ambiguity states
-                    let amb = lami * x.get(layout.ib(sati as usize, f)).copied().unwrap_or(0.0)
-                        - lamj * x.get(layout.ib(satj as usize, f)).copied().unwrap_or(0.0);
+                    let amb = lami
+                        * (x.get(layout.ib(sati as usize, f)).copied().unwrap_or(0.0) + pbias_i)
+                        - lamj
+                            * (x.get(layout.ib(satj as usize, f)).copied().unwrap_or(0.0)
+                                + pbias_j);
                     v -= amb;
                     if layout.ib(sati as usize, f) < nx {
                         hi[layout.ib(sati as usize, f)] = lami;
@@ -342,6 +396,7 @@ mod tests {
             lam: vec![0.19],
             lock: vec![10],
             slip: vec![0],
+            pbias_slip: vec![0.0],
         };
         let obs = vec![mk(1, 0.8), mk(2, 0.6), mk(3, 0.4)];
         let opt = DdresOpt {
@@ -361,6 +416,60 @@ mod tests {
             ddres_single_channel(&layout, &x, &obs, &opt, nx, &[0.0; 3], &[(0, 0, 1)], varerr);
         assert!(second.refs.contains(&(0, 0, 2)));
         assert!(!second.refs.contains(&(0, 0, 1)));
+    }
+
+    #[test]
+    fn pbias_slip_changes_residual_once_when_consumed() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let mk = |sat: i32, el: f64, slipcorr: f64| DdresObs {
+            sat,
+            sys: 1,
+            y: vec![100.0, 20_000_000.0],
+            e: [0.6, 0.6, 0.4],
+            azel: [0.0, el],
+            lam: vec![0.19],
+            lock: vec![10],
+            slip: vec![0],
+            pbias_slip: vec![slipcorr],
+        };
+        let mut obs = vec![mk(1, 0.8, 0.0), mk(2, 0.6, 100.0)];
+        let opt = DdresOpt {
+            nf: 1,
+            iono_est: false,
+            trop_est: false,
+            trop_estg: false,
+            glomodear: 1,
+            qzsmodear: 1,
+            lam_carr0: 0.19,
+            elmaskar: 0.0,
+        };
+        let varerr = |_sys: i32, _el: f64, _ty: i32, _f: i32| 1e-4;
+        let first = ddres_single_channel(&layout, &x, &obs, &opt, nx, &[0.0; 2], &[], varerr);
+        assert_eq!(first.pbias_applied, vec![(2, 0, 100.0)]);
+        assert!(
+            (first.v[0] - 19.0).abs() < 1e-9,
+            "member +100cy appears as +19m in the reference-member residual: {}",
+            first.v[0]
+        );
+        // fidelity: the caller clears the epoch-local entry after consumption;
+        // within one ddres pass the one-shot repair cannot be applied twice.
+        obs[1].pbias_slip[0] = 0.0;
+        let second = ddres_single_channel(&layout, &x, &obs, &opt, nx, &[0.0; 2], &[], varerr);
+        assert!(second.pbias_applied.is_empty());
+        assert!(second.v[0].abs() < 1e-9);
+
+        let obs_ref = vec![mk(1, 0.8, -100.0), mk(2, 0.6, 0.0)];
+        let reference =
+            ddres_single_channel(&layout, &x, &obs_ref, &opt, nx, &[0.0; 2], &[], varerr);
+        assert_eq!(reference.pbias_applied, vec![(1, 0, -100.0)]);
+        assert!(
+            (reference.v[0] - 19.0).abs() < 1e-9,
+            "reference -100cy also appears as +19m in the reference-member residual: {}",
+            reference.v[0]
+        );
     }
 
     #[test]

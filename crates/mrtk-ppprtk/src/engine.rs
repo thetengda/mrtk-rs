@@ -547,6 +547,14 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
     fresh
 }
 
+fn add_pbias_detection(obs: &mut [DdresObs], detected: &[Vec<f64>]) {
+    for (o, initial) in obs.iter_mut().zip(detected.iter()) {
+        for (work, detected) in o.pbias_slip.iter_mut().zip(initial.iter()) {
+            *work += detected;
+        }
+    }
+}
+
 fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update: bool) {
     let nx = eng.layout.nx();
     let nf = inp.ddopt.nf;
@@ -598,11 +606,21 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
 
     let base_x = eng.x.clone();
     let base_p = eng.p.clone();
+    // upstream reruns prefit zdres for every MAXREF attempt with cpc/pt0
+    // reloaded from the persistent pre-epoch state. The repair is therefore
+    // redetected and *added* on each attempt; ddres zeroes only the entries
+    // for satellites that actually enter DD residuals. An unused entry can
+    // legitimately accumulate over retries in upstream's epoch-local pbslip.
+    let pbias_initial: Vec<Vec<f64>> = obs_decorated.iter().map(|o| o.pbias_slip.clone()).collect();
+    for o in obs_decorated.iter_mut() {
+        o.pbias_slip.fill(0.0);
+    }
     let mut ref_exclude: Vec<(usize, usize, i32)> = Vec::new();
     let mut accepted: Option<AcceptedMeas> = None;
     let mut latest_correction: Option<Vec<f64>> = None;
 
     for _refiter in 0..MAXREF {
+        add_pbias_detection(&mut obs_decorated, &pbias_initial);
         let out = ddres_single_channel(
             &eng.layout,
             &eng.x,
@@ -615,6 +633,17 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         );
         if out.v.is_empty() {
             break;
+        }
+        // fidelity: upstream ddres consumes pbslip entries while using them in
+        // residual formation, but the caller immediately restores xp before
+        // filter2. Keep the same one-shot consumption across MAXREF retries
+        // without treating the repair as a direct state correction.
+        for &(sat, f, _) in &out.pbias_applied {
+            if let Some(o) = obs_decorated.iter_mut().find(|o| o.sat == sat) {
+                if f < o.pbias_slip.len() {
+                    o.pbias_slip[f] = 0.0;
+                }
+            }
         }
         let nv = out.v.len();
         let mut h = vec![0.0f64; nx * nv];
@@ -1684,6 +1713,32 @@ mod tests {
     use std::cell::RefCell;
 
     #[test]
+    fn pbias_retry_redetection_consumes_used_entries_and_accumulates_unused() {
+        let mk = |slipcorr: f64| DdresObs {
+            sat: 1,
+            sys: 1,
+            y: vec![0.0],
+            e: [0.0; 3],
+            azel: [0.0; 2],
+            lam: vec![0.19],
+            lock: vec![0],
+            slip: vec![0],
+            pbias_slip: vec![slipcorr],
+        };
+        let detected = vec![vec![-100.0]];
+        let mut obs = vec![mk(0.0)];
+        add_pbias_detection(&mut obs, &detected);
+        assert_eq!(obs[0].pbias_slip[0], -100.0);
+        // consumed by ddres: redetection restores one upstream repair quantum
+        obs[0].pbias_slip[0] = 0.0;
+        add_pbias_detection(&mut obs, &detected);
+        assert_eq!(obs[0].pbias_slip[0], -100.0);
+        // unconsumed by ddres: upstream's epoch-local work accumulates on retry
+        add_pbias_detection(&mut obs, &detected);
+        assert_eq!(obs[0].pbias_slip[0], -200.0);
+    }
+
+    #[test]
     fn maxref_retries_after_failed_snd_validation() {
         // Synthetic single-frequency lane: the prefit measurements are exactly
         // consistent, while the first nonlinear reassembly is corrupted. The
@@ -1710,6 +1765,7 @@ mod tests {
                 lam: vec![lam],
                 lock: vec![10],
                 slip: vec![0],
+                pbias_slip: vec![0.0],
             })
             .collect();
         let mut bad_obs = good_obs.clone();

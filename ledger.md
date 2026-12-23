@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime pbslip phase-bias slip repair fidelity（12-23——第二十七刀落地）
+
+- upstream zdres ±100-cycle repair 接通 realtime `MeasAssembler`：persistent `cpc/pt0` continuity 以 `orbit-clock+CPC` 为键，phase-bias generation 120s 内跳变且键跳变落入 100±5 wavelength 时写入 ∓100 cycle epoch-local repair；facility-change epoch suppress repair、continuity 仍按 upstream 更新；跨 facility 不当场修补
+- `ddres` 恢复 upstream 选择性消费/瞬态语义：reference/member 只有通过 system/observation/wavelength gate 并实际进入 DD formation 才消费 entry；repair 只参与 residual formation，upstream 在 filter 前恢复 `xp=rtk->x`，因此不能当成直接 state correction
+- MAXREF 交互按 upstream 复现：每次 attempt 重新检测并加到 epoch-local work，已消费 entry 归零，未消费 entry 可在 retry 中累积；postfit/TRD reassembly 不重新检测或复用 repair
+- red-green/regression：临时禁用 repair 后真实 ephemeris+observation integration 按预期失败（`0 vs -100`），恢复后通过；同一 integration 证明 +100cy key jump → -100cy repair、同 generation one-shot、facility change suppress；ddres regressions 覆盖 reference/member residual sign 与 consumption；engine regression 覆盖 retry 中 used-entry redetect/unused-entry accumulate
+- aligned replay349 守恒：122/122 `(Q,ns)` exact/max3d `0.000111m`；临时 probe 显示正常窗口无自然 pbias event（0 次，probe 已移除），所以 oracle 是 conservation evidence，不是 repair-trigger oracle
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（348 passed，含 aligned replay regression）
+- 延期/例外：legacy `ppprtk_full` postprocessing duplicate measurement assembly 尚未接同一 detection；upstream `detslp_discnt` discontinuity-counter 链是相邻但独立机制，未随本刀宣称完成；multi-channel `pbslip[ch]` 仍属 2ch 队列
+
 ## realtime MAXREF reference retry fidelity（12-23——第二十六刀落地）
 
 **落地**：
@@ -11,7 +21,7 @@
 - aligned replay 守恒：122/122 `(Q,ns)` 与 upstream oracle 完全一致，max3d `0.000111m`；full workspace 345 tests 与 clippy `-D warnings` 本地绿
 **延期/注意**：
 - replay349 正常窗口未观测到 MAXREF retry 触发，因此 aligned oracle 是守恒证据而非 retry oracle；retry 行为由 synthetic regression 与 upstream 控制流对照覆盖
-- `pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat 仍按队列后续
+- SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat 仍按队列后续
 
 ## realtime aligned replay exact sequence/AR bookkeeping fidelity（12-23——第二十五刀落地）
 
@@ -26,7 +36,7 @@
 - x10 下 Rust 曾早激活 correction 的机理定位为实时回放调度 artifact：fixture 首部约 37s rover 数据集中在 tick0 burst，debug-build CPU throughput 与 wall-clock correction arrival 耦合；CSSR decode completion byte positions 已与 upstream probe 逐位一致，排除 bit-width/decode-order bug
 **延期/注意**：
 - realtime replay 本质仍受 wall-clock pacing 影响；x2 regression 是 upstream-verified parity lane，不声称 debug x10 在所有宿主负载下确定性一致
-- `pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat 仍按队列后续
+- SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat 仍按队列后续
 
 ## realtime nonlinear validation/floatcnt fidelity（12-23——第二十四刀前置落地）
 
