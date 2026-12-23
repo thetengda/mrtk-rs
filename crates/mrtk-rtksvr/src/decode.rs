@@ -1,13 +1,13 @@
 //! fidelity: rtksvrthread input/decode lanes — byte accumulation, decoderaw,
-//! update_obs/update_eph. Correction-service routing (CLAS/HAS/B2B/MADOCA),
-//! positioning and solution output remain later P2/P3 lanes.
+//! update_obs/update_eph/update_ssr. Correction-service positioning consumption,
+//! HAS/B2B routing and the remaining console/output lanes are later P2/P3 lanes.
 
 use crate::svr::{RtkSvr, MAXOBSBUF, MAXSAT, NSATGLO};
 use mrtk_core::time::Gtime;
 use mrtk_nav::satpos::{satsys, NavSys};
 use mrtk_rcv::{
-    STRFMT_BINEX, STRFMT_CLAS, STRFMT_CRES, STRFMT_DGS, STRFMT_JAVAD, STRFMT_OEM3, STRFMT_OEM4,
-    STRFMT_QGC, STRFMT_RTCM2, STRFMT_RTCM3, STRFMT_SEPT, STRFMT_SS2, STRFMT_UBX,
+    STRFMT_BINEX, STRFMT_CLAS, STRFMT_CRES, STRFMT_DGS, STRFMT_JAVAD, STRFMT_L6E, STRFMT_OEM3,
+    STRFMT_OEM4, STRFMT_QGC, STRFMT_RTCM2, STRFMT_RTCM3, STRFMT_SEPT, STRFMT_SS2, STRFMT_UBX,
 };
 use mrtk_rtcm::msm::{Obs, Obsd, MAXOBS};
 use mrtk_stream::stream::{strgettime, strread, strwrite};
@@ -218,6 +218,148 @@ impl RtkSvr {
             }
             self.nmsg[index][6] += 1;
         }
+    }
+
+    /// upstream rtksvr_ssr_applicable ownership gate. HAS/B2B/PVS own the
+    /// shared correction table for their correction modes; when CLAS exists it
+    /// owns both MADOCA ret15 and raw-L6E ret10 so update_ssr must not overwrite
+    /// nav.ssr_ch[0].
+    pub fn rtksvr_ssr_applicable(&self, index: usize, ret: i32) -> bool {
+        if matches!(self.prcopt.correction, 4 | 5 | 7) {
+            return false;
+        }
+        if self.clas.is_none() {
+            return true;
+        }
+        if ret == 15 {
+            return false;
+        }
+        !(ret == 10 && self.format[index] == STRFMT_L6E)
+    }
+
+    /// Rust representation adaptation for upstream's shared ssr_t. The receiver
+    /// MADOCA decoder carries two extra observation-code slots and yaw fields;
+    /// the navigation table is the 70-code subset consumed by positioning.
+    fn mcssr_to_nav_ssr(src: &mrtk_rcv::mcssr::Ssr) -> mrtk_nav::has::Ssr {
+        let mut dst = mrtk_nav::has::Ssr {
+            t0: src.t0,
+            udi: src.udi,
+            iod: src.iod,
+            iode: src.iode,
+            deph: src.deph,
+            ddeph: src.ddeph,
+            dclk: src.dclk,
+            ura: src.ura,
+            update: src.update as u8,
+            ..Default::default()
+        };
+        for k in 0..mrtk_nav::has::MAXCODE {
+            dst.cbias[k] = src.cbias[k];
+            dst.pbias[k] = src.pbias[k] as f64;
+            dst.vcbias[k] = src.vcbias[k];
+            dst.vpbias[k] = src.vpbias[k];
+            dst.discnt[k] = src.discnt[k];
+        }
+        dst
+    }
+
+    fn update_ssr_store(
+        nav_eph: &[mrtk_nav::eph::Eph],
+        nav_geph: &[mrtk_nav::eph::Geph],
+        nav_ssr: &mut [mrtk_nav::has::Ssr],
+        input_ssr: &mut [mrtk_rcv::mcssr::Ssr],
+    ) {
+        for i in 0..MAXSAT.min(input_ssr.len()).min(nav_ssr.len()) {
+            if input_ssr[i].update == 0 {
+                continue;
+            }
+            if input_ssr[i].iod[0] != input_ssr[i].iod[1] {
+                continue;
+            }
+            input_ssr[i].update = 0;
+            let sat = i as i32 + 1;
+            let (sys, prn) = satsys(sat);
+            let iode = input_ssr[i].iode;
+            let eph_matches = match sys {
+                NavSys::Gps | NavSys::Gal | NavSys::Qzs => {
+                    nav_eph.get(i).is_some_and(|eph| eph.iode == iode)
+                        || nav_eph
+                            .get(i + MAXSAT * 2)
+                            .is_some_and(|eph| eph.iode == iode)
+                }
+                NavSys::Glo => {
+                    let gi = (prn - 1).max(0) as usize;
+                    nav_geph.get(gi).is_some_and(|eph| eph.iode == iode)
+                        || nav_geph
+                            .get(gi + NSATGLO)
+                            .is_some_and(|eph| eph.iode == iode)
+                }
+                _ => true,
+            };
+            if !eph_matches {
+                continue;
+            }
+            nav_ssr[i] = Self::mcssr_to_nav_ssr(&input_ssr[i]);
+        }
+    }
+
+    /// fidelity: update_ssr — copy consistent input-side SSR corrections to
+    /// nav.ssr_ch[0] after the broadcast-IODE gate, consuming each update flag.
+    /// RTCM SSR decode remains a separate upstream-port gap, but the message
+    /// counter semantics are preserved here.
+    pub fn update_ssr(&mut self, index: usize) {
+        match self.format[index] {
+            STRFMT_UBX => Self::update_ssr_store(
+                &self.nav_eph,
+                &self.nav_geph,
+                &mut self.nav_ssr_ch,
+                &mut self.ubx[index].ssr,
+            ),
+            STRFMT_DGS => Self::update_ssr_store(
+                &self.nav_eph,
+                &self.nav_geph,
+                &mut self.nav_ssr_ch,
+                &mut self.dgs[index].ssr,
+            ),
+            STRFMT_QGC => Self::update_ssr_store(
+                &self.nav_eph,
+                &self.nav_geph,
+                &mut self.nav_ssr_ch,
+                &mut self.qgc[index].ssr,
+            ),
+            STRFMT_L6E => Self::update_ssr_store(
+                &self.nav_eph,
+                &self.nav_geph,
+                &mut self.nav_ssr_ch,
+                &mut self.l6e[index].ssr,
+            ),
+            STRFMT_RTCM2 | STRFMT_RTCM3 => {}
+            _ => Self::update_ssr_store(
+                &self.nav_eph,
+                &self.nav_geph,
+                &mut self.nav_ssr_ch,
+                &mut self.raw[index].ssr,
+            ),
+        }
+        self.nmsg[index][7] += 1;
+    }
+
+    /// server-scoped Rust adaptation of upstream decoderaw's once-only
+    /// init_mcssr(rtcm[0].time). All independent input-owned decoder stores are
+    /// anchored together so a restart cannot leak a stale week reference.
+    fn initialize_mcssr_week_ref(&mut self) {
+        if self.mcssr_init || self.rtcm[0].time.sec == 0 {
+            return;
+        }
+        let gt = self.rtcm[0].time;
+        for i in 0..3 {
+            mrtk_rcv::mcssr::init_mcssr(&mut self.raw[i].mcssr, gt);
+            mrtk_rcv::mcssr::init_mcssr(&mut self.ubx[i].mcssr, gt);
+            mrtk_rcv::mcssr::init_mcssr(&mut self.dgs[i].mcssr, gt);
+            mrtk_rcv::mcssr::init_mcssr(&mut self.qgc[i].mcssr, gt);
+            mrtk_rcv::mcssr::init_mcssr(&mut self.l6e[i].mc, gt);
+        }
+        self.mcssr_init = true;
     }
 
     fn unix_to_gtime(t: f64) -> Gtime {
@@ -588,12 +730,14 @@ impl RtkSvr {
         }
     }
 
-    /// fidelity: decoderaw observation/ephemeris/error lanes. Raw STRFMT_CLAS,
-    /// receiver-container CLAS L6 redirection and MADOCA L6D ret16 redirection
-    /// are wired; HAS/B2B service redirection remains a later lane.
+    /// fidelity: decoderaw observation/ephemeris/SSR lanes. Raw STRFMT_CLAS,
+    /// receiver-container CLAS L6 redirection, MADOCA L6D ret16 redirection and
+    /// MADOCA/raw-L6E SSR update are wired; HAS/B2B service redirection remains
+    /// a later lane.
     pub fn decoderaw(&mut self, index: usize) -> usize {
         let mut fobs = 0usize;
         let nb = self.nb[index].max(0) as usize;
+        self.initialize_mcssr_week_ref();
         let mut first_unconsumed = None;
         for i in 0..nb {
             let data = self.buff[index][i];
@@ -736,6 +880,7 @@ impl RtkSvr {
                     }
                     ret
                 }
+                STRFMT_L6E => mrtk_rcv::mcssr::input_qzssl6e(&mut self.l6e[index], data),
                 STRFMT_OEM4 | STRFMT_OEM3 | STRFMT_SS2 | STRFMT_CRES | STRFMT_JAVAD
                 | STRFMT_BINEX | STRFMT_SEPT => {
                     mrtk_rcv::input_raw(&mut self.raw[index], format, data)
@@ -768,7 +913,11 @@ impl RtkSvr {
                         self.update_eph(ephsat, ephset, index);
                     }
                     7 => self.nmsg[index][5] += 1,
-                    10 | 15 => self.nmsg[index][7] += 1,
+                    10 | 15 => {
+                        if self.rtksvr_ssr_applicable(index, ret) {
+                            self.update_ssr(index);
+                        }
+                    }
                     17 => self.nmsg[index][8] += 1,
                     -1 => self.nmsg[index][9] += 1,
                     _ => {}

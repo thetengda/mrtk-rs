@@ -1,5 +1,17 @@
 # mrtk-rs M0+M1 execution ledger
 
+## MADOCA/L6E ret15 SSR ownership/update fidelity（12-23——第三十五刀落地）
+
+- upstream `rtksvr_ssr_applicable` 对齐：`correction=gal-has(4)/bds-b2b(5)/southpan-pvs(7)` 时这些 decoder 独占 `nav.ssr_ch[0]`；CLAS context 存在时 MADOCA container ret15 与 raw `STRFMT_L6E` ret10 均不得覆盖 CLAS table。普通 receiver-container ret10/16 仍按 `l6_container` 跳过该 SSR 计数/复制车道
+- upstream `update_ssr` 对齐：input-side SSR `update` 只在 `iod[0]==iod[1]` 后消费；GPS/GAL/QZS 要求 current 或 previous broadcast ephemeris IODE 匹配，GLO 要求 current/previous GLO ephemeris IODE 匹配，CMP/SBS/IRN 按 upstream 不做 ephemeris gate；复制后写 `nav.ssr_ch[0]` 并每完成 SSR message 计 `nmsg[index][7]`
+- Rust ownership/type adaptation 登记：upstream 所有 input protocol 都向同一 `rtcm[index].ssr` 写，本端口既有 protocol decoder 分离在 `Raw/UbxInput/DgsInput/QgcInput/L6eInput`；rtksvr 在 update 边界选择对应 owner。rcv MADOCA SSR 表为 MAXCODE72/yaw-capable，nav positioning 表为 MAXCODE70，拷贝只截取 upstream shared `ssr_t` 对应子集，不改变 decoded values
+- upstream once-only `init_mcssr(rtcm[0].time)` 接入 production `decoderaw`。因 Rust 不再使用 upstream process-global mcssr channel，guard 登记为 server-scoped adaptation 并随 `rtksvrstart` reset；三输入各类 protocol decoder 一并锚定同一 rover time week
+- DGS production lane 补齐：无外部 test hook 时 `DgsInput` 现在使用自身 mcSSR/SSR store decode MADOCA L6E，并在 frame complete 后按 upstream `set_mcssr_ftag(tag)` 语义盖章；原显式 hook 车道保持给 rcv routing tests
+- red-green 证据：新增 golden 初版因 `rtksvr_ssr_applicable/update_ssr` public seam 不存在而编译失败（E0599）；落地后真实 `l6route_g5.sbf` 首个 ret15 将 sat3 IODE42 orbit/clock 复制入 `nav.ssr_ch[0]`，IODE-mismatched sat4 不复制，input-side update flag 被消费且 `nmsg[7]=1`。UBX `l6route_ubx_l6e.ubx`、DGS `l6route_dgs_l6e.dgs` 与由真实 SBF 抽出的 raw `STRFMT_L6E` byte stream 同样贯通；ownership matrix 与 iod-mismatch preservation regression 绿
+- conservation：aligned raw rover+CLAS replay regression 仍通过（max3d 0.000111）；DGS/negative decode focused tests 与 full workspace tests 全绿
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（144 suites, 369 passed）
+- 本刀范围只覆盖 MADOCA L6E SSR ret15/raw-L6E ret10 ownership/copy；MADOCA positioning consumption、HAS/B2B page routing、RTCM3 SSR decoder/storage、station antenna mirror、UBX observation lanes、完整 2ch measurement merge/pbslip[ch]、console/NMEA/stat 仍后续
+
 ## MADOCA/L6D ret16 realtime redirection fidelity（12-23——第三十四刀落地）
 
 - upstream `rtksvrthread` 对齐：`l6_container` input 的 ret16 不再是孤立 decode 产物，而是 250-byte L6D frame；按 frame byte4 PRN 经 L6 PRN table 选择 MADOCA iono slot（200→0/201→1），首个有效 raw/rover time 只锚定一次 GPST week，随后逐字节 feed `input_qzssl6d`

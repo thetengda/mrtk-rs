@@ -104,6 +104,12 @@ pub struct RtkSvr {
     pub dgs: Box<[mrtk_rcv::dgs::DgsInput]>,
     /// dedicated QGC byte-machine state for QGC frames plus embedded RTCM3
     pub qgc: Box<[mrtk_rcv::qgc::QgcInput]>,
+    /// dedicated raw QZSS L6E byte-machine state
+    pub l6e: Box<[mrtk_rcv::mcssr::L6eInput]>,
+    /// server-scoped adaptation of upstream decoderaw's once-only init_mcssr
+    /// guard. Rust owns one decoder per input instead of upstream's process-global
+    /// mcssr channel, so the guard resets with the server lifecycle.
+    pub mcssr_init: bool,
     pub sstat: Sstat,
     pub ftime: [Gtime; 3],
     pub files: [String; 3],
@@ -196,6 +202,13 @@ impl RtkSvr {
             .into_boxed_slice()
     }
 
+    fn decoder_l6e_state() -> Box<[mrtk_rcv::mcssr::L6eInput]> {
+        (0..3)
+            .map(|_| mrtk_rcv::mcssr::L6eInput::default())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
     fn with_decoder_state(raw: Box<[Raw]>, rtcm: Box<[Rtcm]>) -> Self {
         RtkSvr {
             state: 0,
@@ -228,6 +241,8 @@ impl RtkSvr {
             ubx: Self::decoder_ubx_state(),
             dgs: Self::decoder_dgs_state(),
             qgc: Self::decoder_qgc_state(),
+            l6e: Self::decoder_l6e_state(),
+            mcssr_init: false,
             sstat: Sstat::default(),
             ftime: [Gtime::default(); 3],
             files: std::array::from_fn(|_| String::new()),

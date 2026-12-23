@@ -105,6 +105,7 @@ impl RtkSvr {
             self.ubx[i] = mrtk_rcv::ubx::UbxInput::default();
             self.dgs[i] = mrtk_rcv::dgs::DgsInput::default();
             self.qgc[i] = mrtk_rcv::qgc::QgcInput::default();
+            self.l6e[i] = mrtk_rcv::mcssr::L6eInput::default();
             self.configure_raw_signal_options(i);
             mrtk_rtcm::rtcm::init_rtcm(&mut self.rtcm[i]);
         }
@@ -129,6 +130,7 @@ impl RtkSvr {
             self.clas = None;
         }
         self.clas_router = mrtk_clas::route::ClasRouter::new();
+        self.mcssr_init = false;
         /* fidelity: rtksvrstart MADOCA iono allocation — stale decoder/store
         state is dropped on every restart, then reallocated only for
         CORR_QZS_MADOCA(3) + ionocorr + IONOOPT_EST(4). */

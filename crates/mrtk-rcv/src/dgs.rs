@@ -78,6 +78,11 @@ pub struct DgsInput {
     /// fidelity: raw->ephsat — satellite of the last routed frame header PRN
     pub ephsat: i32,
     pub last_flag: u8,
+    /// upstream MADOCA L6E decoder state. Upstream shares the global mcssr
+    /// channel through rtcm_t; Rust keeps the store with this input owner, as
+    /// in the UBX/QGC/SBF container decoders.
+    pub mcssr: crate::mcssr::Mcssr,
+    pub ssr: Vec<crate::mcssr::Ssr>,
 }
 
 impl Default for DgsInput {
@@ -91,6 +96,8 @@ impl Default for DgsInput {
             l6frame: [0; 250],
             ephsat: 0,
             last_flag: 0,
+            mcssr: crate::mcssr::Mcssr::default(),
+            ssr: vec![crate::mcssr::Ssr::default(); crate::mcssr::MAXSAT],
         }
     }
 }
@@ -143,6 +150,25 @@ impl DgsInput {
         self.l6frame.copy_from_slice(dgs.l6);
         self.ephsat = crate::mcssr::satno(crate::mcssr::SYS_QZS, hdr.prn as i32);
         let is_l6d = hdr.prn <= 202;
-        decode_qzss_l6frame(dgs.l6, is_l6d, self.l6tag, l6e_decode)
+        if l6e_decode.is_some() {
+            return decode_qzss_l6frame(dgs.l6, is_l6d, self.l6tag, l6e_decode);
+        }
+        /* production lane: upstream decode_dgs_l6 feeds the completed frame to
+        the MADOCA decoder after stamping its receiver time tag. Rust owns that
+        decoder in the input object, so move the fields out only for the duration
+        of the decode hook call. */
+        self.mcssr.ftag = self.l6tag;
+        let mut mc = std::mem::take(&mut self.mcssr);
+        let mut ssr_store = std::mem::take(&mut self.ssr);
+        let ret = {
+            let mut l6e = |fr: &[u8]| -> i32 {
+                crate::mcssr::decode_qzss_l6emsg(&mut mc, fr, &mut ssr_store)
+            };
+            let hook: Option<&mut crate::l6route::L6eHook> = Some(&mut l6e);
+            decode_qzss_l6frame(dgs.l6, is_l6d, self.l6tag, hook)
+        };
+        self.mcssr = mc;
+        self.ssr = ssr_store;
+        ret
     }
 }

@@ -118,13 +118,21 @@
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
 
+**P2 第三十五刀状态（12-23 MADOCA/L6E ret15 SSR ownership/update 落地）**：
+- upstream `rtksvr_ssr_applicable/update_ssr` 对齐：HAS/B2B/PVS correction owner 与 CLAS owner gate、orbit/clock iod consistency、current/previous broadcast IODE gate、`nav.ssr_ch[0]` copy 与 `nmsg[7]` 计数全部接入 realtime `decoderaw`
+- production input ownership adaptation 登记：Rust protocol decoder SSR stores 分离在 Raw/UBX/DGS/QGC/raw-L6E state，update boundary 按 format 选择；DGS production lane 现在无外部 hook 也会用自身 store decode L6E SSR
+- upstream once-only `init_mcssr(rtcm[0].time)` 接入；Rust 登记为 server-scoped adaptation（替代 upstream process-global mcssr channel）并随 start reset
+- regression：真实 SBF/UBX/DGS container 首个 ret15 与由真实 SBF 抽出的 raw `STRFMT_L6E` stream 均把 sat3 IODE42 orbit/clock 贯通到 `nav.ssr_ch[0]`；IODE mismatch negative、iod mismatch update preservation、CLAS/HAS/B2B/PVS ownership matrix 全绿
+- conservation：aligned raw rover+CLAS replay max3d 0.000111 不变；full workspace tests 144 suites/369 passed 全绿
+- 剩余：MADOCA positioning consumption、HAS/B2B page routing、RTCM3 SSR decoder/storage、station antenna mirror、UBX observation lanes、完整 2ch measurement merge/pbslip[ch]、console/NMEA/stat
+
 **P2 第三十四刀状态（12-23 MADOCA/L6D ret16 redirection 落地）**：
 - upstream `rtksvrthread` MADOCA iono redirection 对齐：container input 的 ret16 整帧按 L6 header PRN 200/201 路由到 per-PRN `mdciono` slot；首个有效 rover/raw time 只锚定一次 GPST week，250 container bytes 全量 feed，completed valid region 拷贝入 `nav.pppiono` 后按 upstream 清空 decoder-side `rvalid/avalid/sat.t0`
 - `rtksvrstart` lifecycle 对齐：`CORR_QZS_MADOCA(3)+ionocorr+IONOOPT_EST(4)` 才分配 `mdciono` 与 `nav.pppiono`；restart 时旧 decoder/store 先失效，不满足条件保持空
 - 解码器 fidelity 连锁修复：MT1 coverage 的 8-bit Region ID 原先只跳过未存，导致所有 region 落 rid0；现按 upstream 写入 `mdcl6d->rid`
 - red-green regression：真实 `l6route_iono.sbf` production `decoderaw` 实现前 `nav.pppiono` 无 region；落地后 Region ID 1/3/4 分别入对应 slot，store 内 valid area 与 satellite STEC timestamp 贯通，decoder-side post-copy invalidation、allocation contract 与 restart state reset 均由 public rtksvr seam 断言
 - conservation：aligned raw rover+CLAS replay regression、container CLAS lane 与 full workspace tests 守恒
-- 剩余：MADOCA positioning consumption（`miono_get_corr` 入 PPP）、MADOCA L6E SSR ret15 service redirection、HAS/B2B、station antenna mirror、UBX observation lanes、完整 2ch measurement merge/pbslip[ch]、console/NMEA/stat
+- 剩余：MADOCA positioning consumption（`miono_get_corr` 入 PPP）、HAS/B2B、station antenna mirror、UBX observation lanes、完整 2ch measurement merge/pbslip[ch]、console/NMEA/stat
 
 **P2 第三十三刀状态（12-23 QGC embedded RTCM mirror 落地）**：
 - upstream `rtcm_to_raw` 对齐：QGC embedded RTCM3 completed observation/time 与 ephemeris 从内部 RTCM decode store mirror 到 receiver-raw lane，`decoderaw/update_obs/update_eph` 可消费
