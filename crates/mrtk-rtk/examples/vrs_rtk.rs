@@ -68,14 +68,17 @@ fn main() {
     opts.prnionomax = 0.05;
     // fidelity: upstream vrs conf iono_time_const=10.0 — Gauss-Markov decay
     opts.beta = 10.0;
-    // fix-and-hold implemented (holdamb wiring) but NOT enabled: activation
-    // regressed fixed 3460->89 (12-23 experiment) — hold constraint poisons the
-    // filter; release-lifecycle/reference-selection interaction needs
-    // full-capacity diagnosis. upstream vrs default is fix-and-hold, so this
-    // remains an on-record fidelity gap (NFREQ3_PLAN.md)
-    if std::env::var("VRS_FIXHOLD").is_ok() {
+    // fix-and-hold: upstream vrs default (minfix=1). pre-iono-state activation
+    // poisoned the filter (fixed 3460->89 — premature wrong-lane fixes anchored
+    // forever); post float-quality cure the same configuration is bit-identical
+    // to no-hold on this dataset (12-23 experiment) — the upstream default is
+    // now enabled in force. VRS_NOFIXHOLD reverses for forensics.
+    if std::env::var("VRS_NOFIXHOLD").is_err() {
         opts.fixhold = true;
-        opts.minfix = 30;
+        opts.minfix = std::env::var("MINFIX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
         opts.elmaskhold = 30.0f64.to_radians();
     }
     opts.elmaskar = 20.0f64.to_radians();
