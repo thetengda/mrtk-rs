@@ -143,7 +143,6 @@ dependencies = [
  "mrtk-io",
  "mrtk-models",
  "mrtk-nav",
- "mrtk-ppp",
  "mrtk-rcv",
  "mrtk-rtk",
  "mrtk-spp",

@@ -249,7 +249,13 @@ pub fn ddres_single_channel(
                     out.rj.push(varerr_fn(o.sys, o.azel[1], 0, f as i32));
                 } else {
                     out.resp.push((satj, f - nf, v));
-                    out.vsat.push((satj, f - nf));
+                    // fidelity: upstream ssat.vsat is a boolean set, not a
+                    // per-residual count. Duplicate pushes here made the
+                    // once-per-epoch lock increment run several times and
+                    // opened AR two to three epochs early.
+                    if !out.vsat.iter().any(|&(s2, f2)| s2 == satj && f2 == f - nf) {
+                        out.vsat.push((satj, f - nf));
+                    }
                     out.ri.push(varerr_fn(
                         obs[ii].sys,
                         obs[ii].azel[1],

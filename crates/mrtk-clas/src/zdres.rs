@@ -48,6 +48,74 @@ pub fn model_rows(r: f64, dts: f64, corr: &CorrMeas) -> (f64, f64) {
     (base + corr.cpc, base + corr.prc)
 }
 
+/// phase windup in cycles for CLAS corrected measurements. fidelity: the
+/// local windupcorr in mrtk_clas_osr.c, not the yaw-attitude model used by
+/// conventional PPP: satellite yaw is approximated from orbital velocity plus
+/// Earth rotation, and the receiver basis is east/north from xyz2enu. The two
+/// models differ by several centimetres of carrier range on QZSS and decide
+/// narrow PAR validations.
+pub fn phase_windup_clas(rs6: &[f64; 6], rr: &[f64; 3], phw: &mut f64) -> f64 {
+    fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+    fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+    fn normv(a: [f64; 3]) -> Option<[f64; 3]> {
+        let n = dot(a, a).sqrt();
+        (n > 0.0).then(|| [a[0] / n, a[1] / n, a[2] / n])
+    }
+    let Some(ek) = normv([rr[0] - rs6[0], rr[1] - rs6[1], rr[2] - rs6[2]]) else {
+        return *phw;
+    };
+    let Some(ezs) = normv([-rs6[0], -rs6[1], -rs6[2]]) else {
+        return *phw;
+    };
+    const OMGE: f64 = 7.2921151467e-5;
+    let omega_cross_r = [-OMGE * rs6[1], OMGE * rs6[0], 0.0];
+    let Some(ess) = normv([
+        rs6[3] + omega_cross_r[0],
+        rs6[4] + omega_cross_r[1],
+        rs6[5] + omega_cross_r[2],
+    ]) else {
+        return *phw;
+    };
+    let Some(eys) = normv(cross(ezs, ess)) else {
+        return *phw;
+    };
+    let exs = cross(eys, ezs);
+
+    let pos = mrtk_core::coord::ecef2pos(rr);
+    let (sinlat, coslat) = (pos[0].sin(), pos[0].cos());
+    let (sinlon, coslon) = (pos[1].sin(), pos[1].cos());
+    let exr = [-sinlon, coslon, 0.0];
+    let eyr = [-sinlat * coslon, -sinlat * sinlon, coslat];
+    let eks = cross(ek, eys);
+    let ekr = cross(ek, eyr);
+    let mut ds = [0.0; 3];
+    let mut dr = [0.0; 3];
+    for i in 0..3 {
+        ds[i] = exs[i] - ek[i] * dot(ek, exs) - eks[i];
+        dr[i] = exr[i] - ek[i] * dot(ek, exr) + ekr[i];
+    }
+    let nds = dot(ds, ds).sqrt();
+    let ndr = dot(dr, dr).sqrt();
+    if nds == 0.0 || ndr == 0.0 {
+        return *phw;
+    }
+    let cosp = (dot(ds, dr) / nds / ndr).clamp(-1.0, 1.0);
+    let mut ph = cosp.acos() / (2.0 * std::f64::consts::PI);
+    if dot(ek, cross(ds, dr)) < 0.0 {
+        ph = -ph;
+    }
+    *phw = ph + (*phw - ph + 0.5).floor();
+    *phw
+}
+
 // fidelity: shapiro relativistic correction — posopt[7] gated upstream
 pub fn shapiro(rs: &[f64; 6], rr: &[f64; 3]) -> f64 {
     let r1 = (rs[0] * rs[0] + rs[1] * rs[1] + rs[2] * rs[2]).sqrt();

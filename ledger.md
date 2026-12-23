@@ -1,5 +1,20 @@
 # mrtk-rs M0+M1 execution ledger
 
+## CLAS phase-windup/AR bookkeeping fidelity（12-23——第二十刀落地）
+
+**落地**：
+- CLAS corrected-measurement phase windup 改用 upstream `mrtk_clas_osr.c::windupcorr` 本地模型：satellite yaw 由 orbit velocity+Earth rotation 近似，receiver basis 是 `xyz2enu` 的 east/north；不再误用 conventional PPP 的 yaw-attitude `phase_windup`
+- realtime/postprocessing PPP-RTK 两条测量组装车道共用该 CLAS windup；`mrtk-ppprtk` 不再依赖 `mrtk-ppp`
+- `ddres` 的 `vsat` 恢复 upstream boolean-set 语义：phase scan 已标记的同一 `(sat,freq)` 不在 code row 重复计数，避免每历元 lock 多重递增并提前 2-3 历元打开 AR
+- `ppp_rtk_epoch` epoch 开头清空全部 `ssat.vsat`，与 upstream `ppp_rtk_pos` 在 `udstate_ppp` 前重置 measurement validity 的顺序一致
+**验证实录**：
+- upstream trace `OSRRES` 直接对照：day349 TOW5717 的 GPS/Galileo/QZSS `pbias/cbias/trop/iono/antr/relatv/wupL/CPC/PRC` 在 0.001m 显示精度内逐项一致；修正前 Rust windup 符号/量级错误（例 G02 L1 upstream -0.027m、Rust +0.032m；J01 upstream -0.004m、Rust +0.048m），修正后全部对齐
+- `vsat` 去重后 aligned replay AR opening 从 5719 回到 upstream 的 5722；covariance `sdn/sde/sdu` 在 5717-5722 与 upstream oracle 显示精度逐位一致（除 5721 `sde` 末位 0.0001）
+- 提交前全 workspace 验证：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（334 passed/0 failed）；`cargo check -p mrtk-ppprtk --examples` 通过
+**延期/注意**：
+- aligned replay 仍未收官：PAR ratio 已显著贴近 upstream，但 5723 的 nb6 子集仍可能越过窄阈值；这是 cm 级 float-state lottery，不应通过禁用 PAR 或调阈值伪造一致
+- correction/stream dropout 与 wrong-AR tail 仍在 task29；upstream x10 自身多次 replay 的首个 fix epoch 可差 1 epoch， exact fix-sequence oracle 边界需在 TASKS/RTKSVR_PLAN 明确
+
 ## PPP-RTK measurement/filter fidelity corrections（12-23——第十九刀落地）
 
 **落地**：

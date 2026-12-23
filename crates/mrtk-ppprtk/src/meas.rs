@@ -16,6 +16,7 @@ use mrtk_clas::interp::{get_sttv, trop_data_ratio, StecSeries};
 use mrtk_clas::isb::IsbTable;
 use mrtk_clas::oload::ClasOload;
 use mrtk_clas::satcorr::{update_sis_state, SisSample, SisState};
+use mrtk_clas::zdres::phase_windup_clas;
 use mrtk_clas::zdres::{
     adjust_epoch_hop_flag, assemble_corrections, model_rows, prectrop_apply, shapiro, CorrMeas,
 };
@@ -27,7 +28,6 @@ use mrtk_models::geoid::geoidh;
 use mrtk_models::tides::{enu2ecef_geocentric, tide_oload, tidedisp};
 use mrtk_nav::satpos::NavSys;
 use mrtk_nav::{eph::Eph, ephclk::ephclk_with, satpos::satpos_eph, Nav};
-use mrtk_ppp::ppp::phase_windup;
 
 use crate::ddres::DdresObs;
 use crate::detslp::SlipObs;
@@ -738,7 +738,7 @@ impl MeasAssembler {
                 }
             }
             let wup = if posopt[2] != 0 {
-                phase_windup(time, &rs6, &rr_geo, &mut self.phw[isat])
+                phase_windup_clas(&rs6, &rr_geo, &mut self.phw[isat])
             } else {
                 0.0
             };

@@ -1756,7 +1756,7 @@ fn main() {
                 // fidelity: windupcorr — phase windup continuity per satellite
                 let rs6 = [sp.rs[0], sp.rs[1], sp.rs[2], 0.0, 0.0, 0.0];
                 let phw = phw_map.entry(o.sat).or_insert(0.0);
-                let wup_cyc = mrtk_ppp::ppp::phase_windup(time, &rs6, &rr_geo, phw);
+                let wup_cyc = mrtk_clas::zdres::phase_windup_clas(&rs6, &rr_geo, phw);
                 let wup_l = if std::env::var("NO_WUP").is_ok() {
                     0.0
                 } else {

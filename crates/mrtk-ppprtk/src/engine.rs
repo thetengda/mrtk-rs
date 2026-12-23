@@ -241,6 +241,13 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
         inp.time_gps_s - eng.prev_time
     };
     eng.tt = tt;
+    // fidelity: ppp_rtk_pos resets per-epoch measurement validity before the
+    // time update; ddres then marks only satellites usable in this epoch. If
+    // stale vsat bits persist, ddmat/PAR keep long-gone satellites in the AR
+    // search and the exclusion lottery no longer matches upstream.
+    for ss in eng.ssat.iter_mut() {
+        ss.vsat.fill(false);
+    }
     // ---- time update chain (fidelity: udstate_ppp order — pos/trop/iono/bias)
     let fresh = udpos(
         &mut eng.x,
