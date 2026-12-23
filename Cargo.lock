@@ -211,6 +211,7 @@ name = "mrtk-stream"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "mrtk-rcv",
 ]
 
 [[package]]
