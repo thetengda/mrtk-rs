@@ -1,8 +1,9 @@
 //! golden: aligned realtime raw rover + CLAS multi-stream replay.
 //! Fixture: day-349 NetR9 BINEX rover and raw L6 CLAS stream, both clipped to
 //! the same 2019-12-15 01:35:00 replay start. The upstream oracle is the
-//! causal 122-epoch prefix of upstream `mrtk run` at x10; x2 produces the
-//! same Q/ns transitions and sub-mm positions, so the fixture is pacing-robust.
+//! causal 122-epoch prefix of upstream `mrtk run` at x10. Upstream x2 produces
+//! the same Q/ns transitions and sub-mm positions; the Rust oracle lane uses x2
+//! because debug-build throughput otherwise changes wall-clock replay pacing.
 
 use mrtk_rtksvr::config::load_config_str;
 use mrtk_rtksvr::svr::RtkSvr;
@@ -75,7 +76,6 @@ fn rows(path: &std::path::Path) -> Vec<Row> {
 }
 
 #[test]
-#[ignore = "WIP: realtime correction pacing oracle not yet parity-matched"]
 fn golden_rtksvr_aligned_raw_clas_replay() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
@@ -91,6 +91,7 @@ fn golden_rtksvr_aligned_raw_clas_replay() {
             ));
             let template =
                 std::fs::read_to_string(dir.join("conf349_aligned.template.toml")).unwrap();
+            let template = template.replace("::x10", "::x2");
             let text = template
                 .replace("{{WORK349}}", work349().to_str().unwrap())
                 .replace("{{FIXTURE}}", dir.to_str().unwrap())
@@ -99,7 +100,7 @@ fn golden_rtksvr_aligned_raw_clas_replay() {
             let mut svr = RtkSvr::new();
             svr.start_with_config(&cfg).unwrap();
 
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(70);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
             loop {
                 let n = rows(&out).len();
                 if n >= 122 || std::time::Instant::now() >= deadline {
@@ -136,8 +137,8 @@ fn golden_rtksvr_aligned_raw_clas_replay() {
                 &max_qseq[..max_qseq.len().min(8)]
             );
             assert!(
-                max3d < 0.20,
-                "position currently within 20 cm exploratory gate; worst {:?}",
+                max3d < 0.001,
+                "position within upstream x2/x10 sub-mm replay envelope; worst {:?}",
                 worst
             );
             eprintln!("aligned replay max3d={:.6} worst={:?}", max3d, worst);

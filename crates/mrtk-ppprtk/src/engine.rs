@@ -1065,7 +1065,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         let pairs = ddmat(
             &eng.x,
             &eng.layout,
-            &eng.ssat,
+            &mut eng.ssat,
             nf,
             inp.elmaskar,
             inp.glomodear,
@@ -1474,7 +1474,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                             let pairs2 = ddmat(
                                 &eng.x,
                                 &eng.layout,
-                                &eng.ssat,
+                                &mut eng.ssat,
                                 nf,
                                 inp.elmaskar,
                                 inp.glomodear,
@@ -1555,6 +1555,19 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                 }
                 let mut postfix_chi = f64::INFINITY;
                 if ar_success {
+                    // fidelity: restamb increments the lock/AR count of every
+                    // reference and pair member as soon as the ratio test passes,
+                    // even if nonlinear fixed validation later rejects the FIX.
+                    // On a ratio-pass epoch fixed satellites can therefore gain
+                    // two lock counts upstream: one in the measurement epilogue
+                    // and one here.
+                    for ss in eng.ssat.iter_mut() {
+                        for fr in 0..nf.min(ss.lock.len()).min(ss.fix.len()) {
+                            if ss.fix[fr] == 2 {
+                                ss.lock[fr] += 1;
+                            }
+                        }
+                    }
                     let exact = inp.reassemble.and_then(|re| {
                         exact_postfix_chi(
                             &eng.layout,
@@ -1695,45 +1708,6 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                 psat,
                 eng.x.get(ii).copied().unwrap_or(0.0)
             );
-        }
-    }
-    // experiment: upstream fix-and-hold self-reinforcement — while the fix
-    // flags persist, re-apply the hold constraints each epoch even when the
-    // fresh AR fails; the pinned integers keep the solution in the validated
-    // region instead of letting process noise drift it out (ledger: pinning
-    // dilution). REHOLD=epochs since last fix to keep reinforcing
-    if eng.sol.stat != SOLQ_FIX {
-        // fidelity: upstream claslib modear=fix-and-hold — the hold constraints
-        // re-apply every epoch while the fix flags persist (default on;
-        // NO_REHOLD disables for forensic comparison; REHOLD=n overrides window)
-        let rehold_env = std::env::var("REHOLD").unwrap_or_else(|_| "30".to_string());
-        if std::env::var("NO_REHOLD").is_err() {
-            let window: i32 = rehold_env.parse().unwrap_or(30);
-            let has_fixed_pairs = eng.ssat.iter().any(|ss| ss.fix.iter().any(|&f| f >= 2));
-            let xa_valid = eng.xa.first().copied().unwrap_or(0.0).abs() > 1.0;
-            if window > 0 && has_fixed_pairs && xa_valid && eng.float_count <= window as usize {
-                let xa_copy = eng.xa.clone();
-                let layout_ref = &eng.layout;
-                let mut x_vec = eng.x.clone();
-                let mut p_vec = eng.p.clone();
-                let nheld = crate::resamb::holdamb(
-                    &mut x_vec,
-                    &mut p_vec,
-                    &xa_copy,
-                    &mut eng.ssat,
-                    layout_ref,
-                    nf,
-                    inp.elmaskhold,
-                    inp.varholdamb,
-                );
-                if nheld > 0 {
-                    eng.x = x_vec;
-                    eng.p = p_vec;
-                    if std::env::var("HOLD_DEBUG").is_ok() {
-                        eprintln!("rehold nheld={}", nheld);
-                    }
-                }
-            }
         }
     }
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240053.0).contains(&inp.time_gps_s) {

@@ -1,5 +1,20 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime aligned replay exact sequence/AR bookkeeping fidelity（12-23——第二十五刀落地）
+
+**落地**：
+- `ddmat` 恢复 upstream 的 mutation 语义：每次 AR attempt 先清空全部 `fix` flags，再按当前候选重写 invalid/candidate/reference-member（0/1/2）；partial-AR 临时 trial 的 stale flags 不再泄漏到 `restamb/holdamb`
+- `restamb` 恢复 upstream 在 ratio validation 通过后立即增加 lock/AR count 的语义：按最终 `fix==2` 状态逐卫星/频点加一，即使 nonlinear fixed validation 之后拒绝 FIX 也保留该计数；不再等 FIX 成立才计数
+- 删除非 upstream 的 REHOLD 默认实验：upstream 只在当次 ratio-pass 且 post-fix hold chi 通过时执行 `holdamb`， fresh AR 失败后不会每历元重复加压同一个 pseudo-measurement 约束。删除后 aligned replay 精度反而从 0.551mm 收敛到 0.111mm
+- `golden_rtksvr_aligned_replay_utest` 从 ignored WIP 转为常规 regression；canonical replay speed 改为 x2，position gate 从 20cm exploratory 收紧到 1mm
+**验证实录**：
+- replay349 x2：122/122 epochs 的 `(Q,ns)` 与 upstream x10 oracle 完全一致；max3d `0.000111m`（TOW5775，Q 同为 FIX）。correction generation activation 与 upstream 同为 TOW5747/5776/5806，原先 5745/5775/5805 早激活消失
+- upstream 自身 x2/x10 对照此前已证明 `(Q,ns)` 序列一致、位置仅 sub-mm envelope，因此 x2 是合法 upstream-verified oracle lane；不是降低判据
+- x10 下 Rust 曾早激活 correction 的机理定位为实时回放调度 artifact：fixture 首部约 37s rover 数据集中在 tick0 burst，debug-build CPU throughput 与 wall-clock correction arrival 耦合；CSSR decode completion byte positions 已与 upstream probe 逐位一致，排除 bit-width/decode-order bug
+**延期/注意**：
+- realtime replay 本质仍受 wall-clock pacing 影响；x2 regression 是 upstream-verified parity lane，不声称 debug x10 在所有宿主负载下确定性一致
+- MAXREF reference retry、`pbslip`、SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat 仍按队列后续
+
 ## realtime nonlinear validation/floatcnt fidelity（12-23——第二十四刀前置落地）
 
 **落地**：

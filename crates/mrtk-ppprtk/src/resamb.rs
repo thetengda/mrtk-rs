@@ -74,7 +74,7 @@ pub struct DdPairs {
 pub fn ddmat(
     x: &[f64],
     layout: &StateLayout,
-    ssat: &[SsatAr],
+    ssat: &mut [SsatAr],
     nf: usize,
     elmaskar: f64,
     glomodear: i32,
@@ -83,6 +83,12 @@ pub fn ddmat(
     let na = layout.nr();
     let mut ind_i = Vec::new();
     let mut ind_j = Vec::new();
+    // fidelity: ddmat rewrites the fix flags on every AR attempt. Failed
+    // candidates are 1, reference/pair members 2; stale flags from a prior
+    // epoch or prior partial-AR trial must not leak into restamb/holdamb.
+    for ss in ssat.iter_mut() {
+        ss.fix.fill(0);
+    }
     for m in 0..6usize {
         if m == 1 && glomodear == 0 {
             continue;
@@ -93,7 +99,7 @@ pub fn ddmat(
         for f in 0..nf {
             // find the reference satellite for this system-freq
             let mut iref: Option<usize> = None;
-            for (si, ss) in ssat.iter().enumerate() {
+            for (si, ss) in ssat.iter_mut().enumerate() {
                 let i = layout.ib(si + 1, f);
                 if x.get(i).copied().unwrap_or(0.0) == 0.0
                     || !ssys_match(ss.sys, m)
@@ -105,12 +111,14 @@ pub fn ddmat(
                     && ss.slip.get(f).copied().unwrap_or(0) & 2 == 0
                     && ss.el >= elmaskar
                 {
+                    ss.fix[f] = 2;
                     iref = Some(si);
                     break;
                 }
+                ss.fix[f] = 1;
             }
             let Some(ri) = iref else { continue };
-            for (sj, ss) in ssat.iter().enumerate() {
+            for (sj, ss) in ssat.iter_mut().enumerate() {
                 if sj == ri {
                     continue;
                 }
@@ -127,9 +135,12 @@ pub fn ddmat(
                 {
                     ind_i.push(layout.ib(ri + 1, f) - na);
                     ind_j.push(layout.ib(sj + 1, f) - na);
+                    ss.fix[f] = 2;
                     if std::env::var("PAIRDBG").is_ok() {
                         eprintln!("pair m={} f={} ref={} mem={}", m, f, ri + 1, sj + 1);
                     }
+                } else {
+                    ss.fix[f] = 1;
                 }
             }
         }
@@ -427,9 +438,15 @@ mod tests {
             ssat[s - 1].vsat = vec![true, true];
             ssat[s - 1].el = 0.5;
         }
-        let pairs = ddmat(&x, &layout, &ssat, 2, 0.1, 1, 1);
+        ssat[2].fix[0] = 3;
+        ssat[3].fix[0] = 3;
+        let pairs = ddmat(&x, &layout, &mut ssat, 2, 0.1, 1, 1);
         assert_eq!(pairs.nb, 2, "sat1 anchors, sat2/sat3 pair");
         assert_eq!(pairs.ind_i.len(), 2);
+        assert_eq!(ssat[0].fix[0], 2, "reference is a fix candidate");
+        assert_eq!(ssat[1].fix[0], 2, "pair member is a fix candidate");
+        assert_eq!(ssat[2].fix[0], 2, "stale hold flag is rewritten");
+        assert_eq!(ssat[3].fix[0], 0, "non-candidate stale flag is cleared");
     }
 }
 
