@@ -73,6 +73,13 @@
 - 测试：确定性 decode→position 车道 + 自治 server-thread 文件输入→stream3 solution file 车道；上游 oracle 容差门、信号选择槽位、输出头/行数/Q/ns 全绿
 - 明确延期：covariance `qr`（soltocov/covenu 链）、null solution 1Hz、SOLF_STAT/outsolexs/monitor、base average、periodic command/NMEA、完整 rtkpos 多模式引擎、SPP 残差 bit-parity 定罪
 
+**第六刀落地——rtkrcv conf/toml 流配置闭环（12-23）**：
+- upstream rtkrcv 双表加载语义移植：同一配置文件分别经 sysopts（处理/输出/文件选项）与 application-local rcvopts（server/stream/console/command-file 选项）加载；`RcvOptions` 保留 upstream 默认值，TOML/legacy conf 均走 legacy key 目标语义
+- TOML stream/server 映射接通：`streams.input.*`/`streams.output.*`/`streams.log.*` 的 type/path/format、`server.cycle_ms/buffer_size`、console passwd/timetype/soltype/solflag、`files.cmd_file_*` 均有 Rust 存储目标；`start_with_config` 在 start 前排执行 `finalize+apply_obsdef`、NMEA lat/lon/deg→ECEF、correction format 8→SP3 兼容
+- fidelity 修正：`positioning.systems` 的 SBAS/GLONASS bit 原先互错（SBAS=0x02/GLO=0x04）；mrtk-stream `STR_FTP/STR_HTTP` 常量由错误的 11/12 改 upstream 7/8，并补齐 full stream-type enum
+- 验证：真实 TOML 文件→`load_config_file`→`start_with_config`→time-tagged MALIB SBF replay→stream3 solution file；8/8 历元 ns=14、Q=5，upstream oracle 对照 max N 0.009m/E 0.019m/U 0.046m；原 positioning 测试 oracle 门同步收紧到该 cm 级事实
+- 明确延期：全局 stream timeout/reconnect/swap options、solution output `SolOpt.posf` 格式选择、command-file readcmd/periodic command、console/monitor/antenna/DCB/geoid 辅助文件、save/restart 修改语义
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

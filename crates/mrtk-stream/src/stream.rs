@@ -1,10 +1,19 @@
 //! fidelity: src/stream/mrtk_stream.c core — stream_t counters and FTP/HTTP
 //! path decoding. Network thread machinery lands with the consumers that need it.
 
+pub const STR_NONE: i32 = 0;
 pub const STR_SERIAL: i32 = 1;
 pub const STR_FILE: i32 = 2;
-pub const STR_FTP: i32 = 11;
-pub const STR_HTTP: i32 = 12;
+pub const STR_TCPSVR: i32 = 3;
+pub const STR_TCPCLI: i32 = 4;
+pub const STR_NTRIPSVR: i32 = 5;
+pub const STR_NTRIPCLI: i32 = 6;
+pub const STR_FTP: i32 = 7;
+pub const STR_HTTP: i32 = 8;
+pub const STR_NTRIPCAS: i32 = 9;
+pub const STR_UDPSVR: i32 = 10;
+pub const STR_UDPCLI: i32 = 11;
+pub const STR_MEMBUF: i32 = 12;
 pub const STR_MODE_R: i32 = 1;
 pub const STR_MODE_W: i32 = 2;
 pub const STR_MODE_RW: i32 = 3;

@@ -116,18 +116,17 @@ fn golden_rtksvr_spp_writesol_closed_loop() {
                 "stationary receiver solutions remain epoch-to-epoch coherent"
             );
             /* Upstream MRTKLIB rtkrcv oracle on the same compact stream and
-            signal selection. The first lane is close but not yet bit-parity:
-            horizontal residual is dominated by the remaining SPP measurement
-            model/sigplan differences and is ledgered as an explicit exception. */
+            signal selection. Residuals are cm-level but not bit-parity; the
+            remaining arithmetic-order/numerics difference is ledgered. */
             let reference = upstream_if_reference();
             assert_eq!(reference.len(), 8);
             for (i, refr) in reference.iter().enumerate() {
                 let got = llh(&svr.solbuf[i].rr);
                 assert_eq!(svr.solbuf[i].ns as f64, refr[3], "epoch {i} ns");
                 assert!(
-                    (got[0].to_degrees() - refr[0]).abs() < 2.0e-5
-                        && (got[1].to_degrees() - refr[1]).abs() < 2.0e-5
-                        && (got[2] - refr[2]).abs() < 1.0,
+                    (got[0].to_degrees() - refr[0]).abs() < 3.0e-7
+                        && (got[1].to_degrees() - refr[1]).abs() < 3.0e-7
+                        && (got[2] - refr[2]).abs() < 0.1,
                     "epoch {i} against upstream rtkrcv oracle: got {:?}, reference {:?}",
                     got,
                     refr

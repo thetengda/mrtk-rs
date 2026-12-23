@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr conf/toml 流配置闭环（12-23 14:05 CST——第六刀落地）
+
+**落地**：
+- upstream rtkrcv 双表配置语义：同一文件分别加载 sysopts 与 application-local rcvopts；`RcvOptions` 覆盖 server cycle/buffer、8 路 stream type/path/format、console 与 command-file keys，默认值按 `rtkrcv.c` 静态初始化移植
+- `start_with_config` 闭环：TOML/legacy conf→`finalize`（degree/exsats/sigcfg）→start 前排 `apply_obsdef`→`rtksvrstart`；NMEA base position deg→ECEF、correction format 8→SP3 的 upstream 兼容分支已接
+- fidelity 修正：`positioning.systems` 字符串 mask 原先 SBAS/GLO bit 互错（修正 SBAS=0x02/GLO=0x04——真实 config lane 曾因此少 GLONASS 只剩 ns=9）；mrtk-stream `STR_FTP/STR_HTTP` 常量改 upstream 7/8 并补齐 full stream-type enum
+**验证实录**：
+- 新 `golden_rtksvr_config_utest`：真实临时 TOML 文件→`load_config_file`→`start_with_config`→`::T::x100` time-tag MALIB compact fixture→solution file；8/8 epoch Q=5、ns=14 与 upstream oracle 全同
+- oracle 对照残差保持第五刀事实：max N 0.009m/E 0.019m/U 0.046m；确定性 positioning 测试容差由宽松 2e-5deg/1m 收紧到 3e-7deg/0.1m，防止退化
+- 局部验证：`golden_rtksvr_config_utest` 与 `golden_rtksvr_position_utest` 均绿；全量 fmt/clippy/workspace tests 已通过
+**明确延期**：`strsetopt` 全局 timeout/reconnect/swap options、output `SolOpt.posf`、command file readcmd/periodic command、console/monitor/antenna/DCB/geoid 辅助文件、save/restart 修改语义；SPP 残差 bit-parity 仍按第五刀例外在案
+**下一开门**：PPPRTK 流式化/改正流到达调度，或 console 协议最小闭环
+
 ## rtksvr SPP/writesol 最小定位闭环（12-23 12:35 CST——第五刀落地）
 
 **落地**：
