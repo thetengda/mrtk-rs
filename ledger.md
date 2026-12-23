@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## PPP-RTK measurement/filter fidelity corrections（12-23——第十九刀落地）
+
+**落地**：
+- PPP-RTK SND postfit residual recomputation恢复 upstream 验证语义：`filter2(..., flg=1)` 只计算 validation chi-square，在 return 前不应用第二次 Kalman update；Rust 不再用 postfit residuals 对 `xp/Pp` 做重复更新
+- corrected-measurement satellite evaluation 恢复 upstream `satposs` transmission-time iteration：broadcast ephemeris 在 observation epoch 选择，先用 `time-pr/c` 求 broadcast clock，再按该 clock 修正 transmission time；position/velocity/clock drift 使用既有 upstream `ephpos` 1ms forward finite-difference 车道，而非未修正 transmission time 上的 ±1s central difference
+**验证实录**：
+- upstream `mrtk_ppp_rtk.c` 直接证据：SND validation 调 `filter2(..., flg=1)`，而 `filter2_` 在 `flg>0` 分支仅 copy covariance/返回；`mrtk_eph.c::satposs` 直接证据：`time=obs-pr/c` 后先 `ephclk` 再 `time-=dt`，随后才 `satpos`
+- 349 natural paced aligned replay 中间证据：修正前 QZS postfit DD code residual 为 ±38-63m，修正后全部进入 sub-metre；5717 GPS/QZS postfit residuals 与 upstream `.stat` 多数在数 cm 内；5717-5722 float positions 与 upstream oracle 水平约 1.5cm、垂直约 1cm，首个 PPP covariance `sdn=0.3718` 逐位一致
+- 提交前全 workspace 验证：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（334 passed/0 failed）
+**延期/注意**：
+- aligned replay 仍未收官：Rust 在 5737 未同步 upstream fix、5755/5800 附近仍有 correction/stream gap 与 wrong-AR tail；这些属于 task29 的 realtime scheduling/AR 闭环，不由本刀宣称完成
+- base+delta bias composition 的 realtime oracle 仍未裁决；本刀不启用 composition
+
 ## CLAS realtime bit-width/epoch-schedule fidelity（12-23——第十八刀进行中验证）
 
 **落地**：

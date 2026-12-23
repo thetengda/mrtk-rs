@@ -580,22 +580,25 @@ impl MeasAssembler {
             if o.p[0] == 0.0 {
                 continue;
             }
-            let tt = time.timeadd(-o.p[0] / CLIGHT);
+            // fidelity: upstream satposs transmission-time iteration. The
+            // ephemeris is selected at the observation epoch; the broadcast
+            // clock at the first pseudorange transmission estimate then shifts
+            // the evaluation epoch once more. Omitting that clock shift moves
+            // the broadcast reference orbit by hundreds of milliseconds of
+            // along-track motion for large-clock satellites.
+            let tt0 = time.timeadd(-o.p[0] / CLIGHT);
             let ciode = corr.iode[isat];
-            let Some(eph) = nav.seleph(tt, sat, ciode) else {
+            let Some(eph) = nav.seleph(time, sat, ciode) else {
                 continue;
             };
-            let Some(mut dts) = ephclk_with(tt, eph) else {
+            let Some(dt0) = ephclk_with(tt0, eph) else {
                 continue;
             };
-            let sp = satpos_eph(tt, eph);
-            let sp1 = satpos_eph(tt.timeadd(1.0), eph);
-            let spm1 = satpos_eph(tt.timeadd(-1.0), eph);
-            let mut rs6 = [0.0; 6];
-            rs6[..3].copy_from_slice(&sp.rs);
-            for c in 0..3 {
-                rs6[3 + c] = (sp1.rs[c] - spm1.rs[c]) / 2.0;
-            }
+            let tt = tt0.timeadd(-dt0);
+            let Some((mut rs6, dts_pos)) = ephpos6(tt, eph) else {
+                continue;
+            };
+            let mut dts = dts_pos[0];
             let inp = mrtk_clas::satcorr::SsrCorrInput {
                 t0: [corr.time[isat][0], corr.time[isat][1], 0.0],
                 udi: [corr.udi[isat][0], corr.udi[isat][1]],

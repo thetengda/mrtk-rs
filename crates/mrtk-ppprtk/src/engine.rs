@@ -647,10 +647,11 @@ pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
                                     [(cnt - np - 1).min(crate::state::CHISQR.len() - 1)];
                         }
                     }
-                    if let Some(u2) = filter2_update(&eng.x, &eng.p, &h2, &out2.v, &r2, nx, nv2) {
-                        eng.x = u2.xp;
-                        eng.p = u2.pp;
-                    }
+                    // fidelity: upstream recomputes residuals at the updated
+                    // position only to VALIDATE the float solution. Its SND
+                    // filter2(..., flg=1) returns before applying a Kalman
+                    // update, so xp/Pp must not be updated a second time here.
+                    let _ = (h2, r2);
                 }
             }
         }
