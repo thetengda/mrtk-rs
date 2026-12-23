@@ -137,33 +137,11 @@ format = "llh"
             );
             for (i, (line, refr)) in body.iter().zip(reference().iter()).enumerate() {
                 let f: Vec<&str> = line.split_whitespace().collect();
-                let llh = [
-                    f[2].parse::<f64>().unwrap(),
-                    f[3].parse::<f64>().unwrap(),
-                    f[4].parse::<f64>().unwrap(),
-                ];
-                let refr_llh = [
-                    refr[2].parse::<f64>().unwrap(),
-                    refr[3].parse::<f64>().unwrap(),
-                    refr[4].parse::<f64>().unwrap(),
-                ];
-                assert_eq!(f[0], refr[0], "epoch {i} output date");
-                assert_eq!(f[1], refr[1], "epoch {i} output time");
-                assert_eq!(f[6], refr[6], "epoch {i} ns");
-                assert!(
-                    (llh[0] - refr_llh[0]).abs() < 3.0e-7
-                        && (llh[1] - refr_llh[1]).abs() < 3.0e-7
-                        && (llh[2] - refr_llh[2]).abs() < 0.1,
-                    "epoch {i} against upstream oracle: got {:?}, reference {:?}",
-                    llh,
-                    refr_llh
+                let want: Vec<&str> = refr.iter().map(String::as_str).collect();
+                assert_eq!(
+                    f, want,
+                    "epoch {i} complete displayed solution-field parity"
                 );
-                for (c, (got, want)) in f[7..13].iter().zip(refr[7..13].iter()).enumerate() {
-                    assert!(
-                        (got.parse::<f64>().unwrap() - want.parse::<f64>().unwrap()).abs() < 1.5e-4,
-                        "epoch {i} covariance field {c}: got {got}, reference {want}"
-                    );
-                }
             }
         })
         .unwrap()

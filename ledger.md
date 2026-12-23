@@ -1,5 +1,16 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime SPP display parity fidelity（12-23——第二十八刀落地）
+
+- 根因定罪：upstream `satposs` 对所有星座统一执行 broadcast-clock transmission-time iteration（先用 `t-p/c`，经 `ephclk/geph2clk` 求 clock，再把 transmission time 前移）；Rust GLONASS 分支原先以“dts linear in t”为由直接在 `t-p/c` 评估 `geph2pos`，漏掉该 clock shift。高精度对照显示 GLO 卫星位置/伪距残差达 mm-cm 级并投影成几乎恒定的 receiver ECEF translation，正是 MALIB realtime SPP max N 0.009m/E 0.019m/U 0.046m 的来源
+- 修复：GLONASS 分支恢复 upstream 同一 transmission-time clock iteration；不引入非 upstream gate 或 solver 改动
+- covariance 定罪：upstream `sol_t::qr` 是 float storage；Rust 原先把 inverse normal matrix 的 f64 值直接带入 `soltocov/covenu`。补上 upstream float 量子化后，原先 epoch7 `sdn` 末位差消失
+- regression/red-green：deterministic position lane 收紧到半显示量子门（lat/lon `<5e-10deg`、height `<5e-5m`）；自治 TOML→time-tagged replay→solution-file lane 对 8/8 epoch 的全部 whitespace-normalized solution fields 逐 token 精确一致（含 timestamp、lat/lon/height、Q/ns、六个 covariance fields、age/ratio）。临时移除 GLONASS clock correction 后 strict position regression 按预期失败，恢复后两条 lane 全绿
+- 负证据结案：system LAPACK/BLAS 实验对该 MALIB lane 的位置与 covariance 末位差均无实质影响，未采纳为依赖；“LAPACK/arithmetic-order 是主因”的旧假说退役
+- 残余量化：内部浮点位置仍非二进制逐位相同，但最大观测残余仅 lat 4.59e-10deg/lon 4.87e-10deg/height 4.64e-5m，全部低于 oracle 显示量子（1e-9deg/1e-4m）；项目判据所要求的显示精度 parity 已达成
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（348 passed）
+- 延期/例外：该 oracle 仍是 MALIB compact realtime SPP lane；enhanced-seed robust/valsol、velocity covariance/outvel、SOLF_XYZ/ENU/NMEA/stat 不随本刀宣称完成
+
 ## realtime pbslip phase-bias slip repair fidelity（12-23——第二十七刀落地）
 
 - upstream zdres ±100-cycle repair 接通 realtime `MeasAssembler`：persistent `cpc/pt0` continuity 以 `orbit-clock+CPC` 为键，phase-bias generation 120s 内跳变且键跳变落入 100±5 wavelength 时写入 ∓100 cycle epoch-local repair；facility-change epoch suppress repair、continuity 仍按 upstream 更新；跨 facility 不当场修补

@@ -214,15 +214,18 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
             // fidelity: satposs — ephemeris selection at the EPOCH time (teph),
             // shared by clock iteration and position evaluation
             if o.sys == NavSys::Glo {
-                // fidelity: ephpos GLO branch — selgeph at teph, corrupted-clock
-                // rejection (|taun|>1), no clock iteration (dts linear in t)
+                // fidelity: satposs — selgeph at teph, corrupted-clock rejection
+                // (|taun|>1), then the same broadcast-clock transmission-time
+                // iteration as the other constellations before geph2pos
                 let Some(geph) = nav.geph_for(o.sat, o.time) else {
                     return out;
                 };
                 if geph.taun.abs() > 1.0 {
                     return out;
                 }
-                let t = o.time.timeadd(-o.p / CLIGHT);
+                let mut t = o.time.timeadd(-o.p / CLIGHT);
+                let dt = mrtk_nav::satpos::geph2clk(t, geph);
+                t = t.timeadd(-dt);
                 let (rs, rsv, dts, ddts, var) =
                     finite_diff_pos6(t, |tx| mrtk_nav::satpos::geph2pos(tx, geph));
                 out.rs = rs;
@@ -974,13 +977,15 @@ fn pntpos_core(
                     time,
                     rr: [x[0], x[1], x[2]],
                     dtr: x[3..3 + NT].try_into().unwrap(),
+                    // fidelity: upstream sol_t::qr is float, so the covariance
+                    // quantum is fixed before soltocov/covenu output rotation
                     qr: [
-                        q.get(0, 0),
-                        q.get(1, 1),
-                        q.get(2, 2),
-                        q.get(1, 0),
-                        q.get(2, 1),
-                        q.get(2, 0),
+                        q.get(0, 0) as f32 as f64,
+                        q.get(1, 1) as f32 as f64,
+                        q.get(2, 2) as f32 as f64,
+                        q.get(1, 0) as f32 as f64,
+                        q.get(2, 1) as f32 as f64,
+                        q.get(2, 0) as f32 as f64,
                     ],
                     ns,
                     dops: dop,

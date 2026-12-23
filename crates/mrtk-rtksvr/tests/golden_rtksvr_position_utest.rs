@@ -116,18 +116,18 @@ fn golden_rtksvr_spp_writesol_closed_loop() {
                 "stationary receiver solutions remain epoch-to-epoch coherent"
             );
             /* Upstream MRTKLIB rtkrcv oracle on the same compact stream and
-            signal selection. Residuals are cm-level but not bit-parity; the
-            remaining arithmetic-order/numerics difference is ledgered. */
+            signal selection. The remaining sub-0.05 mm arithmetic residual is
+            below the oracle display quantum (1e-9 deg / 1e-4 m). */
             let reference = upstream_if_reference();
             assert_eq!(reference.len(), 8);
             for (i, refr) in reference.iter().enumerate() {
                 let got = llh(&svr.solbuf[i].rr);
                 assert_eq!(svr.solbuf[i].ns as f64, refr[3], "epoch {i} ns");
                 assert!(
-                    (got[0].to_degrees() - refr[0]).abs() < 3.0e-7
-                        && (got[1].to_degrees() - refr[1]).abs() < 3.0e-7
-                        && (got[2] - refr[2]).abs() < 0.1,
-                    "epoch {i} against upstream rtkrcv oracle: got {:?}, reference {:?}",
+                    (got[0].to_degrees() - refr[0]).abs() < 5.0e-10
+                        && (got[1].to_degrees() - refr[1]).abs() < 5.0e-10
+                        && (got[2] - refr[2]).abs() < 5.0e-5,
+                    "epoch {i} display-precision parity against upstream rtkrcv oracle: got {:?}, reference {:?}",
                     got,
                     refr
                 );

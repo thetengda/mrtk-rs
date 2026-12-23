@@ -69,9 +69,9 @@
 - realtime SPP 桥接：receiver-native `Obsd`→`SppObs`，`sol`/SPP warm-start state 由 rtksvr 持有（upstream `rtk.sol` 的 Rust 所有权适配）；`outsol` 写两路 solution stream+peek buffer+nsol ring，启动时写 LLH header
 - fidelity 修正连锁：PMODE_SINGLE 的 IFLC 改由 `ionoopt` 门控而非仅看 nf；`tropopt`/BRDC 门控接通；`[positioning].signals` 的 sigcfg 传入 raw decoder 并驱动 GPS/GLO/GAL/QZS per-band code selection；msm sigplan 补 Galileo row；SPP 上游测量权重/迭代细节同步收口（IFLC 3x 噪声、single-frequency ERR_CBIAS、OFF 模式先验方差、iteration-0 azel 清零/MIN_EL、QZSS 默认 slot1=L5、全 NX 收敛判据）
 - real-data oracle：25,668-byte MALIB SBF compact fixture（nearest-to-epoch decoded nav blocks 前置+8 个真实 MeasEpoch，附合成 time-tag）在同输入/同信号选择下跑 upstream `mrtk run`（mode=single、sateph=brdc、iono=dual-freq、trop=off、correction=off）得 8 历元参考
-- 当前对照：8/8 历元均 SOLQ_SINGLE 且 ns=14 与 upstream 全同；位置残差 max N 0.009m/E 0.019m/U 0.046m——闭环已真实可用且达 cm 级，但**非 bit-parity**，残余 mm/cm 差作为第一 realtime SPP 车道例外在案
+- 历史对照：8/8 历元均 SOLQ_SINGLE 且 ns=14 与 upstream 全同；位置残差 max N 0.009m/E 0.019m/U 0.046m。该残余已由第二十八刀定罪为 GLONASS transmission-time clock correction 缺口并收口，不再是 realtime SPP 车道例外
 - 测试：确定性 decode→position 车道 + 自治 server-thread 文件输入→stream3 solution file 车道；上游 oracle 容差门、信号选择槽位、输出头/行数/Q/ns 全绿
-- 明确延期：null solution 1Hz、SOLF_STAT/outsolexs/monitor、base average、periodic command/NMEA、完整 rtkpos 多模式引擎、SPP 残差 bit-parity 定罪
+- 明确延期：null solution 1Hz、SOLF_STAT/outsolexs/monitor、base average、periodic command/NMEA、完整 rtkpos 多模式引擎
 
 **第六刀落地——rtkrcv conf/toml 流配置闭环（12-23）**：
 - upstream rtkrcv 双表加载语义移植：同一配置文件分别经 sysopts（处理/输出/文件选项）与 application-local rcvopts（server/stream/console/command-file 选项）加载；`RcvOptions` 保留 upstream 默认值，TOML/legacy conf 均走 legacy key 目标语义
@@ -84,7 +84,7 @@
 - `mrtk-spp` LSQ inverse normal matrix 按 upstream `sol->qr` 顺序传出（xx/yy/zz/xy/yz/zx）；rtksvr `Sol.qr` 不再置零
 - `outsol` 移植 `soltocov+covenu`：ECEF covariance 旋转到 ENU，sdn/sde/sdu 与 signed sdne/sdeu/sdun 按 upstream `SQRT/sqvar` 语义输出；`timeu=3` 与进位规则修正（原先错误打印 6 位小数）
 - upstream `estpos` 解时刻修正接通：realtime `sol.time=obs.time-dtr/CLIGHT`（`SppSolution.dtr` 仍为 metre 供 post/PPP solver seed 车道使用）
-- oracle 证据：MALIB 8/8 历元 timestamp 与 upstream 逐字符串一致；covariance 前 7 历元全部字段显示精度逐位一致，epoch7 仅 `sdn` 末位差 0.0001（同 fifth-cut arithmetic-order 残余族，容差 1.5e-4 在案）；位置残差仍 max N 0.009m/E 0.019m/U 0.046m
+- oracle 证据：MALIB 8/8 历元 timestamp 与 upstream 逐字符串一致；当时 covariance 前 7 历元全部字段显示精度逐位一致，epoch7 仅 `sdn` 末位差 0.0001，位置残差仍 max N 0.009m/E 0.019m/U 0.046m。第二十八刀补齐 upstream `sol_t::qr` float 量子化后该 covariance 末位差也消失，完整 solution fields 已逐 token 一致
 - 明确延期：post lanes 尚未把 `SppSolution.qr` 写入 post `Sol`；velocity covariance/outvel、geoid height、SOLF_XYZ/ENU/NMEA/stat 仍后续
 
 **第八刀落地——CLAS 改正流到达消费（12-23）**：
@@ -118,25 +118,31 @@
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
 
+**P2 第二十八刀状态（12-23 realtime SPP display parity 收口）**：
+- upstream `satposs` 的 broadcast-clock transmission-time iteration 是星座通用语义；Rust GLONASS 分支原先直接在 `t-p/c` 评估 `geph2pos`，漏掉 `geph2clk` 后再平移 transmission time，已补齐
+- upstream `sol_t::qr` 的 float 存储量子化已补齐；covariance 先落到 float，再经 `soltocov/covenu/SQRT/sqvar` 输出
+- MALIB realtime SPP oracle：deterministic position lane 使用半显示量子门（5e-10deg/5e-5m）；自治 TOML→server-thread→solution-file lane 对 8/8 epoch 的全部 whitespace-normalized solution fields 逐 token 精确一致（含 lat/lon/height/Q/ns/covariance/age/ratio）
+- 剩余：valsol/robust、2ch/container/console/NMEA/stat
+
 **P2 第二十七刀状态（12-23 pbslip phase-bias slip repair 落地）**：
 - upstream zdres ±100-cycle repair 落地：persistent `cpc/pt0` continuity 以 `orbit-clock+CPC` 为键，phase-bias generation 在 120s 内跳变且键跳变落入 100±5 wavelength 时产生 ∓100 cycle 的 epoch-local `pbslip`；facility-change epoch 会 suppress repair、continuity 仍按 upstream 更新；跨 facility 不当场修补
 - `ddres` 恢复 upstream 的选择性消费：reference/member 只有通过 system/observation/wavelength gate 并实际进入 DD formation 才消费对应 entry；repair 只影响本次 residual formation，upstream 随后在 filter 前恢复 `xp=rtk->x`，因此不是直接状态改写
 - MAXREF 交互按 upstream 控制流复现：每个 attempt 都从 pre-epoch continuity 重新检测并把 repair 加到 epoch-local work；已消费 entry 归零，未消费 entry 在 retry 中可继续累积。postfit/TRD reassembly 不重新检测/复用 repair
 - regression：纯窗口/符号单元测试、真实 ephemeris+observation integration（+100cy jump → -100cy repair、同 generation one-shot、facility change suppress）、ddres reference/member residual sign/consumption 与 MAXREF used-unused accumulation tests；red-green 已验证（临时禁用 repair 后 integration 按 `0 vs -100` 失败）
 - replay349 aligned oracle 守恒但不是机制 oracle：临时 probe 显示正常窗口无自然 pbias event（probe 已移除）；122/122 `(Q,ns)` exact/max3d `0.000111m` conservation 维持
-- 剩余：legacy `ppprtk_full` postprocessing duplicate assembly 尚未接同一 pbias detection；SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat
+- 剩余：legacy `ppprtk_full` postprocessing duplicate assembly 尚未接同一 pbias detection；valsol/robust、2ch/container/console/NMEA/stat
 
 **P2 第二十六刀状态（12-23 MAXREF reference retry 落地）**：
 - upstream `niter=1 × MAXREF=2` measurement retry 控制流落地：SND nonlinear validation 或 matrix update 失败时恢复 pre-update `x/P`，把该 attempt 选中的 reference satellites 按 `(system group, frequency/code slot)` 加入排除表后重选次高仰角 reference；`kacc=0` 不再提前硬失败，而是按 upstream `filter2` 语义以 `xp=x/Pp=P` 进入 postfit validation
 - 删除非 upstream 的 1cm movement skip：有 reassembly closure 时每个 attempt 都在更新后位置重算 nonlinear SND residuals；`chisq` 按 upstream 每次 validation 直接覆写，adaptive ionosphere process noise 使用本 epoch 最后一次 stage-0 correction
 - regression：synthetic first-SND corruption 证明 engine retry 一次后可接收第二 attempt；ddres exclusion regression 证明 `(group,slot,sat)` 排除后选择次高仰角 reference。aligned replay 守恒：122/122 `(Q,ns)` exact、max3d `0.000111m`
-- 剩余：SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat
+- 剩余：valsol/robust、2ch/container/console/NMEA/stat
 
 **P2 第二十五刀状态（12-23 aligned replay exact sequence 收官）**：
 - `ddmat` 恢复 upstream 每次 AR attempt 重写 `fix` flag 的副作用（invalid 0/candidate1/reference-member2），`restamb` 在 ratio-pass 后即按 `fix==2` 增加 lock/AR count；非 upstream 的 REHOLD 默认重加压约束实验删除
 - replay349 不再是 ignored WIP：`golden_rtksvr_aligned_replay_utest` 成为常规 regression，122/122 `(Q,ns)` 与 upstream oracle 完全一致，max3d **0.000111m**（TOW5775）；correction generation activation 与 upstream 同为 TOW5747/5776/5806
 - canonical Rust lane 使用 x2 pacing。upstream 自身 x2/x10 `(Q,ns)` 序列一致且位置仅 sub-mm envelope；Rust debug build 在 x10 下受 fixture 首部约 37s tick0 rover burst 的 CPU-throughput/wall-clock 耦合影响，曾让 correction generation 早 1-2 epoch 可用。这是实时回放调度 artifact，不是 CSSR decode bit-width 或 measurement bug
-- 剩余：SPP bit-parity、valsol/robust、2ch/container/console/NMEA/stat
+- 剩余：valsol/robust、2ch/container/console/NMEA/stat
 
 **P2 第十二刀状态（12-23 PPP-RTK wiring 落地）**：
 - rover-epoch correction preparation 已接入 positioning lane；`MeasAssembler`/`PppRtkEngine` 成为 rtksvr persistent state，single-channel semantic-plan PPP-RTK 首历元可解并跨真实下一秒历元连续
