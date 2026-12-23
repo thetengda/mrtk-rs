@@ -46,7 +46,7 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 
 ## 下一窗口价值序（12-23 终态——详 TASKS.md 队列）
 1. 收敛瞬态跨引擎公共病+9 状态动力学手术（规格全档 NFREQ3_PLAN.md）
-2. rtksvr/stream 子系统（aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux 已收口；剩余完整 2ch merge/console/NMEA/stat/MADOCA-HAS-B2B redirection 等实时面）
+2. rtksvr/stream 子系统（aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux/weekref rollover-anchor 已收口；剩余完整 2ch merge/console/NMEA/stat/MADOCA-HAS-B2B redirection 等实时面）
 3. ssr2obs 生成侧移植
 4. sf/f9p 垂直/l1cl5 稳态深水区
 

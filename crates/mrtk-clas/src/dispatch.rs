@@ -4,8 +4,8 @@
 
 use crate::atmos::SsrNet;
 use crate::bank::BankCtrl;
-use crate::bytestream::{getbitu, input_cssr, L6Buf};
-use crate::decode::{decode_cssr_mask, CssrMask};
+use crate::bytestream::{getbitu, input_cssr, L6Buf, CSSR_REF_MAX};
+use crate::decode::{decode_cssr_mask, CssrMask, WeekRefAnchor, CSSR_REF_MASK};
 use crate::ssr::{decode_cssr_cc, decode_cssr_oc, DecSsr, MAXSAT};
 
 pub const CSSR_MAX_NET: usize = 32;
@@ -446,6 +446,24 @@ fn check_bit_width(l6: &L6Buf, mask: &CssrMask, subtype: i32, i0: usize) -> bool
 /// process all complete messages available in the channel bit buffer.
 /// returns count of messages decoded this call.
 pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
+    decode_available_with_anchor(ch, week, None)
+}
+
+/// process available messages with the sibling-channel anchor upstream consults
+/// when this channel decodes its first ST1 after a week rollover
+pub fn decode_available_with_anchor(
+    ch: &mut ChannelState,
+    week: i32,
+    anchor: Option<WeekRefAnchor>,
+) -> usize {
+    /* fidelity: the GPS week reference is initialized once and then held fixed;
+    week_ref carries rollover deltas. The feed-time week argument is only a
+    startup fallback for direct byte-feed users, not a per-byte override. */
+    let week = if ch.l6.week_base != 0 {
+        ch.l6.week_base
+    } else {
+        week
+    };
     let mut count = 0;
     'one: {
         if std::env::var("LEFTOVER_DEBUG").is_ok() && ch.l6.nbit >= 0 && count > 0 {
@@ -520,6 +538,7 @@ pub fn decode_available(ch: &mut ChannelState, week: i32) -> usize {
                     ch.delivery as i32,
                     ch.facility,
                     start,
+                    anchor,
                 ) {
                     ch.iod = ch.mask.iod;
                     ch.nmsg[1] += 1;
@@ -1046,9 +1065,53 @@ pub fn check_grid_status(ch: &mut ChannelState, corr: &crate::corr::ClasCorr) {
     }
 }
 
+/// upstream clas_week_ref_isset — the shared week base is valid when nonzero
+pub fn week_ref_isset(channels: &[ChannelState]) -> bool {
+    channels
+        .first()
+        .map(|ch| ch.l6.week_base != 0)
+        .unwrap_or(false)
+}
+
+/// upstream clas_set_week_ref — initialize both channels once from rover time.
+/// week_ref is this port's rollover delta from week_base, so initialization
+/// resets it to zero and clears per-subtype TOW history exactly as upstream
+/// clears tow_ref when installing the absolute week.
+pub fn set_week_ref(channels: &mut [ChannelState], week: i32) {
+    for ch in channels {
+        ch.l6.week_base = week;
+        ch.l6.week_ref = [0; CSSR_REF_MAX];
+        ch.l6.tow_ref = [-1; CSSR_REF_MAX];
+    }
+}
+
+/// sibling snapshot consumed by upstream anchor_week_ref at first ST1 decode
+pub fn week_ref_anchor(ch: &ChannelState) -> Option<WeekRefAnchor> {
+    if ch.l6.tow_ref[CSSR_REF_MASK] == -1 {
+        None
+    } else {
+        Some(WeekRefAnchor {
+            week_ref: ch.l6.week_ref[CSSR_REF_MASK],
+            tow_ref: ch.l6.tow_ref[CSSR_REF_MASK],
+        })
+    }
+}
+
 /// feed one byte — returns messages decoded when a frame completes
 pub fn feed_byte(ch: &mut ChannelState, data: u8, week: i32) -> usize {
-    ch.l6.week_base = week;
+    feed_byte_with_anchor(ch, data, week, None)
+}
+
+/// feed one byte with the sibling-channel week anchor visible at decode time
+pub fn feed_byte_with_anchor(
+    ch: &mut ChannelState,
+    data: u8,
+    week: i32,
+    anchor: Option<WeekRefAnchor>,
+) -> usize {
+    if week > 0 && ch.l6.week_base == 0 {
+        ch.l6.week_base = week;
+    }
     let had_frame = input_cssr(&mut ch.l6, &mut ch.delivery, data);
     if had_frame {
         let mut hdr = crate::l6::L6Header::default();
@@ -1056,5 +1119,5 @@ pub fn feed_byte(ch: &mut ChannelState, data: u8, week: i32) -> usize {
             ch.facility = crate::l6::clas_get_correct_fac(hdr.msgid);
         }
     }
-    decode_available(ch, week)
+    decode_available_with_anchor(ch, week, anchor)
 }

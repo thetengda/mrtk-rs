@@ -1,11 +1,12 @@
 //! golden reproduction of upstream utest_clas_l6.c — batch 1: subframe assembly
 //! continuity scenarios (#363). masks + 32 clock messages; clock 31 straddles
 //! frames 1-2, so a frame-2 gap costs exactly the clocks from frame 2 on.
-//! scenarios 5-8 (week rollover) / 12-16 (multi-channel) land with the
-//! week_ref/time_gps wiring and the l6mrg ctx layer — split documented in ledger.
+//! scenarios 5-8 (week rollover) and 12-16 (multi-channel week anchoring)
+//! exercise the production week_ref/time_gps wiring through the byte-feed seam.
 use mrtk_clas::bytestream::{getbitu, setbitu};
-use mrtk_clas::decode::anchor_week_ref;
-use mrtk_clas::dispatch::{feed_byte, set_l6tag, ChannelState};
+use mrtk_clas::dispatch::{
+    feed_byte, feed_byte_with_anchor, set_l6tag, set_week_ref, week_ref_anchor, ChannelState,
+};
 
 const WEEK: i32 = 2068;
 const SFBITS: usize = 1695 * 5;
@@ -62,7 +63,18 @@ fn build_continuity_subframe() -> W {
     w
 }
 
-fn input_frame(ch: &mut ChannelState, sb: &[u8], n: usize, tag: f64) -> usize {
+fn input_frame_week(ch: &mut ChannelState, sb: &[u8], n: usize, tag: f64, week: i32) -> usize {
+    input_frame_week_anchor(ch, sb, n, tag, week, None)
+}
+
+fn input_frame_week_anchor(
+    ch: &mut ChannelState,
+    sb: &[u8],
+    n: usize,
+    tag: f64,
+    week: i32,
+    anchor: Option<mrtk_clas::decode::WeekRefAnchor>,
+) -> usize {
     let mut fr = [0u8; 250];
     fr[0] = 0x1A;
     fr[1] = 0xCF;
@@ -79,20 +91,42 @@ fn input_frame(ch: &mut ChannelState, sb: &[u8], n: usize, tag: f64) -> usize {
     }
     let mut nmsg = 0;
     for &b in fr.iter() {
-        feed_byte(ch, b, WEEK);
+        feed_byte_with_anchor(ch, b, week, anchor);
     }
-    // count decoded ST3 clocks via the subtype counter delta
     nmsg += ch.nmsg[3];
     nmsg
 }
 
-fn input_subframe(ch: &mut ChannelState, sb: &[u8], tags: Option<&[f64; 5]>) -> usize {
+fn input_frame(ch: &mut ChannelState, sb: &[u8], n: usize, tag: f64) -> usize {
+    input_frame_week(ch, sb, n, tag, WEEK)
+}
+
+fn input_subframe_week(
+    ch: &mut ChannelState,
+    sb: &[u8],
+    tags: Option<&[f64; 5]>,
+    week: i32,
+) -> usize {
+    input_subframe_week_anchor(ch, sb, tags, week, None)
+}
+
+fn input_subframe_week_anchor(
+    ch: &mut ChannelState,
+    sb: &[u8],
+    tags: Option<&[f64; 5]>,
+    week: i32,
+    anchor: Option<mrtk_clas::decode::WeekRefAnchor>,
+) -> usize {
     let before = ch.nmsg[3];
     for n in 0..5 {
         let tag = tags.map(|t| t[n]).unwrap_or(0.0);
-        input_frame(ch, sb, n, tag);
+        input_frame_week_anchor(ch, sb, n, tag, week, anchor);
     }
     ch.nmsg[3] - before
+}
+
+fn input_subframe(ch: &mut ChannelState, sb: &[u8], tags: Option<&[f64; 5]>) -> usize {
+    input_subframe_week(ch, sb, tags, WEEK)
 }
 
 #[test]
@@ -192,6 +226,27 @@ fn golden_l6_hour_wrap() {
         (tow, week),
         (5, WEEK as i64 + 1),
         "(7) week rollover without ST1"
+    );
+}
+
+#[test]
+fn golden_l6_week_base_once_init_rollover() {
+    // upstream initializes the GPS week reference once from rover time. Feeding
+    // the post-rollover stream with rover week+1 must not add that week again
+    // on top of the rollover delta already carried by week_ref.
+    let mut ch = ChannelState::default();
+    let mut w = W::new();
+    put_mask(&mut w, 604770);
+    put_clock(&mut w, 3575);
+    input_subframe_week(&mut ch, &w.sb, None, WEEK);
+    let mut w = W::new();
+    put_clock(&mut w, 5);
+    input_subframe_week(&mut ch, &w.sb, None, WEEK + 1);
+    let (tow, week) = clock_time(&ch);
+    assert_eq!(
+        (tow, week),
+        (5, WEEK as i64 + 1),
+        "post-rollover feed week must not double-count the initialized week base"
     );
 }
 
@@ -407,34 +462,19 @@ fn golden_l6_live_frame1_mask() {
 }
 
 /* ---- scenarios 12/13/15/16: multi-channel week_ref anchoring --------------
-fidelity: input_subframe_ch — the anchor wiring is applied in the harness
-immediately before feeding a subframe carrying the channel's first ST1,
-which is semantically identical to upstream's in-decode call site (the
-anchor depends only on sibling state and tow_ref[MASK]==-1 only holds
-before the channel's first mask decode) */
-fn input_subframe_ch(
-    states: &mut [ChannelState; 2],
-    ch: usize,
-    sb: &[u8],
-    first_mask_tow: Option<i32>,
-) {
-    if let Some(tow) = first_mask_tow {
-        if states[ch].l6.tow_ref[0] == -1 {
-            for j in 0..2 {
-                if j == ch || states[j].l6.tow_ref[0] == -1 {
-                    continue;
-                }
-                let sib_week = states[j].l6.week_ref[0];
-                let sib_tow = states[j].l6.tow_ref[0];
-                anchor_week_ref(&mut states[ch].l6, tow, sib_week, sib_tow);
-                break;
-            }
-        }
-    }
+fidelity: input_subframe_ch passes the sibling snapshot into the production
+byte-feed seam. decode_cssr_mask consumes it at upstream's in-decode anchor
+point, when the channel's first ST1 is decoded */
+fn input_subframe_ch_week(states: &mut [ChannelState; 2], ch: usize, sb: &[u8], week: i32) {
     let other = 1 - ch;
+    let anchor = week_ref_anchor(&states[other]);
     let (a, b) = states.split_at_mut(ch.max(other));
     let target = if ch == 0 { &mut a[0] } else { &mut b[0] };
-    input_subframe(target, sb, None);
+    input_subframe_week_anchor(target, sb, None, week, anchor);
+}
+
+fn input_subframe_ch(states: &mut [ChannelState; 2], ch: usize, sb: &[u8]) {
+    input_subframe_ch_week(states, ch, sb, WEEK);
 }
 
 fn week_tow(time: f64) -> (i32, f64) {
@@ -449,35 +489,62 @@ fn golden_l6_week_ref_channels_12_13() {
     let mut w = W::new();
     put_mask(&mut w, 601050);
     put_clock(&mut w, 3455);
-    input_subframe_ch(&mut st, 1, &w.sb, None);
+    input_subframe_ch(&mut st, 1, &w.sb);
     /* ch0: end of the week, then the week-top subframe */
     let mut w = W::new();
     put_mask(&mut w, 604770);
     put_clock(&mut w, 3575);
-    input_subframe_ch(&mut st, 0, &w.sb, Some(604770));
+    input_subframe_ch(&mut st, 0, &w.sb);
     let mut w = W::new();
     put_mask(&mut w, 30);
     put_clock(&mut w, 35);
-    input_subframe_ch(&mut st, 0, &w.sb, None);
+    input_subframe_ch(&mut st, 0, &w.sb);
     /* ch1 resumes in week+1 with a clock before any ST1 */
     let mut w = W::new();
     put_clock(&mut w, 2755);
-    input_subframe_ch(&mut st, 1, &w.sb, None);
+    input_subframe_ch(&mut st, 1, &w.sb);
     /* ch0's next clock */
     let mut w = W::new();
     put_clock(&mut w, 65);
-    input_subframe_ch(&mut st, 0, &w.sb, None);
+    input_subframe_ch(&mut st, 0, &w.sb);
     let (wk, tow) = week_tow(st[0].l6.time);
     assert!(wk == WEEK + 1 && tow == 65.0, "(12) ch1 resuming with a stale tow0: ch0 clock stays week+1 TOW 65 (got week {} TOW {tow})", wk - WEEK);
     /* ch1's next ST1 */
     let mut w = W::new();
     put_mask(&mut w, 90);
     put_clock(&mut w, 95);
-    input_subframe_ch(&mut st, 1, &w.sb, None);
+    input_subframe_ch(&mut st, 1, &w.sb);
     let (wk, tow) = week_tow(st[1].l6.time);
     assert!(
         wk == WEEK + 1 && tow == 95.0,
         "(13) ch1 next ST1: clock dated week+1 TOW 95 (got week {} TOW {tow})",
+        wk - WEEK
+    );
+}
+
+#[test]
+fn golden_l6_week_ref_context_once_init_late_channel() {
+    // upstream initializes both channels once from rover time. A channel first
+    // received after rollover must anchor to the sibling rollover delta without
+    // reinitializing its base to the newer rover week.
+    let mut st: [ChannelState; 2] = [ChannelState::default(), ChannelState::default()];
+    set_week_ref(&mut st, WEEK);
+    let mut w = W::new();
+    put_mask(&mut w, 604770);
+    put_clock(&mut w, 3575);
+    input_subframe_ch_week(&mut st, 0, &w.sb, WEEK);
+    let mut w = W::new();
+    put_mask(&mut w, 30);
+    put_clock(&mut w, 35);
+    input_subframe_ch_week(&mut st, 0, &w.sb, WEEK + 1);
+    let mut w = W::new();
+    put_mask(&mut w, 90);
+    put_clock(&mut w, 95);
+    input_subframe_ch_week(&mut st, 1, &w.sb, WEEK + 1);
+    let (wk, tow) = week_tow(st[1].l6.time);
+    assert!(
+        wk == WEEK + 1 && tow == 95.0,
+        "late channel anchored to sibling rollover without base reinit (got week {} TOW {tow})",
         wk - WEEK
     );
 }
@@ -489,15 +556,15 @@ fn golden_l6_week_ref_late_channel_15_16() {
     let mut w = W::new();
     put_mask(&mut w, 604770);
     put_clock(&mut w, 3575);
-    input_subframe_ch(&mut st, 0, &w.sb, Some(604770));
+    input_subframe_ch(&mut st, 0, &w.sb);
     let mut w = W::new();
     put_mask(&mut w, 30);
     put_clock(&mut w, 35);
-    input_subframe_ch(&mut st, 0, &w.sb, None);
+    input_subframe_ch(&mut st, 0, &w.sb);
     let mut w = W::new();
     put_mask(&mut w, 90);
     put_clock(&mut w, 95);
-    input_subframe_ch(&mut st, 1, &w.sb, Some(90));
+    input_subframe_ch(&mut st, 1, &w.sb);
     let (wk, tow) = week_tow(st[1].l6.time);
     assert!(wk == WEEK + 1 && tow == 95.0, "(15) ch1 first ST1 after ch0's rollover: clock dated week+1 TOW 95 (got week {} TOW {tow})", wk - WEEK);
     /* (16) ch1 first ST1 at the end of the week: half-week adjustment back */
@@ -505,15 +572,15 @@ fn golden_l6_week_ref_late_channel_15_16() {
     let mut w = W::new();
     put_mask(&mut w, 604770);
     put_clock(&mut w, 3575);
-    input_subframe_ch(&mut st, 0, &w.sb, Some(604770));
+    input_subframe_ch(&mut st, 0, &w.sb);
     let mut w = W::new();
     put_mask(&mut w, 30);
     put_clock(&mut w, 35);
-    input_subframe_ch(&mut st, 0, &w.sb, None);
+    input_subframe_ch(&mut st, 0, &w.sb);
     let mut w = W::new();
     put_mask(&mut w, 604790);
     put_clock(&mut w, 3595);
-    input_subframe_ch(&mut st, 1, &w.sb, Some(604790));
+    input_subframe_ch(&mut st, 1, &w.sb);
     let (wk, tow) = week_tow(st[1].l6.time);
     assert!(wk == WEEK && tow == 604795.0, "(16) ch1 first ST1 at the end of the week: clock dated week TOW 604795 (got week {} TOW {tow})", wk - WEEK);
 }

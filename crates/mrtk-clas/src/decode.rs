@@ -13,6 +13,14 @@ pub const CSSR_TYPE_OC: i32 = 2;
 pub const CSSR_REF_MASK: usize = 0;
 pub const CSSR_REF_ORBIT: usize = 1;
 
+/// sibling-channel week reference snapshot used by upstream anchor_week_ref.
+/// In this port week_ref is a delta from the channel-shared week_base.
+#[derive(Clone, Copy, Debug)]
+pub struct WeekRefAnchor {
+    pub week_ref: i32,
+    pub tow_ref: i32,
+}
+
 /// fidelity: ssrudint — update-interval lookup table
 pub const SSRUDINT: [f64; 16] = [
     1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 240.0, 300.0, 600.0, 900.0, 1800.0, 3600.0,
@@ -199,13 +207,15 @@ pub fn decode_cssr_mask(
     delivery: i32,
     facility: i32,
     i0: usize,
+    anchor: Option<WeekRefAnchor>,
 ) -> Option<(usize, bool)> {
     let h = decode_cssr_head(l6, CSSR_TYPE_MASK, i0);
     let mut i = h.next;
     l6.tow0 = ((h.tow as f64 / 3600.0).floor() * 3600.0) as i32;
     if l6.tow_ref[CSSR_REF_MASK] == -1 {
-        // anchor_week_ref simplified: single-channel startup uses current week;
-        // multi-channel borrowing lands with the ctx layer (TODO in integration)
+        if let Some(anchor) = anchor {
+            anchor_week_ref(l6, h.tow, anchor.week_ref, anchor.tow_ref);
+        }
     }
     check_week_ref(l6, h.tow, CSSR_REF_MASK);
     l6.time = l6_epoch(l6, h.tow, CSSR_REF_MASK);
@@ -318,7 +328,7 @@ mod tests {
         let mut l6 = build_mask_msg();
         let mut cssr = CssrMask::default();
         // skip ctype+subtype (16 bits) — caller's dispatch consumes those
-        let r = decode_cssr_mask(&mut l6, &mut cssr, 194, 0, 16);
+        let r = decode_cssr_mask(&mut l6, &mut cssr, 194, 0, 16, None);
         assert!(r.is_some());
         let (_, sync) = r.unwrap();
         assert!(sync);

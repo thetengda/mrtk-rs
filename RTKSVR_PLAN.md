@@ -118,13 +118,20 @@
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
 
+**P2 第三十一刀状态（12-23 CLAS week reference fidelity 落地）**：
+- `feed_byte` 不再每字节覆写 `week_base`；feed-time week 只做未初始化 fallback。subtype rollover delta 与 shared base 组合在 decode/bank write 全链一致，跨周不再双加一周
+- rtksvr raw/container lanes 在首个有效 rover week 对双 channel 一次性 `set_week_ref`；raw lane 初始化顺序置于 upstream 60s rate-limit gate 之后。`anchor_week_ref` 在首个 ST1 decode 点消费 sibling mask snapshot，含半周 forward/backward adjustment
+- red-green oracle：单通道跨周 feed 实现前 week2070/TOW5 vs 期望 week2069/TOW5；raw dual-input late-channel 实现前错放 week2069 并触发 causal rate-limit。落地后 ch1 end-of-week ST1/clock 正确保持 week2068/TOW604795；upstream 场景 5-8/12/13/15/16 全绿
+- conservation：aligned raw replay、CLAS/container focused regressions 全绿
+- 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、QGC embedded RTCM obs/eph mirror、UBX observation lanes、console/NMEA/stat；另发现 raw `STRFMT_CLAS` decode 的 PPP-mode gate 与 upstream 不符，待单独小刀
+
 **P2 第三十刀状态（12-23 container L6 redirection/demux 落地）**：
 - upstream `l6_container` 集合精确复现：UBX/SEPT/DGS/QGC 的 ret10/16 跳过普通 SSR `update_svr` 计数；ret10 的 250-byte L6 frame 通过 PRN/pattern `ClasRouter` 逐字节重定向到选定 channel。`l6mrg=0` 单通道锁 first active PRN，`l6mrg=1` pattern0/1 分锁 ch0/ch1
 - `rtksvrstart` allocation 对齐：raw `STRFMT_CLAS` 无论 mode 分配；PPP-RTK 下 container/`STRFMT_L6E` 分配；router restart reset。专用 UBX/DGS/QGC byte-machine state 加入 server 并随 start reset（Rust ownership adaptation：upstream 共用 raw/rtcm storage，本端口保持 protocol decoder state 分离）
 - correction completion 后的 network snapshot 语义补齐：grid 未选择时 bootstrap scan 全 network；选择后仅 selected network 更新 `current/global/check_grid_status`。raw `STRFMT_CLAS` 车道同一缺口同步修复
 - regression：SBF PRN199 single-channel；UBX PRN199/ch0+PRN194/ch1 dual-pattern；DGS first-active PRN195；QGC spec example PRN195；四格式均 correction message decode (`nret10>0`)；start allocation 四分支 contract 绿
 - conservation：aligned raw replay regression 仍绿；container fixtures 是 correction-only input，不触发 rover epoch
-- 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、QGC embedded RTCM obs/eph mirror、UBX observation lanes、week rollover once-init/cross-channel anchor oracle、console/NMEA/stat
+- 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、QGC embedded RTCM obs/eph mirror、UBX observation lanes、console/NMEA/stat
 
 **P2 第二十九刀状态（12-23 valsol/RAIM FDE/IGG-III robust seed 落地）**：
 - upstream `valsol` 落地：alpha=0.001 chi-square 表对标准化 residual（含 rank constraints）验收，GDOP 使用通过 `rescode` 的卫星集合；`posopt[4]`/`maxgdop`/`ign_chierr` 经 realtime TOML/PrcOpt 接线

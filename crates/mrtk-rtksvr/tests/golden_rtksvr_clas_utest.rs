@@ -3,6 +3,7 @@
 //! reference; when decoded L6 time runs more than 60 s ahead of the rover,
 //! unconsumed bytes stay queued exactly as upstream decoderaw does.
 
+use mrtk_clas::bytestream::{getbitu, setbitu};
 use mrtk_core::time::Gtime;
 use mrtk_rcv::STRFMT_CLAS;
 use mrtk_rtksvr::svr::RtkSvr;
@@ -27,6 +28,129 @@ fn prepare(bytes: &[u8]) -> Box<RtkSvr> {
     svr.buff[2][..bytes.len()].copy_from_slice(bytes);
     svr.nb[2] = bytes.len() as i32;
     svr
+}
+
+const WEEK: i32 = 2068;
+const IOD: u64 = 3;
+
+struct W {
+    sb: Vec<u8>,
+    n: usize,
+}
+
+impl W {
+    fn new() -> Self {
+        W {
+            sb: vec![0u8; 1695 * 5 / 8 + 1],
+            n: 0,
+        }
+    }
+    fn put(&mut self, nbit: usize, v: u64) {
+        setbitu(&mut self.sb, self.n, nbit, v);
+        self.n += nbit;
+    }
+}
+
+fn put_mask(w: &mut W, tow: u64) {
+    w.put(12, 4073);
+    w.put(4, 1);
+    w.put(20, tow);
+    w.put(4, 0);
+    w.put(1, 1);
+    w.put(4, IOD);
+    w.put(4, 1);
+    w.put(4, 0);
+    w.put(8, 0x80);
+    w.put(32, 0);
+    w.put(16, 0x8000);
+    w.put(1, 0);
+}
+
+fn put_clock(w: &mut W, hourly: u64) {
+    w.put(12, 4073);
+    w.put(4, 3);
+    w.put(12, hourly);
+    w.put(4, 0);
+    w.put(1, 0);
+    w.put(4, IOD);
+    w.put(15, 100);
+}
+
+fn subframe_stream(sb: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for n in 0..5usize {
+        let mut fr = [0u8; 250];
+        fr[0] = 0x1A;
+        fr[1] = 0xCF;
+        fr[2] = 0xFC;
+        fr[3] = 0x1D;
+        fr[4] = 193;
+        fr[5] = if n == 0 { 0xA1 } else { 0xA0 };
+        fr[6] = getbitu(sb, 1695 * n, 7) as u8;
+        for i in 0..211 {
+            fr[7 + i] = getbitu(sb, 1695 * n + 7 + 8 * i, 8) as u8;
+        }
+        out.extend_from_slice(&fr);
+    }
+    out
+}
+
+fn feed_input(svr: &mut RtkSvr, index: usize, bytes: &[u8]) {
+    if svr.buff[index].len() < bytes.len() {
+        svr.buff[index] = vec![0u8; bytes.len()];
+    }
+    svr.buff[index][..bytes.len()].copy_from_slice(bytes);
+    svr.nb[index] = bytes.len() as i32;
+    svr.decoderaw(index);
+}
+
+fn set_rover(svr: &mut RtkSvr, week: i32, tow: f64) {
+    let t = Gtime::gpst(week, tow);
+    svr.raw[0].time = t;
+    svr.rtcm[0].time = t;
+}
+
+#[test]
+fn golden_rtksvr_clas_week_ref_once_init_cross_channel_anchor() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let mut svr = RtkSvr::new();
+            svr.prcopt.mode = 9;
+            svr.format = [0, STRFMT_CLAS, STRFMT_CLAS];
+            set_rover(&mut svr, WEEK, 604760.0);
+
+            /* index2/ch0 crosses the week rollover. */
+            let mut w = W::new();
+            put_mask(&mut w, 604770);
+            put_clock(&mut w, 3575);
+            feed_input(&mut svr, 2, &subframe_stream(&w.sb));
+            set_rover(&mut svr, WEEK + 1, 20.0);
+            let mut w = W::new();
+            put_mask(&mut w, 30);
+            put_clock(&mut w, 35);
+            feed_input(&mut svr, 2, &subframe_stream(&w.sb));
+
+            /* index1/ch1 first appears after that rollover, but its first ST1
+            is still at the end of the old week. Upstream borrows ch0's week
+            reference and half-week-adjusts it backwards; it must not reinitialize
+            the shared base to rover week+1. */
+            let mut w = W::new();
+            put_mask(&mut w, 604790);
+            put_clock(&mut w, 3595);
+            feed_input(&mut svr, 1, &subframe_stream(&w.sb));
+
+            let time = svr.clas.as_ref().expect("clas state")[1].l6.time;
+            let week0 = ((time - 315964800.0) / 604800.0).floor() as i32;
+            let tow = time - 315964800.0 - week0 as f64 * 604800.0;
+            assert!(
+                week0 == WEEK && (tow - 604795.0).abs() < 1e-9,
+                "late first ST1 must stay in the old week (got week {week0} TOW {tow})"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[test]

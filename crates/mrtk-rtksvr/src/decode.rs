@@ -399,6 +399,22 @@ impl RtkSvr {
         }
     }
 
+    /// fidelity: initialize the shared CLAS GPS week reference once from the
+    /// rover clock. Later rover weeks never overwrite it; rollover increments
+    /// live in per-subtype week_ref deltas.
+    fn initialize_clas_week_ref(&mut self) {
+        let now = self.rover_time();
+        if now.sec <= 0 {
+            return;
+        }
+        let week = now.gpst_week();
+        if let Some(channels) = self.clas.as_mut() {
+            if !mrtk_clas::dispatch::week_ref_isset(channels) {
+                mrtk_clas::dispatch::set_week_ref(channels, week);
+            }
+        }
+    }
+
     /// redirect one receiver-container CLAS L6 frame into the upstream PRN/pattern
     /// demux and feed all 250 bytes to the selected channel. Correction snapshots
     /// are applied in completion order after the channel borrow ends.
@@ -406,6 +422,7 @@ impl RtkSvr {
         if self.clas.is_none() {
             return;
         }
+        self.initialize_clas_week_ref();
         let (_ok, hdr) = mrtk_rcv::l6route::l6_parse_header(&frame);
         let now = self.rover_time();
         let routed = mrtk_clas::route::clas_route_l6frame(
@@ -421,6 +438,10 @@ impl RtkSvr {
             return;
         }
         let ch_index = routed as usize;
+        let sibling_anchor = {
+            let channels = self.clas.as_ref().unwrap();
+            mrtk_clas::dispatch::week_ref_anchor(&channels[1 - ch_index])
+        };
         let mut snapshots = Vec::new();
         {
             let ch = &mut self.clas.as_mut().unwrap()[ch_index];
@@ -432,7 +453,7 @@ impl RtkSvr {
             };
             for data in frame {
                 let before = ch.nret10;
-                mrtk_clas::dispatch::feed_byte(ch, data, week);
+                mrtk_clas::dispatch::feed_byte_with_anchor(ch, data, week, sibling_anchor);
                 if ch.nret10 == before {
                     continue;
                 }
@@ -491,21 +512,28 @@ impl RtkSvr {
                         let ch_index = if index == 1 { 1 } else { 0 };
                         let obst = self.rover_time();
                         let obs_unix = obst.sec as f64 + obst.frac;
-                        let ch = &mut self.clas.as_mut().unwrap()[ch_index];
+                        let l6time = self.clas.as_ref().unwrap()[ch_index].l6.time;
                         /* fidelity: stop consuming L6 when it runs more than
                         60 s ahead of rover time, preserving the unprocessed
-                        tail for a later server cycle */
-                        if ch.l6.time > 0.0 && obst.sec > 0 && ch.l6.time - obs_unix > 60.0 {
+                        tail for a later server cycle. Upstream performs this
+                        gate before the once-only week-reference initialization. */
+                        if l6time > 0.0 && obst.sec > 0 && l6time - obs_unix > 60.0 {
                             first_unconsumed = Some(i);
                             break;
                         }
+                        self.initialize_clas_week_ref();
+                        let sibling_anchor = {
+                            let channels = self.clas.as_ref().unwrap();
+                            mrtk_clas::dispatch::week_ref_anchor(&channels[1 - ch_index])
+                        };
                         let week = if obst.sec > 0 {
                             obst.gpst_week()
                         } else {
-                            ch.l6.week_base
+                            self.clas.as_ref().unwrap()[ch_index].l6.week_base
                         };
+                        let ch = &mut self.clas.as_mut().unwrap()[ch_index];
                         let service_before = ch.nret10;
-                        mrtk_clas::dispatch::feed_byte(ch, data, week);
+                        mrtk_clas::dispatch::feed_byte_with_anchor(ch, data, week, sibling_anchor);
                         let completed = ch.nret10 > service_before;
                         let mut snapshots = Vec::new();
                         if completed {

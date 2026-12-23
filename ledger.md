@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## CLAS GPS week once-init/rollover/cross-channel anchor fidelity（12-23——第三十一刀落地）
+
+- root cause 修复：`feed_byte` 原先每字节用 rover week 覆写 `week_base`；subtype `week_ref` rollover delta 已 +1 后，跨周 feed 会把 base 也 +1，纠正 epoch 双加一周。现在 feed-time week 只在未初始化时作为 fallback，decode/bank write 全部使用固定 base+per-subtype delta
+- upstream `clas_set_week_ref/clas_week_ref_isset` 接到双通道 context：rtksvr 在首个有效 rover week 同时初始化 ch0/ch1；raw `STRFMT_CLAS` 车道保持 upstream 顺序，60s rate-limit gate 通过后才初始化；container redirection 在正式 feed routed frame 前初始化。之后 rover week 变化不再覆写 shared base
+- upstream `anchor_week_ref` 接到 production decode 点：channel 首个 ST1 (`tow_ref[MASK]==-1`) decode 时读取 sibling mask week/tow snapshot，半周规则 forward/backward adjust；不再依赖测试 harness 在 feed 前手工预锚定。raw dual-input 与 receiver-container redirection 都传 sibling snapshot
+- red-green 证据：直接 byte-feed oracle 实现前 post-rollover clock 得 week2070/TOW5、期望 week2069/TOW5；rtksvr raw dual-input oracle 实现前 late first ST1 被错放 week2069，且 60s causal rate-limit 阻断同窗 clock。落地后两项全绿；upstream utest_clas_l6 场景 5-8/12/13/15/16 均经 production seam 通过
+- conservation：aligned raw rover+CLAS replay regression、rtksvr CLAS 5/5、container L6 5/5、mrtk-clas package tests 全绿
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（141 suites, 359 passed）
+- 延期/例外：完整 `l6mrg` measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、console/NMEA/stat 仍后续；新确认的相邻例外是 raw `STRFMT_CLAS` decode 仍带 `PMODE_PPP_RTK` gate，而 upstream 只要 context 存在即 decode（allocation 已对齐，decode gate 待单独修复）
+
 ## realtime container L6 redirection/demux fidelity（12-23——第三十刀落地）
 
 - upstream `l6_container` 语义接通：UBX/SEPT/DGS/QGC 的 ret10/16 是整帧 L6 待服务重定向，不再按普通 SSR message counter 进入 `update_svr`；ret10 CLAS frame 逐 250 bytes feed 入 CSSR byte machine，ret16 MADOCA/L6E 仍显式延期
@@ -8,7 +18,7 @@
 - regression evidence：`golden_rtksvr_container_l6_utest` 5/5。SBF `l6route_mcla.sbf` ch0 locks PRN199/ch1 idle 且 correction messages decode；UBX `l6route_d9c.ubx` dual lane ch0 PRN199/ch1 PRN194 且两通道均 decode；DGS `l6route_ma10p.dgs` first-active PRN195（与同 pattern PRN199 interleave 的 upstream single-channel 结果一致）；QGC spec example PRN195 decode；start allocation contract 覆盖 PPP+SEPT、non-PPP+SEPT、non-PPP+raw CLAS、PPP+RTCM3 四分支
 - conservation：aligned raw rover+CLAS replay regression 仍通过（含 raw selected-network 补齐后的完整车道）；container tests 本身 correction-only，不触发 rover epoch
 - final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（356 passed）
-- 延期/例外：MADOCA/L6E ret16 redirection、HAS/B2B service redirection、完整 `l6mrg` multi-channel measurement merge/pbslip[ch]、console/NMEA/stat 仍后续；QGC embedded RTCM observation/ephemeris mirror 与 UBX observation lanes 尚未接入 rtksvr positioning（本刀只宣称 CLAS correction redirection）；GPS week reference 仍是 Rust `week_base+delta` 适配并随 feed 更新，upstream once-init/cross-channel `anchor_week_ref` rollover oracle 未闭环
+- 延期/例外：MADOCA/L6E ret16 redirection、HAS/B2B service redirection、完整 `l6mrg` multi-channel measurement merge/pbslip[ch]、console/NMEA/stat 仍后续；QGC embedded RTCM observation/ephemeris mirror 与 UBX observation lanes 尚未接入 rtksvr positioning（本刀只宣称 CLAS correction redirection）；GPS week reference 的 once-init/cross-channel anchor 缺口已在第三十一刀闭环
 
 ## realtime valsol/RAIM FDE/IGG-III robust seed fidelity（12-23——第二十九刀落地）
 
