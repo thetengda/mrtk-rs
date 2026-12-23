@@ -126,7 +126,12 @@
 **P2 第十三刀状态（12-23 tidecorr/OTL 落地）**：
 - upstream tidecorr 1/2/3 语义、`readblqgrid` network/gridpoint-keyed BLQ、Gmat/Emat grid ocean interpolation 与 `files.ocean_loading` worker-load 已闭环
 - upstream C probe 对照：239Q grid-OTL total ECEF 与 Rust assembled epoch 3e-10m 门内；mode3 rtksvr PPP-RTK 首历元/连续性测试守恒
-- 剩余：post harness nearest-four inverse-distance OTL 近似迁移、ERP/geterp、SIS/IODE、enhanced SPP seed、satellite antenna table、aligned oracle、2ch/container
+- 剩余：post harness nearest-four inverse-distance OTL 近似迁移、ERP/geterp、enhanced SPP seed、satellite antenna table、aligned oracle、2ch/container
+
+**P2 第十四刀状态（12-23 SIS/IODE adjustment 落地）**：
+- per-epoch `clas_osr_satcorr_update` sweep、25s→5s boundary tracking、`adjust_cpc/prc` 与 previous-IODE `adjust_r_dts` 已接入 `MeasAssembler`；`posopt[9]` disable 语义守恒
+- integrated real-observation/nav test：受控 correction boundary 下启用/禁用车道 L1 CPC/PRC 差精确等于 `-currsis`；same-IODE 不进 previous-IODE geometry branch；upstream unreachable week-wrap branch 按原样复制并登记
+- 剩余：aligned raw arrival-time oracle（整文件预加载 bank 回放已被排除为无效证据）、2ch l6mrg、phase-bias slip repair、enhanced SPP seed、satellite antenna table、container demux
 
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）

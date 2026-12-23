@@ -15,7 +15,10 @@ use mrtk_clas::gridsel::ClasGrid;
 use mrtk_clas::interp::{get_sttv, trop_data_ratio, StecSeries};
 use mrtk_clas::isb::IsbTable;
 use mrtk_clas::oload::ClasOload;
-use mrtk_clas::zdres::{assemble_corrections, model_rows, prectrop_apply, shapiro};
+use mrtk_clas::satcorr::{update_sis_state, SisSample, SisState};
+use mrtk_clas::zdres::{
+    adjust_epoch_hop_flag, assemble_corrections, model_rows, prectrop_apply, shapiro, CorrMeas,
+};
 use mrtk_core::coord::{ecef2pos, geodist, satazel};
 use mrtk_core::time::{epoch2time, time2epoch, Gtime};
 use mrtk_io::sigplan::{freq_idx2freq_num, sat_lambda, SigPlan};
@@ -23,7 +26,7 @@ use mrtk_models::antenna::{antmodel, Pcv};
 use mrtk_models::geoid::geoidh;
 use mrtk_models::tides::{enu2ecef_geocentric, tide_oload, tidedisp};
 use mrtk_nav::satpos::NavSys;
-use mrtk_nav::{ephclk::ephclk_with, satpos::satpos_eph, Nav};
+use mrtk_nav::{eph::Eph, ephclk::ephclk_with, satpos::satpos_eph, Nav};
 use mrtk_ppp::ppp::phase_windup;
 
 use crate::ddres::DdresObs;
@@ -124,6 +127,7 @@ pub struct MeasEpoch {
 pub struct MeasAssembler {
     compst: CompState,
     phw: [f64; MAXSAT],
+    sis: [[SisState; MAXSAT]; 2],
 }
 
 impl Default for MeasAssembler {
@@ -131,6 +135,7 @@ impl Default for MeasAssembler {
         Self {
             compst: CompState::default(),
             phw: [0.0; MAXSAT],
+            sis: std::array::from_fn(|_| std::array::from_fn(|_| SisState::default())),
         }
     }
 }
@@ -335,6 +340,91 @@ pub fn ocean_tide_clasgrid(
     Some(enu2ecef_geocentric(rr, &denu))
 }
 
+fn tow_from_abs(t: f64) -> f64 {
+    let sec = t.floor() as i64;
+    Gtime {
+        sec,
+        frac: t - sec as f64,
+    }
+    .tow()
+}
+
+/// fidelity: ephpos finite-difference velocity/clock drift lane — forward
+/// 1 ms step (`tt=1E-3`).
+fn ephpos6(time: Gtime, eph: &Eph) -> Option<([f64; 6], [f64; 2])> {
+    let sp0 = satpos_eph(time, eph);
+    if sp0.rs.iter().all(|v| *v == 0.0) {
+        return None;
+    }
+    let dt = 0.001;
+    let sp1 = satpos_eph(time.timeadd(dt), eph);
+    let mut rs6 = [0.0; 6];
+    rs6[..3].copy_from_slice(&sp0.rs);
+    for c in 0..3 {
+        rs6[3 + c] = (sp1.rs[c] - sp0.rs[c]) / dt;
+    }
+    Some((rs6, [sp0.dts, (sp1.dts - sp0.dts) / dt]))
+}
+
+fn rac_frame(rs6: &[f64; 6]) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+    let vel = [rs6[3], rs6[4], rs6[5]];
+    let vn = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+    if vn == 0.0 {
+        return None;
+    }
+    let ea = [vel[0] / vn, vel[1] / vn, vel[2] / vn];
+    let rcross = [
+        rs6[1] * vel[2] - rs6[2] * vel[1],
+        rs6[2] * vel[0] - rs6[0] * vel[2],
+        rs6[0] * vel[1] - rs6[1] * vel[0],
+    ];
+    let rn = (rcross[0] * rcross[0] + rcross[1] * rcross[1] + rcross[2] * rcross[2]).sqrt();
+    if rn == 0.0 {
+        return None;
+    }
+    let ec = [rcross[0] / rn, rcross[1] / rn, rcross[2] / rn];
+    let er = [
+        ea[1] * ec[2] - ea[2] * ec[1],
+        ea[2] * ec[0] - ea[0] * ec[2],
+        ea[0] * ec[1] - ea[1] * ec[0],
+    ];
+    Some((er, ea, ec))
+}
+
+/// fidelity: clas_osr_adjust_r_dts — recompute the geometric range/clock with
+/// the previous-IODE broadcast ephemeris when the SSR boundary also changed
+/// IODE. The initial transmission-time estimate is iterated once through the
+/// broadcast clock, exactly as upstream.
+fn adjust_r_dts(
+    time: Gtime,
+    sat: i32,
+    corr: &ClasCorr,
+    nav: &Nav,
+    rr: &[f64; 3],
+    pr0: f64,
+    previode: i32,
+) -> Option<(f64, f64)> {
+    let isat = (sat - 1) as usize;
+    let mut dts_time = time.timeadd(-pr0 / CLIGHT);
+    if let Some(eph0) = nav.seleph(dts_time, sat, previode) {
+        if let Some(dt) = ephclk_with(dts_time, eph0) {
+            dts_time = dts_time.timeadd(-dt);
+        }
+    }
+    // fidelity: ephpos selects by teph (the observation epoch), then evaluates
+    // that ephemeris at the iterated transmission time.
+    let eph = nav.seleph(time, sat, previode)?;
+    let (mut rs6, dts) = ephpos6(dts_time, eph)?;
+    let (er, ea, ec) = rac_frame(&rs6)?;
+    let deph = [corr.deph0[isat], corr.deph1[isat], corr.deph2[isat]];
+    for c in 0..3 {
+        rs6[c] += -(er[c] * deph[0] + ea[c] * deph[1] + ec[c] * deph[2]);
+    }
+    let rs3 = [rs6[0], rs6[1], rs6[2]];
+    let (r, _) = geodist(&rs3, rr);
+    Some((r, dts[0] + corr.c0[isat] / CLIGHT))
+}
+
 /// fidelity: mrtk_clas_osr.c tidecorr switch translation. Nonzero values
 /// other than 2/3 deliberately fall through to solid-only, including mode 1.
 fn tideopt_mask(mode: i32) -> i32 {
@@ -348,6 +438,66 @@ fn tideopt_mask(mode: i32) -> i32 {
 }
 
 impl MeasAssembler {
+    /// fidelity: the per-epoch `clas_osr_satcorr_update` sweep in ppp_rtk_pos.
+    /// It is deliberately outside the valid-observation loop: boundary state
+    /// must advance even for satellites or epochs that later fail a residual
+    /// gate. `rr_cur` is upstream osr_ctx.saved_rr (the undisplaced filter/SPP
+    /// seed position), not the tide-displaced geometry position.
+    fn update_sis_states(
+        &mut self,
+        time: Gtime,
+        corr: &ClasCorr,
+        nav: &Nav,
+        rr_cur: [f64; 3],
+        skip_boundary: bool,
+        ch: usize,
+    ) {
+        let t = time.sec as f64 + time.frac;
+        for sat in 1..=MAXSAT as i32 {
+            let isat = (sat - 1) as usize;
+            if corr.prn[isat][0] == 0
+                || corr.prn[isat][1] == 0
+                || corr.time[isat][0] == 0.0
+                || corr.time[isat][1] == 0.0
+            {
+                continue;
+            }
+            let Some(eph) = nav.seleph(time, sat, corr.iode[isat]) else {
+                continue;
+            };
+            let Some((rs6, _)) = ephpos6(time, eph) else {
+                continue;
+            };
+            let inp = mrtk_clas::satcorr::SsrCorrInput {
+                t0: [corr.time[isat][0], corr.time[isat][1], 0.0],
+                udi: [corr.udi[isat][0], corr.udi[isat][1]],
+                deph: [corr.deph0[isat], corr.deph1[isat], corr.deph2[isat]],
+                ddeph: [0.0; 3],
+                dclk: [corr.c0[isat], 0.0, 0.0],
+                hrclk: 0.0,
+                iod: [corr.iod[isat][0], corr.iod[isat][1], 0],
+            };
+            let Some((orbit, clk)) = mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_cur)
+            else {
+                continue;
+            };
+            update_sis_state(
+                &mut self.sis[ch][isat],
+                &SisSample {
+                    tow: time.tow(),
+                    orbit,
+                    clk,
+                    orb_abs: corr.time[isat][0],
+                    clk_abs: corr.time[isat][1],
+                    orb_tow: tow_from_abs(corr.time[isat][0]),
+                    clk_tow: tow_from_abs(corr.time[isat][1]),
+                    iode: corr.iode[isat],
+                },
+                skip_boundary,
+            );
+        }
+    }
+
     /// assemble one rover epoch. `rr_cur` is the current receiver position seed
     /// (the SPP seed upstream uses for `ppp_rtk_pos`). Returns `None` when the
     /// correction grid/troposphere interpolation itself is unavailable.
@@ -371,6 +521,7 @@ impl MeasAssembler {
         }
         let time = obs[0].time;
         let t = time.sec as f64 + time.frac;
+        self.update_sis_states(time, corr, nav, rr_cur, posopt[9] != 0, 0);
         let mut disp = [0.0; 3];
         if tidecorr.mode != 0 {
             let tutc = time.gpst2utc();
@@ -588,6 +739,26 @@ impl MeasAssembler {
             } else {
                 0.0
             };
+            let scis = self.sis[0][isat];
+            let pbias_tow = tow_from_abs(corr.time[isat][5]);
+            let (_, _, iodeflag_raw) = adjust_epoch_hop_flag(
+                0.0,
+                pbias_tow,
+                scis.currtow,
+                scis.currsis,
+                corr.iode[isat],
+                scis.previode,
+            );
+            let adjust_enabled = posopt[9] == 0;
+            let iodeflag = adjust_enabled && iodeflag_raw;
+            let base_geom = r - CLIGHT * dts;
+            let (r_model, dts_model) = if iodeflag {
+                adjust_r_dts(time, sat, corr, nav, &rr_geo, o.p[0], scis.previode)
+                    .unwrap_or((r, dts))
+            } else {
+                (r, dts)
+            };
+            let geom_delta = (r_model - CLIGHT * dts_model) - base_geom;
             let mut prc = [0.0; NF];
             let mut cpc = [0.0; NF];
             let mut cp_pr = [(0.0, 0.0); NF];
@@ -623,9 +794,33 @@ impl MeasAssembler {
                     wup * lam_full[f],
                     comp_l[f],
                 );
-                prc[f] = corrpair.prc;
-                cpc[f] = corrpair.cpc;
-                let (modl_ph, modl_pr) = model_rows(r, dts, &corrpair);
+                let mut prc_model = corrpair.prc;
+                let mut cpc_model = corrpair.cpc;
+                if adjust_enabled {
+                    (cpc_model, _, _) = adjust_epoch_hop_flag(
+                        cpc_model,
+                        pbias_tow,
+                        scis.currtow,
+                        scis.currsis,
+                        corr.iode[isat],
+                        scis.previode,
+                    );
+                    (prc_model, _, _) = adjust_epoch_hop_flag(
+                        prc_model,
+                        pbias_tow,
+                        scis.currtow,
+                        scis.currsis,
+                        corr.iode[isat],
+                        scis.previode,
+                    );
+                }
+                let model_corr = CorrMeas {
+                    prc: prc_model,
+                    cpc: cpc_model,
+                };
+                prc[f] = prc_model + geom_delta;
+                cpc[f] = cpc_model + geom_delta;
+                let (modl_ph, modl_pr) = model_rows(r_model, dts_model, &model_corr);
                 cp_pr[f] = (l3[f], p3[f]);
                 yv[f] = l3[f] * lam_full[f] - modl_ph;
                 yv[3 + f] = p3[f] - modl_pr;
@@ -739,7 +934,258 @@ impl MeasAssembler {
 
 #[cfg(test)]
 mod tests {
-    use super::tideopt_mask;
+    use super::{tideopt_mask, MeasAssembler};
+    use mrtk_clas::corr::ClasCorr;
+    use mrtk_core::time::Gtime;
+
+    #[test]
+    fn sis_update_with_real_ephemeris_tracks_25_to_5_boundary() {
+        let nav = mrtk_io::rinex_nav::read_rinex_nav(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/sept_2019239.nav"
+        )))
+        .unwrap();
+        let sat = 26;
+        let isat = (sat - 1) as usize;
+        let rr = [-3957240.1233, 3310370.8778, 3737527.7041];
+        let abs = |tow: f64| Gtime::gpst(2068, tow).sec as f64;
+        let mut corr = ClasCorr::default();
+        corr.iode[isat] = 44;
+        corr.prn[isat][0] = 26;
+        corr.prn[isat][1] = 26;
+        corr.udi[isat][0] = 30.0;
+        corr.udi[isat][1] = 5.0;
+        corr.deph0[isat] = 0.0;
+        corr.deph1[isat] = 0.0;
+        corr.deph2[isat] = 0.0;
+        let mut asm = MeasAssembler::default();
+
+        corr.time[isat][0] = abs(230430.0);
+        corr.time[isat][1] = abs(230455.0);
+        corr.c0[isat] = 0.10;
+        asm.update_sis_states(Gtime::gpst(2068, 230455.0), &corr, &nav, rr, false, 0);
+        let sc = asm.sis[0][isat];
+        assert_eq!(sc.prevtow, 230455.0, "25 s stagger saves pre-hop SIS");
+        assert_eq!(sc.previode, 44);
+        assert!((sc.prevsis + 0.10).abs() < 1e-9, "prevsis {}", sc.prevsis);
+
+        corr.time[isat][0] = abs(230460.0);
+        corr.time[isat][1] = abs(230460.0);
+        corr.c0[isat] = 0.20;
+        asm.update_sis_states(Gtime::gpst(2068, 230460.0), &corr, &nav, rr, false, 0);
+        let sc = asm.sis[0][isat];
+        assert_eq!(sc.currtow, 230460.0, "equal epochs close the hop");
+        assert!((sc.currsis + 0.10).abs() < 1e-9, "currsis {}", sc.currsis);
+    }
+
+    #[test]
+    fn adjust_r_dts_previous_iode_recomputes_finite_geometry() {
+        let nav = mrtk_io::rinex_nav::read_rinex_nav(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/sept_2019239.nav"
+        )))
+        .unwrap();
+        let mut corr = ClasCorr::default();
+        let sat = 26;
+        let isat = (sat - 1) as usize;
+        corr.deph0[isat] = 0.02;
+        corr.deph1[isat] = -0.01;
+        corr.deph2[isat] = 0.03;
+        corr.c0[isat] = 0.15;
+        let rr = [-3957240.1233, 3310370.8778, 3737527.7041];
+        let out = super::adjust_r_dts(
+            Gtime::gpst(2068, 230460.0),
+            sat,
+            &corr,
+            &nav,
+            &rr,
+            22_000_000.0,
+            44,
+        )
+        .expect("previous-IODE ephemeris geometry");
+        assert!(out.0 > 1.9e7 && out.0 < 2.6e7, "range {}", out.0);
+        assert!(out.1.abs() < 1e-2, "clock {} s", out.1);
+    }
+
+    #[test]
+    fn real_epoch_sis_adjustment_shifts_corrections_by_currsis() {
+        use mrtk_clas::corr::{StecData, ZwdData};
+        use mrtk_clas::gridsel::ClasGrid;
+        use mrtk_io::sigplan::{obs2code, SigPlan};
+
+        fn rinex_meas(o: &mrtk_io::rinex_obs::Obs) -> super::MeasObs {
+            let mut out = super::MeasObs {
+                time: o.time,
+                sat: o.sat,
+                ..Default::default()
+            };
+            for slot in 0..o.code.len() {
+                let packed = o.code[slot];
+                if packed == 0 {
+                    continue;
+                }
+                let label = [(packed >> 8) as u8 as char, (packed & 0xff) as u8 as char]
+                    .iter()
+                    .collect::<String>();
+                let code = obs2code(label.trim());
+                let dst = match mrtk_io::sigplan::code2freq_num(code) {
+                    1 => 0usize,
+                    2 => 1,
+                    5 => 2,
+                    _ => continue,
+                };
+                out.code[dst] = code;
+                out.l[dst] = o.l[slot];
+                out.p[dst] = o.p[slot];
+                out.lli[dst] = o.lli[slot];
+            }
+            out
+        }
+
+        let nav = mrtk_io::rinex_nav::read_rinex_nav(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/sept_2019239.nav"
+        )))
+        .unwrap();
+        let rinex = mrtk_io::rinex_obs::read_rinex_obs(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/0627239Q.obs"
+        )))
+        .unwrap();
+        let abs = |tow: f64| Gtime::gpst(2068, tow).sec as f64;
+        let obs_at = |tow: f64| {
+            let time = Gtime::gpst(2068, tow);
+            rinex
+                .iter()
+                .filter(|o| o.time.sec == time.sec && o.sat == 26)
+                .map(rinex_meas)
+                .collect::<Vec<_>>()
+        };
+        let make_corr = |orbit_tow: f64, clock_tow: f64, c0: f64| {
+            let mut corr = ClasCorr::default();
+            let isat = 25usize;
+            corr.iode[isat] = 44;
+            corr.prn[isat][0] = 26;
+            corr.prn[isat][1] = 26;
+            corr.udi[isat][0] = 30.0;
+            corr.udi[isat][1] = 5.0;
+            corr.iod[isat][0] = 1;
+            corr.iod[isat][1] = 1;
+            corr.time[isat][0] = abs(orbit_tow);
+            corr.time[isat][1] = abs(clock_tow);
+            corr.time[isat][4] = abs(230430.0);
+            corr.time[isat][5] = abs(230430.0);
+            corr.c0[isat] = c0;
+            corr.smode[isat][0] = 1;
+            corr.cbias[isat][0] = 0.02;
+            corr.pbias[isat][0] = 0.03;
+            corr.zwd[0].pos = [35.0, 140.0, 70.0];
+            corr.zwd[0].data = Some(ZwdData {
+                time_gps_s: abs(230440.0),
+                valid: 1,
+                zwd: 0.1,
+                ztd: 2.3,
+                quality: 1.0,
+                rms: 0.01,
+            });
+            corr.stec[0].data.push(StecData {
+                flag: 1,
+                time_gps_s: abs(230440.0),
+                sat: 26,
+                slip: 0,
+                iono: 0.5,
+                rate: 0.0,
+                rms: 0.01,
+                quality: 1.0,
+            });
+            corr
+        };
+        let mut grid = ClasGrid {
+            network: 1,
+            num: 1,
+            ..Default::default()
+        };
+        grid.index[0] = 0;
+        grid.weight[0] = 1.0;
+        let mut plan = SigPlan::default_layout();
+        mrtk_io::sigplan::apply_claslib_ppprtk_obsdef(&mut plan);
+        let rr = [-3957240.1233, 3310370.8778, 3737527.7041];
+
+        let run_lane = |skip_adjust: bool| {
+            let mut asm = MeasAssembler::default();
+            let mut posopt = [0; 13];
+            posopt[9] = i32::from(skip_adjust);
+            let mut corr = make_corr(230430.0, 230455.0, 0.10);
+            let ep1 = obs_at(230455.0);
+            assert_eq!(ep1.len(), 1);
+            assert!(
+                asm.assemble_epoch(
+                    &ep1,
+                    &corr,
+                    &grid,
+                    &nav,
+                    &plan,
+                    rr,
+                    0.0,
+                    &super::TideCfg::default(),
+                    posopt,
+                    None,
+                    None,
+                )
+                .is_some(),
+                "25 s boundary epoch assembles"
+            );
+            corr.time[25][0] = abs(230460.0);
+            corr.time[25][1] = abs(230460.0);
+            corr.c0[25] = 0.20;
+            let ep2 = obs_at(230460.0);
+            assert_eq!(ep2.len(), 1);
+            let epoch = asm
+                .assemble_epoch(
+                    &ep2,
+                    &corr,
+                    &grid,
+                    &nav,
+                    &plan,
+                    rr,
+                    0.0,
+                    &super::TideCfg::default(),
+                    posopt,
+                    None,
+                    None,
+                )
+                .expect("hop-close epoch assembles");
+            (epoch, asm)
+        };
+
+        let (enabled_epoch, enabled_asm) = run_lane(false);
+        let (disabled_epoch, _) = run_lane(true);
+        let sc = enabled_asm.sis[0][25];
+        assert_eq!(sc.currtow, 230460.0);
+        assert_eq!(sc.previode, 44, "same-IODE hop: no adjust_r_dts branch");
+        let enabled = enabled_epoch
+            .reasm
+            .iter()
+            .find(|r| r.sat == 26)
+            .expect("enabled sat26");
+        let disabled = disabled_epoch
+            .reasm
+            .iter()
+            .find(|r| r.sat == 26)
+            .expect("disabled sat26");
+        let want_delta = -sc.currsis;
+        assert!(sc.currsis.abs() > 1e-6, "active nonzero currsis");
+        assert!(
+            (enabled.cpc[0] - disabled.cpc[0] - want_delta).abs() < 1e-9,
+            "cpc delta {} want {want_delta}",
+            enabled.cpc[0] - disabled.cpc[0]
+        );
+        assert!(
+            (enabled.prc[0] - disabled.prc[0] - want_delta).abs() < 1e-9,
+            "prc delta {} want {want_delta}",
+            enabled.prc[0] - disabled.prc[0]
+        );
+    }
 
     #[test]
     fn tidecorr_mode_masks_match_upstream_switch() {

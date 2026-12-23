@@ -1,5 +1,22 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr PPP-RTK SIS/IODE adjustment（12-23——第十四刀落地）
+
+**落地**：
+- `clas_satcorr_t` 等价持久状态进入 `MeasAssembler`（2 channel×MAXSAT）：每个 rover epoch 先对全部卫星执行 upstream `clas_osr_satcorr_update` sweep；25s stagger boundary 保存 `prevsis/previode`，5s 后 orbit/clock epoch 重合时计算 `currsis`，`posopt[9]` 仍保存当前 orb/clk 但跳过 boundary tracking
+- `adjust_cpc/prc` 语义接入 corrected-measurement 组装：pbias epoch 与 tracked SIS epoch 精确相差 30s 时从 CPC/PRC 同减 `currsis`；IODE 变化置 flag 后用 previous-IODE broadcast ephemeris 执行 `adjust_r_dts`，model rows 用 previous-IODE geometry，存储的 CPC/PRC 再补 geometry delta
+- previous-IODE lane 复现 upstream 细节：先用未时钟修正 transmission-time estimate 选历并迭代一次 broadcast clock，随后按 upstream `ephpos` 的 observation-time ephemeris selection 在修正 transmission time 求 1ms forward finite-difference velocity/clock drift；SSR orbit correction 使用未外推 `deph`，clock 使用未外推 `dclk[0]`
+**验证实录**：
+- real-nav unit oracle：GPS sat26 在 230455 的 25s stagger 保存 prevsis，230460 equal-epoch close 后 currsis 与人工 clock jump 精确相符；previous-IODE `adjust_r_dts` 在真实 nav 上给出有限几何/钟差
+- integrated lane 测试使用真实 `0627239Q.obs`/`sept_2019239.nav` 与受控 correction boundary：同一 assembler 连喂 230455→230460 后，启用 adjustment 与 `posopt[9]` 禁用车道的 sat26 L1 CPC/PRC 差精确等于 `-currsis`（1e-9m 门）；same-IODE 时确认不进入 previous-IODE geometry branch
+- upstream week-wrap 分支按源码事实为 unreachable（先接受 wrapped 30s，随后又要求非 wrapped `currtow-pbias==30`）；Rust 复制该 upstream control-flow quirk 并有 regression test，不做静默修复
+- 提交前全 workspace 验证：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（326 passed/0 failed）
+**fidelity 例外/延期**：
+- 仍缺 aligned raw rover+CLAS arrival-time oracle；只用整文件预加载 bank 回放不是有效证据，因为它会把 realtime 时尚未到达的未来 orbit/clock 选入 snapshot，破坏 25s boundary 时序（本次勘察中明确排除该验证路径）
+- rtksvr validated lane 仍限 single-channel ch0；`sis[ch]` 结构已按 2ch 预留但 l6mrg 未闭环
+- upstream phase-bias slip repair (`cpctmp/pbias_ofst`)、enhanced SPP seed、satellite PCO/PCV table、container L6 demux、aligned multi-stream replay oracle 仍在案
+**下一开门**：优先构造/采集带时间标签的 aligned raw rover+CLAS replay oracle，或接 upstream phase-bias slip repair/enhanced SPP seed
+
 ## rtksvr CLAS grid ocean-loading/tidecorr modes（12-23——第十三刀落地）
 
 **落地**：

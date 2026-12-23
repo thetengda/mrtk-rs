@@ -117,6 +117,89 @@ pub fn satcorr_compute(
     Some((orbit, dclk))
 }
 
+/// persistent SIS continuity state for one satellite/channel.
+/// fidelity: clas_satcorr_t; -1 sentinels are part of the upstream logic.
+#[derive(Clone, Copy, Debug)]
+pub struct SisState {
+    pub currtow: f64,
+    pub currsis: f64,
+    pub prevtow: f64,
+    pub prevsis: f64,
+    pub previode: i32,
+    pub prev_orb_tow: f64,
+    pub tow: f64,
+    pub orb: f64,
+    pub clk: f64,
+}
+
+impl Default for SisState {
+    fn default() -> Self {
+        Self {
+            currtow: -1.0,
+            currsis: 0.0,
+            prevtow: -1.0,
+            prevsis: 0.0,
+            previode: -1,
+            prev_orb_tow: -1.0,
+            tow: 0.0,
+            orb: 0.0,
+            clk: 0.0,
+        }
+    }
+}
+
+/// one evaluated SSR orbit/clock sample used to update [`SisState`].
+pub struct SisSample {
+    /// observation TOW (s)
+    pub tow: f64,
+    /// line-of-sight orbit correction (m)
+    pub orbit: f64,
+    /// clock correction (m)
+    pub clk: f64,
+    /// absolute correction epochs in the Gtime timescale (s)
+    pub orb_abs: f64,
+    pub clk_abs: f64,
+    /// correction epochs as GPS TOW (s)
+    pub orb_tow: f64,
+    pub clk_tow: f64,
+    pub iode: i32,
+}
+
+/// fidelity: clas_osr_satcorr_update boundary tracking. At the 25 s staggered
+/// orbit/clock boundary the pre-hop SIS value is saved; when the epochs become
+/// equal exactly 5 s of TOW later, currsis is the post-hop minus pre-hop SIS.
+/// `skip_boundary` is upstream posopt[9] (disable phase-bias adjustment).
+pub fn update_sis_state(sc: &mut SisState, sample: &SisSample, skip_boundary: bool) {
+    sc.orb = sample.orbit;
+    sc.clk = sample.clk;
+    sc.tow = sample.tow;
+    if skip_boundary {
+        return;
+    }
+    if sc.prevtow != sample.clk_tow
+        && sample.orb_abs < sample.clk_abs
+        && sample.clk_abs - sample.orb_abs == 25.0
+    {
+        sc.prevtow = sample.clk_tow;
+        sc.prevsis = -sample.clk + sample.orbit;
+        sc.previode = sample.iode;
+    }
+    if sc.prevtow != -1.0 && sample.orb_abs == sample.clk_abs && sc.currtow != sample.clk_tow {
+        if sample.clk_tow < sc.prevtow && (sample.clk_tow + 3600.0 * 24.0 * 7.0) - sc.prevtow != 5.0
+        {
+            sc.prev_orb_tow = sample.orb_tow;
+            return;
+        }
+        if sample.clk_tow - sc.prevtow != 5.0 {
+            sc.prev_orb_tow = sample.orb_tow;
+            return;
+        }
+        sc.currsis = (-sample.clk + sample.orbit) - sc.prevsis;
+        sc.currtow = sample.clk_tow;
+    }
+    sc.prev_orb_tow = sample.orb_tow;
+}
+
 fn cross(a: &[f64], b: &[f64]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
@@ -182,5 +265,65 @@ mod tests {
             satcorr_compute(&inp, 1200.0, &rs, &rr).is_none(),
             "200s age rejected"
         );
+    }
+
+    #[test]
+    fn sis_boundary_25_then_5_updates_currsis() {
+        let mut sc = SisState::default();
+        update_sis_state(
+            &mut sc,
+            &SisSample {
+                tow: 1001.0,
+                orbit: 2.0,
+                clk: 0.5,
+                orb_abs: 975.0,
+                clk_abs: 1000.0,
+                orb_tow: 975.0,
+                clk_tow: 1000.0,
+                iode: 7,
+            },
+            false,
+        );
+        assert_eq!(sc.prevtow, 1000.0);
+        assert!((sc.prevsis - 1.5).abs() < 1e-12);
+        assert_eq!(sc.previode, 7);
+        update_sis_state(
+            &mut sc,
+            &SisSample {
+                tow: 1006.0,
+                orbit: 2.2,
+                clk: 0.4,
+                orb_abs: 1005.0,
+                clk_abs: 1005.0,
+                orb_tow: 1005.0,
+                clk_tow: 1005.0,
+                iode: 8,
+            },
+            false,
+        );
+        assert_eq!(sc.currtow, 1005.0);
+        assert!((sc.currsis - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn posopt9_keeps_corrections_but_skips_boundary_tracking() {
+        let mut sc = SisState::default();
+        update_sis_state(
+            &mut sc,
+            &SisSample {
+                tow: 1001.0,
+                orbit: 2.0,
+                clk: 0.5,
+                orb_abs: 975.0,
+                clk_abs: 1000.0,
+                orb_tow: 975.0,
+                clk_tow: 1000.0,
+                iode: 7,
+            },
+            true,
+        );
+        assert_eq!(sc.prevtow, -1.0);
+        assert!((sc.orb - 2.0).abs() < 1e-12);
+        assert!((sc.clk - 0.5).abs() < 1e-12);
     }
 }

@@ -104,22 +104,31 @@ mod tests {
 
 // ---------------------------------------------------------------------------
 // fidelity: clas_osr_adjust_cpc/prc — clock-correction epoch-hop consistency.
-// when the pbias reference epoch advanced by exactly 30s past the tracked
-// epoch (or wrapped the week by the same), the sis discontinuity compensation
-// is subtracted once; any other offset leaves the correction untouched.
-pub fn adjust_epoch_hop(corr_val: f64, pbias_tow: f64, currtow: f64, sis: f64) -> f64 {
+// When the tracked SIS epoch is exactly 30 s later than the pbias reference
+// epoch, the SIS discontinuity compensation is subtracted once. The returned
+// flag is upstream's IODE-change flag used by adjust_r_dts.
+pub fn adjust_epoch_hop_flag(
+    corr_val: f64,
+    pbias_tow: f64,
+    currtow: f64,
+    currsis: f64,
+    iode: i32,
+    previode: i32,
+) -> (f64, f64, bool) {
     if pbias_tow == currtow {
-        return corr_val;
+        return (corr_val, 0.0, false);
     }
     if currtow < pbias_tow && (currtow + 3600.0 * 24.0 * 7.0) - pbias_tow != 30.0 {
-        return corr_val;
+        return (corr_val, 0.0, false);
     }
-    if currtow - pbias_tow != 30.0
-        && !((currtow + 3600.0 * 24.0 * 7.0) - pbias_tow == 30.0 && currtow < pbias_tow)
-    {
-        return corr_val;
+    if currtow - pbias_tow != 30.0 {
+        return (corr_val, 0.0, false);
     }
-    corr_val - sis
+    (corr_val - currsis, currsis, iode != previode)
+}
+
+pub fn adjust_epoch_hop(corr_val: f64, pbias_tow: f64, currtow: f64, sis: f64) -> f64 {
+    adjust_epoch_hop_flag(corr_val, pbias_tow, currtow, sis, 0, 0).0
 }
 
 #[cfg(test)]
@@ -132,6 +141,15 @@ mod hop_tests {
     }
 
     #[test]
+    fn iode_change_sets_adjust_r_dts_flag() {
+        let (_, sis, flag) = super::adjust_epoch_hop_flag(10.0, 1000.0, 1030.0, 0.5, 8, 7);
+        assert!((sis - 0.5).abs() < 1e-12);
+        assert!(flag);
+        let (_, _, flag) = super::adjust_epoch_hop_flag(10.0, 1000.0, 1030.0, 0.5, 7, 7);
+        assert!(!flag);
+    }
+
+    #[test]
     fn no_hop_untouched() {
         assert_eq!(super::adjust_epoch_hop(10.0, 1000.0, 1000.0, 0.5), 10.0);
         assert_eq!(
@@ -139,6 +157,15 @@ mod hop_tests {
             10.0,
             "non-30s offset untouched"
         );
+    }
+
+    #[test]
+    fn upstream_week_wrap_branch_is_unreachable_and_replicated() {
+        // upstream first accepts the week-wrapped 30 s case, but then applies
+        // the non-wrapped currtow-pbias==30 check, so no wrapped case reaches
+        // the subtraction. keep that exact control flow rather than repairing
+        // it silently.
+        assert_eq!(super::adjust_epoch_hop(10.0, 604790.0, 10.0, 0.5), 10.0);
     }
 }
 
