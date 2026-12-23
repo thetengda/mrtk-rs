@@ -154,6 +154,32 @@ fn golden_rtksvr_clas_week_ref_once_init_cross_channel_anchor() {
 }
 
 #[test]
+fn golden_rtksvr_clas_raw_decode_nonppp_mode() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let bytes = l6_fixture();
+            let mut svr = prepare(&bytes);
+            // upstream allocates raw STRFMT_CLAS regardless of positioning mode
+            // and decoderaw consumes it whenever that context exists.
+            svr.prcopt.mode = 0;
+            assert_eq!(svr.decoderaw(2), 0);
+
+            let ch = &svr.clas.as_ref().expect("clas state")[0];
+            assert!(
+                ch.nmsg[1] > 0 && ch.nmsg[2] > 0 && ch.nmsg[3] > 0,
+                "raw CLAS must decode outside PPP-RTK mode (mask={} orbit={} clock={})",
+                ch.nmsg[1],
+                ch.nmsg[2],
+                ch.nmsg[3]
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn golden_rtksvr_clas_correction_arrival_decode() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)

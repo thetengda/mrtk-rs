@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## raw STRFMT_CLAS non-PPP decode fidelity（12-23——第三十二刀落地）
+
+- upstream 证据：`decoderaw` 的 raw `STRFMT_CLAS` 分支只检查 `svr->clas`，不按 positioning mode gate；`rtksvrstart` 也对 raw CLAS 输入无论 mode 分配 context。Rust allocation 此前已对齐，decode 仍错误地在非 PPP-RTK mode 返回 0
+- red-green 证据：`golden_rtksvr_clas_raw_decode_nonppp_mode` 实现前非 PPP mode 下 mask/orbit/clock counters 全 0；移除 mode gate 后同一 raw L6 fixture decode mask/orbit/clock， correction-arrival lane 原 5 项 regression 与 container lane 5/5 守恒
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（141 suites, 360 passed）
+- 本刀范围只修 raw decode gate；MADOCA/L6E ret16、HAS/B2B、完整 2ch measurement merge/pbslip[ch]、console/NMEA/stat 仍后续
+
 ## CLAS GPS week once-init/rollover/cross-channel anchor fidelity（12-23——第三十一刀落地）
 
 - root cause 修复：`feed_byte` 原先每字节用 rover week 覆写 `week_base`；subtype `week_ref` rollover delta 已 +1 后，跨周 feed 会把 base 也 +1，纠正 epoch 双加一周。现在 feed-time week 只在未初始化时作为 fallback，decode/bank write 全部使用固定 base+per-subtype delta
@@ -8,7 +15,7 @@
 - red-green 证据：直接 byte-feed oracle 实现前 post-rollover clock 得 week2070/TOW5、期望 week2069/TOW5；rtksvr raw dual-input oracle 实现前 late first ST1 被错放 week2069，且 60s causal rate-limit 阻断同窗 clock。落地后两项全绿；upstream utest_clas_l6 场景 5-8/12/13/15/16 均经 production seam 通过
 - conservation：aligned raw rover+CLAS replay regression、rtksvr CLAS 5/5、container L6 5/5、mrtk-clas package tests 全绿
 - final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（141 suites, 359 passed）
-- 延期/例外：完整 `l6mrg` measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、console/NMEA/stat 仍后续；新确认的相邻例外是 raw `STRFMT_CLAS` decode 仍带 `PMODE_PPP_RTK` gate，而 upstream 只要 context 存在即 decode（allocation 已对齐，decode gate 待单独修复）
+- 延期/例外：完整 `l6mrg` measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、console/NMEA/stat 仍后续；raw `STRFMT_CLAS` decode 的 `PMODE_PPP_RTK` gate 例外已在第三十二刀闭环
 
 ## realtime container L6 redirection/demux fidelity（12-23——第三十刀落地）
 

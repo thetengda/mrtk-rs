@@ -504,80 +504,76 @@ impl RtkSvr {
                 STRFMT_RTCM2 => mrtk_rtcm::rtcm2::input_rtcm2(&mut self.rtcm[index], data),
                 STRFMT_RTCM3 => mrtk_rtcm::rtcm::input_rtcm3(&mut self.rtcm[index], data),
                 STRFMT_CLAS => {
-                    if self.prcopt.mode != 9 {
-                        0
+                    self.init_clas();
+                    /* fidelity: inpstr2(index1)->ch1, inpstr3(index2)->ch0 */
+                    let ch_index = if index == 1 { 1 } else { 0 };
+                    let obst = self.rover_time();
+                    let obs_unix = obst.sec as f64 + obst.frac;
+                    let l6time = self.clas.as_ref().unwrap()[ch_index].l6.time;
+                    /* fidelity: stop consuming L6 when it runs more than
+                    60 s ahead of rover time, preserving the unprocessed
+                    tail for a later server cycle. Upstream performs this
+                    gate before the once-only week-reference initialization. */
+                    if l6time > 0.0 && obst.sec > 0 && l6time - obs_unix > 60.0 {
+                        first_unconsumed = Some(i);
+                        break;
+                    }
+                    self.initialize_clas_week_ref();
+                    let sibling_anchor = {
+                        let channels = self.clas.as_ref().unwrap();
+                        mrtk_clas::dispatch::week_ref_anchor(&channels[1 - ch_index])
+                    };
+                    let week = if obst.sec > 0 {
+                        obst.gpst_week()
                     } else {
-                        self.init_clas();
-                        /* fidelity: inpstr2(index1)->ch1, inpstr3(index2)->ch0 */
-                        let ch_index = if index == 1 { 1 } else { 0 };
-                        let obst = self.rover_time();
-                        let obs_unix = obst.sec as f64 + obst.frac;
-                        let l6time = self.clas.as_ref().unwrap()[ch_index].l6.time;
-                        /* fidelity: stop consuming L6 when it runs more than
-                        60 s ahead of rover time, preserving the unprocessed
-                        tail for a later server cycle. Upstream performs this
-                        gate before the once-only week-reference initialization. */
-                        if l6time > 0.0 && obst.sec > 0 && l6time - obs_unix > 60.0 {
-                            first_unconsumed = Some(i);
-                            break;
-                        }
-                        self.initialize_clas_week_ref();
-                        let sibling_anchor = {
-                            let channels = self.clas.as_ref().unwrap();
-                            mrtk_clas::dispatch::week_ref_anchor(&channels[1 - ch_index])
-                        };
-                        let week = if obst.sec > 0 {
-                            obst.gpst_week()
-                        } else {
-                            self.clas.as_ref().unwrap()[ch_index].l6.week_base
-                        };
-                        let ch = &mut self.clas.as_mut().unwrap()[ch_index];
-                        let service_before = ch.nret10;
-                        mrtk_clas::dispatch::feed_byte_with_anchor(ch, data, week, sibling_anchor);
-                        let completed = ch.nret10 > service_before;
-                        let mut snapshots = Vec::new();
-                        if completed {
-                            /* fidelity: once grid resolution selects a network,
-                            correction arrival refreshes only that network; before
-                            selection upstream scans every network as bootstrap */
-                            let network = ch.grid.network;
-                            if network > 0 {
-                                let fastfix = ch
-                                    .bank
-                                    .fastfix
-                                    .get(network as usize)
-                                    .copied()
-                                    .unwrap_or(false);
+                        self.clas.as_ref().unwrap()[ch_index].l6.week_base
+                    };
+                    let ch = &mut self.clas.as_mut().unwrap()[ch_index];
+                    let service_before = ch.nret10;
+                    mrtk_clas::dispatch::feed_byte_with_anchor(ch, data, week, sibling_anchor);
+                    let completed = ch.nret10 > service_before;
+                    let mut snapshots = Vec::new();
+                    if completed {
+                        /* fidelity: once grid resolution selects a network,
+                        correction arrival refreshes only that network; before
+                        selection upstream scans every network as bootstrap */
+                        let network = ch.grid.network;
+                        if network > 0 {
+                            let fastfix = ch
+                                .bank
+                                .fastfix
+                                .get(network as usize)
+                                .copied()
+                                .unwrap_or(false);
+                            if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
+                                &ch.bank, ch.l6.time, network, fastfix,
+                            ) {
+                                ch.current = corr.clone();
+                                mrtk_clas::dispatch::check_grid_status(ch, &corr);
+                                snapshots.push(corr);
+                            }
+                        } else if ch.bank.in_use {
+                            for net in 1..mrtk_clas::griddef::CLAS_MAX_NETWORK as i32 {
+                                let fastfix =
+                                    ch.bank.fastfix.get(net as usize).copied().unwrap_or(false);
                                 if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
-                                    &ch.bank, ch.l6.time, network, fastfix,
+                                    &ch.bank, ch.l6.time, net, fastfix,
                                 ) {
-                                    ch.current = corr.clone();
                                     mrtk_clas::dispatch::check_grid_status(ch, &corr);
                                     snapshots.push(corr);
                                 }
-                            } else if ch.bank.in_use {
-                                for net in 1..mrtk_clas::griddef::CLAS_MAX_NETWORK as i32 {
-                                    let fastfix =
-                                        ch.bank.fastfix.get(net as usize).copied().unwrap_or(false);
-                                    if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
-                                        &ch.bank, ch.l6.time, net, fastfix,
-                                    ) {
-                                        mrtk_clas::dispatch::check_grid_status(ch, &corr);
-                                        snapshots.push(corr);
-                                    }
-                                }
                             }
                         }
-                        for corr in &snapshots {
-                            self.update_clas_global(corr, ch_index);
-                        }
-                        if completed {
-                            /* upstream decode_qzs_msg returns 10 whenever a
-                            sync=0 correction message closes an epoch piece */
-                            10
-                        } else {
-                            0
-                        }
+                    }
+                    for corr in &snapshots {
+                        self.update_clas_global(corr, ch_index);
+                    }
+                    if completed {
+                        /* upstream decode_qzs_msg returns 10 whenever a
+                        sync=0 correction message closes an epoch piece */
+                        10
+                    } else {
+                        0
                     }
                 }
                 STRFMT_UBX => {
