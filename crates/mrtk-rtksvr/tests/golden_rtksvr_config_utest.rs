@@ -11,22 +11,14 @@ fn fixture() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/malib_sbf_posseed.sbf")
 }
 
-fn reference() -> Vec<[f64; 4]> {
+fn reference() -> Vec<Vec<String>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/malib_sbf_posseed_upstream_if.pos");
     std::fs::read_to_string(path)
         .unwrap()
         .lines()
         .filter(|line| !line.starts_with('%') && !line.trim().is_empty())
-        .map(|line| {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            [
-                f[2].parse().unwrap(),
-                f[3].parse().unwrap(),
-                f[4].parse().unwrap(),
-                f[6].parse().unwrap(),
-            ]
-        })
+        .map(|line| line.split_whitespace().map(str::to_string).collect())
         .collect()
 }
 
@@ -150,15 +142,28 @@ format = "llh"
                     f[3].parse::<f64>().unwrap(),
                     f[4].parse::<f64>().unwrap(),
                 ];
-                assert_eq!(f[6].parse::<f64>().unwrap(), refr[3], "epoch {i} ns");
+                let refr_llh = [
+                    refr[2].parse::<f64>().unwrap(),
+                    refr[3].parse::<f64>().unwrap(),
+                    refr[4].parse::<f64>().unwrap(),
+                ];
+                assert_eq!(f[0], refr[0], "epoch {i} output date");
+                assert_eq!(f[1], refr[1], "epoch {i} output time");
+                assert_eq!(f[6], refr[6], "epoch {i} ns");
                 assert!(
-                    (llh[0] - refr[0]).abs() < 3.0e-7
-                        && (llh[1] - refr[1]).abs() < 3.0e-7
-                        && (llh[2] - refr[2]).abs() < 0.1,
+                    (llh[0] - refr_llh[0]).abs() < 3.0e-7
+                        && (llh[1] - refr_llh[1]).abs() < 3.0e-7
+                        && (llh[2] - refr_llh[2]).abs() < 0.1,
                     "epoch {i} against upstream oracle: got {:?}, reference {:?}",
                     llh,
-                    refr
+                    refr_llh
                 );
+                for (c, (got, want)) in f[7..13].iter().zip(refr[7..13].iter()).enumerate() {
+                    assert!(
+                        (got.parse::<f64>().unwrap() - want.parse::<f64>().unwrap()).abs() < 1.5e-4,
+                        "epoch {i} covariance field {c}: got {got}, reference {want}"
+                    );
+                }
             }
         })
         .unwrap()

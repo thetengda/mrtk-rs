@@ -1,7 +1,7 @@
 //! solution output — fidelity: mrtk_sol.c outsolheads/outpos (SOLF_LLH path),
 //! default solopt: GPST, degf=0, sep=" ", timef=1 timeu=3.
 
-use mrtk_core::coord::ecef2pos;
+use mrtk_core::coord::{covenu, ecef2pos};
 use mrtk_core::time::Gtime;
 
 /// one solution — the fields the LLH writer needs (fidelity: sol_t subset)
@@ -14,6 +14,15 @@ pub struct Sol {
     pub ns: i32,
     pub age: f64,
     pub ratio: f64,
+}
+
+fn sqrtv(x: f64) -> f64 {
+    // fidelity: upstream SQRT(x) clamp — zero for negative or NaN input
+    if x <= 0.0 || x.is_nan() {
+        0.0
+    } else {
+        x.sqrt()
+    }
 }
 
 fn sqvar(x: f64) -> f64 {
@@ -51,21 +60,27 @@ pub fn solhead() -> String {
 /// one solution body line — fidelity: outpos LLH/degf=0 branch
 pub fn outsol(sol: &Sol) -> String {
     let pos = ecef2pos(&sol.rr[0..3].try_into().unwrap());
-    // covariance: sol.qr holds variances — fidelity uses soltocov+covenu rotated to ENU;
-    // v1 approximation: qr[0..2] treated as ENU-ish variances (upstream covariance
-    // transform to be ported with the full covenu chain)
-    let (sdn, sde, sdu) = (
-        sol.qr[0].max(0.0).sqrt(),
-        sol.qr[1].max(0.0).sqrt(),
-        sol.qr[2].max(0.0).sqrt(),
-    );
-    let sdne = sqvar(0.0);
-    let sdeu = sqvar(0.0);
-    let sdun = sqvar(0.0);
-    let ep = sol.time.epoch();
-    // timeu=3: fractional seconds with 3 digits — fidelity: time2epoch+case timef
+    // fidelity: soltocov + covenu — qr is ECEF covariance in upstream
+    // xx,yy,zz,xy,yz,zx order; output standard deviations are ENU
+    let p = [
+        sol.qr[0], sol.qr[3], sol.qr[5], sol.qr[3], sol.qr[1], sol.qr[4], sol.qr[5], sol.qr[4],
+        sol.qr[2],
+    ];
+    let q = covenu(&pos, &p);
+    let (sdn, sde, sdu) = (sqrtv(q[4]), sqrtv(q[0]), sqrtv(q[8]));
+    let sdne = sqvar(q[1]);
+    let sdeu = sqvar(q[2]);
+    let sdun = sqvar(q[5]);
+    // fidelity: time2str(...,timeu=3), including the rounding carry when the
+    // fractional second would print as the next integer second
+    let mut t = sol.time;
+    if 1.0 - t.frac < 0.0005 {
+        t.sec += 1;
+        t.frac = 0.0;
+    }
+    let ep = t.epoch();
     let times = format!(
-        "{:04}/{:02}/{:02} {:02}:{:02}:{:09.6}",
+        "{:04}/{:02}/{:02} {:02}:{:02}:{:06.3}",
         ep[0] as i32, ep[1] as i32, ep[2] as i32, ep[3] as i32, ep[4] as i32, ep[5]
     );
     format!(

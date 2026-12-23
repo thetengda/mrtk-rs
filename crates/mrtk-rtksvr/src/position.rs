@@ -5,6 +5,7 @@
 //! solution record, rtksvr owns `sol` and the SPP warm-start state directly.
 
 use crate::svr::{RtkSvr, MAXSOLBUF};
+use mrtk_core::coord::CLIGHT;
 use mrtk_core::time::timeset;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_nav::satpos::NavSys;
@@ -86,7 +87,10 @@ impl RtkSvr {
             return false;
         };
         self.sol = Sol {
-            time: solution.time,
+            // fidelity: upstream estpos sets sol->time to
+            // timeadd(obs[0].time,-x[3]/CLIGHT); SppSolution::dtr remains in
+            // metres because the post/PPP seed lanes consume solver states
+            time: solution.time.timeadd(-solution.dtr[0] / CLIGHT),
             rr: [
                 solution.rr[0],
                 solution.rr[1],
@@ -95,10 +99,7 @@ impl RtkSvr {
                 0.0,
                 0.0,
             ],
-            /* covariance output requires the upstream soltocov/covenu chain;
-            the first realtime lane records the converged position faithfully
-            and leaves covariance fields zero rather than fabricating them */
-            qr: [0.0; 6],
+            qr: solution.qr,
             stat: SOLQ_SINGLE,
             ns: solution.ns as i32,
             age: 0.0,

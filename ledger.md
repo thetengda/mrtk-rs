@@ -1,5 +1,18 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime SPP covariance/time 输出 fidelity（12-23 14:35 CST——第七刀落地）
+
+**落地**：
+- `mrtk-spp` 捕获收敛迭代的 LSQ inverse normal matrix，并按 upstream `sol->qr` 顺序传出 xx/yy/zz/xy/yz/zx；rtksvr realtime `Sol.qr` 不再如实置零
+- `outsol` 移植 `soltocov+covenu`：ECEF covariance 旋转到 ENU 后输出 sdn/sde/sdu 与 signed sdne/sdeu/sdun；`SQRT` negative/NaN clamp 对齐 upstream；`timeu=3` 及秒进位规则修正（原先错误输出 6 位小数）
+- upstream `estpos` 解时刻修正接通：`sol.time=obs.time-dtr/CLIGHT`；`SppSolution.dtr` 保持 metre，因为 post/PPP seed lanes 消费 solver state
+**验证实录**：
+- MALIB config lane 8/8 历元 timestamp 与 upstream oracle 逐字符串一致；epoch0 完整输出行从 upstream `11:00:01.000 ... 3.3796 3.2362 7.8835 -1.2335 2.0181 3.1522` 对齐
+- covariance 前 7 历元全部字段显示精度逐位一致；epoch7 仅 `sdn` 为 3.3773 vs upstream 3.3772（末位 0.0001，归入 fifth-cut arithmetic-order/numerics 残余族）；位置残差仍 max N 0.009m/E 0.019m/U 0.046m
+- `golden_rtksvr_config_utest`/`golden_rtksvr_position_utest` 绿；全量 fmt/clippy/workspace tests 于提交前执行
+**明确延期**：post lanes 尚未把 `SppSolution.qr` 写入 post `Sol`；velocity covariance/outvel、geoid height、SOLF_XYZ/ENU/NMEA/stat；位置 mm/cm 残差 bit-parity 仍在案
+**下一开门**：回到 P2 主线 PPPRTK 流式化/改正流到达调度，或 console 协议最小闭环
+
 ## rtksvr conf/toml 流配置闭环（12-23 14:05 CST——第六刀落地）
 
 **落地**：

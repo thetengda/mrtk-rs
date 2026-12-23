@@ -71,7 +71,7 @@
 - real-data oracle：25,668-byte MALIB SBF compact fixture（nearest-to-epoch decoded nav blocks 前置+8 个真实 MeasEpoch，附合成 time-tag）在同输入/同信号选择下跑 upstream `mrtk run`（mode=single、sateph=brdc、iono=dual-freq、trop=off、correction=off）得 8 历元参考
 - 当前对照：8/8 历元均 SOLQ_SINGLE 且 ns=14 与 upstream 全同；位置残差 max N 0.009m/E 0.019m/U 0.046m——闭环已真实可用且达 cm 级，但**非 bit-parity**，残余 mm/cm 差作为第一 realtime SPP 车道例外在案
 - 测试：确定性 decode→position 车道 + 自治 server-thread 文件输入→stream3 solution file 车道；上游 oracle 容差门、信号选择槽位、输出头/行数/Q/ns 全绿
-- 明确延期：covariance `qr`（soltocov/covenu 链）、null solution 1Hz、SOLF_STAT/outsolexs/monitor、base average、periodic command/NMEA、完整 rtkpos 多模式引擎、SPP 残差 bit-parity 定罪
+- 明确延期：null solution 1Hz、SOLF_STAT/outsolexs/monitor、base average、periodic command/NMEA、完整 rtkpos 多模式引擎、SPP 残差 bit-parity 定罪
 
 **第六刀落地——rtkrcv conf/toml 流配置闭环（12-23）**：
 - upstream rtkrcv 双表加载语义移植：同一配置文件分别经 sysopts（处理/输出/文件选项）与 application-local rcvopts（server/stream/console/command-file 选项）加载；`RcvOptions` 保留 upstream 默认值，TOML/legacy conf 均走 legacy key 目标语义
@@ -79,6 +79,13 @@
 - fidelity 修正：`positioning.systems` 的 SBAS/GLONASS bit 原先互错（SBAS=0x02/GLO=0x04）；mrtk-stream `STR_FTP/STR_HTTP` 常量由错误的 11/12 改 upstream 7/8，并补齐 full stream-type enum
 - 验证：真实 TOML 文件→`load_config_file`→`start_with_config`→time-tagged MALIB SBF replay→stream3 solution file；8/8 历元 ns=14、Q=5，upstream oracle 对照 max N 0.009m/E 0.019m/U 0.046m；原 positioning 测试 oracle 门同步收紧到该 cm 级事实
 - 明确延期：全局 stream timeout/reconnect/swap options、solution output `SolOpt.posf` 格式选择、command-file readcmd/periodic command、console/monitor/antenna/DCB/geoid 辅助文件、save/restart 修改语义
+
+**第七刀落地——realtime SPP covariance/time 输出 fidelity（12-23）**：
+- `mrtk-spp` LSQ inverse normal matrix 按 upstream `sol->qr` 顺序传出（xx/yy/zz/xy/yz/zx）；rtksvr `Sol.qr` 不再置零
+- `outsol` 移植 `soltocov+covenu`：ECEF covariance 旋转到 ENU，sdn/sde/sdu 与 signed sdne/sdeu/sdun 按 upstream `SQRT/sqvar` 语义输出；`timeu=3` 与进位规则修正（原先错误打印 6 位小数）
+- upstream `estpos` 解时刻修正接通：realtime `sol.time=obs.time-dtr/CLIGHT`（`SppSolution.dtr` 仍为 metre 供 post/PPP solver seed 车道使用）
+- oracle 证据：MALIB 8/8 历元 timestamp 与 upstream 逐字符串一致；covariance 前 7 历元全部字段显示精度逐位一致，epoch7 仅 `sdn` 末位差 0.0001（同 fifth-cut arithmetic-order 残余族，容差 1.5e-4 在案）；位置残差仍 max N 0.009m/E 0.019m/U 0.046m
+- 明确延期：post lanes 尚未把 `SppSolution.qr` 写入 post `Sol`；velocity covariance/outvel、geoid height、SOLF_XYZ/ENU/NMEA/stat 仍后续
 
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）

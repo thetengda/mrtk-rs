@@ -50,6 +50,9 @@ pub struct SppSolution {
     pub time: Gtime,
     pub rr: [f64; 3],
     pub dtr: [f64; NT],
+    /// ECEF position covariance in upstream sol_t::qr order:
+    /// xx, yy, zz, xy, yz, zx
+    pub qr: [f64; 6],
     pub ns: usize,
     pub dops: [f64; 4],
     pub converged: bool,
@@ -520,7 +523,7 @@ fn pntpos_core(
         if ns < 4 {
             return None;
         }
-        let Some((dx, _q)) = lsq(&h, &v, &var, NX) else {
+        let Some((dx, q)) = lsq(&h, &v, &var, NX) else {
             return None;
         };
         for i in 0..NX {
@@ -536,6 +539,14 @@ fn pntpos_core(
                 time,
                 rr: [x[0], x[1], x[2]],
                 dtr: x[3..3 + NT].try_into().unwrap(),
+                qr: [
+                    q.get(0, 0),
+                    q.get(1, 1),
+                    q.get(2, 2),
+                    q.get(1, 0),
+                    q.get(2, 1),
+                    q.get(2, 0),
+                ],
                 ns,
                 dops: dop,
                 converged,
@@ -548,6 +559,7 @@ fn pntpos_core(
         time,
         rr: [x[0], x[1], x[2]],
         dtr: x[3..3 + NT].try_into().unwrap(),
+        qr: [0.0; 6],
         ns,
         dops: dop,
         converged,

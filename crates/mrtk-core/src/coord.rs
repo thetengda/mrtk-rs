@@ -68,6 +68,30 @@ pub fn xyz2enu(pos: &[f64; 3]) -> [f64; 9] {
     ]
 }
 
+/// rotate an ECEF covariance matrix to ENU at pos. Both matrices use
+/// row-major order here; upstream covenu uses column-major BLAS storage but
+/// computes the same Q = E*P*E^T.
+pub fn covenu(pos: &[f64; 3], p: &[f64; 9]) -> [f64; 9] {
+    let e = xyz2enu(pos);
+    let mut ep = [0.0; 9];
+    let mut q = [0.0; 9];
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
+                ep[i * 3 + j] += e[i * 3 + k] * p[k * 3 + j];
+            }
+        }
+    }
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
+                q[i * 3 + j] += ep[i * 3 + k] * e[j * 3 + k];
+            }
+        }
+    }
+    q
+}
+
 /// rotate ECEF vector r to ENU at pos. fidelity: ecef2enu
 pub fn ecef2enu(pos: &[f64; 3], r: &[f64; 3]) -> [f64; 3] {
     let e = xyz2enu(pos);
