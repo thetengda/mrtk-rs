@@ -29,7 +29,7 @@ fn main() {
     let mut nsolve = 0usize;
     let mut nep = 0usize;
 
-    let mut solve_epoch = |sec: i64,
+    let solve_epoch = |sec: i64,
                            ep: &Vec<mrtk_io::rinex_obs::Obs>,
                            out: &mut String,
                            nsolve: &mut usize| {
