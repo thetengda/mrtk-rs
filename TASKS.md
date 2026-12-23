@@ -25,6 +25,10 @@
 | sf | 🔴 深水区——17.8m 垂直系统差·TCONST 假说终亡——独立机理 |
 | bnx | 🟡 端到端通（3514/3599 fixed）——双链互差 0.182 vs upstream 1mm——**绕行否决实证：分歧在引擎/信号语义层非输入链**——binex 输入链深水区降级 |
 
+## fidelity 小项结案（12-23 午）
+- lock 计数双倍增量修复（upstream 单增量语义）——首固定 epoch3 vs upstream 5 残余系 posvar 门收敛差非计数语义——边际收益尽结案
+- fix-and-hold upstream 默认启用——minfix=1 逐位守恒——fidelity 缺口闭合
+
 ## 深水区台账（按价值序）
 1. **收敛瞬态跨引擎公共病**——最高价值：f9p TTFF 471 vs upstream 130·vrs 30min 渐近尾·l1cl5 全窗 RMS——共享层（动力学过程噪声/测量加权/初始化链）——9 状态动力学三件套手术规格全档于 NFREQ3_PLAN.md（ix 压缩+NR 运行时化+传播）
 2. **sf 单频 17.8m**——独立机理未定罪
