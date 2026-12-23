@@ -1,5 +1,20 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime outage/AR validation fidelity（12-23——第二十二刀）
+
+**落地**：
+- `udbias` outage counter 恢复 upstream 无条件递增语义：raw rover observation warmup 期间即使载波连续，outage 仍表示“未形成 correction-valid measurement”；首个 CLAS-valid epoch 前因此会溢出并重 seed phase-bias/lock，而不是把 17s raw warmup 误当作成熟改正跟踪
+- `udion` reset 改按实际选频对读取 outc：Galileo 未使用的 semantic slot1 不参与； inactive slot 永远不清零的计数不再误触发/漏触发 ionosphere reset
+- PAR 控制流恢复 upstream 两阶段语义：ratio-pass 立即停止 exclusion search，但 `SOLQ_FIX` 另由 post-fix chi-square gate 决定；post-fix validation normalization 从 measurement-noise diagonal 修正为 innovation covariance diagonal，dynamics lane 自由度 np=9
+- 新增 regression：即使 raw observation 存在，`udbias` 第二历元仍按 maxout overflow 重置 lock/state
+**验证实录**：
+- upstream C 临时探针采收 TOW5722 DD float ambiguity 与 covariance 后已恢复原源码：upstream/Rust 初始 DD pair-set 完全相同（GPS ref5 members13/15/21/30×f0/f1、Galileo ref62 members67/84×f0/f2、QZSS ref96 member97×f0/f1），此前“pair-set 差异”假说排除
+- upstream TOW5722 nb14 ratio=1.207/s=29.148/24.142；Rust 同 epoch ratio 约 1.13。Galileo/QZSS reduced covariance diagonal在 udion 修正后已与 upstream 1e-3 量级接近，GPS 仍系统小 2-4%；float ambiguity 仍差 0.003-0.13cy，5722 false PAR 未结案
+- aligned replay 负证据：post-fix chi 对该 false fix 仅约 0.5-0.6，不能替代 float-state/covariance parity；不能用 chi 门伪造 upstream fix timing
+**延期/注意**：
+- task29 深水区缩窄为：GPS covariance/process-noise 2-4% 系统差、cm 级 float ambiguity state evolution、correction-gap bridge/tupd 语义、dropout 调度；exact fix-sequence 仍不能宣称 parity
+- 本刀不包含 aligned replay fixture/test 提交；upstream probe diff 已从 MRTKLIB 工作树恢复
+
 ## realtime udstate warmup/order fidelity（12-23——第二十一刀落地）
 
 **落地**：

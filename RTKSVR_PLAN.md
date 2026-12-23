@@ -142,6 +142,11 @@
 - integrated real-observation/nav test：受控 correction boundary 下启用/禁用车道 L1 CPC/PRC 差精确等于 `-currsis`；same-IODE 不进 previous-IODE geometry branch；upstream unreachable week-wrap branch 按原样复制并登记
 - 剩余：aligned raw arrival-time oracle（整文件预加载 bank 回放已被排除为无效证据）、2ch l6mrg、phase-bias slip repair、enhanced SPP seed、satellite antenna table、container demux
 
+**P2 第二十二刀状态（12-23 outage/AR validation fidelity 落地）**：
+- upstream `udbias` unconditional outage increment、`udion` active-frequency-pair reset、PAR ratio-pass/fixed-status 两阶段与 innovation-covariance chi normalization 已对齐；raw warmup 不再被误判为 correction-valid tracking
+- upstream TOW5722 probe 证明 initial DD pair-set 与 Rust 完全相同；剩余 false-PAR 根因缩窄到 covariance/process-noise 与 cm 级 float-state evolution，不是 pairing 组成
+- 仍缺 correction-gap `tupd/outc restore` bridge、dropout 调度闭环与 deterministic aligned replay fixture；exact fix sequence 未宣称 parity
+
 **引擎封装利好**：PppRtkEngine 已系对象化封装（new_dyn 构造）——流式化非引擎手术而系**驱动层搬迁**：
 - 现状驱动：main() 2500 行批处理——BTreeMap 预载历元+L6 帧索引调度（epoch n 消费 frames 0..=n+2——l6 录制早于 bnx 2s 的实测对齐）
 - 流式目标态：obs 到达即解算——改正流按自身时间戳 pacing 独立消费——**调度语义差异系 P2 核心设计点**（upstream rtksvr 改正以到达时序入 bank 非按历元索引——strict/realtime 行为差异源于此）

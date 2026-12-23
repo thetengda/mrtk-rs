@@ -408,24 +408,15 @@ pub fn udbias(
     params: &UdbiasParams,
 ) {
     // outage/reset pass over all satellites — fidelity: upstream increments
-    // the outage counter only for satellites NOT observed this epoch and
-    // clears it for observed ones; unconditional increment resets everything
-    // within maxout epochs
-    let mut observed = [false; 300];
-    for obsf in obs.iter() {
-        for &(sat, _, _, _) in obsf.iter() {
-            if (1..=300).contains(&sat) {
-                observed[(sat - 1) as usize] = true;
-            }
-        }
-    }
+    // the outage counter unconditionally here. The counter means absence of a
+    // correction-valid measurement, not absence of the raw carrier: ddres
+    // clears it only after residual formation, while failed correction epochs
+    // may restore it through the upstream gap bridge. In particular the raw
+    // warmup before the first usable CLAS correction must overflow once and
+    // reseed every phase-bias state at that first correction-valid epoch.
     for f in 0..nf {
         for (i, ss) in ssat.iter_mut().enumerate() {
-            if observed.get(i).copied().unwrap_or(false) {
-                ss.outc[f] = 0;
-            } else {
-                ss.outc[f] += 1;
-            }
+            ss.outc[f] += 1;
             let reset = ss.outc[f] > params.maxout;
             let ib = layout.ib(i + 1, f);
             if ib < nx && x[ib] != 0.0 && (params.modear_inst || reset) {
@@ -587,5 +578,43 @@ pub fn set_init_pb(
             ssat_lock[si] = -minlock;
             ssat_pbreset[si] = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn udbias_outage_counts_raw_observation_warmup_as_outage() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        let mut p = vec![0.0; nx * nx];
+        let params = UdbiasParams {
+            maxout: 1,
+            minlock: 5,
+            prn0: 0.001,
+            std0: 100.0,
+            modear_inst: false,
+            ionoopt_iflc: false,
+        };
+        let obs = vec![vec![(1, 1000.0, 150.0, 0.19)]];
+        let mut ssat = vec![SsatBias {
+            outc: vec![0],
+            lock: vec![0],
+            slip: vec![0],
+            pbreset: vec![false],
+        }];
+        udbias(
+            &mut x, &mut p, &layout, nx, 1.0, 1, &obs, &mut ssat, &params,
+        );
+        assert!(x[layout.ib(1, 0)] != 0.0);
+        ssat[0].lock[0] = 3;
+        udbias(
+            &mut x, &mut p, &layout, nx, 1.0, 1, &obs, &mut ssat, &params,
+        );
+        assert_eq!(ssat[0].outc[0], 2);
+        assert_eq!(ssat[0].lock[0], -5);
     }
 }

@@ -185,7 +185,7 @@ pub struct EpochInput<'a> {
 fn postfix_chi_sq(
     v_acc: &[f64],
     h_acc: &[f64],
-    r_acc: &[f64],
+    qacc_diag: &[f64],
     vflg: &[u32],
     iv: &[usize],
     xa: &[f64],
@@ -193,6 +193,7 @@ fn postfix_chi_sq(
     x_pre: &[f64],
     nx: usize,
     kacc: usize,
+    np: usize,
 ) -> f64 {
     let mut vv = 0.0;
     let mut cnt = 0usize;
@@ -217,15 +218,10 @@ fn postfix_chi_sq(
                 vf -= h_acc.get(c + row * nx).copied().unwrap_or(0.0) * dxa;
             }
         }
-        let q = r_acc
-            .get(row + row * kacc)
-            .copied()
-            .unwrap_or(1.0)
-            .max(1e-6);
+        let q = qacc_diag.get(row).copied().unwrap_or(1.0).max(1e-6);
         vv += vf * vf / q;
         cnt += 1;
     }
-    let np = 3usize;
     if cnt > np {
         vv / crate::state::CHISQR[(cnt - np - 1).min(crate::state::CHISQR.len() - 1)]
     } else {
@@ -329,7 +325,29 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
     if eng.layout.ni > 0 {
         let obs_sats: Vec<i32> = inp.obs.iter().map(|o| o.sat).collect();
         let els: Vec<f64> = eng.ssat.iter().map(|s| s.el).collect();
-        let outc_max: Vec<u32> = (0..300).map(|_| 0).collect();
+        // fidelity: udion resets on the outage counter of the actually selected
+        // frequency pair. Inactive semantic slots (notably Galileo slot 1)
+        // never clear their counters and must not participate.
+        let mut outc_max: Vec<u32> = (0..300).map(|_| 0).collect();
+        for o in &inp.obs {
+            let si = (o.sat - 1) as usize;
+            if si >= outc_max.len() {
+                continue;
+            }
+            let mut active_max = 0u32;
+            for (f, &lam) in o.lam.iter().take(nf).enumerate() {
+                if lam != 0.0 {
+                    active_max = active_max.max(
+                        eng.ssat
+                            .get(si)
+                            .and_then(|ss| ss.outc.get(f))
+                            .copied()
+                            .unwrap_or(0),
+                    );
+                }
+            }
+            outc_max[si] = active_max;
+        }
         udion(
             &mut eng.x,
             &mut eng.p,
@@ -487,7 +505,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         nv,
         inp.maxinno,
         &crate::state::CHISQR,
-        3,
+        if inp.dynamics { 9 } else { 3 },
         |_sat, _freq| true,
     );
     // fidelity-candidate: residual_test is invoked per validation pass — the
@@ -521,6 +539,10 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         }
     }
     let (v_acc, h_acc, r_acc) = crate::filter::select_rows(&out.v, &h, &r, &rt.iv, nx, nv);
+    // fidelity: residual_test/filter2 validates v² against the diagonal of
+    // the innovation covariance Q=H'PH+R, not the measurement-noise matrix R.
+    // Keep the accepted-row diagonal for the fixed-solution TRD validation.
+    let qacc_diag: Vec<f64> = rt.iv.iter().map(|&row| q_full[row + row * nv]).collect();
     let kacc = rt.iv.len();
     if kacc == 0 {
         eng.sol.stat = SOLQ_NONE;
@@ -1269,94 +1291,32 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                 // fidelity: upstream validates the fix by POST-fix chi-square —
                 // residuals recomputed against the fixed solution (linear
                 // measurement model: v_fix = v - H·(xa-x)), normalized by the
-                // measurement-noise diagonal. pre-fix filter chi is the wrong
-                // quantity — it is high whenever the float filter is noisy
-                let postfix_chi = {
-                    let mut vv = 0.0;
-                    let mut cnt = 0usize;
-                    let mut vfix_rows: Vec<f64> = Vec::new();
-                    for row in 0..kacc {
-                        // posterior residual first: v_post = v - H·(x_post-x_pre)
-                        // — the pre-fit v is stale; validating xa against it
-                        // double-counts the float correction
-                        let mut vf = v_acc[row];
-                        let v0 = vf;
-                        for c in 0..nx {
-                            let dupd = eng.x[c] - x_pre_update[c];
-                            if dupd != 0.0 {
-                                vf -= h_acc[c + row * nx] * dupd;
-                            }
-                        }
-                        if false {
-                            let mut big: Vec<(usize, f64)> = (0..nx)
-                                .map(|c| {
-                                    (c, h_acc[c + row * nx] * (eng.x[c] - x_pre_update[c]).abs())
-                                })
-                                .filter(|x| x.1 > 0.5)
-                                .collect();
-                            big.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-                            eprintln!(
-                                "chidec2 row{} v0={:.3} vfpost={:.3} topcontribs={:?}",
-                                row,
-                                v0,
-                                vf,
-                                big.iter().take(3).collect::<Vec<_>>()
-                            );
-                        }
-                        if std::env::var("XALEN_DEBUG").is_ok() && row == 0 {
-                            eprintln!(
-                                "xalen xa={} nx={} post_sample={:.4}",
-                                res.xa.len(),
-                                nx,
-                                res.xa.get(400).copied().unwrap_or(-1.0)
-                            );
-                        }
-                        for c in 0..nx {
-                            let d = res.xa.get(c).copied().unwrap_or(0.0) - eng.x[c];
-                            if d != 0.0 {
-                                vf -= h_acc[c + row * nx] * d;
-                            }
-                        }
-                        let _ = cnt;
-                        vfix_rows.push(vf);
-                        cnt += 1;
-                    }
-                    // fidelity: vv = v′·Q⁻¹·v over the full innovation covariance
-                    // — the diagonal-R approximation overestimates chi by orders
-                    // of magnitude because DD measurements are correlated
-                    let qi = &upd.q_inv;
-                    for a in 0..vfix_rows.len() {
-                        for b in 0..vfix_rows.len() {
-                            vv += vfix_rows[a] * qi[a + b * vfix_rows.len()] * vfix_rows[b];
-                        }
-                    }
-                    if std::env::var("CHIDEC_DEBUG").is_ok() && cnt > 3 {
-                        let vmax = vfix_rows.iter().map(|x| x.abs()).fold(0.0f64, f64::max);
-                        let qmax = (0..vfix_rows.len())
-                            .map(|a| qi[a + a * vfix_rows.len()].abs())
-                            .fold(0.0f64, f64::max);
-                        let (argmx, _) = vfix_rows
-                            .iter()
-                            .enumerate()
-                            .max_by(|a, b| a.1.abs().partial_cmp(&b.1.abs()).unwrap())
-                            .unwrap();
-                        eprintln!(
-                            "chidec vmax={:.4} qdiag_max={:.2e} n={} vv={:.1} argmax_row={}",
-                            vmax, qmax, cnt, vv, argmx
-                        );
-                    }
-                    if cnt > 3 {
-                        vv / cnt as f64
-                    } else {
-                        99.0
-                    }
-                };
+                // innovation-covariance diagonal. pre-fix filter chi is the
+                // wrong quantity — it is high whenever the float filter is noisy
+                let postfix_chi = postfix_chi_sq(
+                    &v_acc,
+                    &h_acc,
+                    &qacc_diag,
+                    &out.vflg,
+                    &rt.iv,
+                    &res.xa,
+                    &eng.x,
+                    &x_pre_update,
+                    nx,
+                    kacc,
+                    if inp.dynamics { 9 } else { 3 },
+                );
                 if std::env::var("CHI_DEBUG").is_ok() {
                     eprintln!("postfix chi={:.2} ratio={:.2}", postfix_chi, res.ratio);
                 }
                 // fidelity: upstream validates the fix by post-fix chi-square
                 // (thres 5.0) — ratio alone passes wrong integers on noise
-                let mut fixed_final = res.fixed && postfix_chi < 5.0;
+                // upstream separates ratio-validation success from final
+                // fixed-solution acceptance: a ratio-passing candidate stops
+                // the PAR search either way, while SOLQ_FIX additionally
+                // requires the post-fix chi-square gate.
+                let mut ar_success = res.fixed;
+                let mut fixed_final = res.fixed && postfix_chi < inp.thres_fix.max(1.0);
                 let mut res_final = res;
                 // fidelity: the winning PAR trial's own chi gates the hold —
                 // upstream validates the fixed solution actually produced
@@ -1366,7 +1326,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                 // fidelity: upstream partial AR (posopt[6]) — elevation-ascending
                 // satellite exclusion trials when the full set fails validation;
                 // each trial temporarily drops the satellite from AR pairing
-                if !fixed_final && inp.partial_ar {
+                if !ar_success && inp.partial_ar {
                     let mut order: Vec<usize> = (0..eng.ssat.len())
                         .filter(|&si| eng.ssat[si].vsat.iter().any(|&v| v))
                         .collect();
@@ -1406,7 +1366,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                         if std::env::var("STAGE").is_ok() {
                             eprintln!("stage par-round");
                         }
-                        if fixed_final {
+                        if ar_success {
                             break;
                         }
                         let mut exsat: i32 = 0;
@@ -1479,7 +1439,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                                     let chi2 = postfix_chi_sq(
                                         &v_acc,
                                         &h_acc,
-                                        &r_acc,
+                                        &qacc_diag,
                                         &out.vflg,
                                         &rt.iv,
                                         &res2.xa,
@@ -1487,21 +1447,16 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                                         &x_pre_update,
                                         nx,
                                         kacc,
+                                        if inp.dynamics { 9 } else { 3 },
                                     );
                                     if std::env::var("AR_DEBUG").is_ok() {
                                         eprintln!("par chi2={:.2} ratio={:.2}", chi2, res2.ratio);
                                     }
                                     eng.excsat = si as i32 + 1;
-                                    // fidelity: upstream PAR validation is the ratio test
-                                    // alone — no chi gate on this path. the constant-valued
-                                    // postfix chi (182569 across all trials) was a constructive
-                                    // deadlock: it evaluated epoch-level accumulators, not the
-                                    // fixed-solution postfit. PFCHI_GATE re-enables the legacy gate.
-                                    if res2.fixed
-                                        && (std::env::var("PFCHI_GATE").is_err()
-                                            || chi2 < inp.thres_fix.max(1.0)
-                                            || std::env::var("CHI_OFF").is_ok())
-                                    {
+                                    // fidelity: the ratio test decides whether the PAR
+                                    // search stops; the chi gate below only decides whether
+                                    // that ratio-passing candidate is accepted as SOLQ_FIX.
+                                    if res2.fixed {
                                         if std::env::var("AR_DEBUG").is_ok() {
                                             eprintln!(
                                                 "par ok: excluded sat{} ratio={:.2}",
@@ -1511,8 +1466,9 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                                         }
                                         eng.sol.ratio = res2.ratio;
                                         par_chi = Some(chi2);
+                                        fixed_final = chi2 < inp.thres_fix.max(1.0);
                                         res_final = res2;
-                                        fixed_final = true;
+                                        ar_success = true;
                                         break 'trials;
                                     }
                                 }
@@ -1521,7 +1477,7 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                                 eng.ssat[si].vsat[f] = v;
                             }
                         }
-                        if fixed_final {
+                        if ar_success {
                             break;
                         }
                         if exsat > 0 {
