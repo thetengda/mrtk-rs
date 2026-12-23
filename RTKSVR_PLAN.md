@@ -24,13 +24,11 @@
 
 ## 分期实施
 
-### P1——文件流回放核心（行为骨架）
-目标：单流 obs 回放→引擎→pos 输出，wall-clock pacing 可配置
-1. stream file 读取+时间戳提取（binex/rinex 流解析复用 mrtk-rcv）
-2. rtksvr 主循环：stream 轮询→decode→obs 入队→引擎解算→sol 输出（upstream rtkrcv 主循环语义）
-3. playback_speed 实装（tickget pacing——sleep 到目标壁钟）
-4. conf 加载（toml——mrtk-opt 已有）
-验收：239Q 数据回放产出 pos——与 post 车道一致性粗对照
+### P1——文件流回放核心（行为骨架）✅ 主体落地（12-23）
+- BnxReplay 迭代器：文件序帧+obs 时间戳 pacing（测试绿——3600 历元单调/跨度精确）
+- bnx_epoch_to_obs 中间件提取（ppprtk harness 重构——300 历元逐位守恒实证）
+- rtkrun 端到端：流式消费→SPP→pos——239Q 3598 历元贯通
+- 残余：conf/toml 加载·rinex 流支持·多引擎接线（PPPRTK 引擎流式化改造——状态跨历元存续系 P2 前提）
 
 ### P2——多流同步+改正流
 1. obs+corr 双流时间对齐（L6/CLAS 流——mrtk-clas decode 已在）
