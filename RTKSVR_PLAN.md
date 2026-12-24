@@ -126,17 +126,25 @@
 - 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
 
 
+**realtime CLAS phase-discontinuity lifecycle（12-24——task75 落地）**：
+- CLAS bias bank 现在按 upstream `set_cssr_bank_pbias` 把 2-bit discontinuity counter 加 valid bit 后按作用域打包：network/ST6 写 shift0，global/ST5 写 shift4；base+delta composition 继续 OR 两套 indicator，outdated golden expectation 已修正为 upstream packed form
+- rtksvr 在 correction retrieval/update_global/update_local 后、zdres assembly 前执行 `detslp_discnt`：扫描 rover observation×frequency×channel，按 current correction smode+expanded SSR phase bias 解析 bias signal，使用 `nav_ssr_ch[ch]` 的 packed counter 更新 engine persistent `discnt[ch][sat][f]`；任一 channel counter advance 都 OR 成一次 reset，同时仍继续 consume 其他 channel 的 indicator
+- counter transition 且 raw phase+code+wavelength 有效时调用 upstream `set_init_pb`（raw rover observations、common-bias offset、covariance isolation、`-minlock`、`pbreset`）；measurement 缺失时按 upstream 清 x/lock，不置 `pbreset`；两种路径均置 slip bit
+- red-green：bank packing unit 先证 raw 2 vs packed global 96；rtksvr seam 先 compile-red，随后覆盖 first-valid initialization、counter transition reset、measurement-missing clear、per-channel persistent memory；base-composition OR regression 固定 network+global bit union
+- conservation：真实 120s 2ch oracle x2 与 aligned raw replay regression 均通过；这些 clipped fixtures 是守恒证据，未单独证明 natural discontinuity-transition oracle
+- boundary：per-channel `pbslip` correction-age/persistent lifecycle、union row ordering、full-hour official 2ch matrix 仍未完成；`discnt` 生命周期按 Rust server/filter engine scope 持有，而不是 upstream process-static `prtk_ctx` 跨 server restart 生命周期
+
 **realtime pbreset nonlinear reassembly compensation（12-24——task74 落地）**：
 - SND/TRD reassembly callback 接收当前 `ssat.slip/pbreset`；`ReasmSat` 保存 first-pass compL 与 CSSR/meas compensation inputs，reassembly 重新执行 compensatedisp 并按 `comp_new-comp_first` 调整 CPC
 - CSSR lane 的 pbreset coefficient zeroing 持久写回；meas lane 按 upstream 跳过当次 GF compensation。compensation state 改为 correction-channel-owned，对齐 upstream `comp_*[ch]`
 - direct seam 覆盖 CSSR persistent zero、meas skip、channel ownership；engine MAXREF seam 证明 callback 收到 transient pbreset。120s 2ch oracle 与 aligned raw replay 守恒
-- boundary：antenna/windup 等其他 position-dependent correction terms 仍非完整 zdres 重算；multi-channel phase-discontinuity、`pbslip` age/persistent lifecycle、union ordering、full-hour matrix 仍未完成
+- boundary：antenna/windup 等其他 position-dependent correction terms 仍非完整 zdres 重算；`pbslip` age/persistent lifecycle、union ordering、full-hour matrix 仍未完成
 
 **realtime 2ch OR retrieval/shared-grid lifecycle（12-24——task73 第二小步落地）**：
 - upstream multi-channel correction-fetch prologue 已改为单次编排：shared grid selection、per-channel bank lookup fallback、merge silent-source skip、OR semantics、all-fresh-failure backup bridge、backup-current-before-clear 与 failed-channel `clear_current`
 - shared-grid ownership 已纠正：positioning 两通道消费 upstream `grid[0]`；decoder-owned channel1 grid 不被 overwrite。`backup_current` 把 shared grid 写入 per-channel `backup_grid`，restore 只写回 grid[0]
 - 真实 fixture red-green seam 覆盖 silent skip、bank failure OR、stale-snapshot backup copy-before-clear、all-channel backup restore/invalid clear；120s 2ch oracle 与 aligned raw replay 守恒
-- 当时 boundary（pbreset nonlinear reassembly 已由下一刀收口）：multi-channel phase-discontinuity、`pbslip` age/persistent lifecycle、union ordering、full-hour matrix 仍未完成
+- 当时 boundary（pbreset nonlinear reassembly 与 multi-channel phase-discontinuity 已由后续刀收口）：`pbslip` age/persistent lifecycle、union ordering、full-hour matrix 仍未完成
 
 **realtime 2ch facility lifecycle（12-24——task73 第一小步落地）**：
 - `clas_lastfac[2]`/`clas_filreset` 已落地为 server/filter-lifecycle scoped state；live current correction 才更新 facility memory，missing current 既不更新也不清除
@@ -151,14 +159,14 @@
 - different-facility FST pass 的 channel switch/new-reference rule 已接 upstream `set_init_pb`：member channel 改变或 reference change 后新 reference 的上一轮 channel 与当前 row channel 不一致时，用 raw rover phase-code 重新初始化 phase bias，写回 covariance isolation、`-minlock` 与 `pbreset`；实现保留 upstream 的 `xp` residual copy vs `rtk->x/P` persistent state ownership split，reset 不回头污染本轮已形成的 residual，但会成为 filter2 初始状态并在 MAXREF failure 后继续存活
 - rtksvr 不再用 correction-assembled/ISB-adjusted rows 覆写 `EpochInput.bias_obs`；`udbias/udion/set_init_pb` 共享 upstream raw rover measurements 语义
 - red-green：`merge_channel_switch_reinitializes_phase_bias` 先证 priority channel 0→1 后 `pbreset` 仍 false，落地后通过；真实 120s merge oracle x2 守恒（该 fixture same-facility，因此它是 conservation evidence，不是 different-facility reset 的 real-data oracle）
-- 当时 boundary（pbreset nonlinear reassembly 已由后续刀收口）：multi-channel phase-discontinuity reset、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀没有不同 facility 的 real-data oracle
+- 当时 boundary（pbreset nonlinear reassembly 与 multi-channel phase-discontinuity 已由后续刀收口）：per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀没有不同 facility 的 real-data oracle
 
 **realtime 2ch measurement-merge epoch wiring（12-24——task71 第三刀落地）**：
 - `MergeEpochInput`/multi-channel engine lane 已接入 rtksvr：两路 correction-owned zdres observations、per-channel trop map、same-facility flag、multi-channel nonlinear reassembly、MAXREF retry、postfit/fixed-state validation 与 formed-`vsat` restoration 贯通；merge active 时 rover union observations 只用于 upstream solution satellite scan
 - 真实 120s oracle 已收口：80/80 fixed epochs 的 refid 全为 upstream merge `0243`，fixed-nsat sequence 与入库 upstream merge oracle完全一致；clean upstream x2 control 与入库 x10 oracle 的 114-row GGA/fixed-nsat sequence 完全一致，因此 Rust regression 改走 x2 pacing，避免 debug-build 下 x10 wall-clock throughput artifact
 - 决定性根因链已定罪并落地：BINEX decoder 不再错误 suppress QZSS L5；`clas_osr_selfreqpair` 按 raw slot/posopt 动态选择 frequency pair；CLAS bias/trop freshness 对齐 upstream 120s；ddres phase-row validity/formed-residual `vsat` 语义修正；`adjust_r_dts` 改用 plain `ephpos/eph2pos` 的 analytic relativistic broadcast clock，而非 SSR finite-difference clock（最后的 ns16-vs-ns15 根因）
 - 数值基元随本刀固化：PPP-RTK dense filter/`matinv` 与 fixed covariance transform 可走 upstream 相同 LP64 LAPACK/BLAS ordering，holdamb constraint ordering 对齐 upstream system-outer/frequency-inner；这些是 upstream numerical-layout fidelity substrate，不单独宣称解释 merge 改善
-- 当时 boundary：`pch` exact-count 与 `use_ch` switch reset 已由第四刀收口/平反；multi-channel phase-discontinuity/backup age lifecycle 仍未完整；第三刀证明 clipped real-data merge discriminator，未完成 upstream full-hour 2ch/merge_abs/nsat official matrix
+- 当时 boundary：`pch` exact-count 与 `use_ch` switch reset 已由第四刀收口/平反；multi-channel phase-discontinuity（task75 已收口）与 backup age lifecycle 当时仍未完整；第三刀证明 clipped real-data merge discriminator，未完成 upstream full-hour 2ch/merge_abs/nsat official matrix
 
 **realtime 2ch ddres merge primitive（12-24——task71 第二刀落地）**：
 - `ddres_multi_channel` primitive 已落地并以五个 synthetic oracle 固定 upstream 语义：priority fallback、single-channel reference restriction、shared later-channel geometry overwrite、balanced alternation、common-reference 双通道 freshness

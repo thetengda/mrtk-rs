@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime CLAS phase-discontinuity lifecycle fidelity（12-24——task75落地）
+
+- bank packing：修复 `set_bank_pbias`  fidelity 缺陷——raw 2-bit ST5/ST6 discontinuity counter 不再原样入 bank，而按 upstream `set_cssr_bank_pbias` 加 valid bit 后按作用域打包：network/ST6 写 `CLAS_DISC_NET` shift0，global/ST5 写 `CLAS_DISC_GLB` shift4。base+delta composition 继续 OR 两套 indicator；`golden_l6_discontinuity` 的过时 raw-value expectation 已修正为 upstream packed form
+- positioning lifecycle：rtksvr 在 correction retrieval/update_global/update_local 后、zdres measurement assembly 前执行 upstream `detslp_discnt`。扫描 rover observation×frequency×channel，以 current correction smode+expanded SSR phase bias 解析 bias signal，消费 `nav_ssr_ch[ch]` packed counter，并更新 engine persistent `discnt[ch][sat][f]`；任一 channel advance 都触发一次 reset，且循环仍继续 consume 另一 channel 的 indicator
+- reset semantics：counter transition 且 raw phase+code+wavelength 有效时调用 upstream `set_init_pb`（raw rover observations/common-bias offset/covariance isolation/`-minlock`/`pbreset`）；measurement 缺失时按 upstream 清 x/lock、不置 `pbreset`；两种路径均置 slip bit。`discnt` memory 保持 per-channel persistent
+- red-green：bank packing unit 先证 raw `2` vs upstream packed global `96`；rtksvr seam 先 compile-red（missing `detect_clas_phase_discontinuity`），落地后覆盖 first-valid initialization、counter transition reset、measurement-missing clear、per-channel persistent memory；base-composition OR regression 固定 network+global bit union
+- conservation：真实 120s 2ch oracle x2 通过；aligned raw replay regression 通过。两者是守恒证据，未单独证明 natural discontinuity-transition real-data oracle
+- verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 473 passed, 0 failed）
+- boundary：per-channel `pbslip` correction-age/persistent lifecycle、union row ordering、full-hour official 2ch matrix 仍未完成；`discnt` 生命周期按 Rust server/filter engine scope 持有，而不是 upstream process-static `prtk_ctx` 跨 server restart 生命周期
+
 ## realtime pbreset nonlinear reassembly compensation fidelity（12-24——task74落地）
 
 - implementation：SND/TRD nonlinear reassembly callback 现在随 updated receiver position 接收当前 `ssat.slip/pbreset`；`ReasmSat` 捕获 first-pass `compL`、CSSR/meas compensation inputs 与 channel-owned persistent compensation context。每次 reassembly 重新执行 upstream `compensatedisp`/`compensatedisp_meas`，用 `comp_new-comp_first` 增量调整已捕获 CPC；CSSR lane 中 `pbreset` 触发的 `comp_coef` 清零会持久写回，meas lane 只按 upstream 跳过当次 GF compensation

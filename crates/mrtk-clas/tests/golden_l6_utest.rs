@@ -388,13 +388,13 @@ fn golden_l6_discontinuity() {
         .iter()
         .find(|b| b.in_use && b.network == 7 && b.pbias[0][0] > -9999.0);
     assert!(
-        global.is_some_and(|b| b.discnt[0][0] == 2),
-        "(14) ST5 disc indicator 2 in bank: {:?}",
+        global.is_some_and(|b| b.discnt[0][0] == (2 | 0x04) << 4),
+        "(14) ST5 disc indicator 2 packed at global shift with valid bit: {:?}",
         global.map(|b| b.discnt[0][0])
     );
     assert!(
-        net7.is_some_and(|b| b.discnt[0][0] == 1),
-        "(14) ST6 network-7 disc indicator 1 in bank: {:?}",
+        net7.is_some_and(|b| b.discnt[0][0] == 1 | 0x04),
+        "(14) ST6 network-7 disc indicator 1 packed at network shift with valid bit: {:?}",
         net7.map(|b| b.discnt[0][0])
     );
 }

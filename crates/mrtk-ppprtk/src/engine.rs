@@ -72,6 +72,9 @@ pub struct PppRtkEngine {
     /// per-satellite first-valid time of continuous DD-pair presence (gps s) —
     /// experiment infrastructure for the correction-maturity gate (CORRMAT_T)
     pub corr_since: Vec<f64>,
+    /// upstream prtk_ctx.discnt[ch][sat][f]: packed network/global CLAS phase
+    /// discontinuity counters already consumed by this filter lifecycle.
+    pub discnt: [[[u8; 3]; MAXSAT]; 2],
     /// upstream prtk_ctx.use_ch flattened as [frequency][satellite]: -1 unused,
     /// 0/1 correction channel, 2 reference satellite. The static upstream context
     /// starts zeroed; the first ddres pass copies that zeroed state before filling
@@ -133,6 +136,7 @@ impl PppRtkEngine {
             floatcnt_reset: false,
             excsat: 0,
             corr_since: vec![0.0; 300],
+            discnt: [[[0; 3]; MAXSAT]; 2],
             use_ch: vec![0; 3 * (MAXSAT + 1)],
             refsat2: vec![0; 6 * 3 * 2],
             prev_time: 0.0,

@@ -242,6 +242,52 @@ mod tests {
         set_bank_clock(&mut b2, &dec, 32.0, 0, 195);
         assert_eq!(b2.next_clock, n); // no advance on same-epoch refresh
     }
+
+    #[test]
+    fn pbias_bank_packs_discontinuity_scope_and_valid_bit() {
+        let mut entries = vec![BiasBankEntry::default(); CLAS_BANK_NUM];
+        let mut next = 0usize;
+        let mut dec = vec![DecSsr::default(); MAXSAT];
+        dec[0].update_pb = true;
+        dec[0].nsig = 1;
+        dec[0].smode[0] = 1;
+        dec[0].discnt[0] = 2;
+
+        set_bank_pbias(&mut entries, &mut next, &dec, 100.0, 0);
+        let pos = bias_save_point(&entries[0], 0, 1).expect("banked signal");
+        assert_eq!(entries[0].discnt[0][pos], (2 | 0x04) << 4);
+
+        set_bank_pbias(&mut entries, &mut next, &dec, 101.0, 7);
+        let pos = bias_save_point(&entries[1], 0, 1).expect("banked signal");
+        assert_eq!(entries[1].discnt[0][pos], 2 | 0x04);
+    }
+
+    #[test]
+    fn pbias_base_composition_ors_network_and_global_discontinuity_bits() {
+        let mut bank = BankCtrl::default();
+        bank.bias[0].in_use = true;
+        bank.bias[0].time_gps_s = 33.0;
+        bank.bias[0].network = 7;
+        bank.bias[0].bflag = 0x02;
+        bank.bias[0].prn[0] = 1;
+        bank.bias[0].smode[0][0] = 1;
+        bank.bias[0].sflag[0][0] = 0x02;
+        bank.bias[0].pbias[0][0] = 0.4;
+        bank.bias[0].discnt[0][0] = 1 | 0x04;
+
+        bank.bias[1].in_use = true;
+        bank.bias[1].time_gps_s = 30.0;
+        bank.bias[1].network = 0;
+        bank.bias[1].bflag = 0x02;
+        bank.bias[1].prn[0] = 1;
+        bank.bias[1].smode[0][0] = 1;
+        bank.bias[1].sflag[0][0] = 0x02;
+        bank.bias[1].pbias[0][0] = 0.0;
+        bank.bias[1].discnt[0][0] = (2 | 0x04) << 4;
+
+        let out = add_base_value(&bank, 0, 0x02, 7).expect("base composition");
+        assert_eq!(out.discnt[0][0], (1 | 0x04) | ((2 | 0x04) << 4));
+    }
 }
 
 use crate::atmos::{CLAS_MAX_GP, CSSR_MAX_LOCAL_SV};
@@ -916,7 +962,8 @@ pub fn set_bank_pbias(
                 if let Some(pos) = bias_save_point(bias, i, ssr.smode[j]) {
                     let si = (ssr.smode[j] - 1) as usize;
                     bias.pbias[i][pos] = ssr.pbias[si];
-                    bias.discnt[i][pos] = ssr.discnt[si] as u8;
+                    let shift = if network != 0 { 0 } else { 4 };
+                    bias.discnt[i][pos] = (((ssr.discnt[si] & 3) | 0x04) << shift) as u8;
                     bias.smode[i][pos] = ssr.smode[j];
                     bias.sflag[i][pos] |= 0x02;
                 }

@@ -32,6 +32,7 @@ const IONOOPT_BRDC: i32 = 1;
 const IONOOPT_IFLC: i32 = 3;
 const TROPOPT_SAAS: i32 = 1;
 const DTTOL: f64 = 0.025;
+const MAXOBS_POS: usize = 96;
 
 /// fidelity: the ssat handoff at the end of pntpos. Azimuth/elevation rows
 /// are copied for every input observation, while `vs` is set only for rows
@@ -564,6 +565,158 @@ impl RtkSvr {
         true
     }
 
+    /// fidelity: detslp_discnt. Consume each correction channel's packed CLAS
+    /// phase-discontinuity counters after update_global/update_local and before
+    /// zdres. A changed counter re-initializes the phase bias when the raw
+    /// carrier/code measurement exists, otherwise clears the state so udbias
+    /// initializes it when the measurement returns.
+    fn detect_clas_phase_discontinuity(
+        &mut self,
+        meas_obs: &[mrtk_ppprtk::meas::MeasObs],
+        nch: usize,
+        nf: usize,
+    ) {
+        let Some(engine) = self.ppprtk_engine.as_mut() else {
+            return;
+        };
+        let Some(channels) = self.clas.as_ref() else {
+            return;
+        };
+        let nf = nf.min(3);
+        let plan = self.prcopt.sigplan;
+        let mut obsf = vec![Vec::new(); nf];
+        for f in 0..nf {
+            for o in meas_obs.iter().take(MAXOBS_POS) {
+                let lam = mrtk_io::sig::satno2sysprn(o.sat)
+                    .map(|(sys, _)| {
+                        let sysc = match sys {
+                            NavSys::Gps => 0x01,
+                            NavSys::Glo => 0x04,
+                            NavSys::Gal => 0x08,
+                            NavSys::Qzs => 0x10,
+                            NavSys::Cmp => 0x20,
+                            NavSys::Sbs => 0x40,
+                            _ => 0,
+                        };
+                        if sysc == 0 {
+                            0.0
+                        } else {
+                            mrtk_io::sigplan::sat_lambda(sysc, f, ' ', 0, Some(&plan))
+                        }
+                    })
+                    .unwrap_or(0.0);
+                obsf[f].push((o.sat, o.l[f], o.p[f], lam));
+            }
+        }
+
+        for o in meas_obs.iter().take(MAXOBS_POS) {
+            if !(1..=crate::svr::MAXSAT as i32).contains(&o.sat) {
+                continue;
+            }
+            let Some((sys_enum, _)) = satno2sysprn(o.sat) else {
+                continue;
+            };
+            let sysc = match sys_enum {
+                NavSys::Gps => 0x01,
+                NavSys::Glo => 0x04,
+                NavSys::Gal => 0x08,
+                NavSys::Qzs => 0x10,
+                NavSys::Cmp => 0x20,
+                NavSys::Sbs => 0x40,
+                _ => 0,
+            };
+            let isat = (o.sat - 1) as usize;
+            for f in 0..nf {
+                let mut reset = false;
+                for ch in 0..nch.min(2) {
+                    let Some(channel) = channels.get(ch) else {
+                        continue;
+                    };
+                    let ssr = &self.nav_ssr_ch[ch * crate::svr::MAXSAT + isat];
+                    if ssr.t0[5].sec == 0 && ssr.t0[5].frac == 0.0 {
+                        continue;
+                    }
+                    let smode = mrtk_clas::osrutil::bias_smode(
+                        &channel.current.smode[isat],
+                        sysc,
+                        o.code[f] as i32,
+                        &ssr.pbias,
+                        mrtk_clas::ssr::CSSR_INVALID_VALUE,
+                    );
+                    if smode <= 0 {
+                        continue;
+                    }
+                    let cur = ssr.discnt[(smode - 1) as usize] as u8;
+                    if mrtk_ppprtk::detslp::update_discnt(&mut engine.discnt[ch][isat][f], cur) {
+                        reset = true;
+                    }
+                }
+                if !reset {
+                    continue;
+                }
+                let lam = obsf[f]
+                    .iter()
+                    .find(|(sat, _, _, _)| *sat == o.sat)
+                    .map(|(_, _, _, lam)| *lam)
+                    .unwrap_or(0.0);
+                if o.l[f] != 0.0 && o.p[f] != 0.0 && lam != 0.0 {
+                    let layout = engine.layout.clone();
+                    let nx = layout.nx();
+                    let mut locks: Vec<i32> = engine
+                        .ssat
+                        .iter()
+                        .map(|ss| ss.lock.get(f).copied().unwrap_or(0))
+                        .collect();
+                    let mut pbreset: Vec<bool> = engine
+                        .ssat
+                        .iter()
+                        .map(|ss| ss.pbreset.get(f).copied().unwrap_or(false))
+                        .collect();
+                    mrtk_ppprtk::udstate::set_init_pb(
+                        &mut engine.x,
+                        &mut engine.p,
+                        &layout,
+                        nx,
+                        &obsf[f],
+                        o.sat,
+                        f,
+                        if self.prcopt.std[0] > 0.0 {
+                            self.prcopt.std[0]
+                        } else {
+                            100.0
+                        },
+                        self.prcopt.minlock,
+                        &mut locks,
+                        &mut pbreset,
+                    );
+                    for (ss, (&lock, &reset)) in
+                        engine.ssat.iter_mut().zip(locks.iter().zip(pbreset.iter()))
+                    {
+                        if f < ss.lock.len() {
+                            ss.lock[f] = lock;
+                        }
+                        if f < ss.pbreset.len() {
+                            ss.pbreset[f] = reset;
+                        }
+                    }
+                } else {
+                    let layout = engine.layout.clone();
+                    let nx = layout.nx();
+                    let ib = layout.ib(o.sat as usize, f);
+                    if ib < nx {
+                        mrtk_ppprtk::state::initx(&mut engine.x, &mut engine.p, nx, 0.0, 0.0, ib);
+                    }
+                    if isat < engine.ssat.len() && f < engine.ssat[isat].lock.len() {
+                        engine.ssat[isat].lock[f] = -self.prcopt.minlock;
+                    }
+                }
+                if isat < engine.ssat.len() && f < engine.ssat[isat].slip.len() {
+                    engine.ssat[isat].slip[f] |= 1;
+                }
+            }
+        }
+    }
+
     /// fidelity: PMODE_PPP_RTK branch of rtkpos. The rover SPP seed is computed
     /// first; correction preparation, zero-difference measurement assembly and
     /// the persistent PPP-RTK filter then consume the same epoch. Single-channel
@@ -790,6 +943,7 @@ impl RtkSvr {
             self.prepare_clas_corrections([pos[0], pos[1]], t, nch, self.prcopt.l6mrg != 0);
         if corrections_ready {
             self.check_clas_facility(nch);
+            self.detect_clas_phase_discontinuity(&meas_obs, nch, nf);
         }
         let mut epochs = Vec::new();
         for ch in 0..nch {
@@ -1449,5 +1603,134 @@ mod tests {
         mrtk_io::sigplan::apply_claslib_ppprtk_obsdef(&mut prc.sigplan);
         let opt = spp_solver_options(&prc);
         assert!((opt.freq2_qzs - 1.22760e9).abs() < 1.0, "{}", opt.freq2_qzs);
+    }
+
+    #[test]
+    fn clas_discnt_change_reinitializes_phase_bias_and_marks_slip() {
+        let mut svr = RtkSvr::new();
+        svr.prcopt.minlock = 5;
+        svr.prcopt.std[0] = 100.0;
+        svr.ppprtk_engine = Some(mrtk_ppprtk::engine::PppRtkEngine::new(1, false, 0));
+
+        let mut ch0 = mrtk_clas::dispatch::ChannelState::default();
+        ch0.current.smode[0][0] = 1;
+        svr.clas = Some(vec![ch0, mrtk_clas::dispatch::ChannelState::default()]);
+        svr.nav_ssr_ch[0].t0[5].sec = 1;
+        svr.nav_ssr_ch[0].pbias[0] = 0.1;
+        svr.nav_ssr_ch[0].discnt[0] = (1 | 0x04) << 4;
+
+        let mut meas = mrtk_ppprtk::meas::MeasObs {
+            sat: 1,
+            ..Default::default()
+        };
+        meas.code[0] = 1;
+        meas.l[0] = 1000.0;
+        meas.p[0] = 100.0;
+        let obs = [meas];
+        let ib = {
+            let engine = svr.ppprtk_engine.as_ref().unwrap();
+            engine.layout.ib(1, 0)
+        };
+        svr.detect_clas_phase_discontinuity(&obs, 1, 1);
+        assert_eq!(
+            svr.ppprtk_engine.as_ref().unwrap().x[ib],
+            0.0,
+            "the first valid discontinuity counter only initializes memory"
+        );
+
+        svr.nav_ssr_ch[0].discnt[0] = (2 | 0x04) << 4;
+        svr.detect_clas_phase_discontinuity(&obs, 1, 1);
+        let engine = svr.ppprtk_engine.as_ref().unwrap();
+        assert_ne!(
+            engine.x[ib], 0.0,
+            "changed counter must reset the phase bias"
+        );
+        assert_eq!(engine.ssat[0].lock[0], -5);
+        assert!(engine.ssat[0].pbreset[0]);
+        assert_eq!(engine.ssat[0].slip[0] & 1, 1);
+    }
+
+    #[test]
+    fn clas_discnt_memory_is_persistent_per_channel() {
+        let mut svr = RtkSvr::new();
+        svr.prcopt.minlock = 5;
+        svr.ppprtk_engine = Some(mrtk_ppprtk::engine::PppRtkEngine::new(1, false, 0));
+
+        let mut ch0 = mrtk_clas::dispatch::ChannelState::default();
+        ch0.current.smode[0][0] = 1;
+        let mut ch1 = mrtk_clas::dispatch::ChannelState::default();
+        ch1.current.smode[0][0] = 1;
+        svr.clas = Some(vec![ch0, ch1]);
+        for ch in 0..2 {
+            let si = ch * crate::svr::MAXSAT;
+            svr.nav_ssr_ch[si].t0[5].sec = 1;
+            svr.nav_ssr_ch[si].pbias[0] = 0.1;
+            svr.nav_ssr_ch[si].discnt[0] = (1 | 0x04) << 4;
+        }
+
+        let mut meas = mrtk_ppprtk::meas::MeasObs {
+            sat: 1,
+            ..Default::default()
+        };
+        meas.code[0] = 1;
+        meas.l[0] = 1000.0;
+        meas.p[0] = 100.0;
+        let obs = [meas];
+        svr.detect_clas_phase_discontinuity(&obs, 2, 1);
+        assert!(!svr.ppprtk_engine.as_ref().unwrap().ssat[0].pbreset[0]);
+
+        svr.nav_ssr_ch[crate::svr::MAXSAT].discnt[0] = (2 | 0x04) << 4;
+        svr.detect_clas_phase_discontinuity(&obs, 2, 1);
+        assert!(svr.ppprtk_engine.as_ref().unwrap().ssat[0].pbreset[0]);
+
+        {
+            let engine = svr.ppprtk_engine.as_mut().unwrap();
+            engine.ssat[0].pbreset[0] = false;
+            engine.x[engine.layout.ib(1, 0)] = 0.0;
+        }
+        svr.detect_clas_phase_discontinuity(&obs, 2, 1);
+        assert!(
+            !svr.ppprtk_engine.as_ref().unwrap().ssat[0].pbreset[0],
+            "an unchanged per-channel counter must not reset again"
+        );
+
+        svr.nav_ssr_ch[0].discnt[0] = (2 | 0x04) << 4;
+        svr.detect_clas_phase_discontinuity(&obs, 2, 1);
+        assert!(
+            svr.ppprtk_engine.as_ref().unwrap().ssat[0].pbreset[0],
+            "channel-local memory must notice a later ch0 transition independently"
+        );
+    }
+
+    #[test]
+    fn clas_discnt_without_measurement_clears_bias_without_pbreset() {
+        let mut svr = RtkSvr::new();
+        svr.prcopt.minlock = 7;
+        svr.ppprtk_engine = Some(mrtk_ppprtk::engine::PppRtkEngine::new(1, false, 0));
+
+        let mut ch0 = mrtk_clas::dispatch::ChannelState::default();
+        ch0.current.smode[0][0] = 1;
+        svr.clas = Some(vec![ch0, mrtk_clas::dispatch::ChannelState::default()]);
+        svr.nav_ssr_ch[0].t0[5].sec = 1;
+        svr.nav_ssr_ch[0].pbias[0] = 0.1;
+        svr.nav_ssr_ch[0].discnt[0] = (1 | 0x04) << 4;
+
+        let mut meas = mrtk_ppprtk::meas::MeasObs {
+            sat: 1,
+            ..Default::default()
+        };
+        meas.code[0] = 1;
+        meas.p[0] = 100.0;
+        let obs = [meas];
+        svr.detect_clas_phase_discontinuity(&obs, 1, 1);
+        svr.nav_ssr_ch[0].discnt[0] = (2 | 0x04) << 4;
+        svr.detect_clas_phase_discontinuity(&obs, 1, 1);
+
+        let engine = svr.ppprtk_engine.as_ref().unwrap();
+        let ib = engine.layout.ib(1, 0);
+        assert_eq!(engine.x[ib], 0.0);
+        assert_eq!(engine.ssat[0].lock[0], -7);
+        assert!(!engine.ssat[0].pbreset[0]);
+        assert_eq!(engine.ssat[0].slip[0] & 1, 1);
     }
 }
