@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime SPP IFLC observed-code frequency/TGD fidelity（12-24——task68/第四十四刀落地）
+
+- 定罪根因：upstream `prange` 的 IFLC 不按 slot nominal frequency 组合，而是经 observed `OBSCODES` 调 `sat2freq/code2freq`，并执行 Galileo F/NAV differential BGD 与 BDS B1I/B3I frequency-weighted TGD correction。LG290P BDS slot0/1 实际是 code40/42（B1I/B3I，B3I=1268.52MHz）；Rust seed 原用近似 B2a 1176.45MHz 且完全省略 BDS/Gal TGD，直接污染多系统 SPP seed clock/geometry
+- direct upstream `prange` oracle/red-green：C26 B1I/B3I、`TGD_B1I=5ns/TGD_B3I=7ns` 时实现前 Rust `22927239.510265` vs upstream `22927240.670177`，差 `-1.160m`；落地后同值误差 `<1e-9m`。Galileo arbitrary-P probe 的 I/NAV `23959852.957582689822` 与 F/NAV `23959852.201743349433` 也逐项 `<1e-9m` 一致
+- `SppObs` 新增 upstream OBSCODES `code/code2` metadata；realtime rtksvr 从 receiver-native slots 直传，postpos 从 packed RINEX code 解码。IFLC frequency 现在由 observed code band 决定；QZSS configured slot-frequency override 仅保留为 metadata-less legacy fallback，不再覆盖真实 code。missing/invalid frequency 的 zero pseudorange按 upstream `prange==0` drop；TGD lookup 按 upstream `gettgd` storage-order first-entry scan（red-green duplicate-ephemeris regression 覆盖）
+- LG290P oracle evidence：首历元 GLONASS combined clock seed 约 `18.299m` vs upstream `18.291m`（前一刀约 `18.197m`）；首 PPP 位置差 `0.035m→0.014m`。全窗 common 584/584、`(Q,ns)` mismatch 仍 1（同一 G07 elevation boundary），max3d `0.672336m`、mean3d `0.264454m`、tail10 mean/max `0.063186/0.067188m`（前一刀 mean `0.270555m`、tail10 `0.073896/0.078709m`）。收敛 transient 仍未 display parity，task68 继续
+- conservation/final local verification：aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）；temporary probe/instrumentation 未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 405 passed, 0 failed）
+
 ## realtime PPP SSR-aware SPP seed fidelity（12-24——task68/第四十三刀落地）
 
 - 定罪根因：upstream `rtkpos` 把 `rtk->opt` 拷贝进 rover SPP seed，只有 PPP-RTK/VRS 强制 `EPHOPT_BRDC`；PMODE_PPP 保留 `brdc+ssrapc`。Rust seed 却无条件走 broadcast `satposs`，导致 GLONASS broadcast URA variance 恰好多约 `25m²`、seed geometry/clock 与 upstream 偏离；这不是 PPP filter 本身问题

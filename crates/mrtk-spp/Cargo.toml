@@ -11,6 +11,7 @@ mrtk-rtcm = { path = "../mrtk-rtcm" }
 mrtk-core = { path = "../mrtk-core" }
 mrtk-nav = { path = "../mrtk-nav" }
 mrtk-models = { path = "../mrtk-models" }
+mrtk-io = { path = "../mrtk-io" }
 
 [dev-dependencies]
 mrtk-io = { path = "../mrtk-io" }

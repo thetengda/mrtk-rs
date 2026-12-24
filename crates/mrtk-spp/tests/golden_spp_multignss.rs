@@ -39,6 +39,8 @@ fn golden_multignss_spp() {
             sys,
             p: o.p[0],
             snr: o.snr[0],
+            code: 0,
+            code2: 0,
             p2: 0.0,
             l: o.l[0],
             d: o.d[0],

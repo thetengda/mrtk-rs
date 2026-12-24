@@ -181,6 +181,8 @@ impl RtkSvr {
                     sys,
                     p: d.p[0],
                     snr: d.snr[0] as f64 * SNR_UNIT,
+                    code: d.code[0],
+                    code2: d.code[second],
                     p2: if self.prcopt.nf >= 2 && seed_uses_iflc(&self.prcopt) {
                         d.p[second]
                     } else {

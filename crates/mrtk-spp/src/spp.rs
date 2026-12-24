@@ -3,6 +3,7 @@ use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_models::atmos::{ionmodel, tropmodel};
 
+use mrtk_io::sigplan::{code2freq, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
 use mrtk_nav::satpos::{satpos_eph, NavSys};
 use mrtk_nav::Nav;
 
@@ -109,6 +110,11 @@ pub struct SppObs {
     pub sys: NavSys,
     pub p: f64,   // pseudorange on the primary frequency slot (m)
     pub snr: f64, // C/N0 dB-Hz (0 if unknown)
+    /// upstream OBSCODES indexes of the primary/secondary pseudoranges.
+    /// Zero is only the synthetic-data fallback; production receiver lanes carry
+    /// the actual code so prange can use its own carrier frequency and TGD lane.
+    pub code: u8,
+    pub code2: u8,
     /// pseudorange on the secondary frequency slot (m); 0 = absent.
     /// fidelity: upstream pntpos uses nf=2 — the ionosphere-free combination of both
     /// frequencies is what makes precise-orbit SPP seeds sub-metre accurate
@@ -128,6 +134,8 @@ impl Default for SppObs {
             sys: NavSys::Gps,
             p: 0.0,
             snr: 0.0,
+            code: 0,
+            code2: 0,
             p2: 0.0,
             l: 0.0,
             d: 0.0,
@@ -288,6 +296,108 @@ fn sqr(x: f64) -> f64 {
     x * x
 }
 
+fn spp_sysbit(sys: NavSys) -> u32 {
+    match sys {
+        NavSys::Gps => SYS_GPS,
+        NavSys::Sbs => SYS_SBS,
+        NavSys::Glo => SYS_GLO,
+        NavSys::Gal => SYS_GAL,
+        NavSys::Qzs => SYS_QZS,
+        NavSys::Cmp => SYS_CMP,
+        NavSys::Irn => SYS_IRN,
+    }
+}
+
+fn iflc_code_freq(obs: &SppObs, nav: &Nav, secondary: bool) -> f64 {
+    let code = if secondary { obs.code2 } else { obs.code };
+    let fcn = if obs.sys == NavSys::Glo {
+        nav.geph_for(obs.sat, obs.time).map(|g| g.frq).unwrap_or(0)
+    } else {
+        0
+    };
+    let f = if code != 0 {
+        code2freq(spp_sysbit(obs.sys), code, fcn, None)
+    } else {
+        0.0
+    };
+    if f != 0.0 {
+        return f;
+    }
+    // Synthetic and legacy call sites may not carry OBSCODES metadata. Keep the
+    // historical nominal-frequency fallback there; production receiver lanes
+    // populate code/code2 and therefore take the upstream sat2freq path above.
+    if secondary {
+        if obs.sys == NavSys::Glo {
+            1.246e9 + fcn as f64 * 0.4375e6
+        } else {
+            freq2_of(obs.sys)
+        }
+    } else if obs.sys == NavSys::Glo {
+        1.602e9 + fcn as f64 * 0.5625e6
+    } else {
+        freq1_of(obs.sys)
+    }
+}
+
+fn first_eph_tgd_m(nav: &Nav, sat: i32, idx: usize) -> f64 {
+    // fidelity: gettgd — a storage-order scan for the first ephemeris of the
+    // satellite, deliberately not seleph/closest-toe selection.
+    nav.eph
+        .iter()
+        .find(|e| e.sat == sat)
+        .map(|e| e.tgd[idx] * CLIGHT)
+        .unwrap_or(0.0)
+}
+
+/// ionosphere-free pseudorange. fidelity: the IONOOPT_IFLC branch of upstream
+/// prange; extracted as one seam so frequency/TGD oracle behavior is directly
+/// testable instead of being inferred through a full least-squares solution.
+fn iflc_pseudorange(obs: &SppObs, nav: &Nav, opt: &SppOptions) -> f64 {
+    let f1s = iflc_code_freq(obs, nav, false);
+    let mut f2s = iflc_code_freq(obs, nav, true);
+    if obs.sys == NavSys::Qzs && opt.freq2_qzs > 0.0 && obs.code2 == 0 {
+        // Legacy metadata-less fallback only. When the receiver lane carries the
+        // observed code, upstream sat2freq uses that code's own band rather than
+        // the nominal slot frequency.
+        f2s = opt.freq2_qzs;
+    }
+    if f1s <= 0.0 || f2s <= 0.0 {
+        return 0.0;
+    }
+    let p1 = obs.p;
+    let mut p2 = obs.p2;
+    let gamma = (f1s / f2s).powi(2);
+    if obs.sys == NavSys::Gal {
+        // fidelity: prange — F/NAV clocks use BGD(E1,E5a); I/NAV uses
+        // BGD(E1,E5b), so only the F/NAV lane needs the differential TGD.
+        if nav.getseleph(2) != 0 {
+            let tgd0 = first_eph_tgd_m(nav, obs.sat, 0);
+            let tgd1 = first_eph_tgd_m(nav, obs.sat, 1);
+            p2 -= tgd0 - tgd1;
+        }
+        return (p2 - gamma * p1) / (1.0 - gamma);
+    }
+    if obs.sys == NavSys::Cmp {
+        // fidelity: prange — BDS broadcast clocks are referred to B3I, so the
+        // ionosphere-free combination carries the frequency-weighted B1I/B3I
+        // group-delay correction. CODE_L2I is B1I; CODE_L1P is B1Cp; other B1
+        // pilot/data lanes use TGD_B1Cp+ISC_B1Cd exactly as upstream.
+        const CODE_L2I: u8 = 40;
+        const CODE_L1P: u8 = 2;
+        let tgd = |idx: usize| first_eph_tgd_m(nav, obs.sat, idx);
+        let b1 = if obs.code == CODE_L2I || obs.code == 0 {
+            tgd(0)
+        } else if obs.code == CODE_L1P {
+            tgd(2)
+        } else {
+            tgd(2) + tgd(4)
+        };
+        let b2 = tgd(1);
+        return ((p2 - gamma * p1) - (b2 - gamma * b1)) / (1.0 - gamma);
+    }
+    (p2 - gamma * p1) / (1.0 - gamma)
+}
+
 /// one LSQ iteration assembling v/H/var. fidelity: rescode
 #[allow(
     clippy::too_many_arguments,
@@ -418,33 +528,15 @@ fn rescode(
         }
         // fidelity: dual-frequency ionosphere-free combination when both frequencies
         // are present (upstream nf=2 default); the IF combination eliminates the
-        // first-order ionosphere so the broadcast-iono correction is skipped and
-        // the per-frequency TGD cancels against the IF-referenced precise clock
-        // fidelity: sat2freq GLONASS FDMA — carrier frequency depends on the
-        // satellite's frequency channel number from its ephemeris
-        let (f1s, f2s) = if obs[i].sys == NavSys::Glo {
-            let frq = nav
-                .geph_for(obs[i].sat, obs[i].time)
-                .map(|g| g.frq)
-                .unwrap_or(0) as f64;
-            (1.602e9 + frq * 0.5625e6, 1.246e9 + frq * 0.4375e6)
-        } else {
-            let f2 = if obs[i].sys == NavSys::Qzs && opt.freq2_qzs > 0.0 {
-                opt.freq2_qzs
-            } else {
-                freq2_of(obs[i].sys)
-            };
-            (freq1_of(obs[i].sys), f2)
-        };
+        // first-order ionosphere so the broadcast-iono correction is skipped.
+        // Constellation/code-specific TGD handling lives in prange.
         // fidelity: prange — when IFLC is selected a missing second frequency
         // rejects the satellite rather than silently downgrading to single-frequency
         if opt.use_iflc && obs[i].p2 == 0.0 {
             continue;
         }
-        let (p, iono_free, vmeas) = if opt.use_iflc && f2s > 0.0 {
-            let g1 = f1s * f1s;
-            let g2 = f2s * f2s;
-            ((g1 * p_raw - g2 * obs[i].p2) / (g1 - g2), true, 0.0)
+        let (p, iono_free, vmeas) = if opt.use_iflc {
+            (iflc_pseudorange(&obs[i], nav, opt), true, 0.0)
         } else {
             (
                 p_raw - tgd_corr(obs[i].sys, eph),
@@ -452,6 +544,9 @@ fn rescode(
                 ERR_CBIAS * ERR_CBIAS,
             )
         };
+        if p == 0.0 {
+            continue;
+        }
         if iono_free {
             dion = 0.0;
             vion = 0.0;
@@ -506,7 +601,7 @@ fn freq2_of(sys: NavSys) -> f64 {
         NavSys::Qzs => 1.17645e9,
         NavSys::Glo => 1.24600e9, // G2 (base, channel-dependent in reality)
         NavSys::Gal => 1.17645e9, // E5a
-        NavSys::Cmp => 1.17645e9, // B2a-ish (approx for seed quality)
+        NavSys::Cmp => 1.26852e9, // B3I (default obsdef second slot)
         _ => 0.0,
     }
 }
@@ -1244,6 +1339,105 @@ fn pntpos_core(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iflc_prange_matches_upstream_galileo_fnnav_tgd_oracle() {
+        // Direct upstream prange probe with arbitrary geometry-independent
+        // pseudoranges: TGD(E1,E5a)=4ns and BGD(E1,E5b)=6ns. I/NAV leaves the
+        // combination unadjusted; F/NAV shifts P2 by their difference.
+        let mut nav = Nav::default();
+        nav.eph.push(mrtk_nav::eph::Eph {
+            sat: 201,
+            tgd: [4e-9, 6e-9, 0.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        let obs = SppObs {
+            sat: 201,
+            sys: NavSys::Gal,
+            p: 23959858.0,
+            p2: 23959862.0,
+            code: 1,
+            code2: 25,
+            ..Default::default()
+        };
+        let opt = SppOptions::default();
+        let inav = iflc_pseudorange(&obs, &nav, &opt);
+        nav.setseleph(2, 1);
+        let fnav = iflc_pseudorange(&obs, &nav, &opt);
+        assert!((inav - 23959852.957582689822).abs() < 1e-9, "{inav:.12}");
+        assert!((fnav - 23959852.201743349433).abs() < 1e-9, "{fnav:.12}");
+    }
+
+    #[test]
+    fn iflc_prange_uses_first_matching_ephemeris_tgd_like_upstream_gettgd() {
+        // upstream gettgd does not run seleph/time-of-ephemeris selection: it
+        // scans nav.eph in storage order and uses the first entry for the sat.
+        let mut nav = Nav::default();
+        nav.eph.push(mrtk_nav::eph::Eph {
+            sat: 131,
+            toe: Gtime { sec: 0, frac: 0.0 },
+            tgd: [5e-9, 7e-9, 0.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        nav.eph.push(mrtk_nav::eph::Eph {
+            sat: 131,
+            toe: Gtime {
+                sec: 1000,
+                frac: 0.0,
+            },
+            tgd: [15e-9, 17e-9, 0.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        let obs = SppObs {
+            time: Gtime {
+                sec: 1000,
+                frac: 0.0,
+            },
+            sat: 131,
+            sys: NavSys::Cmp,
+            p: 22927236.390934065,
+            p2: 22927234.01770445,
+            code: 40,
+            code2: 42,
+            ..Default::default()
+        };
+        let actual = iflc_pseudorange(&obs, &nav, &SppOptions::default());
+        let first_entry_oracle = 22927240.670177180320;
+        assert!(
+            (actual - first_entry_oracle).abs() < 1e-9,
+            "actual {actual:.12} oracle {first_entry_oracle:.12} diff {:.3e}",
+            actual - first_entry_oracle
+        );
+    }
+
+    #[test]
+    fn iflc_prange_uses_observed_bds_frequency_and_tgd_oracle() {
+        // Direct upstream prange probe: C26 B1I/B3I, TGD_B1I=5ns,
+        // TGD_B3I=7ns. The Rust regression that this catches used the
+        // unrelated B2a frequency and omitted the BDS IF TGD correction.
+        let mut nav = Nav::default();
+        nav.eph.push(mrtk_nav::eph::Eph {
+            sat: 131,
+            tgd: [5e-9, 7e-9, 0.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        let obs = SppObs {
+            sat: 131,
+            sys: NavSys::Cmp,
+            p: 22927236.390934065,
+            p2: 22927234.01770445,
+            code: 40,  // CODE_L2I (B1I)
+            code2: 42, // CODE_L6I (B3I)
+            ..Default::default()
+        };
+        let actual = iflc_pseudorange(&obs, &nav, &SppOptions::default());
+        let oracle = 22927240.670177180320;
+        assert!(
+            (actual - oracle).abs() < 1e-9,
+            "actual {actual:.12} oracle {oracle:.12} diff {:.3e}",
+            actual - oracle
+        );
+    }
 
     #[test]
     fn varerr_cn0_sigma_epsilon_matches_upstream_formula() {

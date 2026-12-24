@@ -7,6 +7,7 @@ use mrtk_core::time::Gtime;
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sig::satno2sysprn;
+use mrtk_io::sigplan::obs2code;
 use mrtk_io::NavSys;
 use mrtk_opt::types::PrcOpt;
 use mrtk_spp::{pntpos_with_init, SppObs, SppOptions};
@@ -14,6 +15,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const MAXPRCDAYS: f64 = 30.0;
+
+fn unpack_obscode(packed: u16) -> u8 {
+    if packed == 0 {
+        return 0;
+    }
+    let bytes = [(packed >> 8) as u8, packed as u8];
+    std::str::from_utf8(&bytes).map(obs2code).unwrap_or(0)
+}
 
 /// reppath %-keyword expansion — fidelity: mrtk_misc.c reppath (%r rover %b base)
 fn reppath(path: &str, rov: &str, base: &str) -> String {
@@ -271,6 +280,8 @@ fn procpos_single(
             sys,
             p: o.p[0],
             snr: o.snr[0],
+            code: unpack_obscode(o.code[0]),
+            code2: unpack_obscode(o.code[1]),
             // fidelity: nf=1 is single-frequency — the second frequency enters the
             // ionosphere-free combination only when nf >= 2 (upstream prcopt.nf)
             p2: if nf >= 2 { o.p[1] } else { 0.0 },
@@ -385,6 +396,8 @@ fn procpos_rtk(
                     sat: o.sat,
                     sys,
                     p: o.p[0],
+                    code: unpack_obscode(o.code[0]),
+                    code2: unpack_obscode(o.code[1]),
                     p2: 0.0,
                     snr: o.snr[0],
                     l: o.l[0],
@@ -601,6 +614,8 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 sat: o.sat,
                 sys,
                 p: o.p[0],
+                code: unpack_obscode(o.code[0]),
+                code2: unpack_obscode(o.code[1]),
                 // fidelity: dual-frequency seed — matches upstream ztd-init exactly
                 // (2.47838 vs upstream 2.4782); single-freq seeds were 7.5m off in height
                 p2: o.p[1],

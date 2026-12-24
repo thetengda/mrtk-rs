@@ -42,6 +42,8 @@ fn spp_first_epochs_real() {
             sys,
             p,
             snr: o.snr[0],
+            code: 0,
+            code2: 0,
             p2: 0.0,
             l: o.l[0],
             d: o.d[0],

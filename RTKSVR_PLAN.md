@@ -136,6 +136,12 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第四十四刀状态（12-24 realtime SPP IFLC observed-code frequency/TGD fidelity 落地）**：
+- upstream `prange` IFLC 改用 observed `OBSCODES` 的 `sat2freq/code2freq` band，不用 slot nominal frequency；LG290P BDS code40/42 实为 B1I/B3I（1268.52MHz），Rust 原近似 B2a（1176.45MHz）并漏掉 BDS/Galileo TGD correction
+- `SppObs` 新增 `code/code2`，realtime/postpos conversion 已贯通；BDS frequency-weighted TGD、Galileo F/NAV differential BGD、zero-frequency satellite drop、gettgd storage-order first-entry scan 均按 upstream。QZSS slot-frequency override 仅 metadata-less fallback
+- direct upstream oracle：BDS synthetic `prange` 修前差 `-1.160m`，落地后 `<1e-9m`；Galileo I/NAV/FNAV 两值同精度一致。LG290P 首 PPP 位置差 `0.035→0.014m`，mean3d `0.270555→0.264454m`、tail10 mean `0.073896→0.063186m`；`(Q,ns)` 仍 1 mismatch，收敛 transient 继续 task68
+- aligned raw rover+CLAS replay 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）
+
 **P2 第四十三刀状态（12-24 realtime PPP SSR-aware SPP seed fidelity 落地）**：
 - upstream `rtkpos` seed semantics 定罪：PMODE_PPP 保留 `sateph=SSRAPC/SSRCOM`，只有 PPP-RTK/VRS private copy 强制 broadcast；Rust seed 原无条件 broadcast，产生 GLONASS `+25m²` variance 与 seed clock/geometry 偏差
 - seed 现在用 realtime `nav_ssr_ch` + `satposs_ssr` transmission-time positions 调 `pntpos_ext`；red-green 用 valid zero SSR vs 30m SSR clock 证明 seed 真消费 SSR，missing SSR 不再 broadcast fallback。outsingle suppression tests 改为 orbit/clock-valid 但 bias-invalid 的 upstream-shaped PPP failure lane

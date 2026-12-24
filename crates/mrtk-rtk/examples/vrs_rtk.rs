@@ -137,6 +137,8 @@ fn main() {
                 sat: o.sat,
                 sys: NavSys::Gps,
                 p: o.p[0],
+                code: 0,
+                code2: 0,
                 p2: 0.0,
                 snr: o.snr[0],
                 l: o.l[0],
