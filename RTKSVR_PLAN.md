@@ -126,19 +126,25 @@
 - 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
 
 
+**realtime per-channel pbslip persistent lifecycle（12-24——task76 落地）**：
+- upstream `pbslip[ch]` 是 epoch-local 工作数组；跨历元状态是 per-channel `prtk_ctx.cpc/pt0`。reference correction 汇总两通道、member correction 只消费选中 channel，MAXREF retry 重新组建工作数组
+- Rust channel-owned `PbiasCont` 现在随 `ReasmSat` 进入 SND/TRD reassembly；first-pass 捕获 generation time/orb-clock pair/valid slots/filreset suppression，postfit 用重算后的 compensation/CPC 写回 continuity key。selfreqpair 只控制 residual rows，不再跳过 inactive secondary slot 的 correction/CPC continuity；assembly 消费 configured `nf` 并按 upstream `nf*2` compact residual layout 写 code rows，而非 hardcoded NFREQ。one-shot repair、120s correction-age window、per-channel independence 与 facility suppression regression 守恒
+- red-green seam 证明 pbreset 移除 compL 时 persistent continuity key 更新为 postfit recomputed CPC；POSL1 secondary-slot regression 先证 inactive `cpc[1]==0` 后修复，aligned replay 红绿固定 residual-row exclusion 与 continuity commit 的拆分。真实 120s 2ch oracle 与 aligned raw replay 守恒（clipped windows 未自然触发 repair，仅为 conservation evidence）
+- boundary：antenna/windup 等其他 position-dependent correction terms 仍非完整 zdres 重算；upstream MAXREF `cpc_/pt0_` transaction rollback 的罕见 edge（postfit commit 后 retry 在 postfit 前失败）尚未逐字建模且无 oracle evidence；union row ordering 与 full-hour official 2ch matrix 仍未完成
+
 **realtime CLAS phase-discontinuity lifecycle（12-24——task75 落地）**：
 - CLAS bias bank 现在按 upstream `set_cssr_bank_pbias` 把 2-bit discontinuity counter 加 valid bit 后按作用域打包：network/ST6 写 shift0，global/ST5 写 shift4；base+delta composition 继续 OR 两套 indicator，outdated golden expectation 已修正为 upstream packed form
 - rtksvr 在 correction retrieval/update_global/update_local 后、zdres assembly 前执行 `detslp_discnt`：扫描 rover observation×frequency×channel，按 current correction smode+expanded SSR phase bias 解析 bias signal，使用 `nav_ssr_ch[ch]` 的 packed counter 更新 engine persistent `discnt[ch][sat][f]`；任一 channel counter advance 都 OR 成一次 reset，同时仍继续 consume 其他 channel 的 indicator
 - counter transition 且 raw phase+code+wavelength 有效时调用 upstream `set_init_pb`（raw rover observations、common-bias offset、covariance isolation、`-minlock`、`pbreset`）；measurement 缺失时按 upstream 清 x/lock，不置 `pbreset`；两种路径均置 slip bit
 - red-green：bank packing unit 先证 raw 2 vs packed global 96；rtksvr seam 先 compile-red，随后覆盖 first-valid initialization、counter transition reset、measurement-missing clear、per-channel persistent memory；base-composition OR regression 固定 network+global bit union
 - conservation：真实 120s 2ch oracle x2 与 aligned raw replay regression 均通过；这些 clipped fixtures 是守恒证据，未单独证明 natural discontinuity-transition oracle
-- boundary：per-channel `pbslip` correction-age/persistent lifecycle、union row ordering、full-hour official 2ch matrix 仍未完成；`discnt` 生命周期按 Rust server/filter engine scope 持有，而不是 upstream process-static `prtk_ctx` 跨 server restart 生命周期
+- boundary：union row ordering、full-hour official 2ch matrix 仍未完成；`discnt` 生命周期按 Rust server/filter engine scope 持有，而不是 upstream process-static `prtk_ctx` 跨 server restart 生命周期；per-channel `pbslip` lifecycle 已由 task76 收口
 
 **realtime pbreset nonlinear reassembly compensation（12-24——task74 落地）**：
 - SND/TRD reassembly callback 接收当前 `ssat.slip/pbreset`；`ReasmSat` 保存 first-pass compL 与 CSSR/meas compensation inputs，reassembly 重新执行 compensatedisp 并按 `comp_new-comp_first` 调整 CPC
 - CSSR lane 的 pbreset coefficient zeroing 持久写回；meas lane 按 upstream 跳过当次 GF compensation。compensation state 改为 correction-channel-owned，对齐 upstream `comp_*[ch]`
 - direct seam 覆盖 CSSR persistent zero、meas skip、channel ownership；engine MAXREF seam 证明 callback 收到 transient pbreset。120s 2ch oracle 与 aligned raw replay 守恒
-- boundary：antenna/windup 等其他 position-dependent correction terms 仍非完整 zdres 重算；`pbslip` age/persistent lifecycle、union ordering、full-hour matrix 仍未完成
+- boundary：antenna/windup 等其他 position-dependent correction terms 仍非完整 zdres 重算；union ordering、full-hour matrix 仍未完成；`pbslip` persistent lifecycle 已由后续刀收口
 
 **realtime 2ch OR retrieval/shared-grid lifecycle（12-24——task73 第二小步落地）**：
 - upstream multi-channel correction-fetch prologue 已改为单次编排：shared grid selection、per-channel bank lookup fallback、merge silent-source skip、OR semantics、all-fresh-failure backup bridge、backup-current-before-clear 与 failed-channel `clear_current`

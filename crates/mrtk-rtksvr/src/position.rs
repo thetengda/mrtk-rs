@@ -982,6 +982,7 @@ impl RtkSvr {
                     rcv_pcv,
                     isb,
                     ssat_state.as_deref(),
+                    self.prcopt.nf.max(1) as usize,
                 )
             };
             if let Some(epoch) = epoch {

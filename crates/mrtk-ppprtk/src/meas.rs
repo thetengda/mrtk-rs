@@ -115,6 +115,26 @@ pub struct CompReasmInput {
     pub smode: [i32; NF],
 }
 
+/// persistent upstream `prtk_ctx.cpc/pt0` phase-bias continuity state for
+/// one correction channel. Reassembly recomputes the key after pass-dependent
+/// correction terms (notably compL) change, so the state is shared with each
+/// captured satellite lane rather than being writable only during first-pass
+/// assembly.
+#[derive(Clone)]
+pub struct PbiasCont {
+    pub cpc: [[f64; MAXSAT]; NF],
+    pub pt0: [f64; MAXSAT],
+}
+
+impl Default for PbiasCont {
+    fn default() -> Self {
+        Self {
+            cpc: [[0.0; MAXSAT]; NF],
+            pt0: [0.0; MAXSAT],
+        }
+    }
+}
+
 /// per-satellite geometric state captured during first-pass assembly. The
 /// upstream SND pass rebuilds residuals from these terms after the filter
 /// position update.
@@ -122,6 +142,8 @@ pub struct CompReasmInput {
 pub struct ReasmSat {
     pub sat: i32,
     pub sys: i32,
+    /// upstream opt.nf compact residual row count basis
+    pub nf: usize,
     pub rs: [f64; 6],
     pub dts: f64,
     pub prc: [f64; NF],
@@ -135,6 +157,16 @@ pub struct ReasmSat {
     /// shared persistent compensatedisp state. upstream zdres recomputation
     /// mutates this context when pbreset zeroes the displacement coefficient.
     pub compst: Option<Arc<Mutex<CompState>>>,
+    /// channel-owned upstream cpc/pt0 continuity state shared with the assembler
+    pub pbias_cont: Option<Arc<Mutex<PbiasCont>>>,
+    /// phase-bias generation timestamp (`ssr.t0[5]`) as GPS seconds
+    pub pbias_time: f64,
+    /// orbit/clock correction detection pair captured in the first pass
+    pub pbias_orb_clk: (f64, f64),
+    /// frequency slots whose phase/code biases were valid for continuity tracking
+    pub pbias_valid: [bool; NF],
+    /// upstream nav.filreset suppression active for this epoch
+    pub pbias_suppress: bool,
 }
 
 /// upstream tidal-correction inputs for one epoch. `mode` keeps the CLAS
@@ -166,11 +198,11 @@ pub struct MeasAssembler {
     compst: [Arc<Mutex<CompState>>; 2],
     phw: [f64; MAXSAT],
     sis: [[SisState; MAXSAT]; 2],
-    /// upstream prtk_ctx.cpc/pt0 phase-bias continuity history for the
-    /// single-channel realtime lane. Keys are semantic frequency slots and
-    /// internal satellite indexes; values are `orbit-clock+CPC` in metres.
-    cpc_hist: [[[f64; MAXSAT]; NF]; 2],
-    pt0_hist: [[f64; MAXSAT]; 2],
+    /// upstream prtk_ctx.cpc/pt0 phase-bias continuity history. Keys are
+    /// semantic frequency slots and internal satellite indexes; values are
+    /// `orbit-clock+CPC` in metres. The Arc is copied into reassembly lanes so
+    /// postfit zdres can commit the recomputed key as upstream does.
+    pbias_cont: [Arc<Mutex<PbiasCont>>; 2],
     last_facility: [i32; 2],
     pbias_suppress: [bool; 2],
 }
@@ -179,14 +211,17 @@ fn lock_compst(compst: &Arc<Mutex<CompState>>) -> MutexGuard<'_, CompState> {
     compst.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn lock_pbias_cont(cont: &Arc<Mutex<PbiasCont>>) -> MutexGuard<'_, PbiasCont> {
+    cont.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Default for MeasAssembler {
     fn default() -> Self {
         Self {
             compst: std::array::from_fn(|_| Arc::new(Mutex::new(CompState::default()))),
             phw: [0.0; MAXSAT],
             sis: std::array::from_fn(|_| std::array::from_fn(|_| SisState::default())),
-            cpc_hist: [[[0.0; MAXSAT]; NF]; 2],
-            pt0_hist: [[0.0; MAXSAT]; 2],
+            pbias_cont: std::array::from_fn(|_| Arc::new(Mutex::new(PbiasCont::default()))),
             last_facility: [-1; 2],
             pbias_suppress: [false; 2],
         }
@@ -675,9 +710,10 @@ impl MeasAssembler {
         rcv_pcv: Option<&Pcv>,
         isb: Option<&IsbTable>,
         ssat: Option<&[crate::resamb::SsatAr]>,
+        nf: usize,
     ) -> Option<MeasEpoch> {
         self.assemble_epoch_ch(
-            0, obs, corr, grid, nav, plan, rr_cur, elmin, tidecorr, posopt, rcv_pcv, isb, ssat,
+            0, obs, corr, grid, nav, plan, rr_cur, elmin, tidecorr, posopt, rcv_pcv, isb, ssat, nf,
         )
     }
 
@@ -700,8 +736,10 @@ impl MeasAssembler {
         rcv_pcv: Option<&Pcv>,
         isb: Option<&IsbTable>,
         ssat: Option<&[crate::resamb::SsatAr]>,
+        nf: usize,
     ) -> Option<MeasEpoch> {
         let ch = ch.min(1);
+        let nf = nf.clamp(1, NF);
         if obs.is_empty() {
             return None;
         }
@@ -990,15 +1028,21 @@ impl MeasAssembler {
             let mut cpc = [0.0; NF];
             let mut cp_pr = [(0.0, 0.0); NF];
             let mut pbias_slip = [0.0; NF];
-            let mut yv = vec![0.0; 6];
-            for f in 0..NF {
-                let active = f == 0 || (mask & (1 << (f - 1))) != 0;
-                if !active {
-                    continue;
-                }
+            let mut yv = vec![0.0; nf * 2];
+            let pbias_cont = self.pbias_cont[ch].clone();
+            let pbias_abs = corr.time[isat][5];
+            let (orb_det, clk_det) = if scis.tow == time.tow() {
+                (scis.orb, scis.clk)
+            } else {
+                (0.0, 0.0)
+            };
+            let mut pbias_valid = [false; NF];
+            let mut cont = lock_pbias_cont(&pbias_cont);
+            for f in 0..nf {
                 if osr.pbias[f] == CSSR_INVALID || osr.cbias[f] == CSSR_INVALID {
                     continue;
                 }
+                pbias_valid[f] = true;
                 let fi = if lam_full[0] > 0.0 && lam_full[f] > 0.0 {
                     lam_full[f] / lam_full[0]
                 } else {
@@ -1053,27 +1097,28 @@ impl MeasAssembler {
                 // the fully adjusted CPC correction. A phase-bias generation
                 // jump younger than 120 s whose key jumps by 100±5 wavelengths
                 // produces a one-shot ambiguity correction in ddres.
-                let (orb_det, clk_det) = if scis.tow == time.tow() {
-                    (scis.orb, scis.clk)
-                } else {
-                    (0.0, 0.0)
-                };
                 let cpc_key = orb_det - clk_det + cpc[f];
-                let pbias_abs = corr.time[isat][5];
-                let dt_pbias = pbias_abs - self.pt0_hist[ch][isat];
+                let dt_pbias = pbias_abs - cont.pt0[isat];
                 pbias_slip[f] = if suppress_pbias {
                     0.0
                 } else {
-                    pbias_slip_repair(self.cpc_hist[ch][f][isat], cpc_key, lam_full[f], dt_pbias)
+                    pbias_slip_repair(cont.cpc[f][isat], cpc_key, lam_full[f], dt_pbias)
                 };
-                self.cpc_hist[ch][f][isat] = cpc_key;
-                let (modl_ph, modl_pr) = model_rows(r_model, dts_model, &model_corr);
-                cp_pr[f] = (l3[f], p3[f]);
-                yv[f] = l3[f] * lam_full[f] - modl_ph;
-                yv[3 + f] = p3[f] - modl_pr;
-                bias_obs[f].push((sat, l3[f], p3[f], lam_full[f]));
+                cont.cpc[f][isat] = cpc_key;
+                // fidelity: selfreqpair excludes inactive secondary slots from
+                // residual rows only; correction/CPC continuity above is still
+                // assembled and committed for every opt.nf slot as upstream does.
+                let active = f == 0 || (mask & (1 << (f - 1))) != 0;
+                if active {
+                    let (modl_ph, modl_pr) = model_rows(r_model, dts_model, &model_corr);
+                    cp_pr[f] = (l3[f], p3[f]);
+                    yv[f] = l3[f] * lam_full[f] - modl_ph;
+                    yv[nf + f] = p3[f] - modl_pr;
+                    bias_obs[f].push((sat, l3[f], p3[f], lam_full[f]));
+                }
             }
-            self.pt0_hist[ch][isat] = corr.time[isat][5];
+            cont.pt0[isat] = pbias_abs;
+            drop(cont);
             ddobs.push(DdresObs {
                 sat,
                 sys: sysc,
@@ -1115,6 +1160,7 @@ impl MeasAssembler {
             reasm.push(ReasmSat {
                 sat,
                 sys: sysc,
+                nf,
                 rs: rs6,
                 dts,
                 prc,
@@ -1124,6 +1170,11 @@ impl MeasAssembler {
                 comp,
                 comp_input,
                 compst: Some(self.compst[ch].clone()),
+                pbias_cont: Some(pbias_cont),
+                pbias_time: pbias_abs,
+                pbias_orb_clk: (orb_det, clk_det),
+                pbias_valid,
+                pbias_suppress: suppress_pbias,
             });
         }
         if ddobs.is_empty() {
@@ -1173,7 +1224,7 @@ impl MeasAssembler {
             if azel[1] < elmin {
                 continue;
             }
-            let mut yv = vec![0.0; 6];
+            let mut yv = vec![0.0; sat.nf * 2];
             let mut cpc = sat.cpc;
             if let (Some(input), Some(compst)) = (&sat.comp_input, &sat.compst) {
                 let isat = (sat.sat - 1).max(0) as usize;
@@ -1216,7 +1267,26 @@ impl MeasAssembler {
                     cpc[f] += comp_new[f] - sat.comp[f];
                 }
             }
-            for f in 0..NF {
+            let mut pbias_repair = [0.0; NF];
+            if let Some(cont_arc) = &sat.pbias_cont {
+                let isat = (sat.sat - 1).max(0) as usize;
+                let mut cont = lock_pbias_cont(cont_arc);
+                for f in 0..NF {
+                    if !sat.pbias_valid[f] {
+                        continue;
+                    }
+                    let key = sat.pbias_orb_clk.0 - sat.pbias_orb_clk.1 + cpc[f];
+                    let dt_pbias = sat.pbias_time - cont.pt0[isat];
+                    pbias_repair[f] = if sat.pbias_suppress {
+                        0.0
+                    } else {
+                        pbias_slip_repair(cont.cpc[f][isat], key, sat.lam[f], dt_pbias)
+                    };
+                    cont.cpc[f][isat] = key;
+                }
+                cont.pt0[isat] = sat.pbias_time;
+            }
+            for f in 0..sat.nf {
                 if sat.lam[f] == 0.0 || sat.cp_pr[f].0 == 0.0 {
                     continue;
                 }
@@ -1226,7 +1296,7 @@ impl MeasAssembler {
                 };
                 let (modl_ph, modl_pr) = model_rows(r, sat.dts, &cm);
                 yv[f] = sat.cp_pr[f].0 * sat.lam[f] - modl_ph;
-                yv[3 + f] = sat.cp_pr[f].1 - modl_pr;
+                yv[sat.nf + f] = sat.cp_pr[f].1 - modl_pr;
                 bias[f].push((sat.sat, sat.cp_pr[f].0, sat.cp_pr[f].1, sat.lam[f]));
             }
             out.push(DdresObs {
@@ -1238,7 +1308,7 @@ impl MeasAssembler {
                 lam: sat.lam.clone(),
                 lock: vec![0; NF],
                 slip: vec![0; NF],
-                pbias_slip: vec![0.0; NF],
+                pbias_slip: pbias_repair.to_vec(),
                 corr_clock_age: 0.0,
             });
             mapfs.push(
@@ -1252,7 +1322,9 @@ impl MeasAssembler {
 
 #[cfg(test)]
 mod tests {
-    use super::{pbias_slip_repair, tideopt_mask, CompReasmInput, MeasAssembler, ReasmSat, NF};
+    use super::{
+        pbias_slip_repair, tideopt_mask, CompReasmInput, MeasAssembler, PbiasCont, ReasmSat, NF,
+    };
 
     #[test]
     fn reassemble_consumes_pbreset_and_zeroes_persistent_comp_coefficient() {
@@ -1280,6 +1352,7 @@ mod tests {
         let sat = ReasmSat {
             sat: 1,
             sys: 1,
+            nf: 3,
             rs: [20_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             dts: 0.0,
             prc: [0.0; NF],
@@ -1289,6 +1362,11 @@ mod tests {
             comp: [comp0, 0.0, 0.0],
             comp_input: Some(input),
             compst: Some(compst.clone()),
+            pbias_cont: None,
+            pbias_time: 0.0,
+            pbias_orb_clk: (0.0, 0.0),
+            pbias_valid: [false; NF],
+            pbias_suppress: false,
         };
         let make_ssat = |reset: bool| {
             vec![SsatAr {
@@ -1334,6 +1412,77 @@ mod tests {
     }
 
     #[test]
+    fn reassemble_commits_recomputed_pbias_continuity_key() {
+        use crate::resamb::SsatAr;
+        use mrtk_clas::compdisp::CompState;
+        use std::sync::{Arc, Mutex};
+
+        let time = Gtime::gpst(0, 1010.0);
+        let time_abs = time.sec as f64 + time.frac;
+        let lam = vec![0.19029, 0.24421, 0.0];
+        let fi = lam[1] / lam[0];
+        let comp0 = 1.0 / (1.0 - fi * fi) * 0.001 * 10.0;
+        let mut compst_inner = CompState::default();
+        compst_inner.comp_t0[0] = time_abs - 10.0;
+        compst_inner.comp_coef[0] = 0.001;
+        let compst = Arc::new(Mutex::new(compst_inner));
+        let cont = Arc::new(Mutex::new(PbiasCont::default()));
+        cont.lock().unwrap().cpc[0][0] = comp0;
+        cont.lock().unwrap().pt0[0] = 1000.0;
+        let input = CompReasmInput {
+            mode: 1,
+            stec_data_time: None,
+            carrier: [0.0; NF],
+            iono: 1.0,
+            pbias: [0.1; NF],
+            smode: [1, 20, 0],
+        };
+        let sat = ReasmSat {
+            sat: 1,
+            sys: 1,
+            nf: 3,
+            rs: [20_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            dts: 0.0,
+            prc: [0.0; NF],
+            cpc: [comp0, 0.0, 0.0],
+            cp_pr: [(1000.0, 100.0), (1000.0, 100.0), (0.0, 0.0)],
+            lam,
+            comp: [comp0, 0.0, 0.0],
+            comp_input: Some(input),
+            compst: Some(compst),
+            pbias_cont: Some(cont.clone()),
+            pbias_time: 1000.0,
+            pbias_orb_clk: (0.0, 0.0),
+            pbias_valid: [true, false, false],
+            pbias_suppress: false,
+        };
+        let ssat = vec![SsatAr {
+            outc: vec![0; NF],
+            sys: 1,
+            lock: vec![0; NF],
+            slip: vec![0; NF],
+            pbreset: vec![true, false, false],
+            vsat: vec![false; NF],
+            el: 0.0,
+            fix: vec![0; NF],
+        }];
+        let (out, _, _) = MeasAssembler::reassemble(
+            std::slice::from_ref(&sat),
+            [6_378_137.0, 0.0, 0.0],
+            [0.0; 3],
+            0.0,
+            time,
+            &ssat,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            cont.lock().unwrap().cpc[0][0],
+            0.0,
+            "upstream postfit zdres commits the continuity key after pbreset removes compL"
+        );
+    }
+
+    #[test]
     fn reassemble_meas_mode_skips_compensation_on_pbreset() {
         use crate::resamb::SsatAr;
         use mrtk_clas::compdisp::CompState;
@@ -1362,6 +1511,7 @@ mod tests {
         let sat = ReasmSat {
             sat: 1,
             sys: 1,
+            nf: 3,
             rs: [20_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             dts: 0.0,
             prc: [0.0; NF],
@@ -1371,6 +1521,11 @@ mod tests {
             comp: [comp0, 0.0, 0.0],
             comp_input: Some(input),
             compst: Some(compst),
+            pbias_cont: None,
+            pbias_time: 0.0,
+            pbias_orb_clk: (0.0, 0.0),
+            pbias_valid: [false; NF],
+            pbias_suppress: false,
         };
         let make_ssat = |reset: bool| {
             vec![SsatAr {
@@ -1639,6 +1794,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    2,
                 )
                 .is_some(),
                 "25 s boundary epoch assembles"
@@ -1662,6 +1818,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    2,
                 )
                 .expect("hop-close epoch assembles");
             (epoch, asm)
@@ -1723,6 +1880,7 @@ mod tests {
                 None,
                 None,
                 None,
+                2,
             )
             .expect("phase-bias jump epoch assembles");
         let pbias = &jumped
@@ -1749,6 +1907,7 @@ mod tests {
                 None,
                 None,
                 None,
+                2,
             )
             .expect("same phase-bias generation reassembles");
         let pbias = &repeated
@@ -1786,6 +1945,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    2,
                 )
                 .is_some(),
             "channel 1 pre-jump generation assembles"
@@ -1805,6 +1965,7 @@ mod tests {
                 None,
                 None,
                 None,
+                2,
             )
             .expect("channel 1 phase-bias jump epoch assembles");
         let pbias = &jumped_ch1
@@ -1829,6 +1990,7 @@ mod tests {
                 None,
                 None,
                 None,
+                2,
             )
             .expect("channel 1 same generation reassembles");
         let pbias = &repeated_ch1
@@ -1852,6 +2014,7 @@ mod tests {
                 None,
                 None,
                 None,
+                2,
             )
             .expect("channel 0 history remains independent");
         let pbias = &repeated_ch0
@@ -1885,6 +2048,7 @@ mod tests {
                 None,
                 None,
                 None,
+                2,
             )
             .expect("facility-change epoch assembles");
         let pbias = &facility_epoch
@@ -1894,6 +2058,63 @@ mod tests {
             .expect("facility-change sat26")
             .pbias_slip;
         assert_eq!(pbias[0], 0.0, "no repair across a facility change");
+
+        // upstream zdres computes corrections and commits CPC continuity for
+        // every opt.nf slot before selfreqpair excludes inactive slots from
+        // residuals. POSL1 therefore must not skip the secondary-slot key.
+        let mut posl1_asm = MeasAssembler::default();
+        let mut corr_posl1 = make_corr(230460.0, 230460.0, 0.20);
+        corr_posl1.smode[25][1] = 20;
+        corr_posl1.cbias[25][1] = 0.04;
+        corr_posl1.pbias[25][1] = 0.05;
+        let mut posl1_opt = [0; 13];
+        posl1_opt[9] = 1;
+        posl1_opt[10] = 1;
+        let posl1_epoch = posl1_asm
+            .assemble_epoch(
+                &ep2,
+                &corr_posl1,
+                &grid,
+                &nav,
+                &plan,
+                rr,
+                0.0,
+                &super::TideCfg::default(),
+                posl1_opt,
+                None,
+                None,
+                None,
+                2,
+            )
+            .expect("POSL1 epoch assembles");
+        let posl1_sat = posl1_epoch
+            .reasm
+            .iter()
+            .find(|r| r.sat == 26)
+            .expect("POSL1 sat26 reassembly");
+        let posl1_dd = posl1_epoch
+            .obs
+            .iter()
+            .find(|o| o.sat == 26)
+            .expect("POSL1 sat26 residuals");
+        assert_eq!(posl1_dd.y.len(), 4, "nf=2 residual rows are compacted");
+        assert_ne!(posl1_dd.y[0], 0.0, "active L1 phase row");
+        assert_eq!(posl1_dd.y[1], 0.0, "POSL1 excludes secondary phase row");
+        assert_ne!(
+            posl1_dd.y[2], 0.0,
+            "active L1 code row uses compact index nf"
+        );
+        assert_eq!(posl1_dd.y[3], 0.0, "POSL1 excludes secondary code row");
+        assert_ne!(
+            posl1_sat.cpc[1], 0.0,
+            "inactive secondary correction is still assembled"
+        );
+        let key = posl1_sat.pbias_orb_clk.0 - posl1_sat.pbias_orb_clk.1 + posl1_sat.cpc[1];
+        assert_eq!(
+            posl1_asm.pbias_cont[0].lock().unwrap().cpc[1][25],
+            key,
+            "upstream commits CPC continuity even when selfreqpair excludes the slot"
+        );
     }
 
     #[test]

@@ -218,6 +218,7 @@ fn first_valid_epoch_assembles_upstream_shaped_residuals() {
             rcv_pcv,
             isb.as_ref(),
             None,
+            3,
         )
         .expect("assembled epoch");
     assert_eq!(grid.network, 7);
