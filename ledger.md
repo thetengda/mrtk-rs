@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP udbias frequency-ratio arithmetic fidelity（12-24——task68/第五十四刀落地）
+
+- 定罪并消除一个真实 rounding-order divergence：upstream `udbias_ppp` 用未缩放实际频率比 `ion=(P0-P1)/(1-(freq1/freq2)^2)`、`bias=L-P+2*ion*SQR(freq1/freq3)`；Rust 原用代数等价但 rounding 不同的 GPS-L1-scaled denominator/factor。BDS B1I/B3I direct C oracle 下旧形式差数个 ulp，`SQR` 的乘法 grouping 也已按 macro 展开语义修正
+- red-green：`udbias_value_matches_upstream_frequency_ratio_arithmetic_bitwise` 先 compile-red，落地后 f0/f1 两个 upstream bit pattern（`0x40577850a68e1114`/`0x4061b3775673088a`）精确一致
+- negative/root-boundary evidence：epoch33/internal ep28 live matrix 重置后 prefit `v` maxdiff 仍 `5.48e-7m`、x maxdiff `9.55e-7m`，H/R 仍仅 `2.7e-15/2.1e-14`；因此 bias-init rounding 是必须消掉的 ulp 源但不是残余 micrometer 级 state divergence 的充分根因。prior position 仍有 `0.5–1.4e-9m` 差，下一刀应转到 SPP seed measurement-chain（satposs/prange/varerr/H-v 输入）bit parity，而不是继续调 PPP covariance
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿；temporary high-precision dump instrumentation 未提交，unttracked probe examples 未提交
+
 ## realtime SPP upstream LAPACK lsq fidelity（12-24——task68/第五十三刀落地）
 
 - `mrtk-core::lapack` 集中移植 upstream LAPACK/BLAS `matmul/matinv/lsq`；direct upstream C probe（NX=4/nv=7 weighted normal system）下 Rust `x` 与 inverse-normal matrix `Q` 全元素 **bitwise exact**。操作序列固定为 `dgemm NN Ay=A*y`、`dgemm NT Q=A*A'`、`dgetrf/dgetri`、`dgemm NN x=Q^-1*Ay`

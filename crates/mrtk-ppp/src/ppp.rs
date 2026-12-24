@@ -528,6 +528,18 @@ fn detslp_ssr(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav:
     }
 }
 
+/// fidelity: udbias_ppp bias initialization arithmetic. `freq1/freq2/freq3`
+/// are the actual first/second/current observation frequencies; preserving this
+/// unscaled ratio form is required because the algebraically equivalent
+/// GPS-L1-scaled form rounds differently.
+fn udbias_value(p0: f64, p1: f64, lf: f64, pf: f64, freq1: f64, freq2: f64, freq3: f64) -> f64 {
+    let r12 = freq1 / freq2;
+    let ion = (p0 - p1) / (1.0 - r12 * r12);
+    let r13 = freq1 / freq3;
+    let sq13 = r13 * r13;
+    lf - pf + (2.0 * ion) * sq13
+}
+
 /// fidelity: udbias_ppp core — process noise + init bias as L-P difference (IFLC v1: per freq non-iflc)
 fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has::Ssr]>) {
     let tt = ppp.tt.abs();
@@ -643,12 +655,10 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
                     corrected_measurement(ppp, o, f, freq, false, 0.0, ssr),
                     corrected_measurement(ppp, o, f, freq, true, 0.0, ssr),
                 ) {
-                    // algebraically identical to upstream's actual-frequency
-                    // ratio form after multiplying by the per-frequency factor
-                    let ion = (o.p[0] - o.p[1])
-                        / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
-                    let value = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
+                    let value = udbias_value(o.p[0], o.p[1], lf, pf, f0, f1, freq);
                     if std::env::var("PPP_PROBE").is_ok() {
+                        let r12 = f0 / f1;
+                        let ion_dbg = (o.p[0] - o.p[1]) / (1.0 - r12 * r12);
                         eprintln!(
                             "probe bias-init ep{} sat{} f{} lf={:.3} pf={:.3} ion={:.4} bias={:.4}",
                             EPOCH_NO.with(|e| e.get()),
@@ -656,7 +666,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
                             f,
                             lf,
                             pf,
-                            ion,
+                            ion_dbg,
                             value
                         );
                     }
@@ -2047,6 +2057,37 @@ mod tests {
             (high - 0.017315615874725).abs() < 2e-8,
             "high elevation sigma {high:.12}"
         );
+    }
+
+    #[test]
+    fn udbias_value_matches_upstream_frequency_ratio_arithmetic_bitwise() {
+        // Direct upstream C probe with BDS B1I/B3I frequencies. The algebraically
+        // equivalent FREQ1-scaled form differs by a few ulps; the PPP covariance
+        // is ill-conditioned enough to amplify those ulps through convergence.
+        let f0 = 1.561098e9;
+        let f1 = 1.26852e9;
+        let p0 = 22_345_678.123456789;
+        let p1 = 22_345_701.987654321;
+        let b0 = udbias_value(
+            p0,
+            p1,
+            22_345_680.555555555,
+            22_345_679.444444445,
+            f0,
+            f1,
+            f0,
+        );
+        let b1 = udbias_value(
+            p0,
+            p1,
+            22_345_691.555555555,
+            22_345_690.444444445,
+            f0,
+            f1,
+            f1,
+        );
+        assert_eq!(b0.to_bits(), 0x40577850a68e1114);
+        assert_eq!(b1.to_bits(), 0x4061b3775673088a);
     }
 
     #[test]

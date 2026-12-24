@@ -136,6 +136,10 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第五十四刀状态（12-24 realtime PPP udbias frequency-ratio arithmetic fidelity 落地）**：
+- upstream 未缩放实际频率比与 `SQR` multiplication grouping 已落地；BDS direct C oracle f0/f1 bias bit pattern exact
+- negative evidence：epoch33 matrix prefit `v` maxdiff 仍 `5.48e-7m`，说明该 ulp 源必要非充分；下一刀定罪 SPP seed measurement-chain bit parity（satposs/prange/varerr/H-v 输入）
+
 **P2 第五十三刀状态（12-24 realtime SPP upstream LAPACK lsq fidelity 落地）**：
 - `mrtk-core::lapack` 集中移植 upstream `matmul/matinv/lsq`；direct upstream C oracle 的 x/Q bitwise exact。SPP seed 现在保留 upstream `H[k+j*NX]` 转置布局、逐行 sigma-standardize 后走同一 LAPACK sequence
 - epoch33/internal ep28 matrix evidence：prior position 差 `0.5–1.4e-9m`、H maxdiff `2.7e-15`、R maxdiff `2.1e-14`；prefit v 残余 `1e-8–5.4e-7m` 呈 satellite/state 相关，下一刀定罪 bias/iono temporal initialization arithmetic/rounding order
