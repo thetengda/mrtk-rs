@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP invalid-row temporal scan/upstream arithmetic fidelity（12-24——task68/第六十刀落地）
+
+- upstream `pppos` ownership 补齐：SSR orbit/clock 不可用的 rover observation 仍进入 `udstate_ppp` 前的完整观测扫描；该行以 zero geometry 由 `ppp_res` 排除，但继续参与 `udbias/udiono` slip、outage、process-noise 与 phase-bias 初始化 bookkeeping
+- upstream floating-point arithmetic 对齐：`dot()/norm()` 的反向累加顺序落到 SSR radial/along/cross frame 与 relativistic clock、PPP vector math、`geodist`、GLONASS `deq`；`gfmeas` 恢复先在 carrier-cycle 域作差再乘 `CLIGHT`，不再先分别形成 metre carrier
+- red-green：`invalid_ssr_geometry_row_still_enters_temporal_bias_scan` 证明 victim sat26 在 geometry invalid 后仍初始化/老化 bias state；`dot3/norm3/geodist/glo deq` reverse-order oracle 与 `udbias_gf_uses_upstream_cycle_difference_before_metric_scaling` 均由固定 bit pattern 或 direct arithmetic oracle 覆盖
+- matrix evidence（internal ep28 high-precision dump）：invalid-row/process-noise 修复把先前 `bias sat38 f0` diagonal 的 `1.0e-8m²` structural gap 收到 max `P` diff `2.10e-11`；`x` bitwise exact 573/674、`H` 80592/80880、`R` 14310/14400。残余首差仍约 nanometre/ulp 级，不按显示 parity 结案
+- high-precision realtime SPP evidence：upstream/Rust first epoch satellite positions 33/33 bitwise exact；Galileo `cdts` 仍存 `1e-11m` 级 clock arithmetic difference，首个 visible state divergence 在 `06:20:08` iteration1 约 `1e-9m`。早前 upstream custom `SPPHP v` 是 system-clock subtraction 前数值，Rust probe 是 subtraction 后数值，巨大 inter-system residual 对照差被定罪为 instrumentation artifact，不是 solver 结构分歧
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 442 passed, 0 failed）；untracked probe examples 未提交
+
 ## realtime PPP SPP valid-single ownership/udclk rounding fidelity（12-24——task68/第五十九刀落地）
 
 - upstream `pntpos` ssat handoff 补齐：`SppSolution` 现在公开 input-order `vsat`；realtime/post/pppseries drivers 每历元先清空 `ssat.vs/azel`，为所有输入行复制 azel，但只有被 estpos/RAIM 接受的行设置 `vs`。`ppp_res` 按 upstream 在 residual-row formation 前排除 `vs=0` satellite；RAIM retry 的 solution-level azel/vsat 也映射回原始行而不是保留 reduced-row 长度

@@ -120,13 +120,18 @@ pub fn enu2ecef(pos: &[f64; 3], e: &[f64; 3]) -> [f64; 3] {
     r
 }
 
+fn norm3_upstream(v: &[f64; 3]) -> f64 {
+    // fidelity: upstream norm() delegates to dot(), which accumulates backwards.
+    (v[2] * v[2] + v[1] * v[1] + v[0] * v[0]).sqrt()
+}
+
 pub fn geodist(rs: &[f64; 3], rr: &[f64; 3]) -> (f64, [f64; 3]) {
-    let rn = (rs[0] * rs[0] + rs[1] * rs[1] + rs[2] * rs[2]).sqrt();
+    let rn = norm3_upstream(rs);
     if rn < RE_WGS84 {
         return (-1.0, [0.0; 3]);
     }
     let mut e = [rs[0] - rr[0], rs[1] - rr[1], rs[2] - rr[2]];
-    let r = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+    let r = norm3_upstream(&e);
     for ei in e.iter_mut() {
         *ei /= r;
     }
@@ -207,6 +212,33 @@ mod tests {
         assert!((back[0] - pos[0]).abs() < 1e-12);
         assert!((back[1] - pos[1]).abs() < 1e-12);
         assert!((back[2] - pos[2]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn geodist_norm_accumulates_upstream_reverse_order() {
+        /* fidelity: upstream geodist uses norm(), whose dot accumulation is
+        backwards. The input below makes forward accumulation differ by one
+        distance ulp (about 3.7 nanometres at satellite range). */
+        let rs = [
+            -1.90130593061551377e7,
+            1.80665543207360953e7,
+            1.37162801867839321e7,
+        ];
+        let rr = [
+            -1.95944779408462648e6,
+            -3.65193032644721679e4,
+            -4.04071481690094806e5,
+        ];
+        let (r, e) = geodist(&rs, &rr);
+        assert_eq!(r, 2.85995065284299143e7);
+        assert_eq!(
+            e,
+            [
+                -5.96290594396996165e-1,
+                6.32985718246684592e-1,
+                4.93727260265630741e-1,
+            ]
+        );
     }
 
     #[test]

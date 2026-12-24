@@ -45,7 +45,8 @@ pub struct SsrPosition {
 }
 
 fn norm3(v: &[f64; 3]) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    // fidelity: upstream norm() delegates to dot(), which accumulates backwards.
+    dot3(v, v).sqrt()
 }
 
 fn normv3(v: &[f64; 3]) -> Option<[f64; 3]> {
@@ -65,7 +66,8 @@ fn cross3(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
 }
 
 fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    // fidelity: upstream dot() accumulates from the last element backwards.
+    a[2] * b[2] + a[1] * b[1] + a[0] * b[0]
 }
 
 /// fidelity: var_urassr
@@ -356,4 +358,26 @@ pub fn satposs_ssr(
         out.var = STD_BRDCCLK * STD_BRDCCLK;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dot3;
+
+    #[test]
+    fn dot3_accumulates_upstream_reverse_order() {
+        let forward_sensitive = [1e16, -1e16, 1.0];
+        let ones = [1.0, 1.0, 1.0];
+        assert_eq!(dot3(&forward_sensitive, &ones), 0.0);
+    }
+
+    #[test]
+    fn norm3_accumulates_upstream_reverse_order() {
+        let forward_sensitive = [
+            1.1833118381669018e16,
+            831655345547.8058,
+            1.1876493732888615e19,
+        ];
+        assert_eq!(super::norm3(&forward_sensitive), 1.18764996278379049e19);
+    }
 }

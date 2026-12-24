@@ -163,7 +163,8 @@ const ERREPH_GLO: f64 = 5.0;
 /// equations of motion for GLONASS numerical integration. fidelity: deq —
 /// ref [2] A.3.1.2 with the upstream bug fix for xdot[4], xdot[5]
 fn deq(x: &[f64; 6], xdot: &mut [f64; 6], acc: &[f64; 3]) {
-    let r2 = x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
+    // fidelity: upstream deq uses dot(x,x,3), whose accumulation runs backwards.
+    let r2 = x[2] * x[2] + x[1] * x[1] + x[0] * x[0];
     if r2 <= 0.0 {
         for v in xdot.iter_mut() {
             *v = 0.0;
@@ -273,6 +274,24 @@ mod tests {
             "r={r_norm} a={a}"
         );
         assert!(sp.dts.abs() < 1e-3);
+    }
+
+    #[test]
+    fn glonass_deq_r2_accumulates_upstream_reverse_order() {
+        /* fidelity: upstream deq uses dot(x,x,3), whose accumulation runs
+        backwards. Scaling this vector by a power of two preserves the rounding
+        split at realistic orbital magnitude. */
+        let x = [
+            21524.316947159637,
+            1.5127722609537264,
+            21603216.251403164,
+            0.0,
+            0.0,
+            0.0,
+        ];
+        let mut xdot = [0.0; 6];
+        deq(&x, &mut xdot, &[0.0; 3]);
+        assert_eq!(xdot[5], -8.53841643458212229e-1);
     }
 
     #[test]

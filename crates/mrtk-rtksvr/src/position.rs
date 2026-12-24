@@ -473,14 +473,23 @@ impl RtkSvr {
                 None,
                 Some(&self.prcopt.sigplan),
             );
-            if !pos.ok {
-                continue;
-            }
+            /* fidelity: upstream pppos receives every rover observation and
+            runs udstate_ppp before residual-row exclusion. Rows whose SSR
+            position/clock are unavailable keep zero geometry here so ppp_res
+            excludes them, but they still participate in udbias/udiono slip,
+            outage and initialization bookkeeping. */
             ppp_obs.push(crate::ppp_realtime::obsd_to_ppp_obs(d, nf));
-            rs.push([pos.rs[0], pos.rs[1], pos.rs[2]]);
-            vel.push([pos.rs[3], pos.rs[4], pos.rs[5]]);
-            dts.push(pos.dts[0]);
-            var_rs.push(pos.var);
+            if !pos.ok {
+                rs.push([0.0; 3]);
+                vel.push([0.0; 3]);
+                dts.push(0.0);
+                var_rs.push(0.0);
+            } else {
+                rs.push([pos.rs[0], pos.rs[1], pos.rs[2]]);
+                vel.push([pos.rs[3], pos.rs[4], pos.rs[5]]);
+                dts.push(pos.dts[0]);
+                var_rs.push(pos.var);
+            }
         }
 
         let out = {

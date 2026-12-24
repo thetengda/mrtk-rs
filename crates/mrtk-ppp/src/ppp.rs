@@ -606,7 +606,9 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
         // a jump marks slip on both frequencies, resetting the biases below
         let mut gf_slip = false;
         if o.l[0] != 0.0 && o.l[1] != 0.0 && f0 != 0.0 && f1 != 0.0 {
-            let g1 = o.l[0] * CLIGHT / f0 - o.l[1] * CLIGHT / f1;
+            // fidelity: upstream gfmeas differences carrier cycles first, then scales
+            // the cycle difference to metres.
+            let g1 = (o.l[0] / f0 - o.l[1] / f1) * CLIGHT;
             if std::env::var("PPP_GFDBG").is_ok() && (sat == 10 || sat == 27) {
                 let ss = &ppp.ssat[(sat - 1) as usize];
                 eprintln!(
@@ -710,7 +712,8 @@ fn yaw_nominal(beta: f64, mu: f64) -> f64 {
 }
 
 fn normv3(v: [f64; 3]) -> Option<[f64; 3]> {
-    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    // fidelity: upstream normv3 delegates to norm(), whose dot accumulation is backwards.
+    let n = norm3(v);
     if n < 1e-12 {
         None
     } else {
@@ -725,7 +728,8 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    // fidelity: upstream dot() accumulates from the last element backwards.
+    a[2] * b[2] + a[1] * b[1] + a[0] * b[0]
 }
 fn norm3(a: [f64; 3]) -> f64 {
     dot3(a, a).sqrt()
@@ -2927,6 +2931,46 @@ mod tests {
             "f0 bias {} must use actual GLO frequency-ratio oracle {expected}",
             ppp.x[ib(sat, 0)]
         );
+    }
+
+    #[test]
+    fn dot3_accumulates_upstream_reverse_order() {
+        let forward_sensitive = [1e16, -1e16, 1.0];
+        let ones = [1.0, 1.0, 1.0];
+        assert_eq!(dot3(forward_sensitive, ones), 0.0);
+    }
+
+    #[test]
+    fn norm3_accumulates_upstream_reverse_order() {
+        let forward_sensitive = [
+            1.1833118381669018e16,
+            831655345547.8058,
+            1.1876493732888615e19,
+        ];
+        assert_eq!(norm3(forward_sensitive), 1.18764996278379049e19);
+    }
+
+    #[test]
+    fn udbias_gf_uses_upstream_cycle_difference_before_metric_scaling() {
+        /* fidelity: upstream gfmeas returns (L0/f0-L1/f1)*CLIGHT. Forming
+        each carrier in metres before subtracting is algebraically equivalent
+        but rounds differently and perturbs later slip differences. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = 1;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2W");
+        o.p = [22_000_000.0, 22_000_100.0, 0.0, 0.0];
+        o.l = [115_000_000.0, 90_000_000.0, 0.0, 0.0];
+
+        udbias(&mut ppp, &[&o], &[1], None);
+
+        let expected = (o.l[0] / FREQ1 - o.l[1] / mrtk_nav::has::FREQ2) * CLIGHT;
+        assert_eq!(ppp.ssat[0].gf[1], expected);
     }
 
     #[test]

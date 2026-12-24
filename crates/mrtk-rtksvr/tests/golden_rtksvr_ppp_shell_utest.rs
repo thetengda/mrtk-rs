@@ -46,6 +46,57 @@ fn decode_fixture(prcopt: PrcOpt) -> (Box<RtkSvr>, mrtk_rtcm::msm::Obs) {
 }
 
 #[test]
+fn invalid_ssr_geometry_row_still_enters_temporal_bias_scan() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            /* fidelity: upstream pppos passes every rover observation into
+            udstate_ppp before residual satellite-position exclusion. A row
+            whose SSR orbit/clock is invalid still receives udbias process
+            noise and can initialize phase-bias states from valid SSR bias
+            corrections; dropping it before ppp_epoch loses that temporal
+            ownership and later convergence continuity. */
+            let (mut svr, epoch) = decode_fixture(madoca_shell_prcopt());
+            inject_valid_zero_ssr(&mut svr, &epoch);
+            let victim = epoch
+                .data
+                .iter()
+                .take(epoch.n)
+                .filter(|d| d.rcv == 1)
+                .find(|d| {
+                    d.p[0] != 0.0
+                        && d.p[1] != 0.0
+                        && d.l[0] != 0.0
+                        && d.l[1] != 0.0
+                        && svr.nav_ssr_ch[(d.sat - 1) as usize]
+                            .vcbias
+                            .iter()
+                            .any(|v| *v != 0)
+                })
+                .unwrap()
+                .sat;
+            let victim_idx = (victim - 1) as usize;
+            svr.nav_ssr_ch[victim_idx].t0[0] = mrtk_core::time::Gtime::default();
+            svr.nav_ssr_ch[victim_idx].t0[1] = mrtk_core::time::Gtime::default();
+            svr.ppp_engine = Some(mrtk_ppp::ppp::Ppp::new(ppp_options_from_prcopt(
+                &svr.prcopt,
+            )));
+            assert!(svr.rtkpos_ppp(&epoch));
+            let ppp = svr.ppp_engine.as_ref().unwrap();
+            let j = mrtk_ppp::ppp::ib(victim, 0);
+            assert!(
+                ppp.x[j] != 0.0 && ppp.p[j + j * mrtk_ppp::ppp::NX] > 0.0,
+                "the invalid-geometry observation row must still initialize/age its bias state: sat={victim} x={} p={}",
+                ppp.x[j],
+                ppp.p[j + j * mrtk_ppp::ppp::NX]
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn rtksvrstart_allocates_persistent_ppp_engine_for_ppp_modes() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
