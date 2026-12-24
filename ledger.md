@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP low-elevation exclusion propagation fidelity（12-24——task68/第五十七刀落地）
+
+- 修复 upstream `ppp_res` exclusion semantics：geometric failure 或低于 elevation mask 的 satellite 现在不仅跳过 measurement rows，也按 upstream 设置 `exc[i]`；该标记因而能正确传到 prefit 尾部的 MADOCA virtual-ionosphere constraint pass
+- red-green：`ppp_res_marks_low_elevation_excluded` 先证 5° satellite 在 10° mask 下未标记 excluded，落地后通过；这是 L6D iono-correction lanes 的结构保真修复，当前 LG290P lane `iono_correction=false`，不声称解释其残余 mm 差
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿
+
 ## realtime PPP clock-adjusted solution-time fidelity（12-24——task68/第五十六刀落地）
 
 - 修复 upstream `rtkpos/pppos` 时间基准偏差：SPP `estpos` 的 `sol.time=timeadd(obs[0].time,-x[3]/CLIGHT)` 现在存入 persistent PPP state；`rtk->tt` 过程噪声间隔和 `model_phw` 均消费该 clock-adjusted solution time，不再直接用 raw observation epoch

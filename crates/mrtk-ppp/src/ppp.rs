@@ -1635,6 +1635,7 @@ fn ppp_res(
             if std::env::var("PPP_PROBE").is_ok() {
                 eprintln!("probe sat{} drop: r0<=0", sat);
             }
+            exc[i] = true;
             continue;
         }
         let (el, _az) = satazel(&pos, &e);
@@ -1650,6 +1651,7 @@ fn ppp_res(
             if std::env::var("PPP_PROBE").is_ok() {
                 eprintln!("probe sat{} drop: el {:.1} < mask", sat, el.to_degrees());
             }
+            exc[i] = true;
             continue;
         }
         // fidelity: trop_model_prec — hydrostatic zenith from model, wet residual from state:
@@ -2373,6 +2375,44 @@ mod tests {
             expected.to_bits(),
             "phase windup must be evaluated in ppp_res at the displaced receiver"
         );
+    }
+
+    #[test]
+    fn ppp_res_marks_low_elevation_excluded() {
+        /* fidelity: upstream ppp_res sets exc[i] before continuing when the
+        satellite is geometrically unavailable or below the elevation mask.
+        The flag must reach the MADOCA virtual-ionosphere constraint pass;
+        merely skipping the measurement rows is observably different. */
+        let rr0 = [-3_950_159.0, 3_354_560.0, 3_700_470.0];
+        let range = 23_254_000.0;
+        let e = test_los_ecef(&rr0, 20.0, 5.0);
+        let rs = [[
+            rr0[0] + range * e[0],
+            rr0[1] + range * e[1],
+            rr0[2] + range * e[2],
+        ]];
+        let vel = [[0.0; 3]];
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        o.sat = 39;
+        let obs = [&o];
+        let mut opt = PppOptions::default();
+        opt.elmin = 10.0f64.to_radians();
+        let mut ppp = Ppp::new(opt);
+        ppp.x[0] = rr0[0];
+        ppp.x[1] = rr0[1];
+        ppp.x[2] = rr0[2];
+        let x = ppp.x.clone();
+        let dts = [0.0];
+        let var_rs = [0.0];
+        let mut exc = [false];
+        let _ = ppp_res(
+            &mut ppp, true, &obs, &rs, &vel, &dts, &var_rs, &x, &[0.0; 3], &mut exc, None, None,
+        );
+        assert!(exc[0], "below-mask satellite must be marked excluded");
     }
 
     #[test]
