@@ -1590,6 +1590,18 @@ pub fn ppp_varerr(
     a * a + b * b
 }
 
+/// fidelity: upstream ppp_res postfit rejection chooses the largest raw absolute
+/// residual among rows already beyond 4sigma; it does not normalize the finalists.
+fn select_postfit_reject(v: &[f64], rvec: &[f64]) -> Option<usize> {
+    let mut worst: Option<(usize, f64)> = None;
+    for (row, (&vv, &rv)) in v.iter().zip(rvec.iter()).enumerate() {
+        if vv.abs() > rv.sqrt() * THRES_REJECT && worst.is_none_or(|(_, w)| vv.abs() > w) {
+            worst = Some((row, vv.abs()));
+        }
+    }
+    worst.map(|(row, _)| row)
+}
+
 /// fidelity: ppp_res core — build residuals/design/covariance.
 /// returns (nv, v, H col-major nx×nv, R diag nv×nv, rr)
 #[allow(clippy::type_complexity)]
@@ -1854,16 +1866,7 @@ fn ppp_res(
     // fidelity: upstream postfit rejection — measurements beyond 4sigma are collected; the
     // single worst satellite is excluded and the caller redoes the epoch update from scratch
     if !prefit && std::env::var("PPP_NOREJ").is_err() {
-        let mut worst: Option<(usize, f64)> = None; // (measurement row, normalized abs)
-        for (mrow, (&vv, &rv)) in v.iter().zip(rvec.iter()).enumerate() {
-            if vv.abs() > rv.sqrt() * THRES_REJECT {
-                let score = vv.abs() / rv.sqrt();
-                if worst.is_none_or(|(_, w)| score > w) {
-                    worst = Some((mrow, score));
-                }
-            }
-        }
-        if let Some((mrow, _)) = worst {
+        if let Some(mrow) = select_postfit_reject(&v, &rvec) {
             let si = msat[mrow];
             if std::env::var("PPP_DEBUG").is_ok() {
                 eprintln!("postfit reject sat{} v={:.3}", obs[si].sat, v[mrow]);
@@ -2375,6 +2378,16 @@ mod tests {
             expected.to_bits(),
             "phase windup must be evaluated in ppp_res at the displaced receiver"
         );
+    }
+
+    #[test]
+    fn postfit_reject_selects_largest_raw_residual() {
+        /* fidelity oracle: once rows pass the 4sigma collection gate, upstream
+        compares fabs(v), not v/sigma. Here row 0 has the larger raw residual
+        while row 1 has the larger normalized ratio. */
+        let v = [5.0, 4.1];
+        let rvec = [1.0, 0.25];
+        assert_eq!(select_postfit_reject(&v, &rvec), Some(0));
     }
 
     #[test]

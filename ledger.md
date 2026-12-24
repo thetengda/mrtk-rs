@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP postfit worst-residual selection fidelity（12-24——task68/第五十八刀落地）
+
+- 修复 upstream `ppp_res` postfit rejection 排序：超过 4sigma collection gate 后，按 upstream 选择最大的 raw `fabs(v)`，不再错误改选最大的 normalized `v/sigma`
+- red-green：构造 row0 raw residual 更大、row1 normalized ratio 更大的 direct oracle，先证旧逻辑误选 row1，落地后选择 row0；当两条车道同时触发 postfit rejection 时这会改变被排除 satellite，进而影响重跑滤波后的 transient covariance
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿
+
 ## realtime PPP low-elevation exclusion propagation fidelity（12-24——task68/第五十七刀落地）
 
 - 修复 upstream `ppp_res` exclusion semantics：geometric failure 或低于 elevation mask 的 satellite 现在不仅跳过 measurement rows，也按 upstream 设置 `exc[i]`；该标记因而能正确传到 prefit 尾部的 MADOCA virtual-ionosphere constraint pass
