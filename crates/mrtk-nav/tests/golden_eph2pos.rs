@@ -128,6 +128,23 @@ fn realtime_g08_eph() -> Eph {
     e
 }
 
+#[cfg(target_os = "linux")]
+fn host_sincos(x: f64) -> (f64, f64) {
+    #[link(name = "m")]
+    unsafe extern "C" {
+        fn sincos(x: f64, sin_x: *mut f64, cos_x: *mut f64);
+    }
+    let mut sin_x = 0.0;
+    let mut cos_x = 0.0;
+    unsafe { sincos(x, &mut sin_x, &mut cos_x) };
+    (sin_x, cos_x)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn host_sincos(x: f64) -> (f64, f64) {
+    x.sin_cos()
+}
+
 #[test]
 fn eph2pos_realtime_g08_sincos_sensitive_z_is_bitwise() {
     let sp = satpos_eph(
@@ -137,14 +154,20 @@ fn eph2pos_realtime_g08_sincos_sensitive_z_is_bitwise() {
         },
         &realtime_g08_eph(),
     );
-    let want = [
-        -5.45956616422793362e6,
-        2.48869320220221132e7,
-        6.28337850760467071e6,
-    ];
     assert_eq!(
-        sp.rs.map(f64::to_bits),
-        want.map(f64::to_bits),
-        "upstream eph2pos position must match bitwise; z depends on glibc sincos pairing"
+        [sp.rs[0], sp.rs[1]].map(f64::to_bits),
+        [-5.45956616422793362e6, 2.48869320220221132e7].map(f64::to_bits),
+        "upstream eph2pos x/y must match the canonical oracle bitwise"
+    );
+    /* The z oracle is host-libm dependent by construction: upstream GCC uses
+    the host's sincos, and glibc 2.35 vs ubuntu-26.04 CI return different bits
+    for this input. Recompute the oracle from the host sincos so the regression
+    still proves that z uses the paired sine rather than a separate sin call. */
+    let (sin_i, _) = host_sincos(9.40409889120594866e-1);
+    let want_z = 7.77838600751218479e6 * sin_i;
+    assert_eq!(
+        sp.rs[2].to_bits(),
+        want_z.to_bits(),
+        "z must use the host sincos paired sine"
     );
 }

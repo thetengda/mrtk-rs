@@ -262,7 +262,7 @@
 - 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、station antenna mirror、UBX observation lanes、console/NMEA/stat
 
 **P2 realtime PPP numeric-parity 刀状态（12-24 broadcast-eph sincos 落地）**：
-- upstream `eph2pos` 的 paired trig 在 GCC `-O3` object 中确实走 glibc `sincos`；realtime G08 fixture 证明 `sin(i)` 单调用与 `sincos` 可差 1 ulp。首轮 CI 证明 Rust `f64::sin_cos` lowering 不稳定，因此 broadcast path 现在对 upstream 合并的全部 paired trig 显式走 glibc `sincos` FFI；clean upstream direct oracle position bitwise exact，38,400 个 GPS evaluations release 临时扫描无 `rs/dts` bit mismatch
+- upstream `eph2pos` 的 paired trig 在 GCC `-O3` object 中确实走 glibc `sincos`；realtime G08 fixture 证明 `sin(i)` 单调用与 `sincos` 可差 1 ulp。首轮 CI 证明 Rust `f64::sin_cos` lowering 不稳定，因此 broadcast path 现在对 upstream 合并的全部 paired trig 显式走 glibc `sincos` FFI；canonical host direct oracle position bitwise exact，38,400 个 GPS evaluations release 临时扫描无 `rs/dts` bit mismatch。ubuntu-26.04 CI glibc 的 sincos bit 不同已登记为 host-libm exception，regression 对 z 使用 host-generated oracle
 - x2 oracle rerun：584/584 `(Q,ns)` exact；mean3d `0.0014805m`、max3d `0.0055357m`、tail10 `0.0028391m`；covariance mean/max max-field diff `0.0001012/0.0007m`。display closure 未结案，下一刀继续用 high-precision input boundary 分离 SSR correction/trop/iono/covariance propagation，而不是按 x2 单次 replay 噪声调参
 - `model_phw` 既有 upstream oracle 已收紧到 exact-bit assertion；full verification 153 suites/444 tests 全绿
 
