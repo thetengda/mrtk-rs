@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP bias lifecycle/update_stat/LAPACK filtering fidelity（12-24——task68/第五十二刀落地）
+
+- upstream `udbias_ppp` 生命周期补齐：`maxout=5` 的独立 per-frequency/MAXSAT outage-expiry prepass、observation-code-change slip、Melbourne-Wubbena jump 同时标记双频、process noise 对每个扫描 row 无条件累加，以及 slip 后不先清零、只有存在 valid corrected bias 才 rewrite/reinitialize 的语义。`detslp_dop` 仍因 oracle `thresdop=0` 未激活而登记在案
+- upstream residual/update-stat 生命周期补齐：每次 `ppp_res` 开始清空 `ssat.vsat`；只有成功 solution 后的 final residual pass 才按 upstream `update_stat` 增加 lock 并清零 outc。realtime ns 统计不再额外二次改写 lock/outc
+- upstream `udiono_ppp` zero-elevation 细节修复：process noise 无条件读取 `ssat.azel` 并 clamp 到 5°，不用当前 residual geometry fallback
+- LAPACK 定罪证据：`2026/12/04 06:20:33` Kalman `Q` condition number 约 `1.294e9`；把 upstream dump 的 x/P/H/v/R 原样喂入 Rust FFI，posterior x/P 与 upstream **bitwise exact**（max diff `0.0`），native Rust filter 在相同输入下 max x diff `6.45206e-4m`、max P diff `1.741832867e-5`。因此 `lapack-ffi` 改为默认并无条件使用 upstream `dgemm/dgetrf/dgetri` 序列，CI 显式安装 `liblapack-dev/libblas-dev`；非 default-features 才保留 native fallback
+- live replay matrix evidence：同历元 Rust LAPACK 生产的 H/R/prior-P 已与 upstream dump bitwise exact；x/v 仍剩 `1e-9–1e-6m` 级差。由于 kinematic PPP 每历元从 SPP seed 重置 position/clock，prior position/clock 的 `1–2e-9m` 差直接定罪到 SPP seed LSQ arithmetic；这是下一刀，不用 covariance tweak 遮掩
+- red-green/full verification：新增 maxout absent-satellite expiry、MW jump、code-change slip、slip rewrite、vsat clear、zero-elevation clamp 等 unit regressions；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 422 passed, 0 failed）。temporary filterdump precision/probe instrumentation 未提交，unttracked probe examples 未提交
+
 ## realtime PPP ssat azel ownership fidelity（12-24——task68/第五十一刀落地）
 
 - 定罪根因：upstream `pntpos/estpos` 在每历元 SPP seed 内先清空再重写 `rtk->ssat.azel`，随后 `pppos/udiono` 的 iono 过程噪声使用该**当前历元**几何；Rust realtime shell 未把 SPP azel 传入 PPP persistent `ssat`，除首历元 fallback 外实际消费的是上一历元 `ppp_res` elevation

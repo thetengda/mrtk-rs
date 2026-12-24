@@ -512,12 +512,15 @@ impl RtkSvr {
                 if si >= ppp.ssat.len() {
                     continue;
                 }
-                for f in 0..nf.min(mrtk_ppp::ppp::NFREQ) {
-                    if ppp.ssat[si].vsat[f] == 0 {
+                for (f, vs) in ppp.ssat[si]
+                    .vsat
+                    .iter()
+                    .enumerate()
+                    .take(nf.min(mrtk_ppp::ppp::NFREQ))
+                {
+                    if *vs == 0 {
                         continue;
                     }
-                    ppp.ssat[si].lock[f] += 1;
-                    ppp.ssat[si].outc[f] = 0;
                     if f == 0 {
                         ns += 1;
                     }

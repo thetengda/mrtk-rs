@@ -1,6 +1,7 @@
 //! fidelity: mrtk_ppp.c core chain — udstate_ppp/ppp_res/filter iteration.
 
 use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
+#[cfg(not(feature = "lapack-ffi"))]
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_obs::Obs;
@@ -101,6 +102,8 @@ pub struct PppOptions {
     pub maxinno: f64,
     /// geometry-free slip threshold — fidelity: opt.thresslip
     pub thresslip: f64,
+    /// phase-bias outage expiry — fidelity: opt.maxout
+    pub maxout: u32,
     /// satellite ephemeris/clock option — fidelity: opt.sateph
     pub sateph: i32,
     /// solid/pole tide receiver displacement — fidelity: opt.tidecorr != 0
@@ -128,6 +131,7 @@ impl Default for PppOptions {
             sigplan: mrtk_io::sigplan::SigPlan::default_layout(),
             maxinno: MAXINNO,
             thresslip: 0.05,
+            maxout: 5,
             sateph: 0,
             tidecorr: false,
             phase_windup: false,
@@ -155,6 +159,8 @@ pub struct PppSsat {
     pub fix: [u8; NFREQ],
     /// last SSR phase-bias discontinuity indicator per frequency (fidelity: ssat.discont)
     pub discont: [i32; NFREQ],
+    /// previous resolved observation code per frequency (fidelity: ssat.codeprev[f][0])
+    pub codeprev: [u8; NFREQ],
 }
 
 pub struct Ppp {
@@ -342,7 +348,7 @@ fn udiono(
     ppp: &mut Ppp,
     obs: &[&Obs],
     sats: &[i32],
-    azels: &[[f64; 2]],
+    _azels: &[[f64; 2]],
     ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) {
     /* fidelity: upstream first expires old ionosphere states in a separate
@@ -399,7 +405,8 @@ fn udiono(
             };
             let ionp = (p0 - p1) / denom;
             initx(&mut ppp.x, &mut ppp.p, ionp, VAR_ION, i);
-            let slip = o.lli[0] & 1 != 0 || o.lli[1] & 1 != 0;
+            let slipf = ppp.ssat[(sat - 1) as usize].slip;
+            let slip = slipf[0] & 1 != 0 || slipf[1] & 1 != 0;
             if o.l[0] == 0.0 || o.l[1] == 0.0 || slip {
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
             } else {
@@ -420,8 +427,9 @@ fn udiono(
             // fidelity: udiono_ppp — process noise uses ssat.azel, the PREVIOUS epoch's
             // elevation (updated in ppp_res), clamped before sin: sin(max(el,5deg))
             let elmem = ppp.ssat[(sat - 1) as usize].azel_el;
-            let eluse = if elmem > 0.0 { elmem } else { azels[k][1] };
-            let sinel = eluse.max(5.0f64.to_radians()).sin();
+            // fidelity: upstream uses ssat.azel even when it is zero; the
+            // residual geometry is not a substitute in the temporal update.
+            let sinel = elmem.max(5.0f64.to_radians()).sin();
             ppp.p[i + i * NX] += (ppp.opt.prn[1] / sinel) * (ppp.opt.prn[1] / sinel) * ppp.tt.abs();
             // fidelity experiment NEGATIVE (ledger): upstream gates steering on slip flags,
             // but my detector chain is not yet bit-exact, so gating skips steering too often
@@ -528,18 +536,41 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
     // filter (vsat). a dropped/unused satellite's bias expires after maxout epochs.
     for ssi in ppp.ssat.iter_mut() {
         for f in 0..NFREQ {
-            ssi.outc[f] = ssi.outc[f].saturating_add(1);
             // fidelity: udbias_ppp — slip flags are per-epoch: cleared before detection
             // runs, so a flag set this epoch is visible to next epoch's udiono exactly once
             ssi.slip[f] = 0;
         }
     }
     detslp_ssr(ppp, obs, sats, ssr);
+    /* fidelity: upstream expiry is a separate per-frequency MAXSAT pass before
+    observations are scanned. Missing satellites therefore age out without
+    waiting for their next appearance. */
+    for f in 0..NFREQ {
+        for sat in 1..=MAXSAT as i32 {
+            let si = (sat - 1) as usize;
+            ppp.ssat[si].outc[f] = ppp.ssat[si].outc[f].saturating_add(1);
+            if ppp.ssat[si].outc[f] > ppp.opt.maxout {
+                initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, ib(sat, f));
+            }
+        }
+    }
     for (k, &sat) in sats.iter().enumerate() {
         let o = obs[k];
         let sys = mrtk_nav::satpos::satsys(sat).0;
         let f0 = freq_of_obs(ppp, sys, sat, o, 0);
         let f1 = freq_of_obs(ppp, sys, sat, o, 1);
+        // fidelity: detslp_code — a resolved observation-code change marks a
+        // slip after the first nonzero code has been recorded
+        for f in 0..NFREQ {
+            let code = crate::ssr_meas::packed_obs_code(o.code[f]);
+            let prev = ppp.ssat[(sat - 1) as usize].codeprev[f];
+            if code != prev {
+                ppp.ssat[(sat - 1) as usize].codeprev[f] = code;
+                if prev != 0 {
+                    ppp.ssat[(sat - 1) as usize].slip[f] |= 1;
+                }
+            }
+        }
         // fidelity: detslp_gf — geometry-free phase jump detection (thresslip=0.05m default);
         // a jump marks slip on both frequencies, resetting the biases below
         let mut gf_slip = false;
@@ -570,7 +601,10 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
                 let w0 = ppp.ssat[(sat - 1) as usize].mw;
                 ppp.ssat[(sat - 1) as usize].mw = w1;
                 if w0 != 0.0 && (w1 - w0).abs() > 10.0 {
-                    gf_slip = true;
+                    // fidelity: detslp_mw marks both ends of the frequency pair;
+                    // treating it as a GF-only flag loses pseudorange-driven jumps
+                    ppp.ssat[(sat - 1) as usize].slip[0] |= 1;
+                    ppp.ssat[(sat - 1) as usize].slip[1] |= 1;
                     if std::env::var("PPP_DEBUG").is_ok() {
                         eprintln!("MW slip sat{}", sat);
                     }
@@ -582,15 +616,10 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
         }
         for f in 0..NFREQ {
             let j = ib(sat, f);
-            // outc increment handled epoch-wide above; reset happens in the vsat loop
-            if ppp.x[j] != 0.0 {
-                ppp.p[j + j * NX] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
-            }
-            // fidelity: upstream expires when outc exceeds opt.maxout (default 10, not 5)
-            if ppp.ssat[(sat - 1) as usize].outc[f] > 10 {
-                initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
-            }
-            // slip reset — LLI flag or GF jump
+            // fidelity: upstream adds phase-bias process noise for every scanned
+            // observation row before deciding whether initialization is possible
+            ppp.p[j + j * NX] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
+            // slip detection — LLI flag, GF/MW jump, SSR discontinuity
             if std::env::var("PPP_LLIDBG").is_ok() && (o.lli[f] & 1 != 0 || gf_slip) {
                 eprintln!(
                     "slipreset sat{} f{} lli={} gf={}",
@@ -600,45 +629,44 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             if o.l[f] != 0.0 && o.lli[f] & 3 != 0 {
                 ppp.ssat[(sat - 1) as usize].slip[f] = 1;
             }
-            if ppp.ssat[(sat - 1) as usize].slip[f] & 1 != 0 {
-                initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
-            }
-            // init new bias — fidelity: udbias_ppp — bias = L - P + 2*ion*(freq1/freq3)^2
-            // where ion is the GF code iono estimate: the correction removes the ionospheric
-            // difference between phase (-) and code (+) at this frequency
-            // fidelity: udbias_ppp — L/P use corr_meas CORRECTED observations, but the
-            // iono term deliberately uses RAW pseudoranges upstream
-            // (ion = (obsP(e0)-obsP(e1))/(1-(freq1/freq2)^2), obsP uncorrected).
-            // mixing in the corrections here mis-centers every bias init in the OSB lane
-            // (verified against upstream biasinit dump: sat27 15.30 vs 9.96 before fix)
-            if ppp.x[j] == 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
+            let slipped = ppp.ssat[(sat - 1) as usize].slip[f] & 1 != 0;
+
+            // fidelity: udbias_ppp — bias = L - P + 2*ion*(freq1/freq3)^2.
+            // L/P use corr_meas corrected observations, while the iono term
+            // deliberately uses RAW pseudoranges upstream. A slip alone does not
+            // clear the prior state: upstream rewrites it only when a usable
+            // corrected bias exists in the same epoch.
+            let mut bias = None;
+            if o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { f0 } else { f1 };
-                // fidelity: udbias_ppp — corr_meas corrected observations when OSB loaded
-                // (see udiono note on the lane-mixup trap)
-                let Some(pf) = corrected_measurement(ppp, o, f, freq, false, 0.0, ssr) else {
-                    continue;
-                };
-                let Some(lf) = corrected_measurement(ppp, o, f, freq, true, 0.0, ssr) else {
-                    continue;
-                };
-                // fidelity: same GPS-L1-referenced denominator as udiono_ppp
-                let ion =
-                    (o.p[0] - o.p[1]) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
-                // fidelity: 2*ion term keeps the GPS L1 reference constant (FREQ1) per upstream
-                let bias = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
-                if std::env::var("PPP_PROBE").is_ok() {
-                    eprintln!(
-                        "probe bias-init ep{} sat{} f{} lf={:.3} pf={:.3} ion={:.4} bias={:.4}",
-                        EPOCH_NO.with(|e| e.get()),
-                        sat,
-                        f,
-                        lf,
-                        pf,
-                        ion,
-                        bias
-                    );
+                if let (Some(pf), Some(lf)) = (
+                    corrected_measurement(ppp, o, f, freq, false, 0.0, ssr),
+                    corrected_measurement(ppp, o, f, freq, true, 0.0, ssr),
+                ) {
+                    // algebraically identical to upstream's actual-frequency
+                    // ratio form after multiplying by the per-frequency factor
+                    let ion = (o.p[0] - o.p[1])
+                        / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
+                    let value = lf - pf + 2.0 * ion * (FREQ1 / freq) * (FREQ1 / freq);
+                    if std::env::var("PPP_PROBE").is_ok() {
+                        eprintln!(
+                            "probe bias-init ep{} sat{} f{} lf={:.3} pf={:.3} ion={:.4} bias={:.4}",
+                            EPOCH_NO.with(|e| e.get()),
+                            sat,
+                            f,
+                            lf,
+                            pf,
+                            ion,
+                            value
+                        );
+                    }
+                    bias = Some(value);
                 }
-                initx(&mut ppp.x, &mut ppp.p, bias, VAR_BIAS, j);
+            }
+            if let Some(value) = bias {
+                if value != 0.0 && (ppp.x[j] == 0.0 || slipped) {
+                    initx(&mut ppp.x, &mut ppp.p, value, VAR_BIAS, j);
+                }
             }
         }
     }
@@ -1103,6 +1131,21 @@ pub fn ppp_epoch(
             ar_valid = true;
         }
     }
+    // fidelity: update_stat runs only after a successful pppos epoch and
+    // consumes the final residual pass's vsat bits. Outage counters therefore
+    // survive generated-but-rejected or failed-filter rows.
+    for o in obs {
+        let si = (o.sat - 1) as usize;
+        if si >= ppp.ssat.len() {
+            continue;
+        }
+        for f in 0..NFREQ {
+            if ppp.ssat[si].vsat[f] != 0 {
+                ppp.ssat[si].lock[f] += 1;
+                ppp.ssat[si].outc[f] = 0;
+            }
+        }
+    }
     // fidelity: upstream update_stat writes the solution from xp/Pp whenever the AR
     // validation passes — including WL-only fixes (SOLQ_FIX_WL) — not just NL-fixed.
     // restricting xa to NL-fixed here dropped the WL constraint from the output positions.
@@ -1128,7 +1171,7 @@ pub fn ppp_epoch(
 
 // LAPACK FFI — the upstream reference binary links system LAPACK/BLAS; replicating
 // the exact operation sequence (dgemm/dgetrf/dgetri) bit-for-bit removes matrix
-// numerics as a divergence source. enabled with PPP_LAPACK=1.
+// numerics as a divergence source. The default build uses it unconditionally.
 #[cfg(feature = "lapack-ffi")]
 mod lapack_ffi {
     extern "C" {
@@ -1179,7 +1222,7 @@ mod lapack_ffi {
     ) {
         let (lda, ldb, ldc) = (
             if ta == b'N' { m.max(1) } else { k.max(1) },
-            if tb == b'N' { k.max(1) } else { m.max(1) },
+            if tb == b'N' { k.max(1) } else { n.max(1) },
             m.max(1),
         );
         dgemm_(
@@ -1265,66 +1308,33 @@ mod lapack_ffi {
 }
 
 /// fidelity: filter Joseph-form (same as mrtk-rtk)
-pub fn filter_update(
-    x: &mut [f64],
-    p: &mut [f64],
-    h: &[f64],
+#[cfg(feature = "lapack-ffi")]
+fn filter_backend(
+    xs: &[f64],
+    ps: &[f64],
+    hs: &[f64],
     v: &[f64],
     r: &[f64],
+    k: usize,
     m: usize,
+    xp: &mut [f64],
+    pp: &mut [f64],
 ) -> bool {
-    let n = NX;
-    // fidelity: mrtk_mat.c filter — state selection requires BOTH nonzero value and
-    // positive variance; zero-valued states are excluded even with valid covariance
-    let mut ix = Vec::new();
-    for i in 0..n {
-        if x[i] != 0.0 && p[i + i * n] > 0.0 {
-            ix.push(i);
-        }
-    }
-    let k = ix.len();
-    if k == 0 {
-        return false;
-    }
-    #[cfg(feature = "lapack-ffi")]
-    if std::env::var("PPP_LAPACK").is_ok() {
-        let mut xs = vec![0.0; k];
-        let mut ps = vec![0.0; k * k];
-        let mut hs = vec![0.0; k * m];
-        for (a, &ii2) in ix.iter().enumerate() {
-            xs[a] = x[ii2];
-            for (b, &jj) in ix.iter().enumerate() {
-                ps[a + b * k] = p[ii2 + jj * n];
-            }
-            for j in 0..m {
-                hs[a + j * k] = h[ii2 + j * n];
-            }
-        }
-        let mut xp2 = vec![0.0; k];
-        let mut pp2 = vec![0.0; k * k];
-        if !lapack_ffi::filter_lapack(&xs, &ps, &hs, v, r, k, m, &mut xp2, &mut pp2) {
-            return false;
-        }
-        for (a, &ii2) in ix.iter().enumerate() {
-            x[ii2] = xp2[a];
-            for (b, &jj) in ix.iter().enumerate() {
-                p[ii2 + jj * n] = pp2[a + b * k];
-            }
-        }
-        return true;
-    }
-    let mut xs = vec![0.0; k];
-    let mut ps = vec![0.0; k * k];
-    let mut hs = vec![0.0; k * m];
-    for (a, &ii2) in ix.iter().enumerate() {
-        xs[a] = x[ii2];
-        for (b, &jj) in ix.iter().enumerate() {
-            ps[a + b * k] = p[ii2 + jj * n];
-        }
-        for j in 0..m {
-            hs[a + j * k] = h[ii2 + j * n];
-        }
-    }
+    lapack_ffi::filter_lapack(xs, ps, hs, v, r, k, m, xp, pp)
+}
+
+#[cfg(not(feature = "lapack-ffi"))]
+fn filter_backend(
+    xs: &[f64],
+    ps: &[f64],
+    hs: &[f64],
+    v: &[f64],
+    r: &[f64],
+    k: usize,
+    m: usize,
+    xp: &mut [f64],
+    pp: &mut [f64],
+) -> bool {
     let mut fm = vec![0.0; k * m];
     for j in 0..m {
         for a in 0..k {
@@ -1359,10 +1369,10 @@ pub fn filter_update(
             km[a + j * k] = acc;
         }
     }
-    let mut xpv = xs.clone();
+    xp.copy_from_slice(xs);
     for a in 0..k {
         for j in 0..m {
-            xpv[a] += km[a + j * k] * v[j];
+            xp[a] += km[a + j * k] * v[j];
         }
     }
     let mut am = vec![0.0; k * k];
@@ -1385,14 +1395,14 @@ pub fn filter_update(
             ap[i + j * k] = acc;
         }
     }
-    let mut ppv = vec![0.0; k * k];
+    pp.fill(0.0);
     for i in 0..k {
         for j in 0..k {
             let mut acc = 0.0;
             for b in 0..k {
                 acc += ap[i + b * k] * am[j + b * k];
             }
-            ppv[i + j * k] = acc;
+            pp[i + j * k] = acc;
         }
     }
     for i in 0..k {
@@ -1405,13 +1415,55 @@ pub fn filter_update(
                 }
                 acc += km[i + a * k] * inner;
             }
-            ppv[i + j * k] += acc;
+            pp[i + j * k] += acc;
         }
     }
+    true
+}
+
+/// fidelity: filter Joseph-form (same as mrtk-rtk)
+pub fn filter_update(
+    x: &mut [f64],
+    p: &mut [f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    m: usize,
+) -> bool {
+    let n = NX;
+    // fidelity: mrtk_mat.c filter — state selection requires BOTH nonzero value and
+    // positive variance; zero-valued states are excluded even with valid covariance
+    let mut ix = Vec::new();
+    for i in 0..n {
+        if x[i] != 0.0 && p[i + i * n] > 0.0 {
+            ix.push(i);
+        }
+    }
+    let k = ix.len();
+    if k == 0 {
+        return false;
+    }
+    let mut xs = vec![0.0; k];
+    let mut ps = vec![0.0; k * k];
+    let mut hs = vec![0.0; k * m];
     for (a, &ii2) in ix.iter().enumerate() {
-        x[ii2] = xpv[a];
+        xs[a] = x[ii2];
         for (b, &jj) in ix.iter().enumerate() {
-            p[ii2 + jj * n] = ppv[a + b * k];
+            ps[a + b * k] = p[ii2 + jj * n];
+        }
+        for j in 0..m {
+            hs[a + j * k] = h[ii2 + j * n];
+        }
+    }
+    let mut xp = vec![0.0; k];
+    let mut pp = vec![0.0; k * k];
+    if !filter_backend(&xs, &ps, &hs, v, r, k, m, &mut xp, &mut pp) {
+        return false;
+    }
+    for (a, &ii2) in ix.iter().enumerate() {
+        x[ii2] = xp[a];
+        for (b, &jj) in ix.iter().enumerate() {
+            p[ii2 + jj * n] = pp[a + b * k];
         }
     }
     true
@@ -1539,6 +1591,11 @@ fn ppp_res(
     ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>, [f64; 3]) {
     let n = obs.len();
+    // fidelity: every upstream ppp_res pass clears usage bits before marking
+    // the rows surviving that pass; update_stat consumes only the final pass
+    for ssat in &mut ppp.ssat {
+        ssat.vsat = [0; NFREQ];
+    }
     // fidelity: upstream ppppos tidecorr path — tidedisp displaces the receiver
     // position in geometric computation. EMPIRICAL: the reference series behaves
     // as generated WITHOUT tide correction (enabling diverges mean3d 0.034→0.203,
@@ -1721,9 +1778,6 @@ fn ppp_res(
             // satellite/frequency valid for AR (vsat), gate of gen_sat_sd
             if is_phase {
                 ppp.ssat[(sat - 1) as usize].vsat[f] = 1;
-                // fidelity: upstream resets the outage counter only for satellites actually
-                // used in the filter — pairs with the epoch-wide increment in udbias
-                ppp.ssat[(sat - 1) as usize].outc[f] = 0;
             }
             if std::env::var("PPP_TAGDBG").is_ok() && prefit {
                 eprintln!(
@@ -2124,6 +2178,310 @@ mod tests {
         assert_eq!(clk_index(112), 3, "configured C07 remains BDS-3 clock");
         assert_eq!(clk_index(114), 6, "configured C09 uses BDS-2 clock");
         mrtk_nav::bds::set_bds2prn(None);
+    }
+
+    #[test]
+    fn udiono_zero_ssat_elevation_uses_five_degree_clamp_not_current_fallback() {
+        /* fidelity: upstream process noise reads ssat.azel unconditionally and
+        applies MAX(el,5deg). A zero SPP elevation is not replaced by the PPP
+        residual geometry for the current epoch. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        ppp.tt = 1.0;
+        let sat = 1;
+        let idx = ii(sat);
+        ppp.x[idx] = 0.4;
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = sat;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2W");
+        let before = ppp.p[idx + idx * NX];
+        udiono(
+            &mut ppp,
+            &[&o],
+            &[sat],
+            &[[0.0, 80.0f64.to_radians()]],
+            None,
+        );
+        let expected = before + (ppp.opt.prn[1] / 5.0f64.to_radians().sin()).powi(2) * ppp.tt.abs();
+        assert!(
+            (ppp.p[idx + idx * NX] - expected).abs() < 1e-15,
+            "zero ssat elevation must clamp at 5deg: got {:.15e} expected {expected:.15e}",
+            ppp.p[idx + idx * NX]
+        );
+    }
+
+    #[test]
+    fn udiono_initialization_honors_detected_slip_flags() {
+        /* fidelity: upstream initializes ionp but suppresses phase-derived
+        ionc when either detector-chain slip bit is set. LLI is only one of
+        several detectors feeding those bits. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let sat = 1;
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = sat;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2W");
+        o.p = [22_000_000.0, 22_000_100.0, 0.0, 0.0];
+        let sys = mrtk_nav::satpos::satsys(sat).0;
+        let f0 = freq_of_obs(&ppp, sys, sat, &o, 0);
+        let f1 = freq_of_obs(&ppp, sys, sat, &o, 1);
+        o.l = [o.p[0] * f0 / CLIGHT, o.p[1] * f1 / CLIGHT, 0.0, 0.0];
+        ppp.ssat[(sat - 1) as usize].slip[0] = 1;
+        udiono(
+            &mut ppp,
+            &[&o],
+            &[sat],
+            &[[0.0, 30.0f64.to_radians()]],
+            None,
+        );
+        assert_ne!(ppp.x[ii(sat)], 0.0, "code iono state still initializes");
+        assert_eq!(
+            ppp.ssat[(sat - 1) as usize].ionc,
+            0.0,
+            "detected slip suppresses initial phase-derived ionc"
+        );
+    }
+
+    #[test]
+    fn ppp_res_clears_vsat_before_marking_current_rows() {
+        /* fidelity: upstream ppp_res clears ssat.vsat at every residual pass;
+        stale usage bits must not survive into update_stat when a satellite or
+        frequency disappears. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        ppp.ssat[0].vsat[0] = 1;
+        let obs: [&Obs; 0] = [];
+        let mut exc: [bool; 0] = [];
+        let x = ppp.x.clone();
+        let (_nv, _v, _h, _r, _rr) = ppp_res(
+            &mut ppp,
+            true,
+            &obs,
+            &[],
+            &[],
+            &[],
+            &x,
+            &mut exc,
+            None,
+            None,
+        );
+        assert_eq!(
+            ppp.ssat[0].vsat[0], 0,
+            "each residual pass starts by clearing stale vsat bits"
+        );
+    }
+
+    #[test]
+    fn udbias_observation_code_change_marks_frequency_slip() {
+        /* fidelity: detslp_code — once a nonzero previous code exists, changing
+        the resolved observation code marks that frequency slipped. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let sat = 1;
+        let mut o1 = Obs::default();
+        o1.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o1.sat = sat;
+        o1.code[0] = packed_code("1C");
+        o1.code[1] = packed_code("2W");
+        let mut o2 = o1;
+        o2.time = o1.time.timeadd(1.0);
+        o2.code[0] = packed_code("1P");
+        udbias(&mut ppp, &[&o1], &[sat], None);
+        assert_eq!(ppp.ssat[(sat - 1) as usize].slip[0], 0);
+        udbias(&mut ppp, &[&o2], &[sat], None);
+        assert_eq!(
+            ppp.ssat[(sat - 1) as usize].slip[0],
+            1,
+            "1C->1P must mark the L1 slip bit"
+        );
+    }
+
+    #[test]
+    fn udbias_mw_jump_marks_both_frequency_slips() {
+        /* fidelity: detslp_mw marks slip[0] and slip[f]; a pseudorange-only
+        jump can trip MW while the geometry-free phase combination is quiet. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let sat = 1;
+        let mut o1 = Obs::default();
+        o1.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o1.sat = sat;
+        o1.code[0] = packed_code("1C");
+        o1.code[1] = packed_code("2W");
+        o1.p = [22_000_000.0, 22_000_000.0, 0.0, 0.0];
+        let sys = mrtk_nav::satpos::satsys(sat).0;
+        let f0 = freq_of_obs(&ppp, sys, sat, &o1, 0);
+        let f1 = freq_of_obs(&ppp, sys, sat, &o1, 1);
+        o1.l = [
+            (o1.p[0] + 5.0) * f0 / CLIGHT,
+            (o1.p[1] + 5.0) * f1 / CLIGHT,
+            0.0,
+            0.0,
+        ];
+        udbias(&mut ppp, &[&o1], &[sat], None);
+        assert_ne!(ppp.x[ib(sat, 0)], 0.0);
+
+        let mut o2 = o1;
+        o2.time = o1.time.timeadd(1.0);
+        o2.p[1] -= 30.0;
+        udbias(&mut ppp, &[&o2], &[sat], None);
+        assert_eq!(
+            ppp.ssat[(sat - 1) as usize].slip,
+            [1, 1],
+            "MW jump must mark both frequency slip bits in the same epoch"
+        );
+    }
+
+    #[test]
+    fn udbias_slip_without_valid_corrected_measurement_preserves_prior_bias() {
+        /* fidelity: upstream does not pre-clear a slipped bias. It rewrites the
+        state only when corr_meas yielded a usable bias in the same epoch; an
+        invalid SSR correction leaves the prior state untouched. */
+        let mut opt = PppOptions {
+            correction: crate::ssr_meas::CORR_QZS_MADOCA,
+            ..PppOptions::default()
+        };
+        opt.uraratio = 0.1;
+        let mut ppp = Ppp::new(opt);
+        let sat = 7;
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = sat;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2X");
+        o.p = [22_000_000.0, 22_000_000.0, 0.0, 0.0];
+        let sys = mrtk_nav::satpos::satsys(sat).0;
+        let f0 = freq_of_obs(&ppp, sys, sat, &o, 0);
+        let f1 = freq_of_obs(&ppp, sys, sat, &o, 1);
+        o.l = [
+            (o.p[0] + 5.0) * f0 / CLIGHT,
+            (o.p[1] + 5.0) * f1 / CLIGHT,
+            0.0,
+            0.0,
+        ];
+        let mut rec = mrtk_nav::has::Ssr::default();
+        for code in ["1C", "2X"] {
+            let c = mrtk_io::sigplan::obs2code(code);
+            rec.cbias[(c - 1) as usize] = 0.1;
+            rec.pbias[(c - 1) as usize] = 0.01;
+            rec.vcbias[(c - 1) as usize] = 1;
+            rec.vpbias[(c - 1) as usize] = 1;
+        }
+        let mut table = vec![mrtk_nav::has::Ssr::default(); MAXSAT];
+        table[(sat - 1) as usize] = rec;
+        udbias(&mut ppp, &[&o], &[sat], Some(&table));
+        let prior = ppp.x[ib(sat, 0)];
+        assert_ne!(prior, 0.0);
+
+        let mut slipped = o;
+        slipped.time = o.time.timeadd(1.0);
+        slipped.lli[0] = 1;
+        udbias(&mut ppp, &[&slipped], &[sat], None);
+        assert_eq!(
+            ppp.x[ib(sat, 0)],
+            prior,
+            "invalid correction means no reinitialization, so upstream keeps the prior bias"
+        );
+    }
+
+    #[test]
+    fn udbias_expires_phase_bias_after_configured_maxout() {
+        /* fidelity: upstream udbias_ppp increments outc for every satellite
+        and expires when it exceeds opt.maxout (prcopt default 5). */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let sat = 1;
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = sat;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2W");
+        ppp.x[ib(sat, 0)] = 4.0;
+        ppp.p[ib(sat, 0) + ib(sat, 0) * NX] = 1.0;
+        ppp.ssat[(sat - 1) as usize].outc[0] = 5;
+        udbias(&mut ppp, &[&o], &[sat], None);
+        assert_eq!(
+            ppp.x[ib(sat, 0)],
+            0.0,
+            "sixth outage epoch must expire the phase bias under maxout=5"
+        );
+    }
+
+    #[test]
+    fn udbias_expiry_prepass_covers_satellites_absent_from_the_epoch() {
+        /* fidelity: upstream expiry is a separate MAXSAT pass before scanning
+        observations, so a missing satellite ages out even when absent. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let absent = 1;
+        let observed = 2;
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = observed;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2W");
+        ppp.x[ib(absent, 0)] = 4.0;
+        ppp.ssat[(absent - 1) as usize].outc[0] = 5;
+        udbias(&mut ppp, &[&o], &[observed], None);
+        assert_eq!(
+            ppp.x[ib(absent, 0)],
+            0.0,
+            "upstream expires absent satellites in the MAXSAT prepass"
+        );
+    }
+
+    #[test]
+    fn udbias_bias_init_uses_actual_slot_frequency_ratio() {
+        /* fidelity: upstream udbias_ppp computes ion =
+        (P1-P2)/(1-(freq1/freq2)^2) with the satellite's actual slot
+        frequencies. Only udiono uses the constant GPS-L1 reference. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let sat = 39; // R07
+        ppp.glo_fcn[(sat - 1) as usize] = 13; // upstream frq+8 for channel +5
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = sat;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2C");
+        o.p[0] = 22_000_000.0;
+        o.p[1] = 22_000_001.0;
+        let sys = mrtk_nav::satpos::satsys(sat).0;
+        let f0 = freq_of_obs(&ppp, sys, sat, &o, 0);
+        let f1 = freq_of_obs(&ppp, sys, sat, &o, 1);
+        assert!(f0 > 0.0 && f1 > 0.0, "GLO frequency oracle available");
+        o.l[0] = o.p[0] * f0 / CLIGHT;
+        o.l[1] = o.p[1] * f1 / CLIGHT;
+
+        udbias(&mut ppp, &[&o], &[sat], None);
+
+        let ion = (o.p[0] - o.p[1]) / (1.0 - (f0 / f1) * (f0 / f1));
+        let expected = 2.0 * ion;
+        assert!(
+            (ppp.x[ib(sat, 0)] - expected).abs() < 1e-9,
+            "f0 bias {} must use actual GLO frequency-ratio oracle {expected}",
+            ppp.x[ib(sat, 0)]
+        );
     }
 
     #[test]

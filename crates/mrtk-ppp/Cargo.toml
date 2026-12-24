@@ -14,4 +14,5 @@ mrtk-rtk = { path = "../mrtk-rtk" }
 mrtk-spp = { path = "../mrtk-spp" }
 
 [features]
+default = ["lapack-ffi"]
 lapack-ffi = []

@@ -136,6 +136,11 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第五十二刀状态（12-24 realtime PPP bias lifecycle/update_stat/LAPACK filtering fidelity 落地）**：
+- `maxout=5` outage-expiry prepass、observation-code/MW slip、slip 后 valid-bias rewrite、per-pass `vsat` 清空+成功历元 `update_stat`、zero-ssat-elevation 5° clamp 均按 upstream 落地
+- upstream exact-input matrix replay 证明 Rust LAPACK FFI posterior bitwise exact、native filter 在半毫米级分歧；`lapack-ffi` 已默认启用并无条件使用，CI 安装 LAPACK/BLAS。epoch33 live H/R/prior-P 已 bitwise exact
+- 新定罪：残留 x/v `1e-9–1e-6m` 的源头首先是 kinematic PPP 每历元重置所消费的 SPP seed LSQ arithmetic；下一刀做 upstream LAPACK `lsq` fidelity，不做 symptomatic covariance 调整
+
 **P2 第五十刀状态（12-24 realtime PPP udiono expiry/reinit ordering fidelity 落地）**：
 - upstream 先独立 expire `outc>GAP_RESION` 的 iono state、再扫描当前历元；Rust 已在同历元重建。真实 G07 `outc=121` red-green 归零不重建→重建 `-0.7558608845919175m`
 - LG290P x2 oracle `(Q,ns)` mismatch `1→0`、584/584 exact；mean3d `0.001994m`、max3d `0.011788m`、tail10 `0.001524m`。位置差已落入 upstream x2 自重复噪声包络；covariance display 与 `06:23:06–19` 小 transient 继续收口
