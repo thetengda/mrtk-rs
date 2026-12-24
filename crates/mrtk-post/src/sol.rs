@@ -38,7 +38,7 @@ pub fn solhead() -> String {
     let mut s = String::new();
     s.push_str("% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)\r\n");
     s.push_str(&format!(
-        "%  {:16} {:>16} {:>16} {:>10} {:>3} {:>3} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>6} {:>6}\r\n",
+        "%  {:<20} {:>14} {:>14} {:>10} {:>3} {:>3} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>6} {:>6}\r\n",
         "GPST",
         "latitude(deg)",
         "longitude(deg)",
@@ -100,4 +100,19 @@ pub fn outsol(sol: &Sol) -> String {
         sol.age,
         sol.ratio
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_llh_header_matches_upstream_column_widths() {
+        let head = solhead();
+        let lines: Vec<&str> = head.split("\r\n").collect();
+        assert_eq!(
+            lines[1],
+            "%  GPST                  latitude(deg) longitude(deg)  height(m)   Q  ns   sdn(m)   sde(m)   sdu(m)  sdne(m)  sdeu(m)  sdun(m) age(s)  ratio"
+        );
+    }
 }

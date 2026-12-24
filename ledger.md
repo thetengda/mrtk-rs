@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime/post .pos default header spacing fidelity（12-24——rtksvr 输出小项落地）
+
+- root cause 定罪：upstream `outsolheads` 默认 `timef=1/timeu=3` 的时间列宽度是 `(16+timeu+1)=20` 且 left-aligned，latitude/longitude 为 `%14s`；Rust 写成 16/16/16，导致第二行 header 与 upstream 差若干空格。numeric data rows 不受该 formatting defect 影响
+- red-green：`default_llh_header_matches_upstream_column_widths` 先复现 Rust header `GPST` 后少两空格、latitude/longitude 间距错误，落地后与 canonical upstream header 字符串精确一致；realtime short replay 前两行 header 已与 upstream byte-for-byte equal
+- boundary：本刀只修默认 SOLF_LLH/GPST/timef=1/timeu=3/degf=0 header spacing；动态 `out-timeform/out-timeu`、velocity/XYZ/ENU/NMEA/stat header 仍是后续输出选项 fidelity，不借本刀宣称完成
+- full x2 replay evidence：同一 numeric implementation 下 rerun LG290P x2，最终 `.pos` **整文件 586/586 行（含两行 header+584 data rows）与 canonical upstream byte-for-byte identical**；这是 realtime MADOCA PPP numeric+default LLH output formatting 的完整 display-parity 证据
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 447 passed, 0 failed）
+
 ## realtime PPP SPP warm-start fidelity（12-24——task68/第六十五刀落地）
 
 - root cause 定罪：upstream `estpos` 每历元用 fresh local `x`，只把 `sol->rr[0..3]` warm-start 进 xyz，receiver clock/inter-system states 全部从零重启。Rust rtksvr 虽持有 persistent solver scratch，却只清零 clock states、没有把 xyz 从上一历元 `sol.rr` 刷新；首个 PPP postfilter 解覆盖 `sol.rr` 后，第二历元仍用旧的 pre-PPP SPP 位置做 seed。direct SPP dump（GPST `1796365217`）init 三分量 upstream `-3961911.0755610503,3348999.2628501812,3698215.0416781060` vs Rust `-3961904.6195755466,3348992.3805542802,3698212.4095417317`，直接定罪首差来源

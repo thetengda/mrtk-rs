@@ -264,7 +264,7 @@
 **P2 realtime PPP numeric-parity 刀状态（12-24 SPP warm-start 落地——numeric display parity 收口）**：
 - upstream `estpos` 的 local-x ownership 已补齐：rtksvr 每历元把 previous `sol.rr[0..3]` 重新写入 SPP scratch xyz，clock/inter-system states 从零重启；不再沿用 pre-PPP SPP state
 - direct evidence：`1796365217` upstream/Rust SPP init 原先 x 分量差约 6.5m、3D 差约 9.8m（正是 first PPP correction 量级）；落地后 `1796365216/5217/5233` exact-time filter input `x/v/H/R/P` 全量 bitwise exact
-- canonical LG290P x2 oracle：584/584 `(Q,ns)` exact，position/covariance display zero-diff，且全部 data rows byte-for-byte identical；task68 realtime MADOCA PPP numeric/convergence/covariance display parity 按该 lane 收口。`.pos` header spacing 是独立 formatting 小项
+- canonical LG290P x2 oracle：584/584 `(Q,ns)` exact，position/covariance display zero-diff，且全部 data rows byte-for-byte identical；task68 realtime MADOCA PPP numeric/convergence/covariance display parity 按该 lane 收口。默认 `.pos` header spacing 已在后续 output-formatting 小项修复；动态 out-timeform/timeu 与 SOLF_XYZ/ENU/NMEA/stat 仍后续
 - regression：`spp_seed_restarts_xyz_from_solution_and_clock_states_from_zero` 落地；full verification 153 suites/446 tests 全绿
 
 **P2 realtime PPP numeric-parity 刀状态（12-24 nutation arithmetic 落地）**：
