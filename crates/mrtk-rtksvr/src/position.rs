@@ -142,6 +142,13 @@ fn ppprtk_solution_rr_with_position(seed_rr: [f64; 6], pos: &[f64]) -> [f64; 6] 
     rr
 }
 
+/// fidelity: upstream overwrites rtk->sol.ns only in the measurement-update
+/// epilogue. A lack-of-valid-satellites rejection exposes that reduced count,
+/// while earlier zdres/filter failures leave the SPP seed count untouched.
+fn ppprtk_failed_solution_ns(seed_ns: i32, measurement_ns: Option<usize>) -> i32 {
+    measurement_ns.map_or(seed_ns, |ns| ns as i32)
+}
+
 /// fidelity: upstream PPP-RTK epilogue correction age — the freshest SSR clock
 /// timestamp over every observation and every active correction channel.
 fn ppprtk_correction_age(obs: &Obs, nav_ssr_ch: &[mrtk_nav::has::Ssr], nch: usize) -> f64 {
@@ -1149,6 +1156,8 @@ impl RtkSvr {
             /* fidelity: upstream writes the SSR age in the PPP-RTK epilogue even
             when the measurement update fails; only the status/refid fall back. */
             self.sol.age = correction_age;
+            self.sol.ns =
+                ppprtk_failed_solution_ns(self.sol.ns, engine.sol_ns_from_measurement_update());
             self.sol.stat = single_stat;
             return true;
         }
@@ -1413,6 +1422,16 @@ mod tests {
         ssr[1].t0[1].sec = 990;
         assert_eq!(ppprtk_correction_age(&obs, &ssr, 1), 5.0);
         assert_eq!(ppprtk_correction_age(&obs, &ssr, 2), 3.0);
+    }
+
+    #[test]
+    fn ppprtk_failed_solution_ns_requires_measurement_epilogue() {
+        /* fidelity: upstream overwrites rtk->sol.ns only after a successful
+        measurement-update epilogue. If lack-of-valid-satellites then rejects
+        the epoch, that reduced count is still output; when zdres/filter never
+        reached the epilogue, the SPP seed count survives. */
+        assert_eq!(ppprtk_failed_solution_ns(13, None), 13);
+        assert_eq!(ppprtk_failed_solution_ns(13, Some(2)), 2);
     }
 
     #[test]

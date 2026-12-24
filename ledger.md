@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime rt_clas failed-solution ns epilogue（12-24——task82第一刀）
+
+- upstream 语义定罪：`ppp_rtk_pos` 在 measurement-update epilogue 先按当前 rover observations 的 L1 `vsat[0]` 重写 `rtk->sol.ns`，随后才执行 `ns<4` lack-of-valid-satellites rejection；因此 rejection 后输出仍暴露 reduced ns。若 zdres/filter 更早失败、未到达 epilogue，则 SPP seed ns 保留。Rust 原实现一概丢弃 engine reduced ns，导致 early transient 低 ns 行不一致
+- 红绿证据：`ppprtk_failed_solution_ns_requires_measurement_epilogue` compile-red（E0425），实现 `PppRtkEngine` per-epoch measurement-epilogue marker 与 rtksvr fallback wiring 后 unit green
+- full-hour direct oracle：`golden_rtksvr_clas239_full_utest` release x10 PASS in 375.09s，official gates 不变（3595 rows、abs p68 3.133cm/p95 4.660cm、fix 98.83%、max 1.924m）。与 captured upstream keyed comparison：correction age/RMC speed/quality 继续 **3595/3595 exact**，GGA nsat 从 3400/3595 改善到 **3413/3595 exact**；160030-160050 early transient 的 2/3-satellite rows 与恢复序列已逐 epoch 一致。证据入库 `crates/mrtk-rtksvr/tests/data/clas239_full/ns_epilogue_execution_2026-12-24.txt`
+- 残余不归入本刀：固定模式四个 contiguous windows 共 182 rows（160313-160329、160530-160559、165116-165259、165930-170000）仍 upstream 比 Rust 少 1 颗。deterministic upstream level-4 trace 与 captured upstream NMEA 3595/3595 GGA+RMC exact，显示这些窗口分别连续排除 sat98/sat97/sat80 的 iono correction；STEC/grid membership 还是 correction-input scheduling 导致 Rust 多留 1 颗尚未定罪，不能声称 scheduler/engine parity
+
 ## realtime NMEA correction-age/RMC-speed fidelity（12-24——task81落地）
 
 - 红绿证据：先在 `position.rs` 新增两个 seam 测试，`cargo test -p mrtk-rtksvr ppprtk_solution_position_copy_preserves_seed_velocity --lib` compile-red（E0425：`ppprtk_solution_rr_with_position`/`ppprtk_correction_age` 不存在）；实现后两个 unit tests 均绿。upstream 语义：`ppp_rtk_pos` 只覆写 `sol.rr[0..3]`，SPP/TDCP velocity 留在 `rr[3..6]` 供 RMC；SSR age 在 correction retrieval 成功后的 epilogue 扫描每个观测时刻与所有 active channel 的 `ssr_ch[ch][sat].t0[1]`，即使 measurement update 失败或 zdres 未形成行也写出。

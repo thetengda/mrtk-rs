@@ -57,7 +57,7 @@
 6. ~~fix-and-hold~~ ✅ 结案（12-23）：minfix=1 逐位守恒实证——upstream 默认已启用——毒化机理随浮点质量修复死亡
 7. 2023/ma10p 数据采集
 8. postprocessing `claslib_ppp_rtk_2ch`/`l6mrg_1file` harness——realtime `rtkrcv_rt_clas_2ch` full-hour matrix 不能冒充 postprocessing variant；upstream post oracle 未采
-9. realtime rt_clas transient/nsat-window parity 诊断：NMEA correction age 与 RMC speed 已收口到 3595/3595 exact；残余早 float transient 与 nsat windows（195/3595 rows）需独立诊断，不能因 official aggregate PASS 或 output-field parity 谎称 engine/scheduler 语义齐平
+9. realtime rt_clas nsat-window parity 诊断：NMEA correction age/RMC speed 3595/3595 exact，early transient 已由 measurement-epilogue ns 第一刀收口；残余固定模式 4 个 contiguous windows 共 182/3595 rows（upstream 比 Rust 少 1 颗，sat98/97/80 iono exclusion）需定罪 STEC/grid membership 还是 correction-input scheduling，不能因 official aggregate PASS 或 output-field parity 谎称 engine/scheduler 语义齐平
 10. speculative scaffold 审理：`rcvcmd/rcvevent` 两处重复 event-ring、内部 lifecycle 测试与若干非 official regression 已在 12-24 审计中降级；后续实现 TCP console 前按当前 `rtkrcv.c` 决定保留、重写或删除，不能继续把它们当 upstream parity 资产
 
 ## 方法学资产（跨会话复用）

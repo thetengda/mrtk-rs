@@ -60,6 +60,9 @@ pub struct PppRtkEngine {
     /// per-satellite tracking state
     pub ssat: Vec<crate::resamb::SsatAr>,
     pub sol: Solution,
+    /// whether the current epoch reached the upstream measurement-update
+    /// epilogue that rewrites rtk->sol.ns. Reset at every epoch entry.
+    sol_ns_written: bool,
     /// float-persistence counter (fidelity: prtk_ctx.float_count)
     pub float_count: usize,
     /// suppress phase-bias reset reporting for the single udbias pass after a
@@ -132,6 +135,7 @@ impl PppRtkEngine {
                 age: 0.0,
                 refid: 0,
             },
+            sol_ns_written: false,
             float_count: 0,
             floatcnt_reset: false,
             excsat: 0,
@@ -141,6 +145,10 @@ impl PppRtkEngine {
             refsat2: vec![0; 6 * 3 * 2],
             prev_time: 0.0,
         }
+    }
+
+    pub fn sol_ns_from_measurement_update(&self) -> Option<usize> {
+        self.sol_ns_written.then_some(self.sol.ns)
     }
 }
 
@@ -889,6 +897,7 @@ fn ppp_rtk_epoch_impl(
     run_time_update: bool,
     merge: Option<&MergeEpochInput>,
 ) {
+    eng.sol_ns_written = false;
     let nx = eng.layout.nx();
     let nf = inp.ddopt.nf;
     let fresh = if run_time_update {
@@ -1377,6 +1386,7 @@ fn ppp_rtk_epoch_impl(
                 .unwrap_or(false)
         })
         .count();
+    eng.sol_ns_written = true;
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
         eprintln!(
             "vsatdbg t={:.0} nvsat={} sample={:?}",

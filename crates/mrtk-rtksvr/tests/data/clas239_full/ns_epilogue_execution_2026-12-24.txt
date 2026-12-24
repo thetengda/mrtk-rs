@@ -1,0 +1,30 @@
+realtime rt_clas failed-solution ns epilogue execution
+captured: 2026-12-24T22:36Z
+tree: mrtk-rs master af2bc67 plus task82 measurement-epilogue ns wiring under test
+command: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas239_full_utest -- --ignored --nocapture
+result: PASS in 375.09 s; official matrix gates unchanged (3595 rows, evaluated 3595, abs p68 0.03133 m, p95 0.04660 m, fix 98.83%, max 1.924 m)
+
+direct comparison against captured upstream live x10 output (upstream_live_x10.nmea.gz):
+primary keyed rows: 7190 upstream, 7190 rust, 7190 common
+GGA correction age exact: 3595/3595
+RMC speed exact: 3595/3595
+GGA quality exact: 3595/3595
+GGA nsat exact: 3413/3595 (was 3400/3595 in the task81 baseline)
+early transient window 160030-160050: quality and nsat exactly match upstream at every epoch, including the 2/3-satellite lack-of-valid-satellites rows and the 11-satellite recovery
+remaining nsat mismatch population: 182 rows in four contiguous windows
+  160313-160329 (17 rows): upstream 09, rust 10
+  160530-160559 (30 rows): upstream 09, rust 10
+  165116-165259 (104 rows): upstream 08, rust 09
+  165930-170000 (31 rows): upstream 08 then 09, rust one higher in the same pattern
+
+rust output artifact from this run (not committed; reproducible by the ignored harness):
+path during run: /tmp/mrtk-rs-clas239-full-1103574-1798151427588754394.nmea
+lines=7190 bytes=607569 sha256=81881367e257bec75de84cf075420a6ae2c8805e5a5c268485c59be8f949026f
+
+implementation evidence:
+red compile probe before implementation: cargo test -p mrtk-rtksvr ppprtk_failed_solution_ns_requires_measurement_epilogue --lib failed with E0425 for ppprtk_failed_solution_ns.
+unit green after implementation: position::tests::ppprtk_failed_solution_ns_requires_measurement_epilogue passes.
+interpretation: upstream rewrites rtk->sol.ns in the measurement-update epilogue before the lack-of-valid-satellites rejection. If the rejection follows that epilogue, the reduced valid-satellite count remains visible in output; if zdres/filter failed earlier, the SPP seed count survives. Rust now carries an explicit per-epoch measurement-epilogue marker instead of always discarding the reduced count.
+
+diagnostic boundary:
+The remaining four fixed-mode windows are not explained by this epilogue. The deterministic upstream level-4 trace (rtkrcv_202612242227.trace, not committed) reproduces the captured upstream NMEA exactly and shows contiguous iono-correction exclusion windows: sat98 at GPST 16:03:31-47, sat97 at 16:05:48-16:06:17, and sat80 at 16:51:34-16:53:17 plus 16:59:48-17:00:18. Whether Rust retains an extra satellite because of correction-bank STEC/grid membership or realtime correction-input scheduling remains open; do not claim scheduler/engine parity from the official aggregate PASS.
