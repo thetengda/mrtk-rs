@@ -1765,7 +1765,7 @@ fn ppp_res(
             }
             rvec.push(var);
             // prefit rejection — fidelity: upstream excludes the whole satellite, sticky
-            if prefit && yv.abs() > ppp.opt.maxinno {
+            if prefit && ppp.opt.maxinno > 0.0 && yv.abs() > ppp.opt.maxinno {
                 exc[i] = true;
                 v.pop();
                 msat.pop();
@@ -1988,6 +1988,66 @@ mod tests {
         assert!(
             (high - 0.017315615874725).abs() < 2e-8,
             "high elevation sigma {high:.12}"
+        );
+    }
+
+    #[test]
+    fn prefit_innovation_gate_is_disabled_when_maxinno_is_zero() {
+        /* fidelity: upstream gates prefit rejection with opt->maxinno > 0.0.
+        A zero value disables the gate entirely rather than rejecting every
+        nonzero innovation. */
+        let time = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        let rr = [-3_950_159.0, 3_354_560.0, 3_700_470.0];
+        let range = 23_254_000.0;
+        let e = test_los_ecef(&rr, 20.0, 30.0);
+        let rs = [[
+            rr[0] + range * e[0],
+            rr[1] + range * e[1],
+            rr[2] + range * e[2],
+        ]];
+        let mut o = Obs::default();
+        o.time = time;
+        o.sat = 39;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2C");
+        o.p[0] = range + 100.0;
+        o.p[1] = range;
+        o.l[0] = 120_000_000.0;
+        o.l[1] = 94_000_000.0;
+        let obs = [&o];
+        let mut opt = PppOptions {
+            elmin: 10.0f64.to_radians(),
+            maxinno: 0.0,
+            ..PppOptions::default()
+        };
+        opt.uraratio = 0.1;
+        let mut ppp = Ppp::new(opt);
+        ppp.glo_fcn[38] = 13;
+        ppp.x[0] = rr[0];
+        ppp.x[1] = rr[1];
+        ppp.x[2] = rr[2];
+        ppp.x[ic(clk_index(39))] = 18.0;
+        ppp.x[it()] = 2.3;
+        ppp.x[ii(39)] = -4.0;
+        ppp.x[ib(39, 0)] = -2.0;
+        ppp.x[ib(39, 1)] = -9.0;
+        let dts = [0.0];
+        let var_rs = [0.0];
+        let mut exc = [false];
+        let x = ppp.x.clone();
+        let (nv, _v, _h, _rmat, _rr) = ppp_res(
+            &mut ppp, true, &obs, &rs, &dts, &var_rs, &x, &mut exc, None, None,
+        );
+        assert_eq!(
+            nv, 4,
+            "maxinno=0 must keep every row despite 100m code innovation"
+        );
+        assert!(
+            !exc[0],
+            "satellite must not be excluded when the gate is disabled"
         );
     }
 

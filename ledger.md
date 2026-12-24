@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP maxinno disable-gate fidelity（12-24——task68 追加刀落地）
+
+- upstream `ppp_res` prefit innovation rejection 有 `opt->maxinno > 0.0` 前提；`maxinno=0` 是禁用门，不是拒绝一切非零 innovation。Rust 原缺该 guard
+- red-green： synthetic R07 epoch 在 L1 code 上人为注入100m innovation；修前 `nv=0` 且整星 exclusion，落地后 `nv=4` 且 `exc=false`。当前 LG290P oracle `innovation=50`，本刀不改变该 lane 数值
+- 同步撤销第四十五刀登记的该 structural debt；full workspace verification 在提交前执行
+
 ## realtime PPP phase-windup sun-frame fidelity（12-24——task68/第四十八刀落地）
 
 - 定罪根因：upstream `model_phw→sat_yaw` 用 `sunmoonpos(gpst2utc(time),erpv)` 的 **ECEF** 太阳位置，与卫星 ECEF position/velocity 同坐标系；Rust 原误用中间量 `sunmoonpos_eci`。坐标系旋转会把相位卷绕改出大 fractional-cycle 错误，且错误随时间/卫星几何缓慢变化，直接污染收敛段状态
@@ -29,7 +35,7 @@
 - 定罪链二：upstream `ppp_res` measurement variance 是 `ppp_varerr + vart + C²vari + opt->uraratio*var_rs`；Rust 已算 SSR `var_urassr` 却在 realtime shell 丢弃且 PPP residual 不加该项。R07 `URA=0x1A` 对应 `var_urassr=0.00156025m²`、LG290P `ura_ratio=0.1` 下 phase sigma oracle 为 el13.2° `0.0258m`、el68° `0.0173m`；新增 direct regression 与 analytic upstream 值在 `2e-8m` 内一致
 - 落地：`PppOptions.uraratio` 从 config/PrcOpt 映射；`ppp_epoch/ppp_res` 新增 per-satellite `var_rs` 输入；realtime `satposs_ssr.pos.var` 贯通，postprocessing precise lane 显式传 `vare+varc`（当前 SP3 std 解析仍多为 0，属后续解析 fidelity）
 - LG290P controlled early-window oracle（共同 168 epochs，到 `06:23:03`）：max3d `0.671942→0.334078m`、mean3d `0.451104→0.229636m`、末历元 `0.376153→0.189513m`；`(Q,ns)` 在该窗口 0 mismatch。epoch2 covariance diag 从旧 Rust `9.0956/6.1445/10.0177` 收至 `9.1498/6.1486/10.0258` vs upstream `9.1770/6.1513/10.0344`；收敛 transient 与 cross-covariance display 仍未 parity，task68 继续
-- 新登记结构性 fidelity 债务：upstream prefit innovation gate 有 `opt->maxinno>0` 前提，`maxinno=0` 应禁用门；Rust 当前无该 `>0` guard。当前 LG290P 配置 innovation=50，未激活
+- 当时登记的 structural fidelity 债务（upstream prefit innovation gate 的 `opt->maxinno>0` 前提）已在后续追加刀修复；当前 LG290P 配置 innovation=50，本修复不改变该 lane
 - conservation/final local verification：aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）；temporary probes 未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 406 passed, 0 failed）
 
 ## realtime SPP IFLC observed-code frequency/TGD fidelity（12-24——task68/第四十四刀落地）
