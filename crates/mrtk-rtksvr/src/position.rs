@@ -424,6 +424,7 @@ impl RtkSvr {
         let mut rs = Vec::new();
         let mut vel = Vec::new();
         let mut dts = Vec::new();
+        let mut var_rs = Vec::new();
         for d in rover {
             let idx = (d.sat - 1) as usize;
             if idx >= crate::svr::MAXSAT {
@@ -447,6 +448,7 @@ impl RtkSvr {
             rs.push([pos.rs[0], pos.rs[1], pos.rs[2]]);
             vel.push([pos.rs[3], pos.rs[4], pos.rs[5]]);
             dts.push(pos.dts[0]);
+            var_rs.push(pos.var);
         }
 
         let out = {
@@ -470,6 +472,7 @@ impl RtkSvr {
                 &rs,
                 &vel,
                 &dts,
+                &var_rs,
                 &rr0,
                 &dtr,
                 iono_corr.as_ref(),

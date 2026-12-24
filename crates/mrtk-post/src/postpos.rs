@@ -485,6 +485,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         elmin: pop.elmin,
         err: pop.err,
         eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
+        uraratio: pop.uraratio,
         thresar: [pop.thresar[0], pop.thresar[1]],
         elmaskar: pop.elmaskar,
         ionocorr: pop.ionocorr != 0,
@@ -541,6 +542,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         let mut rs = Vec::new();
         let mut vels: Vec<[f64; 3]> = Vec::new();
         let mut dts = Vec::new();
+        let mut var_rs = Vec::new();
         let mut used: Vec<&mrtk_io::rinex_obs::Obs> = Vec::new();
         for o in &cands {
             let Some(pe) = peps.get(&o.sat) else { continue };
@@ -567,13 +569,13 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 continue;
             };
             t_tx = t_tx.timeadd(-bdt);
-            let Some((r, d, _vare, _varc)) = pephpos(t_tx, pe) else {
+            let Some((r, d, vare, varc_embed)) = pephpos(t_tx, pe) else {
                 continue;
             };
-            let dclk = if let Some(pc) = pclks.get(&o.sat) {
-                pephclk(t_tx, pc, 0.0).map(|(d2, _v)| d2).unwrap_or(d)
+            let (dclk, varc) = if let Some(pc) = pclks.get(&o.sat) {
+                pephclk(t_tx, pc, 0.0).unwrap_or((d, varc_embed))
             } else {
-                d
+                (d, varc_embed)
             };
             rs.push(r);
             // relativistic correction from orbit velocity — fidelity: pppseries chain
@@ -588,6 +590,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             ];
             let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
             dts.push(dclk - relcorr);
+            var_rs.push(vare + varc);
             vels.push(vel);
             used.push(*o);
         }
@@ -687,7 +690,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             }
         }
         if let Some((rr, _q)) = ppp_epoch(
-            &mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr, None, None,
+            &mut ppp, time, &used, &rs, &vels, &dts, &var_rs, &rr0, &dtr, None, None,
         ) {
             prev_sol = Some(rr);
             last_time = Some(time);

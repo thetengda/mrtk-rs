@@ -117,6 +117,13 @@ fn build_message() -> Msg {
         m.put(15, v);
         m.put(2, 0);
     }
+    /* ST7 URA: upstream decode_mcssr_ura consumes six bits per satellite.
+    The values below mirror the live LG290P MADOCA oracle range (R07=0x1A)
+    rather than a low-three-bit truncation. */
+    m.put_head(7, 0);
+    for &v in [0x17u32, 0x1a, 0x1c].iter() {
+        m.put(6, v);
+    }
     m
 }
 
@@ -190,6 +197,10 @@ fn run_pass(msg: &Msg, bds2list: Option<&str>, c09_codes: &[i32], nc09: usize) {
     let c19_codes = [CODE_L2I, CODE_L1P];
     check_sat(&ssr, "C09", c09_codes, &C09_CB, &C09_PB, nc09);
     check_sat(&ssr, "C19", &c19_codes, &c19_cb, &c19_pb, 2);
+    let c09 = &ssr[(satid2no("C09") - 1) as usize];
+    let c19 = &ssr[(satid2no("C19") - 1) as usize];
+    assert_eq!(c09.ura, 0x1a, "C09 six-bit URA oracle");
+    assert_eq!(c19.ura, 0x1c, "C19 six-bit URA oracle");
 }
 
 #[test]

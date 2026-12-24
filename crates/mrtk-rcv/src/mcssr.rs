@@ -748,8 +748,8 @@ fn decode_mcssr_ura(mc: &mut Mcssr, ssr: &mut [Ssr], i: usize, apply: bool) -> i
         Err(()) => return -1,
     };
     for j in 0..mc.ns {
-        let ura = getbitu(&mc.buff, i, 3) as i32;
-        i += 3;
+        let ura = getbitu(&mc.buff, i, 6) as i32;
+        i += 6;
         let sat = mc.satlist[j];
         if sat == 0 {
             continue;

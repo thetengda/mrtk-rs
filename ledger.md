@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime MADOCA URA/variance fidelity（12-24——task68/第四十五刀落地）
+
+- 定罪链一：MADOCA compact-SSR ST7 `decode_mcssr_ura` 在 upstream 每卫星消费 **6bit**，Rust 原只消费 3bit。upstream level4 trace 的 live oracle 证明 R07=`0x1A`；red-green synthetic message 中 C09 实现前解为 `0x07`、落地后为 `0x1A`。该错误同时截断 URA 并错位后续 subtype bit cursor
+- 定罪链二：upstream `ppp_res` measurement variance 是 `ppp_varerr + vart + C²vari + opt->uraratio*var_rs`；Rust 已算 SSR `var_urassr` 却在 realtime shell 丢弃且 PPP residual 不加该项。R07 `URA=0x1A` 对应 `var_urassr=0.00156025m²`、LG290P `ura_ratio=0.1` 下 phase sigma oracle 为 el13.2° `0.0258m`、el68° `0.0173m`；新增 direct regression 与 analytic upstream 值在 `2e-8m` 内一致
+- 落地：`PppOptions.uraratio` 从 config/PrcOpt 映射；`ppp_epoch/ppp_res` 新增 per-satellite `var_rs` 输入；realtime `satposs_ssr.pos.var` 贯通，postprocessing precise lane 显式传 `vare+varc`（当前 SP3 std 解析仍多为 0，属后续解析 fidelity）
+- LG290P controlled early-window oracle（共同 168 epochs，到 `06:23:03`）：max3d `0.671942→0.334078m`、mean3d `0.451104→0.229636m`、末历元 `0.376153→0.189513m`；`(Q,ns)` 在该窗口 0 mismatch。epoch2 covariance diag 从旧 Rust `9.0956/6.1445/10.0177` 收至 `9.1498/6.1486/10.0258` vs upstream `9.1770/6.1513/10.0344`；收敛 transient 与 cross-covariance display 仍未 parity，task68 继续
+- 新登记结构性 fidelity 债务：upstream prefit innovation gate 有 `opt->maxinno>0` 前提，`maxinno=0` 应禁用门；Rust 当前无该 `>0` guard。当前 LG290P 配置 innovation=50，未激活
+- conservation/final local verification：aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）；temporary probes 未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 406 passed, 0 failed）
+
 ## realtime SPP IFLC observed-code frequency/TGD fidelity（12-24——task68/第四十四刀落地）
 
 - 定罪根因：upstream `prange` 的 IFLC 不按 slot nominal frequency 组合，而是经 observed `OBSCODES` 调 `sat2freq/code2freq`，并执行 Galileo F/NAV differential BGD 与 BDS B1I/B3I frequency-weighted TGD correction。LG290P BDS slot0/1 实际是 code40/42（B1I/B3I，B3I=1268.52MHz）；Rust seed 原用近似 B2a 1176.45MHz 且完全省略 BDS/Gal TGD，直接污染多系统 SPP seed clock/geometry

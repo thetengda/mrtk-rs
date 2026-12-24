@@ -73,6 +73,8 @@ pub struct PppOptions {
     pub elmin: f64,
     pub err: [f64; 8],
     pub eratio: [f64; 3],
+    /// SSR/precise ephemeris variance weight — fidelity: opt.uraratio
+    pub uraratio: f64,
     /// semi-codeless P(Y) code sigma factor — fidelity: opt.semicodeless_fact, default 1.0 (#616)
     pub semicodeless_fact: f64,
     pub prn: [f64; 6],
@@ -113,6 +115,7 @@ impl Default for PppOptions {
             elmin: 15.0f64.to_radians(),
             err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
             eratio: [100.0, 100.0, 100.0],
+            uraratio: 0.0,
             semicodeless_fact: 1.0,
             prn: [1e-4, 1e-3, 1e-4, 1e-1, 1e-2, 0.0],
             thresar: [3.0, 0.9999],
@@ -784,6 +787,7 @@ pub fn ppp_epoch(
     rs: &[[f64; 3]],
     vel: &[[f64; 3]],
     dts: &[f64],
+    var_rs: &[f64],
     rr0: &[f64; 3],
     dtr: &[f64; NC],
     iono_corr: Option<&mrtk_nav::pppiono::PppIonoCorr>,
@@ -856,8 +860,9 @@ pub fn ppp_epoch(
     for _iter in 0..MAX_ITER {
         xp.copy_from_slice(&ppp.x);
         pp.copy_from_slice(&ppp.p);
-        let (nv, v, h, r, _pos_ecef) =
-            ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc, iono_corr, ssr);
+        let (nv, v, h, r, _pos_ecef) = ppp_res(
+            ppp, true, obs, rs, dts, var_rs, &xp, &mut exc, iono_corr, ssr,
+        );
         if std::env::var("PPP_DEBUG").is_ok() {
             let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
             eprintln!("ppp iter nv={} vmax={:.2} x0={:.2}", nv, vmax, xp[0]);
@@ -942,16 +947,18 @@ pub fn ppp_epoch(
         // diagnostic: extra re-linearized updates within the epoch (PPP_MULTI=count)
         if let Ok(mc) = std::env::var("PPP_MULTI") {
             for _ in 0..mc.parse::<usize>().unwrap_or(0) {
-                let (nvx, vx, hx, rx, _) =
-                    ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc, iono_corr, ssr);
+                let (nvx, vx, hx, rx, _) = ppp_res(
+                    ppp, true, obs, rs, dts, var_rs, &xp, &mut exc, iono_corr, ssr,
+                );
                 if nvx == 0 || !filter_update(&mut xp, &mut pp, &hx, &vx, &rx, nvx) {
                     break;
                 }
             }
         }
         // postfit residuals — ppp_res excludes the worst outlier satellite and reports failure
-        let (nv2, _v2, _h2, _r2, _) =
-            ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc, iono_corr, ssr);
+        let (nv2, _v2, _h2, _r2, _) = ppp_res(
+            ppp, false, obs, rs, dts, var_rs, &xp, &mut exc, iono_corr, ssr,
+        );
         if nv2 > 0 {
             ok = true;
             break;
@@ -1076,6 +1083,7 @@ pub fn ppp_epoch(
             obs,
             rs,
             dts,
+            var_rs,
             &xp,
             &mut exc.clone(),
             iono_corr,
@@ -1516,6 +1524,7 @@ fn ppp_res(
     obs: &[&Obs],
     rs: &[[f64; 3]],
     dts: &[f64],
+    var_rs: &[f64],
     x: &[f64],
     exc: &mut [bool],
     iono_corr: Option<&mrtk_nav::pppiono::PppIonoCorr>,
@@ -1738,16 +1747,15 @@ fn ppp_res(
             }
             let code_attr = (obs[i].code[f] & 0xFF) as u8;
             let mut var = ppp_varerr(sat_sys, el, f, is_phase, code_attr, &ppp.opt);
-            // fidelity: mrtk_ppp.c:1783 — variance adds trop model error SQR(0.01) (vart) plus
-            // uraratio*var_rs (ephemeris) and SQR(C)*vari (zero for IONOOPT_EST). vart dominates:
-            // it inflates phase sigma from ~5mm to ~11mm, preventing the phase over-constraint
-            // that otherwise destabilizes the position/ztd/clock near-singular direction.
-            var += 0.01 * 0.01; // shortcut: uraratio*var_rs ephemeris term omitted (mm-level for precise orbits), upgrade when multi-GNSS PPP-AR needs it
-            var += 0.0; // trop/iono state variance contributions upstream: vart + C²vari
-                        // fidelity: mrtk_ppp.c:1826 — GLONASS pseudorange measurements carry
-                        // FDMA channel-dependent inter-frequency biases (~0.6m); upstream inflates
-                        // the measurement noise instead of estimating a state, keeping the carrier
-                        // at full weight while the biased code is de-weighted
+            // fidelity: mrtk_ppp.c:1783 — variance adds trop model error SQR(0.01) (vart),
+            // uraratio*var_rs (ephemeris) and SQR(C)*vari (zero for IONOOPT_EST).
+            var += 0.01 * 0.01; // vart: trop_model_prec EST-ZTD model error SQR(0.01)
+            var += ppp.opt.uraratio * var_rs.get(i).copied().unwrap_or(0.0);
+            // IONOOPT_EST has vari=0 upstream; C²vari is therefore absent here.
+            // fidelity: mrtk_ppp.c:1826 — GLONASS pseudorange measurements carry
+            // FDMA channel-dependent inter-frequency biases (~0.6m); upstream inflates
+            // the measurement noise instead of estimating a state, keeping the carrier
+            // at full weight while the biased code is de-weighted
             if matches!(sat_sys, mrtk_nav::satpos::NavSys::Glo) && !is_phase {
                 var += 0.6 * 0.6; // VAR_GLO_IFB
             }
@@ -1894,6 +1902,88 @@ mod tests {
         assert_eq!(
             ppp.ssat[0].slip[0], 0,
             "upstream only runs detslp_ssr for SSR APC/COM ephemeris modes"
+        );
+    }
+
+    fn test_los_ecef(rr: &[f64; 3], az_deg: f64, el_deg: f64) -> [f64; 3] {
+        let pos = ecef2pos(rr);
+        let enu = mrtk_core::coord::xyz2enu(&pos);
+        let (az, el) = (az_deg.to_radians(), el_deg.to_radians());
+        let v_enu = [el.cos() * az.sin(), el.cos() * az.cos(), el.sin()];
+        let mut out = [0.0; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                out[i] += enu[j * 3 + i] * v_enu[j];
+            }
+        }
+        out
+    }
+
+    fn glo_phase_sigma_with_ssr_ura(el_deg: f64) -> f64 {
+        let time = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        let rr = [-3_950_159.0, 3_354_560.0, 3_700_470.0];
+        let range = 23_254_000.0;
+        let e = test_los_ecef(&rr, 20.0, el_deg);
+        let rs = [[
+            rr[0] + range * e[0],
+            rr[1] + range * e[1],
+            rr[2] + range * e[2],
+        ]];
+        let mut o = Obs::default();
+        o.time = time;
+        o.sat = 39; // R07, whose live MADOCA ST7 URA oracle is 0x1A
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2C");
+        o.p[0] = range;
+        o.p[1] = range;
+        o.l[0] = 120_000_000.0;
+        o.l[1] = 94_000_000.0;
+        let obs = [&o];
+        let mut opt = PppOptions {
+            elmin: 10.0f64.to_radians(),
+            maxinno: 1e9,
+            ..PppOptions::default()
+        };
+        opt.uraratio = 0.1;
+        let mut ppp = Ppp::new(opt);
+        ppp.glo_fcn[38] = 13; // upstream frq+8 for R07 channel 5
+        ppp.x[0] = rr[0];
+        ppp.x[1] = rr[1];
+        ppp.x[2] = rr[2];
+        ppp.x[ic(clk_index(39))] = 18.0;
+        ppp.x[it()] = 2.3;
+        ppp.x[ii(39)] = -4.0;
+        ppp.x[ib(39, 0)] = -2.0;
+        ppp.x[ib(39, 1)] = -9.0;
+        let dts = [0.0];
+        let var_rs = [mrtk_models::ssrpos::var_urassr(0x1a)];
+        let mut exc = [false];
+        let x = ppp.x.clone();
+        let (nv, _v, _h, rmat, _rr) = ppp_res(
+            &mut ppp, true, &obs, &rs, &dts, &var_rs, &x, &mut exc, None, None,
+        );
+        assert!(nv >= 3, "synthetic R07 rows nv={nv}");
+        rmat[0].sqrt()
+    }
+
+    #[test]
+    fn ppp_residual_variance_includes_upstream_ssr_uraratio_ephemeris_term() {
+        // Direct upstream LG290P trace oracle at the first PPP epoch: R07
+        // URA=0x1A gives phase sigma 0.0258 at el13.2 and 0.0173 at el68-class
+        // geometry. Without opt->uraratio*var_rs the variances are 1.56e-4 m^2
+        // too small and phase is over-weighted through convergence.
+        let low = glo_phase_sigma_with_ssr_ura(13.2);
+        let high = glo_phase_sigma_with_ssr_ura(68.0);
+        assert!(
+            (low - 0.025780259111106).abs() < 2e-8,
+            "low elevation sigma {low:.12}"
+        );
+        assert!(
+            (high - 0.017315615874725).abs() < 2e-8,
+            "high elevation sigma {high:.12}"
         );
     }
 

@@ -61,6 +61,7 @@ pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::
     };
     opt.err = prc.err;
     opt.eratio = prc.eratio;
+    opt.uraratio = prc.uraratio;
     opt.prn.copy_from_slice(&prc.prn[..6]);
     opt.thresar = [prc.thresar[0], prc.thresar[1]];
     opt

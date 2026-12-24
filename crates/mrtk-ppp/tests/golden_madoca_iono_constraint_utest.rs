@@ -222,6 +222,7 @@ fn synthetic_ppp_run(ionocorr: bool) -> SyntheticRun {
     let obs: Vec<&Obs> = obs_storage.iter().collect();
     let vel = vec![[0.0; 3]; obs.len()];
     let dts = vec![0.0; obs.len()];
+    let var_rs = vec![0.0; obs.len()];
     let dtr = [0.0; NC];
     let mut opt = PppOptions {
         elmin: 10.0f64.to_radians(),
@@ -244,6 +245,7 @@ fn synthetic_ppp_run(ionocorr: bool) -> SyntheticRun {
         &rs,
         &vel,
         &dts,
+        &var_rs,
         &rr,
         &dtr,
         Some(&corr),

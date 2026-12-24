@@ -87,6 +87,7 @@ fn prcopt_maps_into_realtime_ppp_options_without_defaults_drift() {
     prc.err[1] = 0.004;
     prc.err[2] = 0.005;
     prc.eratio = [300.0, 250.0, 100.0];
+    prc.uraratio = 0.1;
     prc.prn[0] = 2e-4;
     prc.prn[1] = 2e-2;
     prc.prn[2] = 3e-4;
@@ -110,6 +111,7 @@ fn prcopt_maps_into_realtime_ppp_options_without_defaults_drift() {
     assert_eq!(opt.elmin, prc.elmin);
     assert_eq!(opt.err[1], 0.004);
     assert_eq!(opt.eratio[0], 300.0);
+    assert_eq!(opt.uraratio, 0.1);
     assert_eq!(opt.prn[0], 2e-4);
     assert_eq!(opt.prn[4], 4e-2);
     assert_eq!(opt.maxinno, 50.0);

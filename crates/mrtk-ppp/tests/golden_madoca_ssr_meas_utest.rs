@@ -231,6 +231,7 @@ fn synthetic_madoca_epoch(
     let obs: Vec<&Obs> = obs_storage.iter().collect();
     let vel = vec![[0.0; 3]; obs.len()];
     let dts = vec![0.0; obs.len()];
+    let var_rs = vec![0.0; obs.len()];
     let dtr = [0.0; NC];
     let mut opt = PppOptions {
         elmin: 10.0f64.to_radians(),
@@ -242,7 +243,7 @@ fn synthetic_madoca_epoch(
     let mut ppp = Ppp::new(opt);
     let table_opt = Some(&table[..]);
     let out = ppp_epoch(
-        &mut ppp, time, &obs, &rs, &vel, &dts, &rr, &dtr, None, table_opt,
+        &mut ppp, time, &obs, &rs, &vel, &dts, &var_rs, &rr, &dtr, None, table_opt,
     )?;
     Some((out, ppp))
 }
@@ -311,6 +312,7 @@ fn ppp_epoch_consumes_madoca_ssr_bias_and_empty_store_drops_measurements() {
     let empty = vec![Ssr::default(); 221];
     let vel = vec![[0.0; 3]; obs.len()];
     let dts = vec![0.0; obs.len()];
+    let var_rs = vec![0.0; obs.len()];
     let dtr = [0.0; NC];
     let mut ppp = Ppp::new(PppOptions {
         elmin: 10.0f64.to_radians(),
@@ -325,6 +327,7 @@ fn ppp_epoch_consumes_madoca_ssr_bias_and_empty_store_drops_measurements() {
         &rs,
         &vel,
         &dts,
+        &var_rs,
         &rr,
         &dtr,
         None,

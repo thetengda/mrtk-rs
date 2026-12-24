@@ -201,6 +201,7 @@ fn main() {
         let mut rs = Vec::new();
         let mut vels: Vec<[f64; 3]> = Vec::new();
         let mut dts = Vec::new();
+        let mut var_rs = Vec::new();
         let mut used: Vec<_> = Vec::new();
         for o in &gps {
             // fidelity: satposs transmission-time chain — broadcast ephemeris
@@ -237,7 +238,7 @@ fn main() {
             };
             t_tx = t_tx.timeadd(-bdt);
             let probe8 = std::env::var("PPP_PROBE").is_ok() && o.sat == 8 && _n == 1;
-            let Some((r, d, _vare, _varc)) = pephpos(t_tx, pe) else {
+            let Some((r, d, vare, varc_embed)) = pephpos(t_tx, pe) else {
                 if probe8 {
                     eprintln!(
                         "probe sat8 drop at pephpos t_tx={:.3}",
@@ -250,10 +251,10 @@ fn main() {
                 eprintln!("probe sat8 OK rs0={:.1}", r[0]);
             }
             // clock: prefer CLK file, fallback embedded
-            let dclk = if let Some(pc) = pclks.get(&o.sat) {
-                pephclk(t_tx, pc, 0.0).map(|(d2, _v)| d2).unwrap_or(d)
+            let (dclk, varc) = if let Some(pc) = pclks.get(&o.sat) {
+                pephclk(t_tx, pc, 0.0).unwrap_or((d, varc_embed))
             } else {
-                d
+                (d, varc_embed)
             };
             rs.push(r);
             if std::env::var("PPP_DUMP_AT")
@@ -283,6 +284,7 @@ fn main() {
             ];
             let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
             dts.push(dclk - relcorr);
+            var_rs.push(vare + varc);
             vels.push(vel);
             used.push(*o);
         }
@@ -388,7 +390,7 @@ fn main() {
             }
         }
         if let Some((rr, qfix)) = ppp_epoch(
-            &mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr, None, None,
+            &mut ppp, time, &used, &rs, &vels, &dts, &var_rs, &rr0, &dtr, None, None,
         ) {
             last_time = Some(time);
             prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic(0)]));
