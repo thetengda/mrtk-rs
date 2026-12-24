@@ -28,6 +28,7 @@ use mrtk_models::geoid::geoidh;
 use mrtk_models::tides::{enu2ecef_geocentric, tide_oload, tidedisp};
 use mrtk_nav::satpos::NavSys;
 use mrtk_nav::{eph::Eph, ephclk::ephclk_with, satpos::satpos_eph, Nav};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::ddres::DdresObs;
 use crate::detslp::SlipObs;
@@ -97,6 +98,23 @@ impl Default for MeasObs {
     }
 }
 
+/// inputs needed to re-evaluate upstream compensatedisp during nonlinear
+/// reassembly. Correction terms other than compL remain first-pass owned by
+/// `ReasmSat`; compL is the term whose gate depends on the pbreset flags set
+/// by ddres after the first zdres pass.
+#[derive(Clone)]
+pub struct CompReasmInput {
+    /// upstream posopt[5]: 1 CSSR rate compensation, 2 measurement GF lane
+    pub mode: i32,
+    pub stec_data_time: Option<f64>,
+    /// carrier measurements in cycles as passed to the meas-mode lane
+    pub carrier: [f64; NF],
+    pub iono: f64,
+    pub pbias: [f64; NF],
+    /// first NF CSSR signal-mode entries used by obsfreqs slot mapping
+    pub smode: [i32; NF],
+}
+
 /// per-satellite geometric state captured during first-pass assembly. The
 /// upstream SND pass rebuilds residuals from these terms after the filter
 /// position update.
@@ -111,6 +129,12 @@ pub struct ReasmSat {
     /// corrected phase/code observation pairs after ISB and frequency pairing
     pub cp_pr: [(f64, f64); NF],
     pub lam: Vec<f64>,
+    /// compL values already baked into `cpc` during the first pass
+    pub comp: [f64; NF],
+    pub comp_input: Option<CompReasmInput>,
+    /// shared persistent compensatedisp state. upstream zdres recomputation
+    /// mutates this context when pbreset zeroes the displacement coefficient.
+    pub compst: Option<Arc<Mutex<CompState>>>,
 }
 
 /// upstream tidal-correction inputs for one epoch. `mode` keeps the CLAS
@@ -139,7 +163,7 @@ pub struct MeasEpoch {
 
 /// persistent zero-difference assembly state.
 pub struct MeasAssembler {
-    compst: CompState,
+    compst: [Arc<Mutex<CompState>>; 2],
     phw: [f64; MAXSAT],
     sis: [[SisState; MAXSAT]; 2],
     /// upstream prtk_ctx.cpc/pt0 phase-bias continuity history for the
@@ -151,10 +175,14 @@ pub struct MeasAssembler {
     pbias_suppress: [bool; 2],
 }
 
+fn lock_compst(compst: &Arc<Mutex<CompState>>) -> MutexGuard<'_, CompState> {
+    compst.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Default for MeasAssembler {
     fn default() -> Self {
         Self {
-            compst: CompState::default(),
+            compst: std::array::from_fn(|_| Arc::new(Mutex::new(CompState::default()))),
             phw: [0.0; MAXSAT],
             sis: std::array::from_fn(|_| std::array::from_fn(|_| SisState::default())),
             cpc_hist: [[[0.0; MAXSAT]; NF]; 2],
@@ -654,9 +682,8 @@ impl MeasAssembler {
     }
 
     /// assemble one rover epoch for a specific CLAS correction channel. The
-    /// SIS and phase-bias continuity histories are channel-local, matching
-    /// upstream prtk_ctx cpc/pt0 indexing; measurement-discontinuity state is
-    /// shared because it tracks receiver observations rather than corrections.
+    /// SIS, phase-bias continuity and compensatedisp state are channel-local,
+    /// matching upstream prtk_ctx cpc/pt0 and clas_osr_ctx comp_* indexing.
     #[allow(clippy::too_many_arguments)]
     pub fn assemble_epoch_ch(
         &mut self,
@@ -886,8 +913,9 @@ impl MeasAssembler {
                 }
             }
             let comp = if posopt[5] == 2 {
+                let mut compst = lock_compst(&self.compst[ch]);
                 compensatedisp_meas(
-                    &mut self.compst,
+                    &mut compst,
                     stec_data_time,
                     t,
                     sat,
@@ -897,8 +925,9 @@ impl MeasAssembler {
                     &pbreset,
                 )
             } else if posopt[5] == 1 {
+                let mut compst = lock_compst(&self.compst[ch]);
                 compensatedisp(
-                    &mut self.compst,
+                    &mut compst,
                     stec_data_time,
                     t,
                     sat,
@@ -1063,6 +1092,26 @@ impl MeasAssembler {
                 lli: lli3.to_vec(),
                 lam: lam_full.to_vec(),
             });
+            let comp_input = if matches!(posopt[5], 1 | 2) {
+                let mut carrier = [0.0; NF];
+                carrier.copy_from_slice(&o.l[..NF]);
+                let mut smode = [0; NF];
+                for (dst, src) in smode.iter_mut().zip(corr.smode[isat].iter()) {
+                    *dst = *src;
+                }
+                let mut pbias = [0.0; NF];
+                pbias.copy_from_slice(&osr.pbias[..NF]);
+                Some(CompReasmInput {
+                    mode: posopt[5],
+                    stec_data_time,
+                    carrier,
+                    iono: osr.iono,
+                    pbias,
+                    smode,
+                })
+            } else {
+                None
+            };
             reasm.push(ReasmSat {
                 sat,
                 sys: sysc,
@@ -1072,6 +1121,9 @@ impl MeasAssembler {
                 cpc,
                 cp_pr,
                 lam: lam_full.to_vec(),
+                comp,
+                comp_input,
+                compst: Some(self.compst[ch].clone()),
             });
         }
         if ddobs.is_empty() {
@@ -1094,15 +1146,16 @@ impl MeasAssembler {
     }
 
     /// upstream SND-pass reassembly: geometric range/los/azel are recomputed
-    /// with `rr_new` while the correction terms captured in the first pass are
-    /// preserved. The first-pass tide displacement is reapplied, matching the
-    /// validated post-processing lane.
+    /// with `rr_new`; correction terms captured in the first pass are preserved
+    /// except compensatedisp, whose pbreset/slip gates upstream re-evaluates on
+    /// every zdres pass. The first-pass tide displacement is reapplied.
     pub fn reassemble(
         reasm: &[ReasmSat],
         rr_cur_new: [f64; 3],
         tide_disp: [f64; 3],
         elmin: f64,
         time: Gtime,
+        ssat: &[crate::resamb::SsatAr],
     ) -> (Vec<DdresObs>, BiasObs, Vec<f64>) {
         let rr_geo = [
             rr_cur_new[0] + tide_disp[0],
@@ -1121,13 +1174,55 @@ impl MeasAssembler {
                 continue;
             }
             let mut yv = vec![0.0; 6];
+            let mut cpc = sat.cpc;
+            if let (Some(input), Some(compst)) = (&sat.comp_input, &sat.compst) {
+                let isat = (sat.sat - 1).max(0) as usize;
+                let mut pbreset = [false; NF];
+                let mut slip = [0u32; NF];
+                if let Some(state) = ssat.get(isat) {
+                    for f in 0..NF {
+                        pbreset[f] = state.pbreset.get(f).copied().unwrap_or(false);
+                        slip[f] = state.slip.get(f).copied().unwrap_or(0);
+                    }
+                }
+                let time_abs = time.sec as f64 + time.frac;
+                let mut compst = lock_compst(compst);
+                let comp_new = if input.mode == 2 {
+                    compensatedisp_meas(
+                        &mut compst,
+                        input.stec_data_time,
+                        time_abs,
+                        sat.sat,
+                        &input.carrier,
+                        &sat.lam,
+                        &slip,
+                        &pbreset,
+                    )
+                } else {
+                    compensatedisp(
+                        &mut compst,
+                        input.stec_data_time,
+                        time_abs,
+                        sat.sat,
+                        input.iono,
+                        &input.pbias,
+                        &sat.lam,
+                        &pbreset,
+                        sat.sys,
+                        &input.smode,
+                    )
+                };
+                for f in 0..NF {
+                    cpc[f] += comp_new[f] - sat.comp[f];
+                }
+            }
             for f in 0..NF {
                 if sat.lam[f] == 0.0 || sat.cp_pr[f].0 == 0.0 {
                     continue;
                 }
                 let cm = mrtk_clas::zdres::CorrMeas {
                     prc: sat.prc[f],
-                    cpc: sat.cpc[f],
+                    cpc: cpc[f],
                 };
                 let (modl_ph, modl_pr) = model_rows(r, sat.dts, &cm);
                 yv[f] = sat.cp_pr[f].0 * sat.lam[f] - modl_ph;
@@ -1157,7 +1252,169 @@ impl MeasAssembler {
 
 #[cfg(test)]
 mod tests {
-    use super::{pbias_slip_repair, tideopt_mask, MeasAssembler};
+    use super::{pbias_slip_repair, tideopt_mask, CompReasmInput, MeasAssembler, ReasmSat, NF};
+
+    #[test]
+    fn reassemble_consumes_pbreset_and_zeroes_persistent_comp_coefficient() {
+        use crate::resamb::SsatAr;
+        use mrtk_clas::compdisp::CompState;
+        use std::sync::{Arc, Mutex};
+
+        let time = Gtime::gpst(0, 1010.0);
+        let time_abs = time.sec as f64 + time.frac;
+        let mut compst_inner = CompState::default();
+        compst_inner.comp_t0[0] = time_abs - 10.0;
+        compst_inner.comp_coef[0] = 0.001;
+        let compst = Arc::new(Mutex::new(compst_inner));
+        let lam = vec![0.19029, 0.24421, 0.0];
+        let fi = lam[1] / lam[0];
+        let comp0 = 1.0 / (1.0 - fi * fi) * 0.001 * 10.0;
+        let input = CompReasmInput {
+            mode: 1,
+            stec_data_time: None,
+            carrier: [0.0; NF],
+            iono: 1.0,
+            pbias: [0.1; NF],
+            smode: [1, 20, 0],
+        };
+        let sat = ReasmSat {
+            sat: 1,
+            sys: 1,
+            rs: [20_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            dts: 0.0,
+            prc: [0.0; NF],
+            cpc: [comp0, 0.0, 0.0],
+            cp_pr: [(1000.0, 100.0), (1000.0, 100.0), (0.0, 0.0)],
+            lam,
+            comp: [comp0, 0.0, 0.0],
+            comp_input: Some(input),
+            compst: Some(compst.clone()),
+        };
+        let make_ssat = |reset: bool| {
+            vec![SsatAr {
+                outc: vec![0; NF],
+                sys: 1,
+                lock: vec![0; NF],
+                slip: vec![0; NF],
+                pbreset: vec![reset, false, false],
+                vsat: vec![false; NF],
+                el: 0.0,
+                fix: vec![0; NF],
+            }]
+        };
+        let rr = [6_378_137.0, 0.0, 0.0];
+        let (before, _, _) = MeasAssembler::reassemble(
+            std::slice::from_ref(&sat),
+            rr,
+            [0.0; 3],
+            0.0,
+            time,
+            &make_ssat(false),
+        );
+        let (after, _, _) = MeasAssembler::reassemble(
+            std::slice::from_ref(&sat),
+            rr,
+            [0.0; 3],
+            0.0,
+            time,
+            &make_ssat(true),
+        );
+        assert!(
+            ((after[0].y[0] - before[0].y[0]) - comp0).abs() < 1e-9,
+            "pbreset must remove the first-pass compensation from nonlinear reassembly: before={} after={} comp={}",
+            before[0].y[0],
+            after[0].y[0],
+            comp0
+        );
+        assert_eq!(
+            compst.lock().unwrap().comp_coef[0],
+            0.0,
+            "upstream compensatedisp persistently zeroes the displacement coefficient"
+        );
+    }
+
+    #[test]
+    fn reassemble_meas_mode_skips_compensation_on_pbreset() {
+        use crate::resamb::SsatAr;
+        use mrtk_clas::compdisp::CompState;
+        use std::sync::{Arc, Mutex};
+
+        let time = Gtime::gpst(0, 1010.0);
+        let time_abs = time.sec as f64 + time.frac;
+        let lam = vec![0.19029, 0.24421, 0.0];
+        let carrier = [1000.0, 900.0, 0.0];
+        let mut compst_inner = CompState::default();
+        compst_inner.comp_t0[0] = time_abs - 10.0;
+        compst_inner.comp_b0[0] = 995.0 * lam[0];
+        compst_inner.comp_b0[1] = 895.0 * lam[1];
+        let compst = Arc::new(Mutex::new(compst_inner));
+        let fi = lam[1] / lam[0];
+        let dgf = carrier[0] * lam[0] - carrier[1] * lam[1] - (995.0 * lam[0] - 895.0 * lam[1]);
+        let comp0 = 1.0 / (1.0 - fi * fi) * dgf;
+        let input = CompReasmInput {
+            mode: 2,
+            stec_data_time: None,
+            carrier,
+            iono: 0.0,
+            pbias: [0.0; NF],
+            smode: [0; NF],
+        };
+        let sat = ReasmSat {
+            sat: 1,
+            sys: 1,
+            rs: [20_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            dts: 0.0,
+            prc: [0.0; NF],
+            cpc: [comp0, 0.0, 0.0],
+            cp_pr: [(carrier[0], 100.0), (carrier[1], 100.0), (0.0, 0.0)],
+            lam,
+            comp: [comp0, 0.0, 0.0],
+            comp_input: Some(input),
+            compst: Some(compst),
+        };
+        let make_ssat = |reset: bool| {
+            vec![SsatAr {
+                outc: vec![0; NF],
+                sys: 1,
+                lock: vec![0; NF],
+                slip: vec![0; NF],
+                pbreset: vec![reset, false, false],
+                vsat: vec![false; NF],
+                el: 0.0,
+                fix: vec![0; NF],
+            }]
+        };
+        let rr = [6_378_137.0, 0.0, 0.0];
+        let (before, _, _) = MeasAssembler::reassemble(
+            std::slice::from_ref(&sat),
+            rr,
+            [0.0; 3],
+            0.0,
+            time,
+            &make_ssat(false),
+        );
+        let (after, _, _) = MeasAssembler::reassemble(
+            std::slice::from_ref(&sat),
+            rr,
+            [0.0; 3],
+            0.0,
+            time,
+            &make_ssat(true),
+        );
+        assert!(
+            ((after[0].y[0] - before[0].y[0]) - comp0).abs() < 1e-9,
+            "meas-mode pbreset must skip the nonlinearly reassembled GF compensation"
+        );
+    }
+
+    #[test]
+    fn compensation_state_is_correction_channel_owned() {
+        let asm = MeasAssembler::default();
+        assert!(
+            !std::sync::Arc::ptr_eq(&asm.compst[0], &asm.compst[1]),
+            "upstream clas_osr_ctx_t comp_* state is indexed by SSR correction channel"
+        );
+    }
 
     #[test]
     fn pbias_slip_repair_matches_upstream_window_and_signs() {

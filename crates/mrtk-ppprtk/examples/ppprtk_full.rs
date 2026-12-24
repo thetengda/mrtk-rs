@@ -18,6 +18,7 @@ use mrtk_io::sigplan::{freq_idx2freq_num, sat_lambda, SigPlan};
 use mrtk_nav::satpos::NavSys;
 use mrtk_ppprtk::ddres::{DdresObs, DdresOpt};
 use mrtk_ppprtk::engine::{ppp_rtk_epoch, EpochInput, PppRtkEngine, SOLQ_FIX, SOLQ_FLOAT};
+use mrtk_ppprtk::resamb::SsatAr;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -2082,7 +2083,7 @@ fn main() {
         // post-update position — geometric terms exact (geodist/satazel),
         // corrections held at captured values (position-independent for a
         // static receiver up to second-order azel effects)
-        let reasm_closure = |rr_new: &[f64; 3]| -> Vec<DdresObs> {
+        let reasm_closure = |rr_new: &[f64; 3], _ssat: &[SsatAr]| -> Vec<DdresObs> {
             let mut out = Vec::new();
             for rsat in reasm.iter() {
                 let rr_use = if std::env::var("NO_TIDE").is_ok() {

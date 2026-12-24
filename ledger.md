@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime pbreset nonlinear reassembly compensation fidelity（12-24——task74落地）
+
+- implementation：SND/TRD nonlinear reassembly callback 现在随 updated receiver position 接收当前 `ssat.slip/pbreset`；`ReasmSat` 捕获 first-pass `compL`、CSSR/meas compensation inputs 与 channel-owned persistent compensation context。每次 reassembly 重新执行 upstream `compensatedisp`/`compensatedisp_meas`，用 `comp_new-comp_first` 增量调整已捕获 CPC；CSSR lane 中 `pbreset` 触发的 `comp_coef` 清零会持久写回，meas lane 只按 upstream 跳过当次 GF compensation
+- channel ownership：`MeasAssembler` 的 compensatedisp state 已改为 correction-channel-local `[ch]`，对齐 upstream `clas_osr_ctx_t comp_*[ch]`；channel0 的 coefficient reset 不再污染 channel1
+- red-green：direct reassembly seam 先 compile-red（missing pbreset/ssat API）；CSSR case 验证 reassembly 后 compensation 被移除且 persistent coefficient 归零，meas case 验证当次 GF compensation 被跳过；channel-ownership test 先 compile-red（single shared state 不可索引）；engine MAXREF seam 另证 callback 收到 `udbias/set_init_pb` 写入的 transient `pbreset`
+- conservation：真实 120s 2ch oracle x2 与 aligned raw replay regression 均通过；`mrtk-ppprtk` crate tests 全绿
+- verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 468 passed, 0 failed）
+- boundary：nonlinear reassembly 仍只重算几何与 compensation，不把 antenna/windup 等所有 position-dependent correction terms 完整重做；multi-channel phase-discontinuity reset、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成
+
 ## realtime 2ch OR retrieval/shared-grid lifecycle fidelity（12-24——task73/第二小步落地）
 
 - implementation：`prepare_clas_corrections` 把 upstream `ppp_rtk_pos` correction-fetch prologue 改为单次多通道编排：shared grid selection、per-channel bank lookup（obs time→L6 time fallback）、merge L6 silent-source skip、OR semantics、fresh channel 全失败后的 180s backup bridge、成功 fresh snapshot 先 `backup_current` 再 clear failed/stale current。任一 channel fresh-success 即不触发全量 backup；所有 channel 失败时只要任一 backup usable 就 restore，无 usable backup 的 channel 清 current
@@ -7,7 +16,7 @@
 - red-green：两个真实 `clas_l6_first70` dual-channel seam tests 先 compile-red；shared-grid assertion 先证 channel1 decoder grid 被错误写成 7（left 7/right 0），落地后保持 0 而 positioning snapshot 仍 shared network7。三个 seam 分别覆盖 silent skip+clear、one-bank-failure OR+stale backup copy-before-clear、all-fresh-failure backup restore/invalid-backup clear
 - conservation：真实 120s 2ch oracle x2 与 aligned raw replay regression 均通过；`golden_rtksvr_clas_utest` 9/9 通过
 - verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 465 passed, 0 failed）
-- boundary：multi-channel phase-discontinuity reset、`pbreset` nonlinear reassembly compensation、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀仍无 different-facility real-data oracle
+- 当时 boundary（`pbreset` nonlinear reassembly compensation 已由下一刀收口）：multi-channel phase-discontinuity reset、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀仍无 different-facility real-data oracle
 
 ## realtime 2ch facility lifecycle fidelity（12-24——task73/第一小步落地）
 
@@ -16,7 +25,7 @@
 - filreset：facility 变化只在非首次 observation 时置位；reset 在下一 rover epoch 的 `udstate` 前消费，static mode 保留 position、清零后续 iono/trop/bias states，dynamics mode 清零全部 x，并清 `tupd`/置 engine solution FLOAT。upstream 只清 x、由 x==0 initialization paths 重建 covariance 的 ownership 保持不变
 - red-green：三个 module seam tests 先 compile-red（samefac fallback、filreset scheduling、next-epoch state reset），落地后 5/5 focused rtksvr clas tests 通过；真实 120s 2ch oracle 与 aligned raw replay regression 守恒
 - verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 462 passed, 0 failed）
-- 当时 boundary（OR retrieval/shared-grid writeback 已由下一刀收口）：multi-channel phase-discontinuity reset、`pbreset` nonlinear reassembly compensation、per-channel `pbslip` age/persistent lifecycle、union ordering 与 full-hour official 2ch matrix 仍未完成。当前 clipped fixture same-facility，仍没有 different-facility real-data oracle
+- 当时 boundary（OR retrieval/shared-grid writeback 与 pbreset reassembly 已由后续刀收口）：multi-channel phase-discontinuity reset、per-channel `pbslip` age/persistent lifecycle、union ordering 与 full-hour official 2ch matrix 仍未完成。当前 clipped fixture same-facility，仍没有 different-facility real-data oracle
 
 ## realtime 2ch use_ch phase-bias lifecycle fidelity（12-24——task71/第四刀落地）
 
@@ -26,7 +35,7 @@
 - raw-input ownership：rtksvr 不再以 correction-assembled/ISB-adjusted rows 覆写 `EpochInput.bias_obs`；`udbias/udion` 与 `set_init_pb` 现在共享 upstream raw rover measurement seam
 - red-green：`merge_channel_switch_reinitializes_phase_bias` 先证 priority channel 0→1 后 `pbreset` 仍 false，落地后通过；mutation review 另证若错误地把 initial `use_ch` 设为 -1，首轮 lock 会从 upstream 11 变成 1 并立即失败。focused `mrtk-ppprtk` 35/35、clippy、fmt 通过；真实 120s merge oracle x2 守恒（同 fixture same-facility，因此是 conservation evidence，不是 different-facility reset oracle）；aligned raw replay 守恒
 - verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 459 passed, 0 failed）
-- boundary：`check_same_fac/clas_lastfac` gap semantics、multi-channel phase-discontinuity reset、reset 后 `pbreset` 对 nonlinear reassembly compensation 的消费、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀没有不同 facility real-data oracle
+- 当时 boundary（`check_same_fac/clas_lastfac` 与 pbreset reassembly 已由后续刀收口）：multi-channel phase-discontinuity reset、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀没有不同 facility real-data oracle
 
 ## realtime 2ch measurement-merge epoch wiring fidelity（12-24——task71/第三刀落地）
 

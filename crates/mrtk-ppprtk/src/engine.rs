@@ -150,10 +150,12 @@ use crate::udstate::{
 };
 
 /// per-epoch inputs the caller (integration layer) must resolve
-/// geometric reassembly closure: maps an updated receiver position to freshly assembled measurements
-pub type ReassembleFn<'a> = &'a dyn Fn(&[f64; 3]) -> Vec<DdresObs>;
+/// geometric reassembly closure: maps an updated receiver position and the
+/// epoch's current pbreset/slip state to freshly assembled measurements
+pub type ReassembleFn<'a> = &'a dyn Fn(&[f64; 3], &[crate::resamb::SsatAr]) -> Vec<DdresObs>;
 /// multi-channel variant returning each correction channel's assembled lane in channel order
-pub type ReassembleMultiFn<'a> = &'a dyn Fn(&[f64; 3]) -> Vec<Vec<DdresObs>>;
+pub type ReassembleMultiFn<'a> =
+    &'a dyn Fn(&[f64; 3], &[crate::resamb::SsatAr]) -> Vec<Vec<DdresObs>>;
 
 /// per-epoch upstream l6mrg inputs kept outside `EpochInput` so the validated
 /// single-channel lane remains source-compatible.
@@ -439,13 +441,13 @@ fn exact_postfix_chi(
     x_float: &[f64],
     p_post: &[f64],
     base_vflg: &[u32],
-    _ssat: &[crate::resamb::SsatAr],
+    ssat: &[crate::resamb::SsatAr],
     maxinno: f64,
     maxinno_ext: [f64; 5],
     dynamics: bool,
 ) -> PostfixChiOut {
     let rr = [xa[0], xa[1], xa[2]];
-    let obsfix = reassemble(&rr);
+    let obsfix = reassemble(&rr, ssat);
     let nx = layout.nx();
     let outfix = ddres_single_channel(layout, xa, &obsfix, ddopt, nx, tropmapf_base, &[], varerr);
     let nv = outfix.v.len();
@@ -509,13 +511,13 @@ fn exact_postfix_chi_multi(
     x_float: &[f64],
     p_post: &[f64],
     base_vflg: &[u32],
-    _ssat: &[crate::resamb::SsatAr],
+    ssat: &[crate::resamb::SsatAr],
     maxinno: f64,
     maxinno_ext: [f64; 5],
     dynamics: bool,
 ) -> PostfixChiOut {
     let rr = [xa[0], xa[1], xa[2]];
-    let obsfix_ch = reassemble(&rr);
+    let obsfix_ch = reassemble(&rr, ssat);
     if obsfix_ch.is_empty() {
         return None;
     }
@@ -1126,7 +1128,7 @@ fn ppp_rtk_epoch_impl(
         let rr_now = [eng.x[0], eng.x[1], eng.x[2]];
         if merge_active {
             if let Some(re) = merge.and_then(|m| m.reassemble) {
-                let obs2_ch = re(&rr_now);
+                let obs2_ch = re(&rr_now, &eng.ssat);
                 if obs2_ch.iter().any(|obs| !obs.is_empty()) {
                     let out2 = ddres_epoch_attempt(
                         &eng.layout,
@@ -1154,7 +1156,7 @@ fn ppp_rtk_epoch_impl(
                 }
             }
         } else if let Some(re) = inp.reassemble {
-            let obs2 = re(&rr_now);
+            let obs2 = re(&rr_now, &eng.ssat);
             if !obs2.is_empty() {
                 let obs2_ch = vec![obs2];
                 let out2 = ddres_epoch_attempt(
@@ -2261,7 +2263,11 @@ mod tests {
             o.y[0] += o.sat as f64 * 100.0;
         }
         let calls = RefCell::new(0usize);
-        let reasm = |_: &[f64; 3]| {
+        let saw_pbreset = RefCell::new(false);
+        let reasm = |_: &[f64; 3], ssat: &[crate::resamb::SsatAr]| {
+            if ssat.iter().any(|s| s.pbreset.iter().any(|&reset| reset)) {
+                *saw_pbreset.borrow_mut() = true;
+            }
             let mut c = calls.borrow_mut();
             *c += 1;
             if *c == 1 {
@@ -2342,6 +2348,10 @@ mod tests {
             *calls.borrow(),
             2,
             "failed first validation must be retried once"
+        );
+        assert!(
+            *saw_pbreset.borrow(),
+            "nonlinear reassembly receives the transient pbreset state set by udbias/set_init_pb"
         );
         assert_ne!(
             eng.sol.stat, SOLQ_NONE,

@@ -857,13 +857,16 @@ impl RtkSvr {
         let reasm_data = first_epoch.reasm.clone();
         let tide_disp = first_epoch.tide_disp;
         let time = obs.data[0].time;
-        let reasm_closure = move |rr_new: &[f64; 3]| -> Vec<mrtk_ppprtk::ddres::DdresObs> {
+        let reasm_closure = move |rr_new: &[f64; 3],
+                                  ssat: &[mrtk_ppprtk::resamb::SsatAr]|
+              -> Vec<mrtk_ppprtk::ddres::DdresObs> {
             mrtk_ppprtk::meas::MeasAssembler::reassemble(
                 &reasm_data,
                 *rr_new,
                 tide_disp,
                 elmin,
                 time,
+                ssat,
             )
             .0
         };
@@ -894,19 +897,20 @@ impl RtkSvr {
             let ep1 = ch_epochs[1].as_ref().unwrap();
             let reasm_data_ch = [ep0.reasm.clone(), ep1.reasm.clone()];
             let tide_disp_ch = [ep0.tide_disp, ep1.tide_disp];
-            let reasm_multi_closure =
-                move |rr_new: &[f64; 3]| -> Vec<Vec<mrtk_ppprtk::ddres::DdresObs>> {
-                    reasm_data_ch
-                        .iter()
-                        .zip(tide_disp_ch.iter())
-                        .map(|(data, tide)| {
-                            mrtk_ppprtk::meas::MeasAssembler::reassemble(
-                                data, *rr_new, *tide, elmin, time,
-                            )
-                            .0
-                        })
-                        .collect()
-                };
+            let reasm_multi_closure = move |rr_new: &[f64; 3],
+                                            ssat: &[mrtk_ppprtk::resamb::SsatAr]|
+                  -> Vec<Vec<mrtk_ppprtk::ddres::DdresObs>> {
+                reasm_data_ch
+                    .iter()
+                    .zip(tide_disp_ch.iter())
+                    .map(|(data, tide)| {
+                        mrtk_ppprtk::meas::MeasAssembler::reassemble(
+                            data, *rr_new, *tide, elmin, time, ssat,
+                        )
+                        .0
+                    })
+                    .collect()
+            };
             Some((
                 reasm_multi_closure,
                 mrtk_ppprtk::engine::MergeEpochInput {
