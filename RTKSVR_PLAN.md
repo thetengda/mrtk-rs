@@ -124,8 +124,15 @@
 - 下一刀最小 red-green：`mrtk-ppp` 的 `const_iono_corr` core + prefit integration。upstream extern 可用 direct synthetic probe 精确比对 nv/v/H/var/bsys 与 gates；`ionocorr=off` 车道不变
 - 后续次序：generic SSR positioning primitives → realtime PMODE_PPP shell/conversion/prev_qr → SBF L6D+L6E MADOCA PPP-AR/IONO end-to-end；LG290P float oracle 另需 IFLC PPP combination，不作为第一 realtime oracle
 
+**P2 第三十八刀状态（12-23 MADOCA generic SSR positioning primitives 落地）**：
+- `mrtk-models::ssrpos` 新增 upstream generic `satpos_ssr`：broadcast position/velocity/clock 的 1ms finite-difference 基线、iod consistency、service UDI/age gates、RAC orbit correction、high-rate clock、invalid correction magnitude、broadcast-clock transmission-time correction、PVS/B2B special age lanes 与 `var_urassr`；`SsrReference::Apc/Com` 对应 upstream `EPHOPT_SSRAPC/SSRCOM`
+- `mrtk-nav::mcssr` 全量移植 MADOCA bias reference-signal table；`mrtk-ppp::ssr_meas` 移植 upstream SSR `corr_meas` bias semantics：nonzero bias 优先于 valid flag、zero-bias/invalid-flag drop、invalid sentinel drop、GPS L5Q→L5X fallback、GLO missing phase-bias 不丢 carrier；`ppp_epoch/udbias/udiono/ppp_res` 已在 `correction=CORR_QZS_MADOCA` 时消费该 bias/drop lane，raw carrier+pseudorange presence gate 与 upstream corr_meas 的 first-iono-free-pair no-sufficient-data whole-satellite skip 均执行
+- upstream direct synthetic oracle：APC/COM position、velocity、clock/drift/variance 与 Rust 在 2e-8m/2e-15s 容差内一致；IOD mismatch、61s orbit age、96s service UDI extension、oversized orbit correction gates 均一致。SSR measurement oracle确认 float32 code-bias quantization（P0 `22222222.123000003397`）、valid/drop/sentinel/L5 fallback 行为
+- synthetic PPP integration 证明 biased MADOCA measurements 经 SSR correction 后与 unbiased IGS reference 的 position/iono/ambiguity states 在 1e-8 内一致；空 SSR store 或第一电离层-free pair 任一 corrected measurement 缺失使 measurement/satellite upstream-style dropped。aligned raw rover+CLAS replay 守恒（122/122 `(Q,ns)` exact/max3d `0.000111m`）
+- 剩余：realtime PMODE_PPP shell/persistent engine、receiver code index→PPP RINEX packed code 的 sigplan-aware conversion、satposs SSR transmission-time caller integration、SSR discontinuity slip detection、IFLC PPP、postprocessing MADOCA chain、SBF L6D+L6E end-to-end oracle
+
 **P2 第三十七刀状态（12-23 MADOCA `const_iono_corr` PPP constraint core 落地）**：
-- `mrtk-ppp` 新增 upstream `const_iono_corr`：system-bias 估计、age/std/exclusion gates、`-IONOCORR_*` overrides、ENU `prev_qr` convergence skip 与 virtual rows v/H/var；`ionocorr/pppopt/prev_qr/correction` seam 已接入 prefit residual 尾部，postfit 不追加
+- `mrtk-ppp` 新增 upstream `const_iono_corr`：system-bias 估计、age/std/exclusion gates、`-IONOCORR_*` overrides、ENU `prev_qr` convergence skip 与 virtual rows v/H/var；`ionocorr/pppopt/prev_qr` seam 已接入 prefit residual 尾部，postfit 不追加
 - upstream direct synthetic oracle：`nv=4` rows `(v,var,nz)` `(0,0.04,11)/(-0.0045,0.0484,70)/(0,0.0529,106)/(0.0045,0.0676,71)`，`bsys=0.3050/0.6065/0.7830`；override `nv=1,var=0.1`；small covariance skip、ENU anisotropic non-skip 均一致
 - synthetic PPP integration 证明 constraints 只在 `ionocorr=on` 时改变 iono states；`ionocorr=off` PPP/post lanes 与 aligned replay 守恒（122/122 `(Q,ns)` exact/max3d `0.000111m`）
 - 剩余：generic `satpos_ssr`、SSR `corr_meas`、realtime PMODE_PPP shell/receiver conversion、IFLC PPP、postprocessing MADOCA chain、SBF L6D+L6E end-to-end oracle

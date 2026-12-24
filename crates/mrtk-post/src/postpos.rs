@@ -670,8 +670,9 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
             }
         }
-        if let Some((rr, _q)) = ppp_epoch(&mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr, None)
-        {
+        if let Some((rr, _q)) = ppp_epoch(
+            &mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr, None, None,
+        ) {
             prev_sol = Some(rr);
             last_time = Some(time);
             out.push(Sol {

@@ -247,6 +247,7 @@ fn synthetic_ppp_run(ionocorr: bool) -> SyntheticRun {
         &rr,
         &dtr,
         Some(&corr),
+        None,
     );
     assert!(
         out.is_some(),

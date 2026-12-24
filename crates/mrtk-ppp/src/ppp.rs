@@ -89,6 +89,9 @@ pub struct PppOptions {
     pub ionocorr: bool,
     /// PPP option string carrying -IONOCORR_* overrides — fidelity: opt.pppopt
     pub pppopt: String,
+    /// correction source — fidelity subset: 1=IGS precise products, 3=MADOCA SSR.
+    /// The existing postprocessing lane is IGS and remains the default.
+    pub correction: i32,
 }
 
 impl Default for PppOptions {
@@ -105,6 +108,7 @@ impl Default for PppOptions {
             ar: true,
             ionocorr: false,
             pppopt: String::new(),
+            correction: crate::ssr_meas::CORR_IGS,
         }
     }
 }
@@ -205,6 +209,59 @@ impl Ppp {
     }
 }
 
+/// corr_meas measurement construction for the uncombined PPP lane. The base
+/// observation is converted to metres here; correction-source-specific bias and
+/// drop semantics then either return the corrected measurement or mark it absent.
+fn corrected_measurement(
+    ppp: &Ppp,
+    o: &Obs,
+    f: usize,
+    freq: f64,
+    is_phase: bool,
+    phw: f64,
+    ssr: Option<&[mrtk_nav::has::Ssr]>,
+) -> Option<f64> {
+    if freq == 0.0 {
+        return None;
+    }
+    // fidelity: corr_meas first requires both raw carrier and pseudorange in
+    // the frequency slot; otherwise neither corrected measurement exists. The
+    // legacy IGS lane keeps its pre-established independent L/P behavior here;
+    // changing that separate lane is outside this MADOCA slice.
+    if ppp.opt.correction == crate::ssr_meas::CORR_QZS_MADOCA && (o.l[f] == 0.0 || o.p[f] == 0.0) {
+        return None;
+    }
+    let sat = o.sat;
+    let base = if is_phase {
+        if o.l[f] == 0.0 {
+            return None;
+        }
+        o.l[f] * CLIGHT / freq - phw * CLIGHT / freq
+    } else {
+        if o.p[f] == 0.0 {
+            return None;
+        }
+        o.p[f]
+    };
+    if ppp.opt.correction == crate::ssr_meas::CORR_QZS_MADOCA {
+        let table = ssr?;
+        let idx = usize::try_from(sat - 1).ok()?;
+        let rec = table.get(idx)?;
+        let sys = mrtk_nav::satpos::satsys(sat).0;
+        let code = crate::ssr_meas::packed_obs_code(o.code[f]);
+        let corrected = crate::ssr_meas::corr_meas_madoca(rec, sys, code, base, base);
+        return if is_phase { corrected.l } else { corrected.p };
+    }
+    let noosb = std::env::var("PPP_NOOSB").is_ok();
+    Some(
+        base + if noosb {
+            0.0
+        } else {
+            ppp.osb_corr(sat, o.code[f], is_phase)
+        },
+    )
+}
+
 // fidelity: udpos_ppp kinematic-no-dynamics + first-epoch init
 thread_local! {
     static EPOCH_NO: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -261,7 +318,13 @@ fn udtrop(ppp: &mut Ppp, time: Gtime, rr0: &[f64; 3]) {
 /// fidelity: udiono_ppp — per-sat slant iono states initialized from the
 /// geometry-free code combination ionp = (P1-P2)/((f1/f1)²-(f1/f2)²);
 /// elevation-scaled process noise prn[1]/sin(el) afterwards.
-fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
+fn udiono(
+    ppp: &mut Ppp,
+    obs: &[&Obs],
+    sats: &[i32],
+    azels: &[[f64; 2]],
+    ssr: Option<&[mrtk_nav::has::Ssr]>,
+) {
     for (k, &sat) in sats.iter().enumerate() {
         let i = ii(sat);
         let o = obs[k];
@@ -298,8 +361,12 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             // input — osb_corr is zero when tables are empty, so both lanes are correct
             // through the same code path. DO NOT remove the correction (lane-mixup trap,
             // ledger 2026-12-19 session-2 entry supersedes the wrong inversion).
-            let p0 = o.p[0] + ppp.osb_corr(sat, o.code[0], false);
-            let p1 = o.p[1] + ppp.osb_corr(sat, o.code[1], false);
+            let Some(p0) = corrected_measurement(ppp, o, 0, f0, false, 0.0, ssr) else {
+                continue;
+            };
+            let Some(p1) = corrected_measurement(ppp, o, 1, f1, false, 0.0, ssr) else {
+                continue;
+            };
             let ionp = (p0 - p1) / denom;
             initx(&mut ppp.x, &mut ppp.p, ionp, VAR_ION, i);
             let slip = o.lli[0] & 1 != 0 || o.lli[1] & 1 != 0;
@@ -308,9 +375,13 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
             } else {
                 // fidelity: ssat.ionc — phase-derived iono in metres, negative sign per
                 // upstream; corrected phases per corr_meas
-                let l0 = o.l[0] * CLIGHT / f0 + ppp.osb_corr(sat, o.code[0], true);
-                let l1 = o.l[1] * CLIGHT / f1 + ppp.osb_corr(sat, o.code[1], true);
-                ppp.ssat[(sat - 1) as usize].ionc = -(l0 - l1) / denom;
+                let l0 = corrected_measurement(ppp, o, 0, f0, true, 0.0, ssr);
+                let l1 = corrected_measurement(ppp, o, 1, f1, true, 0.0, ssr);
+                ppp.ssat[(sat - 1) as usize].ionc = if let (Some(l0), Some(l1)) = (l0, l1) {
+                    -(l0 - l1) / denom
+                } else {
+                    0.0
+                };
             }
         } else {
             // fidelity: GAP_RESION=120 — reset the slant iono state after a long phase outage
@@ -347,8 +418,16 @@ fn udiono(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], azels: &[[f64; 2]]) {
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
             }
-            let l0c = o.l[0] * CLIGHT / f0 + ppp.osb_corr(sat, o.code[0], true);
-            let l1c = o.l[1] * CLIGHT / f1 + ppp.osb_corr(sat, o.code[1], true);
+            let l0c = corrected_measurement(ppp, o, 0, f0, true, 0.0, ssr);
+            let l1c = corrected_measurement(ppp, o, 1, f1, true, 0.0, ssr);
+            let Some(l0c) = l0c else {
+                ppp.ssat[(sat - 1) as usize].ionc = 0.0;
+                continue;
+            };
+            let Some(l1c) = l1c else {
+                ppp.ssat[(sat - 1) as usize].ionc = 0.0;
+                continue;
+            };
             let ionc = -(l0c - l1c) / denom;
             let prev = ppp.ssat[(sat - 1) as usize].ionc;
             if prev != 0.0 && std::env::var("PPP_NOSTEER").is_err() {
@@ -387,7 +466,7 @@ pub fn ppp_gfslip(ssat: &mut PppSsat, time: Gtime, g1: f64, thres: f64) -> bool 
 }
 
 /// fidelity: udbias_ppp core — process noise + init bias as L-P difference (IFLC v1: per freq non-iflc)
-fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
+fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has::Ssr]>) {
     let tt = ppp.tt.abs();
     // fidelity: udbias_ppp — the outage counter increments for EVERY satellite each epoch
     // (not just observed ones); it resets only when the satellite was actually used in the
@@ -475,8 +554,12 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32]) {
                 let freq = if f == 0 { f0 } else { f1 };
                 // fidelity: udbias_ppp — corr_meas corrected observations when OSB loaded
                 // (see udiono note on the lane-mixup trap)
-                let pf = o.p[f] + ppp.osb_corr(sat, o.code[f], false);
-                let lf = o.l[f] * CLIGHT / freq + ppp.osb_corr(sat, o.code[f], true);
+                let Some(pf) = corrected_measurement(ppp, o, f, freq, false, 0.0, ssr) else {
+                    continue;
+                };
+                let Some(lf) = corrected_measurement(ppp, o, f, freq, true, 0.0, ssr) else {
+                    continue;
+                };
                 // fidelity: same GPS-L1-referenced denominator as udiono_ppp
                 let ion =
                     (o.p[0] - o.p[1]) / ((FREQ1 / f0) * (FREQ1 / f0) - (FREQ1 / f1) * (FREQ1 / f1));
@@ -650,6 +733,7 @@ pub fn ppp_epoch(
     rr0: &[f64; 3],
     dtr: &[f64; NC],
     iono_corr: Option<&mrtk_nav::pppiono::PppIonoCorr>,
+    ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) -> Option<([f64; 3], u8)> {
     let n = obs.len();
     if n < 4 {
@@ -705,8 +789,8 @@ pub fn ppp_epoch(
     // slip flags in udbias, and udiono's steering reads them in the SAME epoch, so a
     // cycle-slip jump never contaminates the iono state. (ordering inversion was the
     // root cause of the ep52+ iono divergence; ledger session 16-17)
-    udbias(ppp, obs, &sats);
-    udiono(ppp, obs, &sats, &azels);
+    udbias(ppp, obs, &sats, ssr);
+    udiono(ppp, obs, &sats, &azels, ssr);
     // fidelity: upstream pppos iteration — each iteration restarts from the pre-epoch state
     // copy and applies ONE filter update; the loop only repeats when postfit residual rejection
     // excludes another satellite (worst-first, one per iteration). It is an outlier-exclusion
@@ -718,7 +802,8 @@ pub fn ppp_epoch(
     for _iter in 0..MAX_ITER {
         xp.copy_from_slice(&ppp.x);
         pp.copy_from_slice(&ppp.p);
-        let (nv, v, h, r, _pos_ecef) = ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc, iono_corr);
+        let (nv, v, h, r, _pos_ecef) =
+            ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc, iono_corr, ssr);
         if std::env::var("PPP_DEBUG").is_ok() {
             let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
             eprintln!("ppp iter nv={} vmax={:.2} x0={:.2}", nv, vmax, xp[0]);
@@ -804,14 +889,15 @@ pub fn ppp_epoch(
         if let Ok(mc) = std::env::var("PPP_MULTI") {
             for _ in 0..mc.parse::<usize>().unwrap_or(0) {
                 let (nvx, vx, hx, rx, _) =
-                    ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc, iono_corr);
+                    ppp_res(ppp, true, obs, rs, dts, &xp, &mut exc, iono_corr, ssr);
                 if nvx == 0 || !filter_update(&mut xp, &mut pp, &hx, &vx, &rx, nvx) {
                     break;
                 }
             }
         }
         // postfit residuals — ppp_res excludes the worst outlier satellite and reports failure
-        let (nv2, _v2, _h2, _r2, _) = ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc, iono_corr);
+        let (nv2, _v2, _h2, _r2, _) =
+            ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc, iono_corr, ssr);
         if nv2 > 0 {
             ok = true;
             break;
@@ -930,8 +1016,17 @@ pub fn ppp_epoch(
     };
     let mut ar_valid = false;
     if ret > 0 {
-        let (nv9, _v9, _h9, _r9, _) =
-            ppp_res(ppp, false, obs, rs, dts, &xp, &mut exc.clone(), iono_corr);
+        let (nv9, _v9, _h9, _r9, _) = ppp_res(
+            ppp,
+            false,
+            obs,
+            rs,
+            dts,
+            &xp,
+            &mut exc.clone(),
+            iono_corr,
+            ssr,
+        );
         if nv9 > 0 {
             ppp.xa.copy_from_slice(&xp);
             ppp.pa.copy_from_slice(&pp);
@@ -1331,6 +1426,7 @@ fn ppp_res(
     x: &[f64],
     exc: &mut [bool],
     iono_corr: Option<&mrtk_nav::pppiono::PppIonoCorr>,
+    ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>, [f64; 3]) {
     let n = obs.len();
     // fidelity: upstream ppppos tidecorr path — tidedisp displaces the receiver
@@ -1390,6 +1486,26 @@ fn ppp_res(
         let ztd_state = x[it()];
         let dtrp = m_h * zhd + m_w * (ztd_state - zhd);
         let (sat_sys0, _) = mrtk_nav::satpos::satsys(sat);
+        // fidelity: corr_meas returns no-sufficient-data unless the first
+        // iono-free pair has both corrected carrier and pseudorange. upstream
+        // ppp_res then skips the whole satellite even in uncombined IONOOPT_EST;
+        // this is not merely per-row drop semantics.
+        if ppp.opt.correction == crate::ssr_meas::CORR_QZS_MADOCA {
+            let mut pair_complete = true;
+            for f in 0..2 {
+                let freq = freq_of(ppp, sat_sys0, sat, f);
+                let phw = ppp.ssat[(sat - 1) as usize].phw;
+                let l = corrected_measurement(ppp, o, f, freq, true, phw, ssr).unwrap_or(0.0);
+                let p = corrected_measurement(ppp, o, f, freq, false, 0.0, ssr).unwrap_or(0.0);
+                if l == 0.0 || p == 0.0 {
+                    pair_complete = false;
+                    break;
+                }
+            }
+            if !pair_complete {
+                continue;
+            }
+        }
         for j in 0..NFREQ * 2 {
             let f = j / 2;
             let is_phase = j % 2 == 0;
@@ -1400,48 +1516,29 @@ fn ppp_res(
             if freq == 0.0 {
                 continue;
             }
-            // fidelity: corr_meas OSB application — satellite code bias to pseudorange,
-            // satellite phase bias to carrier (stored negated at load; plain add here).
-            // Removing the satellite phase bias makes the float ambiguity integer-recoverable
-            let osb_corr = |phase: bool| -> f64 {
-                let tbl = if phase { &ppp.osb_phase } else { &ppp.osb_code };
-                let cc = o.code[f];
-                for &(s2, c2, b) in tbl.iter() {
-                    // osb code is 3 bytes (e.g. C1C); obs packs the two suffix chars (1C)
-                    if s2 == sat && c2[1] as u16 == (cc >> 8) && c2[2] as u16 == (cc & 0xff) {
-                        return b;
-                    }
-                }
+            // fidelity: corr_meas — OSB for the IGS lane, MADOCA SSR biases and
+            // validity drops for correction=qzs-madoca. corrected_measurement returns
+            // upstream's zeroed-measurement state as None.
+            let phw = if is_phase {
+                ppp.ssat[(sat - 1) as usize].phw
+            } else {
                 0.0
             };
-            // fidelity: corr_meas applies satellite OSB whenever loaded; empty tables
-            // yield zero correction, so float (no-bia inputs) and AR lanes share this path
-            let noosb = std::env::var("PPP_NOOSB").is_ok();
+            let Some(meas) = corrected_measurement(ppp, o, f, freq, is_phase, phw, ssr) else {
+                continue;
+            };
             if std::env::var("PPP_OSBDBG").is_ok() && EPOCH_NO.with(|e| e.get()) == 60 {
                 let cc = o.code[f];
                 eprintln!(
-                    "osbdbg sat{} f{} code={}{} phase={} corr={:.4}",
+                    "osbdbg sat{} f{} code={}{} phase={} meas={:.4}",
                     sat,
                     f,
                     (cc >> 8) as u8 as char,
                     (cc & 0xff) as u8 as char,
                     is_phase,
-                    osb_corr(is_phase)
+                    meas
                 );
             }
-            let meas = if is_phase {
-                if o.l[f] == 0.0 {
-                    continue;
-                }
-                // fidelity: corr_meas — windup correction phw*CLIGHT/freq subtracted
-                o.l[f] * CLIGHT / freq - ppp.ssat[(sat - 1) as usize].phw * CLIGHT / freq
-                    + if noosb { 0.0 } else { osb_corr(true) }
-            } else {
-                if o.p[f] == 0.0 {
-                    continue;
-                }
-                o.p[f] + if noosb { 0.0 } else { osb_corr(false) }
-            };
             let ccoef = iono_coef(freq, is_phase);
             let dion = if x[ii(sat)] != 0.0 {
                 x[ii(sat)]

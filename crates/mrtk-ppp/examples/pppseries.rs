@@ -385,9 +385,9 @@ fn main() {
                 ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
             }
         }
-        if let Some((rr, qfix)) =
-            ppp_epoch(&mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr, None)
-        {
+        if let Some((rr, qfix)) = ppp_epoch(
+            &mut ppp, time, &used, &rs, &vels, &dts, &rr0, &dtr, None, None,
+        ) {
             last_time = Some(time);
             prev_sol = Some((rr, ppp.x[mrtk_ppp::ppp::ic(0)]));
             if let Ok(target) = std::env::var("PPP_DUMP_AT") {

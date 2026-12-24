@@ -4,4 +4,5 @@ pub mod astro;
 pub mod atmos;
 pub mod geoid;
 pub mod satant;
+pub mod ssrpos;
 pub mod tides;
