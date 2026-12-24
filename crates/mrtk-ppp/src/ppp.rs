@@ -68,6 +68,7 @@ pub fn ib(sat: i32, f: usize) -> usize {
     NR + MAXSAT * f + (sat as usize) - 1
 }
 
+#[derive(Clone)]
 pub struct PppOptions {
     pub elmin: f64,
     pub err: [f64; 8],
@@ -92,6 +93,8 @@ pub struct PppOptions {
     /// correction source — fidelity subset: 1=IGS precise products, 3=MADOCA SSR.
     /// The existing postprocessing lane is IGS and remains the default.
     pub correction: i32,
+    /// per-solver signal plan — fidelity: opt.sigplan/nav.sigplan use in sat2freq
+    pub sigplan: mrtk_io::sigplan::SigPlan,
 }
 
 impl Default for PppOptions {
@@ -109,6 +112,7 @@ impl Default for PppOptions {
             ionocorr: false,
             pppopt: String::new(),
             correction: crate::ssr_meas::CORR_IGS,
+            sigplan: mrtk_io::sigplan::SigPlan::default_layout(),
         }
     }
 }
@@ -138,7 +142,7 @@ pub struct PppSsat {
 }
 
 pub struct Ppp {
-    /// GLONASS FDMA channel per satellite (0 for non-GLO) — driver fills per epoch
+    /// GLONASS FDMA channel per satellite in upstream nav.glo_fcn units (frq+8; 0 unknown) — driver fills per epoch
     pub glo_fcn: [i32; MAXSAT],
     /// satellite OSB corrections in metres, stored NEGATED per upstream udsatcb/udsatpb
     /// so application is a plain add. key: (sat, [u8;3] code) — fidelity: nav->osb.scb/spb
@@ -331,8 +335,8 @@ fn udiono(
         // per-system slot frequencies — the iono-free denominator is the system's own
         // pair ratio (reduces to FREQ1/FREQ2 for GPS)
         let sys = mrtk_nav::satpos::satsys(sat).0;
-        let f0 = freq_of(ppp, sys, sat, 0);
-        let f1 = freq_of(ppp, sys, sat, 1);
+        let f0 = freq_of_obs(ppp, sys, sat, o, 0);
+        let f1 = freq_of_obs(ppp, sys, sat, o, 1);
         if f0 == 0.0 || f1 == 0.0 {
             if std::env::var("PPP_PROBE").is_ok() {
                 eprintln!(
@@ -482,8 +486,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
     for (k, &sat) in sats.iter().enumerate() {
         let o = obs[k];
         let sys = mrtk_nav::satpos::satsys(sat).0;
-        let f0 = freq_of(ppp, sys, sat, 0);
-        let f1 = freq_of(ppp, sys, sat, 1);
+        let f0 = freq_of_obs(ppp, sys, sat, o, 0);
+        let f1 = freq_of_obs(ppp, sys, sat, o, 1);
         // fidelity: detslp_gf — geometry-free phase jump detection (thresslip=0.05m default);
         // a jump marks slip on both frequencies, resetting the biases below
         let mut gf_slip = false;
@@ -1351,6 +1355,15 @@ pub fn filter_update(
 /// carrier frequency of a system+slot under the default signal plan.
 /// fidelity: sat2freq/freq_num2freq chain — GLONASS adds the per-satellite FDMA
 /// channel offset (dfrq*fcn); other systems are plan constants.
+fn glo_fcn_raw(ppp: &Ppp, sat: i32) -> i32 {
+    let v = ppp.glo_fcn[(sat - 1).max(0) as usize % MAXSAT];
+    if v > 0 {
+        v - 8
+    } else {
+        0
+    }
+}
+
 pub fn freq_of(ppp: &Ppp, sys: NavSys, sat: i32, slot: usize) -> f64 {
     use mrtk_io::sigplan::*;
     let bits = match sys {
@@ -1364,11 +1377,41 @@ pub fn freq_of(ppp: &Ppp, sys: NavSys, sat: i32, slot: usize) -> f64 {
     };
     let fn_ = freq_idx2freq_num(bits, slot, None);
     let fcn = if sys == NavSys::Glo {
-        ppp.glo_fcn[(sat - 1).max(0) as usize % MAXSAT]
+        glo_fcn_raw(ppp, sat)
     } else {
         0
     };
     freq_num2freq(bits, fn_, fcn, None)
+}
+
+/// fidelity: sat2freq in the corr_meas chain — the observed code determines
+/// the carrier frequency. Realtime rows enter PPP through packed RINEX codes;
+/// absent/unknown codes have no frequency upstream, even when the nominal slot
+/// would imply one.
+pub fn freq_of_obs(ppp: &Ppp, sys: NavSys, sat: i32, o: &Obs, slot: usize) -> f64 {
+    use mrtk_io::sigplan::*;
+    let bits = match sys {
+        NavSys::Gps => SYS_GPS,
+        NavSys::Glo => SYS_GLO,
+        NavSys::Gal => SYS_GAL,
+        NavSys::Qzs => SYS_QZS,
+        NavSys::Sbs => SYS_SBS,
+        NavSys::Cmp => SYS_CMP,
+        NavSys::Irn => SYS_IRN,
+    };
+    let code = crate::ssr_meas::packed_obs_code(o.code[slot]);
+    if code == 0 {
+        return 0.0;
+    }
+    if sys == NavSys::Glo && ppp.glo_fcn[(sat - 1).max(0) as usize % MAXSAT] <= 0 {
+        return 0.0;
+    }
+    let fcn = if sys == NavSys::Glo {
+        glo_fcn_raw(ppp, sat)
+    } else {
+        0
+    };
+    code2freq(bits, code, fcn, Some(&ppp.opt.sigplan))
 }
 
 fn iono_coef(freq: f64, is_phase: bool) -> f64 {
@@ -1493,7 +1536,7 @@ fn ppp_res(
         if ppp.opt.correction == crate::ssr_meas::CORR_QZS_MADOCA {
             let mut pair_complete = true;
             for f in 0..2 {
-                let freq = freq_of(ppp, sat_sys0, sat, f);
+                let freq = freq_of_obs(ppp, sat_sys0, sat, o, f);
                 let phw = ppp.ssat[(sat - 1) as usize].phw;
                 let l = corrected_measurement(ppp, o, f, freq, true, phw, ssr).unwrap_or(0.0);
                 let p = corrected_measurement(ppp, o, f, freq, false, 0.0, ssr).unwrap_or(0.0);
@@ -1512,7 +1555,7 @@ fn ppp_res(
             // fidelity: sat2freq — per-system (and per-GLONASS-channel FDMA) frequency;
             // hardcoded GPS FREQ1/FREQ2 scaled GLO carrier phases wrong by up to 1.9%
             // (range-rate-proportional error, not absorbable by the ambiguity state)
-            let freq = freq_of(ppp, sat_sys0, sat, f);
+            let freq = freq_of_obs(ppp, sat_sys0, sat, o, f);
             if freq == 0.0 {
                 continue;
             }

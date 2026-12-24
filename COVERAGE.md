@@ -12,7 +12,7 @@ upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判�
 | claslib_ssr2obs/ssr2osr | 8 | ❌ 生成侧未移植（规格在 NFREQ3_PLAN.md） |
 | rtkrcv/rtkrcv_rt 实时 | 60 | ❌ 实时回放框架未建（最大单项缺口） |
 | igs_ppp/igs | 36 | 🟡 主干复现——变体未逐项 |
-| madoca | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 的 const_iono_corr core+prefit integration 与 generic satpos_ssr/SSR corr_meas primitives 已落地，realtime shell/sigplan conversion 与集成 harness 未建 |
+| madoca | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 的 const_iono_corr core+prefit integration 与 generic satpos_ssr/SSR corr_meas primitives 与 realtime code conversion 已落地，realtime shell/satposs orchestration 与集成 harness 未建 |
 | has | 11 | ❌ 同上 |
 | b2b | 5 | ❌ 同上 |
 | pvs/recvbias/misc | ~10 | ❌ 未启动 |

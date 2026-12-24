@@ -94,6 +94,12 @@ pub fn code2obs(code: u8) -> &'static str {
     OBSCODES[code as usize]
 }
 
+/// fidelity: code2freq — the frequency of the observed code's own band,
+/// gated by whether that band exists in the signal plan.
+pub fn code2freq(sys: u32, code: u8, fcn: i32, plan: Option<&SigPlan>) -> f64 {
+    freq_num2freq(sys, code2freq_num(code), fcn, plan)
+}
+
 /// frequency digit of an obs code. fidelity: code2freq_num
 pub fn code2freq_num(code: u8) -> i32 {
     let obs = code2obs(code);

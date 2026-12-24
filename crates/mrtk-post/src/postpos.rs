@@ -667,7 +667,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         }
         for o in &used {
             if let Some(g) = nav.geph_for(o.sat, o.time) {
-                ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
+                ppp.glo_fcn[(o.sat - 1) as usize] = g.frq + 8;
             }
         }
         if let Some((rr, _q)) = ppp_epoch(

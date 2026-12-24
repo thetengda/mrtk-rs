@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP observation/code conversion fidelity（12-24——task62/第三十九刀落地）
+
+- `mrtk-rtksvr::ppp_realtime::obsd_to_ppp_obs` 落地 realtime `obsd_t`→RINEX-facing PPP row conversion。upstream 当前 `mrtk_sigplan_resolve` 是 engine-slot identity，因此 conversion 不做 slot remapping；按 `nf` 复制前 nf 个 slot，OBSCODES index→packed two-character code，SNR 按 `SNR_UNIT` 回 dB-Hz，L/P/D/LLI/rcv/time 守恒
+- `mrtk-ppp` 新增 `PppOptions.sigplan` 与 `freq_of_obs`：频率由 observed code 所属 band 经 upstream `sat2freq/code2freq` 逻辑决定，并由 configured signal plan gate；不再用 slot nominal frequency 替代。upstream direct probe oracle：GPS slot1 observed L5X default plan `1176450000.000`、L1+L2 trimmed plan `0.000`、L2W trimmed plan `1227600000.000`；GLONASS unknown FDMA channel `0.000`、upstream shifted `fcn+8=8/9` 时 `1602000000.000/1602562500.000`。Rust red-green tests 同值
+- red-green 证据：新增 test 初版因 `mrtk_rtksvr::ppp_realtime`、`PppOptions.sigplan`、`freq_of_obs` 不存在编译失败（E0432/E0609/E0599）；落地后 synthetic conversion 与真实 `malib_sbf_posseed.sbf` sigcfg rows 均绿。真实 rows 验证 GPS L2W/GLO L2C/GAL L5Q/QZS L5Q packed conversion 且 slots 不重排
+- conservation：mrtk-ppp suite 绿，aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）
+- 本刀范围仍不含 `satposs` SSR transmission-time orchestration、persistent realtime PPP shell、`PrcOpt.sigplan→PppOptions` start-time mapping 与 LG290P oracle replay
+
 ## MADOCA generic SSR positioning primitives fidelity（12-23——task59/第三十八刀落地）
 
 - upstream generic `satpos_ssr` 已移植为 `mrtk-models::ssrpos::satpos_ssr`：broadcast position/velocity/clock 使用 upstream `ephpos` 1ms finite-difference lane；iod consistency 先于 age gate；default 60s、service UDI cap 120s、B2B clock 30s、PVS 100s、high-rate clock 10s；interpolation 在 UDI half-interval shift 后执行；RAC correction、COM satellite antenna offset、broadcast-clock recompute/relativity、`var_urassr` 与 invalid correction magnitude gates 均按 upstream 顺序

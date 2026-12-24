@@ -8,6 +8,7 @@ pub mod config;
 pub mod decode;
 pub mod lifecycle;
 pub mod position;
+pub mod ppp_realtime;
 pub mod rcvcmd;
 pub mod rcvevent;
 pub mod svr;

@@ -382,7 +382,7 @@ fn main() {
         // GLONASS FDMA channels per satellite — fidelity: sat2freq geph.frq lookup
         for o in &used {
             if let Some(g) = nav.geph_for(o.sat, o.time) {
-                ppp.glo_fcn[(o.sat - 1) as usize] = g.frq;
+                ppp.glo_fcn[(o.sat - 1) as usize] = g.frq + 8;
             }
         }
         if let Some((rr, qfix)) = ppp_epoch(

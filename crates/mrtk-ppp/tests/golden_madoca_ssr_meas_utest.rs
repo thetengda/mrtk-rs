@@ -335,3 +335,67 @@ fn ppp_epoch_consumes_madoca_ssr_bias_and_empty_store_drops_measurements() {
         "empty MADOCA SSR store drops every measurement upstream-style"
     );
 }
+
+#[test]
+fn ppp_frequency_comes_from_observed_code_and_signal_plan() {
+    use mrtk_io::sigplan::{set_obsdef, SigPlan, SYS_GPS};
+    use mrtk_ppp::ppp::freq_of_obs;
+
+    let pack = |s: &str| {
+        let b = s.as_bytes();
+        (b[0] as u16) << 8 | b[1] as u16
+    };
+    let mut o = Obs::default();
+    o.sat = 1;
+    o.code[0] = pack("1C");
+    o.code[1] = pack("5X");
+    let mut opt = PppOptions::default();
+    let ppp = Ppp::new(opt.clone());
+    let f = freq_of_obs(&ppp, NavSys::Gps, 1, &o, 1);
+    assert!(
+        (f - 1.17645e9).abs() < 1.0,
+        "upstream sat2freq uses the observed L5X code, not slot-1 nominal L2: {f}"
+    );
+
+    let mut plan = SigPlan::default_layout();
+    set_obsdef(&mut plan, SYS_GPS, &[1, 2, 0, 0, 0, 0, 0]);
+    opt.sigplan = plan;
+    let ppp = Ppp::new(opt);
+    assert_eq!(
+        freq_of_obs(&ppp, NavSys::Gps, 1, &o, 1),
+        0.0,
+        "a band outside the configured signal plan has no frequency upstream"
+    );
+}
+
+#[test]
+fn glo_frequency_requires_upstream_shifted_fdma_channel() {
+    use mrtk_io::sig::satno;
+    use mrtk_ppp::ppp::freq_of_obs;
+
+    let pack = |s: &str| {
+        let b = s.as_bytes();
+        (b[0] as u16) << 8 | b[1] as u16
+    };
+    let sat = satno(NavSys::Glo, 1);
+    assert_eq!(sat, 33);
+    let mut o = Obs::default();
+    o.sat = sat;
+    o.code[0] = pack("1C");
+    let mut ppp = Ppp::new(PppOptions::default());
+    assert_eq!(
+        freq_of_obs(&ppp, NavSys::Glo, sat, &o, 0),
+        0.0,
+        "upstream oracle glo_l1c_unknown=0.000: channel zero must not silently mean nominal FDMA channel zero"
+    );
+    ppp.glo_fcn[(sat - 1) as usize] = 8;
+    assert!(
+        (freq_of_obs(&ppp, NavSys::Glo, sat, &o, 0) - 1.602e9).abs() < 1.0,
+        "upstream oracle glo_l1c_fcn0=1602000000.000"
+    );
+    ppp.glo_fcn[(sat - 1) as usize] = 9;
+    assert!(
+        (freq_of_obs(&ppp, NavSys::Glo, sat, &o, 0) - 1.6025625e9).abs() < 1.0,
+        "upstream oracle glo_l1c_fcn1=1602562500.000"
+    );
+}
