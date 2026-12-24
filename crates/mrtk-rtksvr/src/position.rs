@@ -754,6 +754,7 @@ impl RtkSvr {
         // snapshot. This warmup propagates the kinematic position/iono/trop/bias
         // states from the first epochs instead of cold-seeding the filter at the
         // first correction-valid epoch.
+        self.consume_clas_filreset();
         let (outc0, corr_gap_bridge) = {
             let Some(engine) = self.ppprtk_engine.as_mut() else {
                 self.sol.stat = SOLQ_NONE;
@@ -786,11 +787,12 @@ impl RtkSvr {
         /* fidelity: upstream fetches every active L6 channel with OR semantics,
         then hands both channel-owned zdres lanes to merge ddres. */
         let mut epochs = Vec::new();
-        let mut corr_facility = [-1i32; 2];
-        for (ch, facility_slot) in corr_facility.iter_mut().enumerate().take(nch) {
+        let mut correction_ready = [false; 2];
+        for (ch, ready) in correction_ready.iter_mut().enumerate().take(nch) {
             if !self.prepare_clas_correction(ch, [pos[0], pos[1]], t) {
                 continue;
             }
+            *ready = true;
             let Some((corr, grid)) = self.clas_correction_snapshot(ch) else {
                 continue;
             };
@@ -826,7 +828,6 @@ impl RtkSvr {
                 )
             };
             if let Some(epoch) = epoch {
-                *facility_slot = corr.facility;
                 epochs.push((ch, epoch));
             }
         }
@@ -842,9 +843,12 @@ impl RtkSvr {
         for (ch, epoch) in epochs {
             ch_epochs[ch] = Some(epoch);
         }
+        if correction_ready.iter().take(nch).any(|ready| *ready) {
+            self.check_clas_facility(nch);
+        }
         let merge_ready =
             self.prcopt.l6mrg != 0 && ch_epochs[0].is_some() && ch_epochs[1].is_some();
-        let same_facility = corr_facility[0] == corr_facility[1];
+        let same_facility = self.clas_same_facility();
         let first_epoch = if merge_ready {
             ch_epochs[0].as_ref().unwrap()
         } else {
@@ -993,6 +997,71 @@ impl RtkSvr {
             refid,
         };
         true
+    }
+
+    /// fidelity: check_clas_facility. Only a live current correction carries a
+    /// facility id; a missing channel keeps its last value so a correction gap
+    /// is not mistaken for another facility change.
+    fn check_clas_facility(&mut self, nch: usize) {
+        let Some(channels) = self.clas.as_ref() else {
+            return;
+        };
+        for ch in 0..nch.min(channels.len()).min(2) {
+            if !channels[ch].current.in_use {
+                continue;
+            }
+            let facility = channels[ch].current.facility;
+            if self.clas_lastfac[ch] != facility {
+                if self.clas_lastfac[ch] != -1 {
+                    self.clas_filreset = true;
+                }
+                self.clas_lastfac[ch] = facility;
+            }
+        }
+    }
+
+    /// fidelity: check_same_fac. A cleared/missing current snapshot falls back
+    /// to clas_lastfac; when no facility has ever been observed the zeroed
+    /// current entry is used, exactly as upstream's conditional expression.
+    fn clas_same_facility(&self) -> bool {
+        let Some(channels) = self.clas.as_ref() else {
+            return false;
+        };
+        let mut fac = [0; 2];
+        for ch in 0..2 {
+            let current = channels
+                .get(ch)
+                .map(|c| (c.current.in_use, c.current.facility))
+                .unwrap_or((false, 0));
+            fac[ch] = if current.0 || self.clas_lastfac[ch] < 0 {
+                current.1
+            } else {
+                self.clas_lastfac[ch]
+            };
+        }
+        fac[0] == fac[1]
+    }
+
+    /// fidelity: nav.filreset is set after correction retrieval in the epoch
+    /// that detects a facility change, but the filter reset itself happens at
+    /// the next rover epoch before udstate. Upstream zeroes x only; covariance
+    /// is rebuilt through the x==0 initialization paths.
+    fn consume_clas_filreset(&mut self) {
+        if !self.clas_filreset {
+            return;
+        }
+        if let Some(engine) = self.ppprtk_engine.as_mut() {
+            if self.prcopt.dynamics != 0 {
+                engine.x.fill(0.0);
+            } else {
+                for v in engine.x.iter_mut().skip(engine.layout.np) {
+                    *v = 0.0;
+                }
+            }
+            engine.sol.stat = mrtk_ppprtk::engine::SOLQ_FLOAT;
+            engine.tupd_gps_s = 0.0;
+        }
+        self.clas_filreset = false;
     }
 
     /// fidelity: clas_nmea_refid over the active current-correction channels
@@ -1172,6 +1241,89 @@ mod tests {
         assert_eq!(svr.current_clas_refid(2), 313);
         svr.clas.as_mut().unwrap()[1].current.facility = 3;
         assert_eq!(svr.current_clas_refid(2), 319);
+    }
+
+    #[test]
+    fn clas_samefac_uses_last_known_facility_when_current_is_missing() {
+        /* upstream check_same_fac reads the last live facility for a channel whose
+        failed current snapshot was cleared. A correction gap must not collapse
+        into the zero-initialized default facility. */
+        let mut svr = RtkSvr::new();
+        let mut ch0 = mrtk_clas::dispatch::ChannelState::default();
+        ch0.current.in_use = true;
+        ch0.current.facility = 3;
+        let mut ch1 = mrtk_clas::dispatch::ChannelState::default();
+        ch1.current.in_use = true;
+        ch1.current.facility = 3;
+        svr.clas = Some(vec![ch0, ch1]);
+        svr.check_clas_facility(2);
+        assert!(svr.clas_same_facility());
+
+        svr.clas.as_mut().unwrap()[1].current = mrtk_clas::corr::ClasCorr::default();
+        assert!(
+            svr.clas_same_facility(),
+            "channel 1 still contributes last facility 3 while its current snapshot is absent"
+        );
+
+        svr.clas.as_mut().unwrap()[0].current.facility = 4;
+        svr.check_clas_facility(2);
+        assert!(
+            !svr.clas_same_facility(),
+            "live channel-0 facility 4 differs from channel 1's last facility 3"
+        );
+    }
+
+    #[test]
+    fn clas_facility_change_sets_filreset_and_missing_channel_keeps_memory() {
+        let mut svr = RtkSvr::new();
+        let mut ch0 = mrtk_clas::dispatch::ChannelState::default();
+        ch0.current.in_use = true;
+        ch0.current.facility = 3;
+        let mut ch1 = mrtk_clas::dispatch::ChannelState::default();
+        ch1.current.in_use = true;
+        ch1.current.facility = 3;
+        svr.clas = Some(vec![ch0, ch1]);
+
+        svr.check_clas_facility(2);
+        assert!(
+            !svr.clas_filreset,
+            "the first observed facility only initializes clas_lastfac"
+        );
+        svr.clas.as_mut().unwrap()[1].current.facility = 4;
+        svr.check_clas_facility(2);
+        assert!(svr.clas_filreset, "facility 3→4 schedules the filter reset");
+        assert_eq!(svr.clas_lastfac, [3, 4]);
+
+        svr.clas_filreset = false; // consumed by the next rover epoch
+        svr.clas.as_mut().unwrap()[1].current = mrtk_clas::corr::ClasCorr::default();
+        svr.check_clas_facility(2);
+        assert!(
+            !svr.clas_filreset,
+            "a channel without current corrections neither changes nor clears the memory"
+        );
+        assert_eq!(svr.clas_lastfac, [3, 4]);
+    }
+
+    #[test]
+    fn pending_clas_filreset_zeroes_nonposition_states_before_time_update() {
+        let mut svr = RtkSvr::new();
+        let mut engine = mrtk_ppprtk::engine::PppRtkEngine::new(1, false, 0);
+        engine.x.fill(1.0);
+        engine.tupd_gps_s = 100.0;
+        engine.sol.stat = mrtk_ppprtk::engine::SOLQ_FIX;
+        svr.ppprtk_engine = Some(engine);
+        svr.clas_filreset = true;
+
+        svr.consume_clas_filreset();
+        let engine = svr.ppprtk_engine.as_ref().unwrap();
+        assert_eq!(engine.x[..3], [1.0, 1.0, 1.0]);
+        assert!(
+            engine.x[3..].iter().all(|v| *v == 0.0),
+            "static mode preserves position but resets iono/trop/bias states"
+        );
+        assert_eq!(engine.tupd_gps_s, 0.0);
+        assert_eq!(engine.sol.stat, mrtk_ppprtk::engine::SOLQ_FLOAT);
+        assert!(!svr.clas_filreset);
     }
 
     #[test]

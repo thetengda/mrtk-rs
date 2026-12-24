@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime 2ch facility lifecycle fidelity（12-24——task73/第一小步落地）
+
+- implementation：rtksvr 现在携带 server/filter-lifecycle scoped `clas_lastfac[2]` 与 `clas_filreset`，替代 upstream `prtk_ctx` file-static lifetime；server-scoped 是有意结构差异，语义上仍只在 live `current` correction 上更新 facility memory。无 current 的 channel 不参与更新也不清除 memory
+- same-facility：`check_same_fac` 已按 upstream 落地——current 缺失时回退 `clas_lastfac`，若从未观察过 facility 才读 zeroed current；因此 correction gap 不会把 default facility 0 错判成新 facility
+- filreset：facility 变化只在非首次 observation 时置位；reset 在下一 rover epoch 的 `udstate` 前消费，static mode 保留 position、清零后续 iono/trop/bias states，dynamics mode 清零全部 x，并清 `tupd`/置 engine solution FLOAT。upstream 只清 x、由 x==0 initialization paths 重建 covariance 的 ownership 保持不变
+- red-green：三个 module seam tests 先 compile-red（samefac fallback、filreset scheduling、next-epoch state reset），落地后 5/5 focused rtksvr clas tests 通过；真实 120s 2ch oracle 与 aligned raw replay regression 守恒
+- verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 462 passed, 0 failed）
+- boundary：upstream OR retrieval 的 silent-channel skip、failed-channel `clear_current`、all-channel backup bridge 与 shared-grid writeback 仍未完整；multi-channel phase-discontinuity reset、`pbreset` nonlinear reassembly compensation、per-channel `pbslip` age/persistent lifecycle、union ordering 与 full-hour official 2ch matrix 仍未完成。当前 clipped fixture same-facility，仍没有 different-facility real-data oracle
+
 ## realtime 2ch use_ch phase-bias lifecycle fidelity（12-24——task71/第四刀落地）
 
 - adjudication：`pch` 不是 approximation。upstream `clas_osr_zdres` 对每个进入 assembly 的卫星即使单行频率无效也分别给 phase/code 增加 `nf`，因此 `nvtmp=2*nf*assembled_satellites`；两通道 `nf` 相同，Rust 比较 assembled satellite counts 是 exact upstream priority comparison。该文档性边界已关闭

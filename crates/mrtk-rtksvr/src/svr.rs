@@ -144,6 +144,15 @@ pub struct RtkSvr {
     pub nav_ssr_ch: Vec<Ssr>,
     /// upstream nav.facility[ch] for CLAS correction snapshots
     pub clas_facility: [i32; 2],
+    /// upstream prtk_ctx-static clas_lastfac[ch]. Rust scopes the persistent
+    /// facility memory to the server/filter lifecycle rather than the process.
+    /// -1 means no facility has been observed; channels without current
+    /// corrections keep their last value for check_same_fac.
+    pub clas_lastfac: [i32; 2],
+    /// upstream nav.filreset as set by check_clas_facility. The reset is
+    /// consumed at the next rover epoch before udstate, not in the epoch that
+    /// detects the facility change.
+    pub clas_filreset: bool,
     /// CLAS channel decode state. Upstream allocates clas_ctx only for
     /// PPP-RTK/L6 configurations; Rust keeps the same lazy Option rather than
     /// making every server carry the large atmospheric/bank state
@@ -281,6 +290,8 @@ impl RtkSvr {
             nav: Nav::default(),
             nav_ssr_ch: vec![Ssr::default(); 2 * MAXSAT],
             clas_facility: [0; 2],
+            clas_lastfac: [-1; 2],
+            clas_filreset: false,
             clas: None,
             clas_router: mrtk_clas::route::ClasRouter::new(),
             mdciono: None,
