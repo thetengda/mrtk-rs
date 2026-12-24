@@ -239,6 +239,7 @@ impl RtkSvr {
         let ion = self.nav.ion_gps;
         // fidelity: estpos warm-starts only xyz from the previous solution;
         // receiver clock and inter-system offset states restart at zero each epoch
+        self.spp_x[..3].copy_from_slice(&self.sol.rr[..3]);
         self.spp_x[3..].fill(0.0);
         let prev = SppPrevSolution {
             time: self.sol.time,
@@ -995,6 +996,35 @@ pub const SPP_NX: usize = NX;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spp_seed_restarts_xyz_from_solution_and_clock_states_from_zero() {
+        /* fidelity: estpos initializes x[0..3] from sol->rr every epoch. The
+        realtime PPP lane therefore warm-starts from the previous PPP solution,
+        not from the stale pre-PPP SPP state retained in the solver scratch. */
+        let mut svr = RtkSvr::new();
+        svr.prcopt.mode = PMODE_PPP_KINEMA;
+        svr.prcopt.navsys = 1;
+        svr.prcopt.sateph = 0;
+        svr.sol.rr = [-3961911.0, 3348999.0, 3698215.0, 0.0, 0.0, 0.0];
+        svr.spp_x = [7.0; SPP_NX];
+        let mut obs = mrtk_rtcm::msm::Obs::default();
+        obs.n = 1;
+        obs.data[0].time = mrtk_core::time::Gtime {
+            sec: 1796365217,
+            frac: 0.0,
+        };
+        obs.data[0].sat = 1;
+        obs.data[0].rcv = 1;
+        obs.data[0].p[0] = 20_000_000.0;
+        assert!(!svr.spp_seed(&obs));
+        assert_eq!(svr.spp_x[..3], svr.sol.rr[..3]);
+        assert!(
+            svr.spp_x[3..].iter().all(|v| *v == 0.0),
+            "clock and inter-system states restart at zero: {:?}",
+            &svr.spp_x[..10]
+        );
+    }
 
     #[test]
     fn propagate_spp_ssat_copies_geometry_and_valid_single_bits() {

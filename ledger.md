@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP SPP warm-start fidelity（12-24——task68/第六十五刀落地）
+
+- root cause 定罪：upstream `estpos` 每历元用 fresh local `x`，只把 `sol->rr[0..3]` warm-start 进 xyz，receiver clock/inter-system states 全部从零重启。Rust rtksvr 虽持有 persistent solver scratch，却只清零 clock states、没有把 xyz 从上一历元 `sol.rr` 刷新；首个 PPP postfilter 解覆盖 `sol.rr` 后，第二历元仍用旧的 pre-PPP SPP 位置做 seed。direct SPP dump（GPST `1796365217`）init 三分量 upstream `-3961911.0755610503,3348999.2628501812,3698215.0416781060` vs Rust `-3961904.6195755466,3348992.3805542802,3698212.4095417317`，直接定罪首差来源
+- red-green：`spp_seed_restarts_xyz_from_solution_and_clock_states_from_zero` 先证 scratch xyz 保持 sentinel `7.0` 而非 previous solution，落地后通过；该 seam 用不可收敛单行观测检查 solver 入口所有权，不把 temporary dump instrumentation 提交进生产代码
+- matrix oracle：落地后 exact-time fdump 在 `1796365216`、`1796365217` 的完整 `x/v/H/R/P` 均与 upstream bitwise exact；`1796365233`（nv=120）的完整 `x/v/H/R/P` 也 bitwise exact。此前 `P` 已一致但 `x` clock/bias states 差 1-8e-9m 的现象由本根因解释
+- canonical realtime x2 oracle：LG290P 584/584 历元 `(Q,ns)`、lat/lon/height display 与六项 covariance display 全部零差；data rows（不含两行 header）与 canonical upstream output **byte-for-byte identical**（`diff tail -n +3` 无输出）。fresh upstream x2 repeat 已在此前证明与 x1 全 584 行一致，因此 x1 是该 lane canonical numeric oracle
+- upstream/Rust temporary dump instrumentation 已全部恢复；untracked probe examples 未提交。已知边界：`.pos` header 第二行列名 spacing 仍与 upstream 差几个空格，这是输出格式 fidelity 小项，不影响任何 numeric data field；另行收口，不反向稀释本刀 numeric parity 结论
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 446 passed, 0 failed）
+
 ## realtime PPP nutation arithmetic fidelity（12-24——task68/第六十四刀落地）
 
 - root cause 定罪：`eci2ecef` high-precision scan 在 realtime LG290P 时间窗内先暴露 3 类 bitwise divergence：row458 `U[3]` 差 1 bit 来自 Rust 将 upstream 106-row nutation series 反向累加；row89/829 残余 `U[3]/U[6]` 差 1 bit 来自 Rust 将 scaling 写成 `(dpsi*AS2R)*1e-4`，而 upstream 是 `dpsi*(1E-4*AS2R)`。row-by-row nutation probe 证明 `ang/sin/cos` 与未缩放累加序列已逐值一致，首差只发生在最终 scaling grouping
