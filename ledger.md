@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP phase-windup sun-frame fidelity（12-24——task68/第四十八刀落地）
+
+- 定罪根因：upstream `model_phw→sat_yaw` 用 `sunmoonpos(gpst2utc(time),erpv)` 的 **ECEF** 太阳位置，与卫星 ECEF position/velocity 同坐标系；Rust 原误用中间量 `sunmoonpos_eci`。坐标系旋转会把相位卷绕改出大 fractional-cycle 错误，且错误随时间/卫星几何缓慢变化，直接污染收敛段状态
+- direct upstream C probe/red-green：固定 `06:22:26` 几何下 upstream `model_phw=-0.078605147970965cy`；Rust 修前 `+0.455369151446931cy`，落地后 `<1e-12cy`。回归固定在 `golden_ppp_phw_utest`
+- LG290P corrected ordinal-slot residual oracle：落地后 `06:20:26`（首个30卫星 PPP epoch）120条 prefit residual/state decomposition 与 upstream level4 trace 在显示精度内全部一致（mean/max abs residual diff 均为 `0.0000m`；`cdtr/C` 精确，`dion/bias` 初值差 ≤1e-5m 显示噪声）。这证明 measurement/model 初始化链已闭合；后续 `06:22:26–42` 垂直 transient 主要转入 temporal update/correction-arrival scheduling 层
+- 重要判据纪律：该 oracle 文件使用 `x10` wall-clock replay。已观测到 MADOCA ST3 钟改正每个5s边界是否赶上当历元受 server-cycle/tick-burst 相位影响；这与 replay349 已登记的 realtime pacing artifact 同类。`06:22:26–42` 残余不作为纯滤波器缺陷定罪，需用 upstream/Rust 同速 x2 aligned oracle 分离 scheduling artifact
+- conservation/final local verification：aligned raw rover+CLAS realtime replay regression 守恒；temporary `PPP_SATPOSDUMP`/enhanced residual dump/ST3 debug instrumentation 均未提交，unttracked probe examples 仍未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 410 passed, 0 failed）
+
 ## realtime BDS generation/clock-state fidelity（12-24——task68/第四十七刀落地）
 
 - 定罪链：upstream 在 2026 BeiDou PRN reassignment 后用 `pos2-bds2prn` 显式配置判断 PRN1-18 是否 BDS-2，默认全是 BDS-3；LG290P oracle 只配置 `C09,C10`。Rust PPP 原硬编码 `prn<=18` 为 BDS-2，导致 C07/C08 错用从未估计的 BDS2 clock state（零值），而不是 BDS3 clock state（约14.2m）

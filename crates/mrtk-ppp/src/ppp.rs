@@ -674,7 +674,11 @@ fn norm3(a: [f64; 3]) -> f64 {
 /// nominal yaw steering; rs6 is satellite position+velocity (ECEF)
 fn sat_yaw(time: Gtime, rs6: &[f64; 6]) -> Option<([f64; 3], [f64; 3])> {
     use mrtk_core::coord::OMGE;
-    let (rsun, _rmoon) = mrtk_models::astro::sunmoonpos_eci(time_gpst2utc(time));
+    // fidelity: sat_yaw uses sunmoonpos() — the ECEF sun position in the same
+    // frame as the satellite orbit/velocity vectors. Using the intermediate
+    // ECI vector rotates the yaw frame and shifts phase windup by large
+    // fractional-cycle errors.
+    let (rsun, _rmoon, _) = mrtk_models::astro::sunmoonpos(time_gpst2utc(time), &[0.0; 3]);
     let rs = [rs6[0], rs6[1], rs6[2]];
     let mut ri = *rs6;
     ri[3] -= OMGE * ri[1];

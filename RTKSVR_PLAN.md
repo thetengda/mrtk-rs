@@ -136,6 +136,11 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第四十八刀状态（12-24 realtime PPP phase-windup sun-frame fidelity 落地）**：
+- upstream `sat_yaw` 使用 ECEF `sunmoonpos`，Rust 原误用 ECI intermediate vector；direct upstream probe oracle `-0.078605147970965cy` 下 Rust `+0.455369151446931cy→<1e-12cy`
+- LG290P `06:20:26` 首个30卫星 epoch 的120条 prefit residual/state decomposition 已与 upstream 显示精度全一致，measurement/model 初始化链闭合；剩余 `06:22:26–42` transient 转查 temporal update/correction-arrival scheduling
+- x10 replay 的5s ST3 correction-boundary catch-up 受 server-cycle/tick-burst 相位影响，属于已登记 wall-clock scheduling artifact 候选；upstream/Rust x2 aligned oracle 用于分离，不用单次 x10 transient 直接判滤波器罪
+
 **P2 第四十七刀状态（12-24 realtime BDS generation/clock-state fidelity 落地）**：
 - C07/C08 在 LG290P 配置中是 BDS-3，Rust PPP 原硬编码 PRN≤18 为 BDS-2 并误用零值 BDS2 clock state；改为 upstream `is_bds2prn` 配置语义后，`06:20:26` C07/C08 prefit 残差从约14.3m 偏差收至厘米级/毫秒级 display parity
 - `start_with_config`/`postpos` 现在应用 `bds2prn`；SPP receiver-clock column 同样区分 configured BDS2。red-green 覆盖 C07 默认 BDS3、C09/C10 configured BDS2
