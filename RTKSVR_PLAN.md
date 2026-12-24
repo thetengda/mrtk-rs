@@ -126,12 +126,18 @@
 - 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
 
 
+**realtime 2ch OR retrieval/shared-grid lifecycle（12-24——task73 第二小步落地）**：
+- upstream multi-channel correction-fetch prologue 已改为单次编排：shared grid selection、per-channel bank lookup fallback、merge silent-source skip、OR semantics、all-fresh-failure backup bridge、backup-current-before-clear 与 failed-channel `clear_current`
+- shared-grid ownership 已纠正：positioning 两通道消费 upstream `grid[0]`；decoder-owned channel1 grid 不被 overwrite。`backup_current` 把 shared grid 写入 per-channel `backup_grid`，restore 只写回 grid[0]
+- 真实 fixture red-green seam 覆盖 silent skip、bank failure OR、stale-snapshot backup copy-before-clear、all-channel backup restore/invalid clear；120s 2ch oracle 与 aligned raw replay 守恒
+- boundary：multi-channel phase-discontinuity、`pbreset` nonlinear reassembly compensation、`pbslip` age/persistent lifecycle、union ordering、full-hour matrix 仍未完成
+
 **realtime 2ch facility lifecycle（12-24——task73 第一小步落地）**：
 - `clas_lastfac[2]`/`clas_filreset` 已落地为 server/filter-lifecycle scoped state；live current correction 才更新 facility memory，missing current 既不更新也不清除
 - `check_same_fac` 的 missing-current fallback 已按 upstream 实现，correction gap 不再因 zeroed current facility 被误判为 facility change
 - facility reset 在下一 rover epoch `udstate` 前消费：static 保留 position、清零后续状态，dynamics 清零全部 x；covariance 仍由 upstream x==0 initialization paths 重建
 - 守恒：真实 120s 2ch oracle 与 aligned raw replay regression 通过；full workspace 154 suites/462 tests 绿
-- boundary：OR retrieval 的 silent skip/failed-channel clear/all-channel backup bridge/shared-grid writeback 仍未完整；本步仍无 different-facility real-data oracle
+- 当时 boundary（OR retrieval/shared-grid writeback 已由下一小步收口）；本步仍无 different-facility real-data oracle
 
 **realtime 2ch use_ch phase-bias lifecycle（12-24——task71 第四刀落地）**：
 - `pch` 误判平反：upstream `clas_osr_zdres` 对每个进入 assembly 的卫星无论单行频率是否有效都分别给 phase/code 增加 `nf`，因此 `nvtmp=2*nf*assembled_satellites`；两通道 `nf` 相同，Rust 比较 assembled satellite counts 就是 exact upstream priority comparison，不再是 approximation
@@ -154,7 +160,7 @@
 
 **realtime 2ch correction-channel substrate（12-24——task71 第一刀落地）**：
 - upstream 前120s 2ch fixture/oracle 入库：merge/single 均 114 rows/80 fixed，merge fixed refid 全 `0243`、single 全 `0203`，mean fixed nsat `14.6125` vs `13.725`
-- `MeasAssembler` channel-local SIS/`cpc`/`pt0`/facility suppression 与 rtksvr per-channel prepare/snapshot/assemble OR loop 已落地；realtime regression red-green 证明 merge fixed epochs 从 `0203` 变为 upstream `0243`
+- `MeasAssembler` channel-local SIS/`cpc`/`pt0`/facility suppression 与 rtksvr per-channel correction substrate 已落地（prepare/snapshot 后续由 task73 改为 upstream shared-grid OR retrieval）；realtime regression red-green 证明 merge fixed epochs 从 `0203` 变为 upstream `0243`
 - 当时边界：filter 仍只消费第一个 assembled channel；ddres merge selection/priority/shared geometry/fixed-nsat discriminator 已由第三刀收口，per-channel `pbslip` persistent lifecycle 仍在案
 
 **P2 MADOCA positioning consumption 勘察定案（12-23 task55）**：

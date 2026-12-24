@@ -427,10 +427,10 @@ impl RtkSvr {
         self.clas_facility[ch] = corr.facility;
     }
 
-    /// select and store the upstream per-channel CLAS grid interpolation state
-    /// at a rover position. The scan itself reads both channels; the sticky
-    /// selected network and interpolation matrices belong to the requested
-    /// output channel, as upstream clas_get_grid_index does.
+    /// select and store CLAS grid interpolation state at a rover position. The
+    /// candidate scan reads both channels; realtime positioning requests channel
+    /// 0 because upstream uses grid[0] as the shared positioning grid. Other
+    /// channel grid slots remain decoder-owned state.
     pub fn select_clas_grid(&mut self, ch: usize, pos_llh: [f64; 2], gridsel: i32) -> usize {
         let Some(channels) = self.clas.as_mut() else {
             return 0;
@@ -446,14 +446,10 @@ impl RtkSvr {
         n
     }
 
-    /// fidelity: the correction-fetch prologue of clas_ssr2osr. Select the grid
-    /// at the rover position, refetch the network snapshot closest to the rover
-    /// epoch (falling back to the latest L6 epoch), bridge short gaps from the
-    /// backup snapshot and apply the resulting global SSR table. Measurement
-    /// correction assembly itself is the next positioning lane.
     /// clone the rover-epoch correction/grid snapshot prepared by
-    /// `prepare_clas_correction`; positioning consumes a stable copy while the
-    /// input thread's decoder state remains authoritative
+    /// `prepare_clas_corrections`; positioning consumes a stable copy while the
+    /// input thread's decoder state remains authoritative. Correction data are
+    /// channel-owned, while the grid is upstream's shared realtime grid[0].
     pub fn clas_correction_snapshot(
         &self,
         ch: usize,
@@ -462,60 +458,201 @@ impl RtkSvr {
         if !chst.current.in_use {
             return None;
         }
-        Some((chst.current.clone(), chst.grid))
+        // positioning uses upstream's shared grid object (grid[0]) for every
+        // correction channel. Channel-specific grid state remains decoder-owned.
+        let shared_grid = self.clas.as_ref()?.first()?.grid;
+        Some((chst.current.clone(), shared_grid))
     }
 
-    pub fn prepare_clas_correction(&mut self, ch: usize, pos_llh: [f64; 2], obs_time: f64) -> bool {
-        let nn = self.select_clas_grid(ch, pos_llh, 0);
-        let mut snapshot = None;
-        let mut ok = false;
-        if let Some(channels) = self.clas.as_mut() {
-            if ch < channels.len() {
-                let chst = &mut channels[ch];
-                if nn == 0 {
-                    if mrtk_clas::dispatch::backup_valid(chst, obs_time) {
-                        ok = mrtk_clas::dispatch::restore_backup(chst, obs_time);
+    fn clas_backup_valid_multi(&self, obs_time: f64, nch: usize) -> bool {
+        self.clas
+            .as_ref()
+            .map(|channels| {
+                channels
+                    .iter()
+                    .take(nch)
+                    .any(|ch| mrtk_clas::dispatch::backup_valid(ch, obs_time))
+            })
+            .unwrap_or(false)
+    }
+
+    fn restore_clas_backup_multi(&mut self, obs_time: f64, nch: usize) {
+        let Some(channels) = self.clas.as_mut() else {
+            return;
+        };
+        let mut shared_grid = channels.first().map(|ch| ch.grid).unwrap_or_default();
+        for ch in channels.iter_mut().take(nch) {
+            if !mrtk_clas::dispatch::backup_valid(ch, obs_time) {
+                mrtk_clas::dispatch::clear_current(ch);
+                continue;
+            }
+            ch.current = ch.backup.clone();
+            shared_grid = ch.backup_grid;
+            let network = shared_grid.network;
+            let clock = mrtk_clas::bank::get_close_clock(
+                &ch.bank,
+                obs_time,
+                ch.current.orbit_time,
+                network,
+                30.0,
+            )
+            .map(|ci| ch.bank.clocks[ci].clone());
+            if let Some(clock) = clock {
+                if ch.current.clock_time != clock.time_gps_s {
+                    ch.current.clock_time = clock.time_gps_s;
+                    ch.current.l6prn = clock.l6prn;
+                    for i in 0..mrtk_clas::ssr::MAXSAT {
+                        if clock.prn[i] != 0 {
+                            ch.current.time[i][1] = clock.time_gps_s;
+                            ch.current.prn[i][1] = clock.prn[i];
+                            ch.current.udi[i][1] = clock.udi[i];
+                            ch.current.iod[i][1] = clock.iod[i];
+                            ch.current.c0[i] = clock.c0[i];
+                            ch.current.flag[i] |= 0x02;
+                        } else {
+                            ch.current.flag[i] &= !0x02;
+                            ch.current.prn[i][1] = 0;
+                        }
                     }
-                } else if chst.grid.network > 0 {
-                    let network = chst.grid.network;
-                    let fastfix = chst
-                        .bank
-                        .fastfix
-                        .get(network as usize)
-                        .copied()
-                        .unwrap_or(false);
-                    let mut corr = mrtk_clas::corr::bank_get_close_realtime(
-                        &chst.bank, obs_time, network, fastfix,
-                    );
-                    if corr.is_none() {
-                        corr = mrtk_clas::corr::bank_get_close_realtime(
-                            &chst.bank,
-                            chst.l6.time,
-                            network,
-                            fastfix,
-                        );
-                    }
-                    if let Some(corr) = corr {
-                        chst.current = corr;
-                        let current = chst.current.clone();
-                        mrtk_clas::dispatch::check_grid_status(chst, &current);
-                        mrtk_clas::dispatch::backup_current(chst);
-                        ok = true;
-                    } else if mrtk_clas::dispatch::backup_valid(chst, obs_time) {
-                        ok = mrtk_clas::dispatch::restore_backup(chst, obs_time);
-                    }
-                }
-                if ok && chst.current.in_use {
-                    snapshot = Some(chst.current.clone());
                 }
             }
         }
-        if let Some(corr) = snapshot {
-            self.update_clas_global(&corr, ch);
-            true
-        } else {
-            false
+        if let Some(first) = channels.first_mut() {
+            first.grid = shared_grid;
         }
+    }
+
+    fn backup_clas_current_multi(&mut self, grid: mrtk_clas::gridsel::ClasGrid, nch: usize) {
+        if let Some(channels) = self.clas.as_mut() {
+            for ch in channels.iter_mut().take(nch) {
+                ch.backup = ch.current.clone();
+                ch.backup_grid = grid;
+            }
+        }
+    }
+
+    /// fidelity: the multi-channel correction-fetch prologue of ppp_rtk_pos.
+    /// Grid selection is shared across channels; retrieval is ORed across the
+    /// active channels, merge-silent sources are skipped, failed channels are
+    /// cleared only after the successful snapshots have been backed up, and a
+    /// short-gap backup bridge is used only when no channel can supply a fresh
+    /// snapshot. Returns false for the upstream early-return cases, in which
+    /// stale current snapshots must not be consumed.
+    pub fn prepare_clas_corrections(
+        &mut self,
+        pos_llh: [f64; 2],
+        obs_time: f64,
+        nch: usize,
+        merge: bool,
+    ) -> bool {
+        if nch == 0 || self.clas.is_none() {
+            return false;
+        }
+        let nch = nch.min(2);
+        let nn = self.select_clas_grid(0, pos_llh, 0);
+        let mut use_backup = false;
+        if nn == 0 {
+            if !self.clas_backup_valid_multi(obs_time, nch) {
+                return false;
+            }
+            self.restore_clas_backup_multi(obs_time, nch);
+            use_backup = true;
+        }
+
+        if !use_backup {
+            let now = Self::unix_to_gtime(obs_time);
+            let silent = [
+                merge && mrtk_clas::route::clas_l6_silent(&self.clas_router, 0, now),
+                merge && mrtk_clas::route::clas_l6_silent(&self.clas_router, 1, now),
+            ];
+            let network = self
+                .clas
+                .as_ref()
+                .and_then(|channels| channels.first())
+                .map(|ch| ch.grid.network)
+                .unwrap_or(0);
+            let mut chok = [false; 2];
+            let mut nok = 0usize;
+            if let Some(channels) = self.clas.as_mut() {
+                for ch in 0..nch.min(channels.len()) {
+                    if silent[ch] {
+                        continue;
+                    }
+                    if network > 0 {
+                        let chst = &mut channels[ch];
+                        let fastfix = chst
+                            .bank
+                            .fastfix
+                            .get(network as usize)
+                            .copied()
+                            .unwrap_or(false);
+                        let mut corr = mrtk_clas::corr::bank_get_close_realtime(
+                            &chst.bank, obs_time, network, fastfix,
+                        );
+                        if corr.is_none() {
+                            corr = mrtk_clas::corr::bank_get_close_realtime(
+                                &chst.bank,
+                                chst.l6.time,
+                                network,
+                                fastfix,
+                            );
+                        }
+                        let Some(corr) = corr else {
+                            continue;
+                        };
+                        chst.current = corr;
+                        let current = chst.current.clone();
+                        mrtk_clas::dispatch::check_grid_status(chst, &current);
+                    }
+                    chok[ch] = true;
+                    nok += 1;
+                }
+            }
+            if nok == 0 {
+                if !self.clas_backup_valid_multi(obs_time, nch) {
+                    return false;
+                }
+                self.restore_clas_backup_multi(obs_time, nch);
+            } else {
+                let shared_grid = self
+                    .clas
+                    .as_ref()
+                    .and_then(|channels| channels.first())
+                    .map(|ch| ch.grid)
+                    .unwrap_or_default();
+                self.backup_clas_current_multi(shared_grid, nch);
+                if let Some(channels) = self.clas.as_mut() {
+                    for (ch, ok) in chok.iter().enumerate().take(nch.min(channels.len())) {
+                        if !ok {
+                            mrtk_clas::dispatch::clear_current(&mut channels[ch]);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut currents = Vec::new();
+        if let Some(channels) = self.clas.as_ref() {
+            for (ch, chst) in channels.iter().enumerate().take(nch) {
+                currents.push((ch, chst.current.clone()));
+            }
+        }
+        let mut any = false;
+        for (ch, corr) in currents {
+            if corr.in_use {
+                any = true;
+            }
+            self.update_clas_global(&corr, ch);
+        }
+        any
+    }
+
+    /// single-channel compatibility wrapper for the upstream l6mrg=0 lane
+    pub fn prepare_clas_correction(&mut self, ch: usize, pos_llh: [f64; 2], obs_time: f64) -> bool {
+        if ch != 0 {
+            return false;
+        }
+        self.prepare_clas_corrections(pos_llh, obs_time, 1, false)
     }
 
     /// fidelity: the rtkrcv post-start auxiliary grid-definition load. Upstream

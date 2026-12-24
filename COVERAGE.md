@@ -10,7 +10,7 @@ upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判�
 | claslib_ppp_rtk 集成 | ~45 | 🟡 主干四数据集判据过+**变体矩阵 6/9 PASS**（30s/alpha/qzs_ar_off/regularly/snrmask 全过——sf 深水区在案） |
 | claslib_vrs_rtk 集成 | ~25 | ✅ 基线 upstream 级复现（99.9% fixed/RMS 0.048/TTFF epoch1）——变体矩阵未启动（生成侧语义前提在案） |
 | claslib_ssr2obs/ssr2osr | 8 | ❌ 生成侧未移植（规格在 NFREQ3_PLAN.md） |
-| rtkrcv/rtkrcv_rt 实时 | 60 | 🟡 realtime shell 多刀落地（MALIB/CLAS/MADOCA 局部 oracle；NMEA RMC/GGA primary 已落地）——2ch measurement-merge fixed-nsat oracle+use_ch+facility lifecycle 已落地；OR retrieval/pbslip lifecycle、console/NMEA-GSA-GSV/stat 与 upstream 60-test matrix 未建 |
+| rtkrcv/rtkrcv_rt 实时 | 60 | 🟡 realtime shell 多刀落地（MALIB/CLAS/MADOCA 局部 oracle；NMEA RMC/GGA primary 已落地）——2ch measurement-merge fixed-nsat oracle+use_ch+facility+OR retrieval lifecycle 已落地；pbslip lifecycle、console/NMEA-GSA-GSV/stat 与 upstream 60-test matrix 未建 |
 | igs_ppp/igs | 36 | 🟡 主干复现——变体未逐项 |
 | madoca | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 的 const_iono_corr core+prefit integration、generic satpos_ssr/SSR corr_meas primitives、realtime code conversion+minimal persistent shell 已落地；LG290P realtime PPP 584/584 data rows 已与 canonical upstream oracle byte-for-byte 一致（position/Q/ns/covariance zero-diff）；upstream 26-test 集成 harness/持久化 oracle 未建 |
 | has | 11 | ❌ 同上 |
@@ -33,7 +33,7 @@ upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判�
 | l1cl5_iono_ssr | +iono_comp_ssr.toml 2025 数据 | 同上+数据缺 | 🔴 |
 | bnx | 0627239Q.bnx 直接输入 | binex 车道已在 | 🟡 端到端通——双链互差 0.182（upstream 1mm）——引擎/信号语义层深水区（输入链已平反） |
 | 2023 | 0627044J.bnx 2023 数据 | 数据未采 | 🔴 |
-| 2ch | 2025 双通道 -l6msg 1 | realtime measurement-merge epoch wiring+fixed-nsat oracle+use_ch+facility lifecycle 已落地；OR retrieval/pbslip lifecycle 残余 | 🟡 |
+| 2ch | 2025 双通道 -l6msg 1 | realtime measurement-merge epoch wiring+fixed-nsat oracle+use_ch+facility+OR retrieval lifecycle 已落地；pbslip lifecycle 残余 | 🟡 |
 | l6mrg_1file | 合并 L6 单文件 | 同上 | 🔴 |
 | ma10p | MA-10P 接收机数据 | 数据未采 | 🔴 |
 | st12 | ref_ST12 | — | ✅ 双 PASS |

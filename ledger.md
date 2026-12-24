@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime 2ch OR retrieval/shared-grid lifecycle fidelity（12-24——task73/第二小步落地）
+
+- implementation：`prepare_clas_corrections` 把 upstream `ppp_rtk_pos` correction-fetch prologue 改为单次多通道编排：shared grid selection、per-channel bank lookup（obs time→L6 time fallback）、merge L6 silent-source skip、OR semantics、fresh channel 全失败后的 180s backup bridge、成功 fresh snapshot 先 `backup_current` 再 clear failed/stale current。任一 channel fresh-success 即不触发全量 backup；所有 channel 失败时只要任一 backup usable 就 restore，无 usable backup 的 channel 清 current
+- shared-grid adjudication：upstream realtime positioning 使用 `clas->grid[0]` 作为两通道共享 grid，不写回 decoder-owned `grid[1]`；Rust 已撤除错误的 channel1 grid overwrite。positioning snapshot 对两通道返回 shared grid，`backup_current` 把 shared grid 写入各 channel `backup_grid`，restore 只更新 grid[0]；channel1 decoder grid 保持独立
+- red-green：两个真实 `clas_l6_first70` dual-channel seam tests 先 compile-red；shared-grid assertion 先证 channel1 decoder grid 被错误写成 7（left 7/right 0），落地后保持 0 而 positioning snapshot 仍 shared network7。三个 seam 分别覆盖 silent skip+clear、one-bank-failure OR+stale backup copy-before-clear、all-fresh-failure backup restore/invalid-backup clear
+- conservation：真实 120s 2ch oracle x2 与 aligned raw replay regression 均通过；`golden_rtksvr_clas_utest` 9/9 通过
+- verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 465 passed, 0 failed）
+- boundary：multi-channel phase-discontinuity reset、`pbreset` nonlinear reassembly compensation、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀仍无 different-facility real-data oracle
+
 ## realtime 2ch facility lifecycle fidelity（12-24——task73/第一小步落地）
 
 - implementation：rtksvr 现在携带 server/filter-lifecycle scoped `clas_lastfac[2]` 与 `clas_filreset`，替代 upstream `prtk_ctx` file-static lifetime；server-scoped 是有意结构差异，语义上仍只在 live `current` correction 上更新 facility memory。无 current 的 channel 不参与更新也不清除 memory
@@ -7,7 +16,7 @@
 - filreset：facility 变化只在非首次 observation 时置位；reset 在下一 rover epoch 的 `udstate` 前消费，static mode 保留 position、清零后续 iono/trop/bias states，dynamics mode 清零全部 x，并清 `tupd`/置 engine solution FLOAT。upstream 只清 x、由 x==0 initialization paths 重建 covariance 的 ownership 保持不变
 - red-green：三个 module seam tests 先 compile-red（samefac fallback、filreset scheduling、next-epoch state reset），落地后 5/5 focused rtksvr clas tests 通过；真实 120s 2ch oracle 与 aligned raw replay regression 守恒
 - verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 462 passed, 0 failed）
-- boundary：upstream OR retrieval 的 silent-channel skip、failed-channel `clear_current`、all-channel backup bridge 与 shared-grid writeback 仍未完整；multi-channel phase-discontinuity reset、`pbreset` nonlinear reassembly compensation、per-channel `pbslip` age/persistent lifecycle、union ordering 与 full-hour official 2ch matrix 仍未完成。当前 clipped fixture same-facility，仍没有 different-facility real-data oracle
+- 当时 boundary（OR retrieval/shared-grid writeback 已由下一刀收口）：multi-channel phase-discontinuity reset、`pbreset` nonlinear reassembly compensation、per-channel `pbslip` age/persistent lifecycle、union ordering 与 full-hour official 2ch matrix 仍未完成。当前 clipped fixture same-facility，仍没有 different-facility real-data oracle
 
 ## realtime 2ch use_ch phase-bias lifecycle fidelity（12-24——task71/第四刀落地）
 

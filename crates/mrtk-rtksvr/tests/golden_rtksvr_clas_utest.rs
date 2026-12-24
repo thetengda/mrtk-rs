@@ -415,6 +415,190 @@ fn golden_rtksvr_clas_grid_selection_after_realtime_decode() {
         .unwrap();
 }
 
+fn prepare_dual_first70() -> Box<RtkSvr> {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/clas_l6_first70.l6"),
+    )
+    .unwrap();
+    let grid_text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/clas_grid.def"),
+    )
+    .unwrap();
+    let grid_pos = mrtk_clas::griddef::read_grid_def(&grid_text).unwrap();
+    let mut ch0 = mrtk_clas::dispatch::ChannelState::default();
+    let mut ch1 = mrtk_clas::dispatch::ChannelState::default();
+    for &byte in &bytes {
+        mrtk_clas::dispatch::feed_byte(&mut ch0, byte, WEEK);
+        mrtk_clas::dispatch::feed_byte(&mut ch1, byte, WEEK);
+    }
+    for ch in [&mut ch0, &mut ch1] {
+        if !ch.bank.in_use {
+            continue;
+        }
+        for net in 1..mrtk_clas::griddef::CLAS_MAX_NETWORK as i32 {
+            let fastfix = ch.bank.fastfix.get(net as usize).copied().unwrap_or(false);
+            let corr = mrtk_clas::corr::bank_get_close_realtime(&ch.bank, ch.l6.time, net, fastfix);
+            if let Some(corr) = corr {
+                mrtk_clas::dispatch::check_grid_status(ch, &corr);
+            }
+        }
+    }
+    let mut svr = RtkSvr::new();
+    svr.clas = Some(vec![ch0, ch1]);
+    svr.set_clas_grid_def(grid_pos);
+    svr
+}
+
+fn malib_pos() -> [f64; 2] {
+    [36.068749578f64.to_radians(), 140.128344322f64.to_radians()]
+}
+
+#[test]
+fn golden_rtksvr_clas_merge_skips_silent_channel_and_clears_stale_current() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let mut svr = prepare_dual_first70();
+            let pos = malib_pos();
+            let t = svr.clas.as_ref().unwrap()[0].l6.time;
+            assert!(
+                svr.prepare_clas_corrections(pos, t, 2, true),
+                "both duplicated channels initially retrieve the realtime snapshot"
+            );
+            assert!(svr.clas.as_ref().unwrap()[0].current.in_use);
+            assert!(svr.clas.as_ref().unwrap()[1].current.in_use);
+            assert_eq!(
+                svr.clas_correction_snapshot(1)
+                    .map(|(_, grid)| grid.network),
+                Some(7),
+                "positioning consumes the shared grid selection for both channels"
+            );
+            assert_eq!(
+                svr.clas.as_ref().unwrap()[1].grid.network,
+                0,
+                "the decoder-owned channel-1 grid is not overwritten by positioning"
+            );
+
+            let sec = t.floor() as i64;
+            let now = Gtime {
+                sec,
+                frac: t - sec as f64,
+            };
+            svr.clas_router.l6delivery = [193, 195];
+            svr.clas_router.l6lock_time = [
+                now,
+                Gtime {
+                    sec: now.sec - 20,
+                    frac: now.frac,
+                },
+            ];
+            assert!(
+                svr.prepare_clas_corrections(pos, t, 2, true),
+                "the live channel alone satisfies upstream OR retrieval"
+            );
+            let channels = svr.clas.as_ref().unwrap();
+            assert!(channels[0].current.in_use, "live channel remains usable");
+            assert!(
+                !channels[1].current.in_use,
+                "silent channel is skipped and its stale current snapshot is cleared"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn golden_rtksvr_clas_merge_bank_failure_uses_live_channel_and_backs_up_stale_snapshot() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let mut svr = prepare_dual_first70();
+            let pos = malib_pos();
+            let t = svr.clas.as_ref().unwrap()[0].l6.time;
+            assert!(svr.prepare_clas_corrections(pos, t, 2, true));
+            {
+                let ch1 = &mut svr.clas.as_mut().unwrap()[1];
+                ch1.backup.in_use = false;
+                for entry in ch1.bank.orbits.iter_mut() {
+                    *entry = Default::default();
+                }
+                for entry in ch1.bank.clocks.iter_mut() {
+                    *entry = Default::default();
+                }
+                for entry in ch1.bank.bias.iter_mut() {
+                    *entry = Default::default();
+                }
+                for entry in ch1.bank.trop.iter_mut() {
+                    *entry = Default::default();
+                }
+            }
+            assert!(
+                svr.prepare_clas_corrections(pos, t, 2, true),
+                "channel 0 alone satisfies retrieval when channel 1's bank lookup fails"
+            );
+            let channels = svr.clas.as_ref().unwrap();
+            assert!(channels[0].current.in_use);
+            assert!(
+                channels[1].backup.in_use,
+                "upstream backs up the failed channel's stale current before clearing it"
+            );
+            assert!(!channels[1].current.in_use);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn golden_rtksvr_clas_merge_backup_restores_only_usable_channels() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let mut svr = prepare_dual_first70();
+            let pos = malib_pos();
+            let t = svr.clas.as_ref().unwrap()[0].l6.time;
+            assert!(svr.prepare_clas_corrections(pos, t, 2, true));
+            assert!(svr.clas.as_ref().unwrap()[0].backup.in_use);
+            assert!(svr.clas.as_ref().unwrap()[1].backup.in_use);
+
+            {
+                let channels = svr.clas.as_mut().unwrap();
+                channels[1].backup.in_use = false;
+                for ch in channels.iter_mut() {
+                    for entry in ch.bank.orbits.iter_mut() {
+                        *entry = Default::default();
+                    }
+                    for entry in ch.bank.clocks.iter_mut() {
+                        *entry = Default::default();
+                    }
+                    for entry in ch.bank.bias.iter_mut() {
+                        *entry = Default::default();
+                    }
+                    for entry in ch.bank.trop.iter_mut() {
+                        *entry = Default::default();
+                    }
+                }
+            }
+            assert!(
+                svr.prepare_clas_corrections(pos, t, 2, true),
+                "one usable backup is enough for the all-channel failure bridge"
+            );
+            let channels = svr.clas.as_ref().unwrap();
+            assert!(
+                channels[0].current.in_use,
+                "valid backup restores channel 0"
+            );
+            assert!(
+                !channels[1].current.in_use,
+                "channel 1 has no usable backup and is cleared instead of keeping a stale snapshot"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn golden_rtksvr_config_loads_clas_grid_after_start() {
     std::thread::Builder::new()

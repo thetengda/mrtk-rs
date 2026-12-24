@@ -786,13 +786,16 @@ impl RtkSvr {
         let nch = if self.prcopt.l6mrg != 0 { 2 } else { 1 };
         /* fidelity: upstream fetches every active L6 channel with OR semantics,
         then hands both channel-owned zdres lanes to merge ddres. */
+        let corrections_ready =
+            self.prepare_clas_corrections([pos[0], pos[1]], t, nch, self.prcopt.l6mrg != 0);
+        if corrections_ready {
+            self.check_clas_facility(nch);
+        }
         let mut epochs = Vec::new();
-        let mut correction_ready = [false; 2];
-        for (ch, ready) in correction_ready.iter_mut().enumerate().take(nch) {
-            if !self.prepare_clas_correction(ch, [pos[0], pos[1]], t) {
-                continue;
+        for ch in 0..nch {
+            if !corrections_ready {
+                break;
             }
-            *ready = true;
             let Some((corr, grid)) = self.clas_correction_snapshot(ch) else {
                 continue;
             };
@@ -842,9 +845,6 @@ impl RtkSvr {
             (0..2).map(|_| None).collect();
         for (ch, epoch) in epochs {
             ch_epochs[ch] = Some(epoch);
-        }
-        if correction_ready.iter().take(nch).any(|ready| *ready) {
-            self.check_clas_facility(nch);
         }
         let merge_ready =
             self.prcopt.l6mrg != 0 && ch_epochs[0].is_some() && ch_epochs[1].is_some();
