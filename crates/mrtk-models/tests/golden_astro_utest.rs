@@ -1,4 +1,6 @@
-//! fidelity: tests/utest/t_ppp.c utest1 — eci2ecef exact matrix, tolerance 1e-11.
+//! fidelity: tests/utest/t_ppp.c — eci2ecef exact matrix, sunmoonpos
+//! DE405 tolerance, and tidedisp vector lanes; later direct upstream bitwise
+//! nutation/tide probes are regression extensions beyond the original utest.
 use mrtk_core::time::epoch2time;
 use mrtk_models::astro::{eci2ecef, sunmoonpos};
 use mrtk_models::tides::{tidedisp, tidedisp_solid};

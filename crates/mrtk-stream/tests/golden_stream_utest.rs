@@ -1,4 +1,6 @@
-//! fidelity: utest_stream_bytes.c + utest_stream_ftp_path.c
+//! fidelity: utest_stream_bytes.c plus internal FTP-path regression coverage.
+//! Audit correction (2026-12-24): utest_stream_ftp_path.c is absent in current
+//! upstream MRTKLIB, so that portion is not official golden coverage.
 
 use mrtk_stream::stream::{
     decodeftppath, strclose, strinit, stropen, strread, strsum, strsync, strwrite, tickget, Stream,

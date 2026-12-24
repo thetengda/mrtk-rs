@@ -1,6 +1,8 @@
-//! fidelity: utest_sta_limit.c — readbsnx keeps exactly MAXSTA stations and
-//! reports the number of unique discarded station names on stderr; at the
-//! limit nothing is dropped and nothing is printed.
+//! Internal station-limit regression lane: readbsnx keeps exactly MAXSTA
+//! stations and reports the number of unique discarded station names on
+//! stderr; at the limit nothing is dropped and nothing is printed. Audit
+//! correction (2026-12-24): referenced utest_sta_limit.c is absent in current
+//! upstream MRTKLIB, so this is not official golden coverage.
 
 use mrtk_nav::bias_sinex::{readbsnx, with_biass, MAXSTA, NS2M};
 

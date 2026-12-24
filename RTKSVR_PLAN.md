@@ -1,26 +1,27 @@
 # rtksvr/stream 子系统实施规格（2026-12-23 侦察定稿）
 
-## upstream 测试面（~42 rtkrcv 族测试——最大剩余面）
+## upstream 测试面（commit `62f07aa` 精确 55 个 rtkrcv 族 CTest——最大剩余面）
 
 | 族 | 测试数 | 数据/配置 | 判据 |
-|---|---|---|---|
-| console 控制系 | 4 | status_rtcm/console_slots/reset/stop | TCP 控制台协议行为 |
-| rtkrcv_rt 基线 | 2+check | MALIB SBF 回放 x10·conf/malib/rtkrcv.toml | 行数 ≥90% 参考+fix 率+位置 |
-| rtkrcv_rt_clas 族 | ~10 | CLAS L6 回放·2ch/merge/sf1gap/rtcm3 变体 | abs/sat_usage/nsat 多判据 |
-| rtkrcv_rt_empty_epoch/dgs | 4 | 边界/MA-10P DGS | 行为断言 |
-| rtkrcv_has/b2b/pvs 族 | ~9 | HAS/B2b/PVS 改正流回放 | 同族判据 |
+|---|---:|---|---|
+| rtkrcv_rt 基线 | 3 | MALIB SBF 回放 x10·conf/malib/rtkrcv.toml | 行数 ≥90% 参考+fix/位置+sat_usage |
+| CLAS realtime 族 | 22 | 2019/2025 CLAS L6 回放·2ch/merge/sf1gap/rtcm3/empty/dgs/l6gap | tag_sync/abs/sat_usage/nsat/fix-recovery/empty-epoch 多判据 |
+| MADOCA/HAS/B2B/PVS realtime 族 | 13 | LG290P/G5P3/SBF 改正流回放 | position/fix+sat_usage 多判据 |
+| handover 族 | 17 | 2026 DOY286 五个 15min CLAS handover 窗口+merge lane | position/fix+sat_usage 多判据 |
+
+校正：upstream 当前没有名为 `status_rtcm/console_slots/reset/stop` 的四个 console CTest；TCP console 是 `rtkrcv.c` 的功能面，不是独立官方 matrix 族。`run_rtkrcv_test.sh` 以 SIGTERM 收束 replay，不用 console 停止。
 
 ## 关键机理（upstream run_rtkrcv_test.sh+rtkrcv.c 采收）
 1. **文件流回放**：speed=x10 wall-clock pacing——观测/改正流按时间戳乘以速率回放——引擎消费系真实实时调度（非 post 预加载）
 2. **工作目录隔离**：每 run 独立 cwd——rtkrcv.nav 读写竞态规避
 3. **conf 补丁机制**：输出路径/回放速度/toml overrides 注入临时 conf
-4. **控制台**：TCP 端口（52003-52027 host-wide）——status/reset/stop/slots 命令协议
+4. **控制台**：`rtkrcv.c` 支持 TCP telnet console；CTest 只为并发 replay 分配不同端口，并不通过 console 收束或断言。真实命令面是 start/stop/restart/status/stream/satellite/observ/navidata/ssr/error/option/set/load/save/log/shutdown 等，不存在 upstream `reset`/`slots` console command
 5. **判定**：输出稳定（10s idle）或 timeout 300s——行数 ≥90% 参考
 
-## 我方现状
-- mrtk-rtksvr 228 行+mrtk-stream 700 行——**fidelity 骨架**（结构体布局移植）——行为接线零
-- 引擎层全熟（ppprtk/rtk/spp 消费侧验证充分）——缺的是**实时调度壳**
-- ppprtk_full harness 的 epoch-stepping 循环系 rtksvr 循环的逻辑等价物（预加载版）——移植路径清晰
+## 我方现状（12-24 校正）
+- mrtk-rtksvr 已非骨架：time-tag file replay、多流同步、server-thread 输入 decode、SBF/BINEX/RTCM 导航与观测消费、realtime SPP/PPP/PPP-RTK persistent shell、CLAS/MADOCA correction ingress 与 NMEA RMC/GGA primary output 已落地
+- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS
+- 主要缺口转为输出管理（`.stat`/extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
 
 ## 分期实施
 
@@ -468,13 +469,14 @@
 2. 多 channel（2ch merge 变体前提）
 验收：rtkrcv_rt_clas 等价物——upstream 参考判据对照
 
-### P3——控制台协议+输出管理
-1. TCP console server（status/reset/stop/slots——rcvcmd.rs 骨架已有）
-2. .stat 输出+小时切档+NMEA extended GSA/GSV 流
-验收：console 四测试等价物
+### P3——输出管理+console 功能面
+1. `.stat` 输出+小时切档（sat_usage official checks 的必要前件）
+2. NMEA extended GSA/GSV 流
+3. TCP console server（`rtkrcv.c` 功能面；当前 upstream matrix 没有四个独立 console CTest，不能再拿虚构的 console 四测试当验收。既有 `rcvcmd.rs/rcvevent.rs` 是早期 speculative scaffold，当前 upstream 无 `rcvcmd.c/rcvevent.c/utest_rcvcmd_events.c` 对应物，实现 console 前必须重新以 `rtkrcv.c` 为准审理，不能把该 scaffold 当 upstream parity 资产）
+验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据
 
-### P4——测试矩阵+判据对齐
-逐族复现：clas 族→has/b2b/pvs（解码器已在）→empty/dgs 边界
+### P4——55-test integration matrix+判据对齐
+逐族复现：baseline MALIB→CLAS core/sf1gap/rtcm3/empty/dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再用 `.stat` 补 sat_usage gates
 
 ## 风险与纪律
 - wall-clock pacing 测试对宿主负载敏感（upstream 自身 flaky——文档明判）——判据复现须容忍时序噪声
@@ -482,4 +484,4 @@
 - 不改引擎数值行为——调度壳纯新增
 
 ## 价值评估（诚实）
-60 测试覆盖面上最大单项，但引擎数值已验证——实时语义的 fidelity 复现系主要增量。工作量预估 3-5 满产能窗口（P1 1 窗口·P2 1-2·P3 1·P4 1）。
+55 测试覆盖面上最大单项，但引擎数值已验证——实时语义的 fidelity 复现系主要增量。工作量预估 3-5 满产能窗口（P1 1 窗口·P2 1-2·P3 1·P4 1）。

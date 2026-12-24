@@ -1,6 +1,7 @@
-//! fidelity: utest_rcvcmd_events.c — lifecycle/event machine main lanes.
-//! linker-wrap injection upstream becomes direct flag injection (documented
-//! adaptation); the singleton refusal is reproduced via an instance counter
+//! Regression tests for the internal rcvcmd lifecycle scaffold. Audit
+//! correction (2026-12-24): current upstream MRTKLIB has no
+//! utest_rcvcmd_events.c counterpart; these tests do not count as upstream
+//! golden coverage.
 
 use mrtk_rtksvr::rcvcmd::*;
 use std::sync::atomic::{AtomicUsize, Ordering};

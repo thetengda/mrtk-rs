@@ -1,21 +1,24 @@
-# COVERAGE — upstream 448-ctest reproduction matrix（2026-12-23 建立）
+# COVERAGE — upstream 391-ctest reproduction matrix（2026-12-24 按 commit `62f07aa` 校正）
 
-upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判据：upstream 官方 check 语义等价物在本仓可执行并通过。
+upstream `ctest -N` 全量分类（391 项，含 fixture setup/cleanup/selftest）与本仓复现状态对照。判据：upstream 官方 check 语义等价物在本仓可执行并通过。12-24 校正：此前 448/t_* 114 等数字属于过时侦察，不应继续引用。
 
 ## 总览
 
 | 类别 | upstream 数量 | 复现状态 |
 |---|---|---|
-| utest/t_* 单元 | 114 | ✅ 99 测试文件几近全覆盖（golden 移植——逐项对照在案） |
-| claslib_ppp_rtk 集成 | ~45 | 🟡 主干四数据集判据过+**变体矩阵 6/9 PASS**（30s/alpha/qzs_ar_off/regularly/snrmask 全过——sf 深水区在案） |
-| claslib_vrs_rtk 集成 | ~25 | ✅ 基线 upstream 级复现（99.9% fixed/RMS 0.048/TTFF epoch1）——变体矩阵未启动（生成侧语义前提在案） |
-| claslib_ssr2obs/ssr2osr | 8 | ❌ 生成侧未移植（规格在 NFREQ3_PLAN.md） |
-| rtkrcv/rtkrcv_rt 实时 | 60 | 🟡 realtime shell 多刀落地（MALIB/CLAS/MADOCA 局部 oracle；NMEA RMC/GGA primary 已落地）——2ch measurement-merge fixed-nsat oracle+use_ch+facility+OR retrieval+pbreset reassembly+phase-discontinuity+pbslip persistent lifecycle+union row ordering 已落地；`rtkrcv_rt_clas_2ch` full-hour official matrix PASS（375.12s、3594 rows/lane、3547 fixed/lane、merge `(Q,ns)` 3594/3594 exact、abs p68 6.332cm/p95 7.174cm/fix 98.69%）；console/NMEA-GSA-GSV/stat 与 upstream 60-test matrix 未建 |
-| igs_ppp/igs | 36 | 🟡 主干复现——变体未逐项 |
-| madoca | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 的 const_iono_corr core+prefit integration、generic satpos_ssr/SSR corr_meas primitives、realtime code conversion+minimal persistent shell 已落地；LG290P realtime PPP 584/584 data rows 已与 canonical upstream oracle byte-for-byte 一致（position/Q/ns/covariance zero-diff）；upstream 26-test 集成 harness/持久化 oracle 未建 |
-| has | 11 | ❌ 同上 |
+| utest 单元 | 79 | 🟡 textual audit：79/79 upstream utest source names 均至少有一个 Rust lane/reference；该审计不证明断言级一对一完备，别名/合并 lane 与断言粒度仍需逐项复核 |
+| claslib_ppp_rtk 集成 | 44 | 🟡 主干四数据集判据过+**变体矩阵 6/9 PASS**（30s/alpha/qzs_ar_off/regularly/snrmask 全过——sf 深水区在案） |
+| claslib_vrs_rtk 集成 | 38 | ✅ 基线 upstream 级复现（99.9% fixed/RMS 0.048/TTFF epoch1）——变体矩阵未启动（生成侧语义前提在案） |
+| claslib_ssr2obs/ssr2osr | 11 | ❌ 生成侧未移植（规格在 NFREQ3_PLAN.md） |
+| rtkrcv/rtkrcv_rt 实时 | 55 | 🟡 realtime shell 多刀落地（MALIB/CLAS/MADOCA 局部 oracle；NMEA RMC/GGA primary 已落地）——2ch measurement-merge fixed-nsat oracle+use_ch+facility+OR retrieval+pbreset reassembly+phase-discontinuity+pbslip persistent lifecycle+union row ordering 已落地；`rtkrcv_rt_clas_2ch` full-hour official matrix PASS（375.12s、3594 rows/lane、3547 fixed/lane、merge `(Q,ns)` 3594/3594 exact、abs p68 6.332cm/p95 7.174cm/fix 98.69%）；console/NMEA-GSA-GSV/stat 未落地；其余 upstream 55-test integration matrix 未全建 |
+| igs/igsrts | 26 | 🟡 主干复现——变体未逐项 |
+| madocalib | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 的 const_iono_corr core+prefit integration、generic satpos_ssr/SSR corr_meas primitives、realtime code conversion+minimal persistent shell 已落地；LG290P realtime PPP 584/584 data rows 已与 canonical upstream oracle byte-for-byte 一致（position/Q/ns/covariance zero-diff）；upstream 26-test 集成 harness/持久化 oracle 未建 |
+| has/has296 postprocessing | 10 | ❌ 同上 |
 | b2b | 5 | ❌ 同上 |
-| pvs/recvbias/misc | ~10 | ❌ 未启动 |
+| pvs | 10 | ❌ 未启动 |
+| post_handover/fuzz/helper/fixture misc | 87 | ⚪ 未系统审计（post_handover 22、fuzz_replay 23、其余 fixture/helper/benchmark/tooling 42） |
+
+以上类别计数合计 391，与 upstream commit `62f07aa` 的 `ctest -N` 总数一致；fixture setup/cleanup 计入对应或 misc 桶，因此该行数是官方测试面而不是独立行为断言数。
 
 ## claslib_ppp_rtk 变体矩阵（239Q 主干已 PASS）
 
@@ -46,7 +49,7 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 
 ## 下一窗口价值序（12-23 终态——详 TASKS.md 队列）
 1. 收敛瞬态跨引擎公共病+9 状态动力学手术（规格全档 NFREQ3_PLAN.md）
-2. rtksvr/stream 子系统（aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux/weekref rollover-anchor/raw CLAS non-PPP decode/QGC embedded RTCM mirror/MADOCA L6D ret16 redirection/MADOCA L6E SSR ownership-update/QGC HAS-B2B correction redirection 已收口；剩余 console/NMEA-GSA-GSV/stat/MADOCA upstream-test harness+持久化 oracle/HAS-B2B positioning consumption/SBF HAS-B2B receiver staging/PVS 等实时面）
+2. rtksvr/stream 子系统（55 个 upstream rtkrcv CTest 中目前 2ch 四项 official matrix 已复现；aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux/weekref rollover-anchor/raw CLAS non-PPP decode/QGC embedded RTCM mirror/MADOCA L6D ret16 redirection/MADOCA L6E SSR ownership-update/QGC HAS-B2B correction redirection 已收口；剩余 `.stat`/NMEA-GSA-GSV/output management、baseline/CLAS/handover/MADOCA/HAS/B2B/PVS integration matrix 广度、MADOCA upstream-test harness+持久化 oracle、HAS-B2B positioning consumption、SBF HAS-B2B receiver staging/PVS、TCP console 功能面）
 3. ssr2obs 生成侧移植
 4. sf/f9p 垂直/l1cl5 稳态深水区
 

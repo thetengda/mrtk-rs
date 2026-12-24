@@ -1,5 +1,6 @@
-//! fidelity: utest_rcvevent.c — event ring: seq discipline, contiguous hold,
-//! overflow dropping, kind-filtered newest reads, finite-field validation
+//! Regression tests for the internal event ring. Audit correction
+//! (2026-12-24): current upstream MRTKLIB has no utest_rcvevent.c
+//! counterpart; this test does not count as upstream golden coverage.
 
 use mrtk_rtk::rcvevent::*;
 

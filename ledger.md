@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## rtksvr upstream matrix 文档面校正（12-24——task79落地）
+
+- 定时仓库审阅发现 `RTKSVR_PLAN.md` 仍把 upstream 写成 `~42` 个 rtkrcv 族测试，并虚构了 `status_rtcm/console_slots/reset/stop` 四个 console CTest；按 upstream commit `62f07aa` 当前 `ctest -N` 实证，精确面是 55 个 rtkrcv 族测试：baseline 3、CLAS realtime 22、MADOCA/HAS/B2B/PVS 13、handover 17
+- upstream `run_rtkrcv_test.sh` 只用独立 cwd、端口参数、输出稳定轮询与 SIGTERM/SIGKILL 收束 replay；它不通过 TCP console 停止，也没有 console slots/reset 命令。`rtkrcv.c` 的真实 console 命令面是 start/stop/restart/status/stream/satellite/observ/navidata/ssr/error/option/set/load/save/log/shutdown 等
+- 计划已重排：`.stat` 输出+小时切档是 sat_usage official checks 的必要前件；TCP console 降级为独立功能面，不再充当官方 matrix 验收。`COVERAGE.md`/`TASKS.md` 的 60-test 估算同步改为 55 个精确 upstream CTest，剩余面改写为 integration-matrix 广度+output management，而不是虚构 console 四测试
+- 同次审阅发现 `COVERAGE.md` 总标题/总数仍是过时的 448-ctest、`t_*` 114 估算。已按当前 upstream `ctest -N` 391 项重算总览并补齐 87 项 post/fuzz/helper 未审计桶，使类别计数精确合计 391；utest 行改为 textual audit：79/79 upstream utest source names 均至少有一个 Rust lane/reference；早前把 `utest_t_ppp`、`utest_glo_l2_pri` 当精确缺口是误判（前者由 `golden_astro_utest.rs` 分条覆盖，后者在 `golden_sbf_utest.rs` 内），但该 textual audit 不证明断言级一对一完备，别名/合并 lane 与断言粒度仍待逐项复核
+- 代码注释审计同步校正一批虚假 upstream 测试引用：`rcvcmd.c/rcvevent.c/utest_rcvcmd_events.c/utest_rcvevent.c/utest_rtksvr_lifecycle.c` 在当前 upstream 均不存在，相关模块/测试只能算 internal scaffold/regression，不能计入 upstream parity；`utest_bias_incoherent.c`、`utest_gzip_zlib.c`、`utest_trace_sink.c`、`utest_sta_limit.c`、`utest_ntripc_request.c`、`utest_stream_ftp_path.c` 的引用同样改为非 official coverage。后续若恢复/删除这些 scaffold，应以当前 upstream 源文件重新审理，而不是继承早期假设
+
 ## full-hour official 2ch/merge_abs/nsat matrix（12-24——task78落地）
 
 - upstream baseline：按 upstream CMake/CTest matrix 重建 `rtkrcv_rt_clas_2ch` full-hour x10 baseline；official line-count threshold 是 reference 3600 rows 的 90%（3240），nsat gate 要求两 lane fixed epochs 各至少 1000 且 merge mean-single mean≥0.5，merge absolute gate 使用 GSI-F5 `960627.25.pos`（2025/06/06、tolerance 0.120m、min fix rate 90%、max error 30m）。upstream commit `62f07aa00a3023f91c3a0268ce3be593752fab34` 6/6 PASS（含 fixture setup/cleanup，四项 official matrix 全过），总 wall time 374.55s；压缩输出、hash、runtime 与 gate 细节入库在 `crates/mrtk-rtksvr/tests/data/clas2ch_full/upstream_matrix_oracle.txt`

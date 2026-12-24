@@ -1,7 +1,9 @@
-//! fidelity: utest_trace_sink.c core lanes — levels with/without file, level
+//! Internal trace-sink regression lanes: levels with/without file, level
 //! change, register rules, tracet formatting, truncation, NUL bytes, threaded
-//! writers. Deferral (ledger-noted): the FTP/execcmd lanes belong to the
-//! application stream layer
+//! writers. Audit correction (2026-12-24): referenced utest_trace_sink.c is
+//! absent in current upstream MRTKLIB, so this is not official golden coverage.
+//! Deferral (ledger-noted): the FTP/execcmd lanes belong to the application
+//! stream layer
 
 use mrtk_core::trace::*;
 use std::sync::{Arc, Mutex};

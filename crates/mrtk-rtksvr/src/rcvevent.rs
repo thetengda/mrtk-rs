@@ -1,5 +1,6 @@
-//! fidelity: rcvevent.c — sequence-numbered event ring. seq s lives at
-//! (s-1)%cap; the held range is always contiguous
+//! Internal sequence-numbered event ring used by the rcvcmd scaffold. Audit
+//! correction (2026-12-24): current upstream MRTKLIB has no rcvevent.c
+//! counterpart, so this is not upstream parity evidence.
 
 use mrtk_post::sol::Sol;
 

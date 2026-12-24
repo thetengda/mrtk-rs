@@ -1,6 +1,8 @@
-//! fidelity: utest_gzip_zlib.c — a .gz RINEX yields the same solution without
-//! the gzip command; a damaged .gz must not replace the same-name file in the
-//! working directory
+//! Internal gzip/zlib regression lane: a .gz RINEX yields the same solution
+//! without the gzip command; a damaged .gz must not replace the same-name
+//! file in the working directory. Audit correction (2026-12-24): referenced
+//! utest_gzip_zlib.c is absent in current upstream MRTKLIB, so this is not
+//! official golden coverage.
 
 use std::process::Command;
 

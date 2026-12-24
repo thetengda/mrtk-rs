@@ -1,8 +1,7 @@
-//! fidelity: apps/rtkrcv/rcvcmd.c — command/event state machine of the
-//! receiver console application. pthread mutex/cond semantics map onto
-//! Mutex<Inner>; failure injection upstream does by linker wrapping is
-//! direct flag injection here (documented adaptation — the injection is
-//! test scaffolding, not behavior)
+//! Internal command/event lifecycle scaffold. Audit correction (2026-12-24):
+//! current upstream MRTKLIB has no apps/rtkrcv/rcvcmd.c counterpart, so this
+//! module must not be cited as upstream parity evidence. It is kept only as
+//! internal scaffolding until the real rtkrcv.c console lane is implemented.
 
 use crate::rcvevent::*;
 use crate::svr::RtkSvr;

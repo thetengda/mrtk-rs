@@ -1,5 +1,6 @@
-//! fidelity: apps/rtkrcv/rcvevent.c — seq'd event ring: contiguous hold range,
-//! drop-oldest publish, kind-filtered newest reads with cursor semantics
+//! Internal sequence-numbered event ring. Audit correction (2026-12-24):
+//! current upstream MRTKLIB has no apps/rtkrcv/rcvevent.c counterpart, so
+//! this module must not be cited as upstream parity evidence.
 
 use mrtk_core::time::Gtime;
 
