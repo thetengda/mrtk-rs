@@ -7,6 +7,15 @@ use mrtk_core::time::timereset;
 use mrtk_rtksvr::config::{load_config_file, load_config_str};
 use mrtk_rtksvr::svr::RtkSvr;
 
+/* start_with_config mirrors upstream's process-global BDS-2 PRN table. The two
+ * tests in this binary run concurrently by default, so serialize them rather
+ * than letting an unrelated config start reset the table mid-assertion. */
+static CONFIG_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn config_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    CONFIG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn fixture() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/malib_sbf_posseed.sbf")
 }
@@ -27,6 +36,7 @@ fn golden_rtksvr_toml_config_start() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
         .spawn(|| {
+            let _guard = config_test_lock();
             let dir = std::env::temp_dir().join(format!(
                 "rtksvr_config_test_{}_{}",
                 std::process::id(),
@@ -164,6 +174,7 @@ fn output_stream_formats_override_solution_posf_before_start() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
         .spawn(|| {
+            let _guard = config_test_lock();
             let cfg = load_config_str(
                 r##"
 [streams.input.rover]
