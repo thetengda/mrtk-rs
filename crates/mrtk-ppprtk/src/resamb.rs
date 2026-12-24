@@ -212,6 +212,7 @@ pub fn resamb_assemble(
 
 use crate::filter::matinv_cm;
 
+#[cfg(not(feature = "lapack-ffi"))]
 fn matmul_cm(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
     let mut c = vec![0.0; n * m];
     for i in 0..n {
@@ -316,22 +317,64 @@ pub fn resamb_validate(
     if !matinv_cm(&mut qb, nb) {
         return out;
     }
-    // db = Qb⁻¹·(y-b)
-    let db = matmul_cm(&qb, &y, nb, nb, 1);
-    // xa = xa - Qab·db
-    let qdb = matmul_cm(&qab, &db, na, nb, 1);
-    for i in 0..na {
-        out.xa[i] -= qdb[i];
+    // db = Qb⁻¹·(y-b); xa/Pa transforms use BLAS in the same operation
+    // order as upstream because this stiff covariance recursion is part of
+    // the numerical baseline.
+    #[cfg(feature = "lapack-ffi")]
+    {
+        let mut db = vec![0.0f64; nb];
+        unsafe {
+            crate::filter::lapack::gemm(
+                b'N', b'N', nb as i32, 1, nb as i32, 1.0, &qb, &y, 0.0, &mut db,
+            );
+            crate::filter::lapack::gemm(
+                b'N',
+                b'N',
+                na as i32,
+                1,
+                nb as i32,
+                -1.0,
+                &qab,
+                &db,
+                1.0,
+                &mut out.xa,
+            );
+        }
+        let mut qq = vec![0.0f64; na * nb];
+        unsafe {
+            crate::filter::lapack::gemm(
+                b'N', b'N', na as i32, nb as i32, nb as i32, 1.0, &qab, &qb, 0.0, &mut qq,
+            );
+            crate::filter::lapack::gemm(
+                b'N',
+                b'T',
+                na as i32,
+                na as i32,
+                nb as i32,
+                -1.0,
+                &qq,
+                &qab,
+                1.0,
+                &mut out.pa,
+            );
+        }
     }
-    // Pa = Pa - Qab·Qb⁻¹·Qab'
-    let qq = matmul_cm(&qab, &qb, na, nb, nb);
-    for i in 0..na {
-        for j in 0..na {
-            let mut s2 = 0.0;
-            for l in 0..nb {
-                s2 += qq[i + l * na] * qab[j + l * na];
+    #[cfg(not(feature = "lapack-ffi"))]
+    {
+        let db = matmul_cm(&qb, &y, nb, nb, 1);
+        let qdb = matmul_cm(&qab, &db, na, nb, 1);
+        for i in 0..na {
+            out.xa[i] -= qdb[i];
+        }
+        let qq = matmul_cm(&qab, &qb, na, nb, nb);
+        for i in 0..na {
+            for j in 0..na {
+                let mut s2 = 0.0;
+                for l in 0..nb {
+                    s2 += qq[i + l * na] * qab[j + l * na];
+                }
+                out.pa[i + j * na] -= s2;
             }
-            out.pa[i + j * na] -= s2;
         }
     }
     // fidelity-fix: xa must span the FULL state vector — the reduced adjustment
@@ -466,6 +509,8 @@ pub fn holdamb(
     nf: usize,
     elmaskhold: f64,
     varholdamb: f64,
+    glomodear: i32,
+    qzsmodear: i32,
 ) -> usize {
     let nx = x.len();
     let _na = layout.nr();
@@ -493,34 +538,40 @@ pub fn holdamb(
             _ => 0,
         }
     }
-    for f in 0..nf {
-        let mut groups: std::collections::BTreeMap<usize, Vec<(usize, usize)>> =
-            std::collections::BTreeMap::new();
-        for (i, s) in ssat.iter().enumerate().take(maxsat) {
-            if s.fix[f] == 2 && s.vsat[f] && s.el >= elmaskhold {
-                groups
-                    .entry(sys_group(i))
-                    .or_default()
-                    .push((i, layout.ib(i + 1, f)));
-            }
+    // fidelity: upstream loops system outer, frequency inner. Constraint row
+    // order is part of the numerical baseline of the stiff hold update.
+    for m in 0..6usize {
+        if m == 1 && glomodear == 0 {
+            continue;
         }
-        for group in groups.values() {
-            if group.len() >= 2 {
-                rows.push(Vec::new());
-                let ridx = rows.len() - 1;
-                let ref_ib = group[0].1;
-                for &(si, ib) in group.iter() {
-                    ssat[si].fix[f] = 3;
-                    index.push(ib);
+        if m == 4 && qzsmodear != 1 {
+            continue;
+        }
+        for f in 0..nf {
+            let mut group: Vec<(usize, usize)> = Vec::new();
+            for (i, s) in ssat.iter().enumerate().take(maxsat) {
+                if sys_group(i) == m && s.fix[f] == 2 && s.vsat[f] && s.el >= elmaskhold {
+                    group.push((i, layout.ib(i + 1, f)));
                 }
-                for (k, &(_si, ib)) in group.iter().enumerate().skip(1) {
-                    v.push((xa[ref_ib] - xa[ib]) - (x[ref_ib] - x[ib]));
-                    rows[ridx].push(k); // marker
-                    let mut row = vec![0.0f64; nx];
-                    row[ref_ib] = 1.0;
-                    row[ib] = -1.0;
-                    h.extend_from_slice(&row);
-                }
+            }
+            if group.is_empty() {
+                continue;
+            }
+            rows.push(Vec::new());
+            let ridx = rows.len() - 1;
+            let ref_ib = group[0].1;
+            for &(si, ib) in group.iter() {
+                ssat[si].fix[f] = 3;
+                index.push(ib);
+            }
+            for (k, &(_si, ib)) in group.iter().enumerate().skip(1) {
+                let vv = (xa[ref_ib] - xa[ib]) - (x[ref_ib] - x[ib]);
+                v.push(vv);
+                rows[ridx].push(k); // marker
+                let mut row = vec![0.0f64; nx];
+                row[ref_ib] = 1.0;
+                row[ib] = -1.0;
+                h.extend_from_slice(&row);
             }
         }
     }

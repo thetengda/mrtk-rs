@@ -129,7 +129,9 @@ impl PppRtkEngine {
     }
 }
 
-use crate::ddres::{ddres_single_channel, DdresObs, DdresOpt};
+use crate::ddres::{
+    ddres_multi_channel, ddres_single_channel, DdresObs, DdresOpt, MultiChannelInput,
+};
 use crate::filter::filter2_update;
 use crate::resamb::{ddmat, resamb_assemble, resamb_validate};
 use crate::udstate::{udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, UdionParams};
@@ -137,6 +139,19 @@ use crate::udstate::{udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, Udion
 /// per-epoch inputs the caller (integration layer) must resolve
 /// geometric reassembly closure: maps an updated receiver position to freshly assembled measurements
 pub type ReassembleFn<'a> = &'a dyn Fn(&[f64; 3]) -> Vec<DdresObs>;
+/// multi-channel variant returning each correction channel's assembled lane in channel order
+pub type ReassembleMultiFn<'a> = &'a dyn Fn(&[f64; 3]) -> Vec<Vec<DdresObs>>;
+
+/// per-epoch upstream l6mrg inputs kept outside `EpochInput` so the validated
+/// single-channel lane remains source-compatible.
+pub struct MergeEpochInput<'a> {
+    pub obs_ch: Vec<Vec<DdresObs>>,
+    pub tropmapf_base_ch: Vec<Vec<f64>>,
+    /// upstream prcopt.l6mrg: 1 priority channel, 2 balanced channel
+    pub mode: i32,
+    pub same_facility: bool,
+    pub reassemble: Option<ReassembleMultiFn<'a>>,
+}
 
 pub struct EpochInput<'a> {
     pub adaptive_iono: bool,
@@ -154,6 +169,9 @@ pub struct EpochInput<'a> {
     pub bias_obs: Vec<Vec<(i32, f64, f64, f64)>>,
     pub slip_obs: Vec<crate::detslp::SlipObs>,
     pub tropmapf_base: Vec<f64>,
+    /// upstream prcopt posopt. The frequency-pair entries [10] and [12] are
+    /// consumed by udion before corrected measurements exist.
+    pub posopt: [i32; 13],
     pub ddopt: DdresOpt,
     pub varerr: &'a dyn Fn(i32, f64, i32, i32) -> f64,
     pub udion_params: UdionParams,
@@ -326,10 +344,65 @@ fn innovation_covariance(
     q
 }
 
+#[allow(clippy::too_many_arguments)]
+fn ddres_epoch_attempt(
+    layout: &StateLayout,
+    x: &[f64],
+    obs_ch: &[Vec<DdresObs>],
+    single_tropmapf_base: &[f64],
+    merge_tropmapf_base: Option<&[Vec<f64>]>,
+    ddopt: &DdresOpt,
+    nx: usize,
+    ref_exclude: &[(usize, usize, i32)],
+    varerr: &dyn Fn(i32, f64, i32, i32) -> f64,
+    merge_mode: i32,
+    same_facility: bool,
+) -> crate::ddres::DdresOut {
+    if merge_mode != 0 && obs_ch.len() >= 2 {
+        /* upstream nvtmp counts nf rows for both measurement types per
+         * assembled satellite, so channel observation-row counts preserve the
+         * priority comparison without duplicating the zdres internals here. */
+        let priority_ch = if obs_ch[0].len() >= obs_ch[1].len() {
+            0
+        } else {
+            1
+        };
+        let fallback_trops;
+        let trop_ch = match merge_tropmapf_base {
+            Some(trops) if trops.len() >= obs_ch.len() => trops,
+            _ => {
+                fallback_trops = vec![Vec::new(); obs_ch.len()];
+                fallback_trops.as_slice()
+            }
+        };
+        let input = MultiChannelInput {
+            obs: obs_ch,
+            tropmapf_base: trop_ch,
+            merge_mode,
+            same_facility,
+            priority_ch,
+        };
+        ddres_multi_channel(layout, x, &input, ddopt, nx, ref_exclude, varerr)
+    } else {
+        ddres_single_channel(
+            layout,
+            x,
+            &obs_ch[0],
+            ddopt,
+            nx,
+            single_tropmapf_base,
+            ref_exclude,
+            varerr,
+        )
+    }
+}
+
 /// fidelity: upstream TRD-pass fixed-solution validation. Recompute nonlinear
 /// DD residuals at the fixed state xa, keep the original H with the posterior
 /// float covariance, and run the same residual_test chi accounting as filter2
 /// stage 2. Returns the chi and carrier slots rejected by that validation.
+type PostfixChiOut = Option<(f64, Vec<(usize, usize)>, Vec<(i32, usize)>)>;
+
 #[allow(clippy::too_many_arguments)]
 fn exact_postfix_chi(
     layout: &crate::state::StateLayout,
@@ -342,11 +415,11 @@ fn exact_postfix_chi(
     x_float: &[f64],
     p_post: &[f64],
     base_vflg: &[u32],
-    ssat: &[crate::resamb::SsatAr],
+    _ssat: &[crate::resamb::SsatAr],
     maxinno: f64,
     maxinno_ext: [f64; 5],
     dynamics: bool,
-) -> Option<(f64, Vec<(usize, usize)>)> {
+) -> PostfixChiOut {
     let rr = [xa[0], xa[1], xa[2]];
     let obsfix = reassemble(&rr);
     let nx = layout.nx();
@@ -368,13 +441,84 @@ fn exact_postfix_chi(
         &crate::state::CHISQR,
         if dynamics { 9 } else { 3 },
         |sat, freq| {
-            ssat.get(sat)
-                .and_then(|sb| sb.vsat.get(freq))
-                .copied()
-                .unwrap_or(false)
+            // fidelity: the post-fix zdres/ddres pass runs before this residual
+            // test and marks every formed DD residual valid again in upstream's
+            // rtk->ssat. Using the pre-pass ssat snapshot would wrongly skip
+            // simple stage-1 outliers instead of re-evaluating their nonlinear
+            // fixed-state residuals.
+            outfix
+                .vsat
+                .iter()
+                .any(|&(s, f)| s as usize == sat + 1 && f == freq)
         },
     );
-    Some((rt.chisq, rt.rejected_phase))
+    Some((rt.chisq, rt.rejected_phase, outfix.vsat.clone()))
+}
+
+/// multi-channel variant of `exact_postfix_chi`; the fixed-state nonlinear
+/// reassembly keeps correction-channel ownership through the same merge rules.
+#[allow(clippy::too_many_arguments)]
+fn exact_postfix_chi_multi(
+    layout: &crate::state::StateLayout,
+    xa: &[f64],
+    reassemble: ReassembleMultiFn,
+    ddopt: &DdresOpt,
+    tropmapf_base_ch: &[Vec<f64>],
+    merge_mode: i32,
+    same_facility: bool,
+    varerr: &dyn Fn(i32, f64, i32, i32) -> f64,
+    h_orig: &[f64],
+    x_float: &[f64],
+    p_post: &[f64],
+    base_vflg: &[u32],
+    _ssat: &[crate::resamb::SsatAr],
+    maxinno: f64,
+    maxinno_ext: [f64; 5],
+    dynamics: bool,
+) -> PostfixChiOut {
+    let rr = [xa[0], xa[1], xa[2]];
+    let obsfix_ch = reassemble(&rr);
+    if obsfix_ch.is_empty() {
+        return None;
+    }
+    let nx = layout.nx();
+    let outfix = ddres_epoch_attempt(
+        layout,
+        xa,
+        &obsfix_ch,
+        &[],
+        Some(tropmapf_base_ch),
+        ddopt,
+        nx,
+        &[],
+        varerr,
+        merge_mode,
+        same_facility,
+    );
+    let nv = outfix.v.len();
+    if nv != base_vflg.len() || outfix.vflg != base_vflg {
+        return None;
+    }
+    let rfix = crate::ddres::ddcov(&outfix.nb, &outfix.ri, &outfix.rj, nv);
+    let qfix = innovation_covariance(x_float, h_orig, p_post, &rfix, nx, nv);
+    let rt = crate::filter::residual_test(
+        &outfix.vflg,
+        &outfix.v,
+        &qfix,
+        nv,
+        maxinno,
+        maxinno_ext,
+        ddopt.nf,
+        &crate::state::CHISQR,
+        if dynamics { 9 } else { 3 },
+        |sat, freq| {
+            outfix
+                .vsat
+                .iter()
+                .any(|&(s, f)| s as usize == sat + 1 && f == freq)
+        },
+    );
+    Some((rt.chisq, rt.rejected_phase, outfix.vsat.clone()))
 }
 
 pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
@@ -507,12 +651,26 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
                 continue;
             }
             let mut active_max = 0u32;
-            // fidelity: clas_osr_selfreqpair — GPS/QZS use slot1 as the
-            // second frequency, Galileo slot2. Frequency zero always
-            // participates; nominal-but-unselected wavelengths (notably GPS
-            // slot2/L5) must not keep the shared ionosphere state in permanent
-            // outage reset.
-            let pairmask = if o.sys == 8 { 2usize } else { 1usize };
+            // fidelity: clas_osr_selfreqpair over the raw rover measurements.
+            // Frequency zero always participates; an unselected secondary slot
+            // must not keep the shared ionosphere state in permanent outage
+            // reset. This is decisive for the CLAS L1+L5 signal plan, where
+            // slot1 is physically absent.
+            let slot = |f: usize, phase: bool| {
+                inp.bias_obs
+                    .get(f)
+                    .and_then(|rows| rows.iter().find(|row| row.0 == o.sat))
+                    .map(|row| if phase { row.1 != 0.0 } else { row.2 != 0.0 })
+                    .unwrap_or(false)
+            };
+            let pairmask = crate::meas::pairmask_from_slots(
+                o.sys as u32,
+                &inp.posopt,
+                slot(1, true),
+                slot(1, false),
+                slot(2, true),
+                slot(2, false),
+            ) as usize;
             for f in 0..nf {
                 if f > 0 && (f & pairmask) == 0 {
                     continue;
@@ -555,7 +713,12 @@ fn add_pbias_detection(obs: &mut [DdresObs], detected: &[Vec<f64>]) {
     }
 }
 
-fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update: bool) {
+fn ppp_rtk_epoch_impl(
+    eng: &mut PppRtkEngine,
+    inp: &EpochInput,
+    run_time_update: bool,
+    merge: Option<&MergeEpochInput>,
+) {
     let nx = eng.layout.nx();
     let nf = inp.ddopt.nf;
     let fresh = if run_time_update {
@@ -569,20 +732,29 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
     }
     // fidelity: upstream ddmat reads lock/slip from rtk->ssat — decorate the
     // harness-supplied obs with the engine-side tracking state before residual
-    // formation so the reference-satellite gates see real lock counts
-    let mut obs_decorated: Vec<DdresObs> = inp.obs.to_vec();
-    for o in obs_decorated.iter_mut() {
-        let si = (o.sat - 1) as usize;
-        if si < eng.ssat.len() {
-            o.lock = eng.ssat[si].lock.clone();
-            o.slip = eng.ssat[si].slip.clone();
+    // formation so the reference-satellite gates see real lock counts. Merge
+    // input keeps each correction channel separate; the legacy lane is exactly
+    // one channel.
+    let merge_active = merge.is_some_and(|m| m.mode != 0 && m.obs_ch.len() >= 2);
+    let mut obs_channels: Vec<Vec<DdresObs>> = if merge_active {
+        merge.map(|m| m.obs_ch.clone()).unwrap_or_default()
+    } else {
+        vec![inp.obs.to_vec()]
+    };
+    for obs in obs_channels.iter_mut() {
+        for o in obs.iter_mut() {
+            let si = (o.sat - 1) as usize;
+            if si < eng.ssat.len() {
+                o.lock = eng.ssat[si].lock.clone();
+                o.slip = eng.ssat[si].slip.clone();
+            }
         }
     }
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
         eprintln!("vsatdbg t={:.0} nvsat={}", inp.time_gps_s, 0);
     }
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
-        for o in obs_decorated.iter().take(6) {
+        for o in obs_channels[0].iter().take(6) {
             let si = (o.sat - 1) as usize;
             eprintln!(
                 "lockdbg t={:.0} sat{} lock={:?} slip={:?}",
@@ -611,25 +783,41 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
     // redetected and *added* on each attempt; ddres zeroes only the entries
     // for satellites that actually enter DD residuals. An unused entry can
     // legitimately accumulate over retries in upstream's epoch-local pbslip.
-    let pbias_initial: Vec<Vec<f64>> = obs_decorated.iter().map(|o| o.pbias_slip.clone()).collect();
-    for o in obs_decorated.iter_mut() {
-        o.pbias_slip.fill(0.0);
+    let pbias_initial: Vec<Vec<Vec<f64>>> = obs_channels
+        .iter()
+        .map(|obs| obs.iter().map(|o| o.pbias_slip.clone()).collect())
+        .collect();
+    for obs in obs_channels.iter_mut() {
+        for o in obs.iter_mut() {
+            o.pbias_slip.fill(0.0);
+        }
     }
     let mut ref_exclude: Vec<(usize, usize, i32)> = Vec::new();
     let mut accepted: Option<AcceptedMeas> = None;
     let mut latest_correction: Option<Vec<f64>> = None;
 
     for _refiter in 0..MAXREF {
-        add_pbias_detection(&mut obs_decorated, &pbias_initial);
-        let out = ddres_single_channel(
+        for (obs, initial) in obs_channels.iter_mut().zip(pbias_initial.iter()) {
+            add_pbias_detection(obs, initial);
+        }
+        let out = ddres_epoch_attempt(
             &eng.layout,
             &eng.x,
-            &obs_decorated,
+            &obs_channels,
+            &inp.tropmapf_base,
+            merge
+                .filter(|_| merge_active)
+                .map(|m| m.tropmapf_base_ch.as_slice()),
             &inp.ddopt,
             nx,
-            &inp.tropmapf_base,
             &ref_exclude,
             inp.varerr,
+            if merge_active {
+                merge.map(|m| m.mode).unwrap_or(0)
+            } else {
+                0
+            },
+            merge.map(|m| m.same_facility).unwrap_or(false),
         );
         if out.v.is_empty() {
             break;
@@ -639,9 +827,11 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         // filter2. Keep the same one-shot consumption across MAXREF retries
         // without treating the repair as a direct state correction.
         for &(sat, f, _) in &out.pbias_applied {
-            if let Some(o) = obs_decorated.iter_mut().find(|o| o.sat == sat) {
-                if f < o.pbias_slip.len() {
-                    o.pbias_slip[f] = 0.0;
+            for obs in obs_channels.iter_mut() {
+                if let Some(o) = obs.iter_mut().find(|o| o.sat == sat) {
+                    if f < o.pbias_slip.len() {
+                        o.pbias_slip[f] = 0.0;
+                    }
                 }
             }
         }
@@ -716,23 +906,19 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
         // residuals at xp and runs filter2(..., flg=1) only as a validation; it
         // never applies a second Kalman update. Legacy harnesses without a
         // reassembly closure keep the prior linear-validation approximation.
-        let mut validated = inp.reassemble.is_none();
-        if let Some(re) = inp.reassemble {
-            let rr_now = [eng.x[0], eng.x[1], eng.x[2]];
-            let obs2 = re(&rr_now);
-            if !obs2.is_empty() {
-                let out2 = ddres_single_channel(
-                    &eng.layout,
-                    &eng.x,
-                    &obs2,
-                    &inp.ddopt,
-                    nx,
-                    &inp.tropmapf_base,
-                    &ref_exclude,
-                    inp.varerr,
-                );
+        macro_rules! validate_out2 {
+            ($out2:expr) => {{
+                let out2 = $out2;
                 let nv2 = out2.v.len();
                 if nv2 == nv && out2.vflg == out.vflg {
+                    // fidelity: postfit zdres/ddres marks formed residuals valid
+                    // again in rtk->ssat before filter2 stage-1 re-evaluates them.
+                    for &(sat, fr) in &out2.vsat {
+                        let si = (sat - 1) as usize;
+                        if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+                            eng.ssat[si].vsat[fr] = true;
+                        }
+                    }
                     let r2 = crate::ddres::ddcov(&out2.nb, &out2.ri, &out2.rj, nv2);
                     let q2 = innovation_covariance(&eng.x, &h, &eng.p, &r2, nx, nv2);
                     let rt2 = crate::filter::residual_test(
@@ -759,7 +945,59 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                             eng.ssat[si].vsat[fr] = false;
                         }
                     }
-                    validated = rt2.chisq < 100.0;
+                    Some(rt2.chisq)
+                } else {
+                    None
+                }
+            }};
+        }
+        let mut validated = if merge_active {
+            merge.and_then(|m| m.reassemble).is_none()
+        } else {
+            inp.reassemble.is_none()
+        };
+        let rr_now = [eng.x[0], eng.x[1], eng.x[2]];
+        if merge_active {
+            if let Some(re) = merge.and_then(|m| m.reassemble) {
+                let obs2_ch = re(&rr_now);
+                if obs2_ch.iter().any(|obs| !obs.is_empty()) {
+                    let out2 = ddres_epoch_attempt(
+                        &eng.layout,
+                        &eng.x,
+                        &obs2_ch,
+                        &inp.tropmapf_base,
+                        merge.map(|m| m.tropmapf_base_ch.as_slice()),
+                        &inp.ddopt,
+                        nx,
+                        &ref_exclude,
+                        inp.varerr,
+                        merge.map(|m| m.mode).unwrap_or(0),
+                        merge.map(|m| m.same_facility).unwrap_or(false),
+                    );
+                    if let Some(chi) = validate_out2!(out2) {
+                        validated = chi < 100.0;
+                    }
+                }
+            }
+        } else if let Some(re) = inp.reassemble {
+            let obs2 = re(&rr_now);
+            if !obs2.is_empty() {
+                let obs2_ch = vec![obs2];
+                let out2 = ddres_epoch_attempt(
+                    &eng.layout,
+                    &eng.x,
+                    &obs2_ch,
+                    &inp.tropmapf_base,
+                    None,
+                    &inp.ddopt,
+                    nx,
+                    &ref_exclude,
+                    inp.varerr,
+                    0,
+                    false,
+                );
+                if let Some(chi) = validate_out2!(out2) {
+                    validated = chi < 100.0;
                 }
             }
         }
@@ -927,10 +1165,25 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
     // satellite bookkeeping — fidelity: upstream ddres sets vsat per satellite
     // with formed residuals; the port counts distinct measurement satellites
     // directly and mirrors lock/outc into ssat for the AR gates
+    // fidelity: upstream counts satellites whose L1 phase DD residual formed
+    // (`ssat.vsat[0]`), not mere corrected-observation presence. In merge mode
+    // especially, assembled channel rows can exist without entering any DD pair.
     let mut distinct: Vec<i32> = inp.obs.iter().map(|o| o.sat).collect();
     distinct.sort();
     distinct.dedup();
-    eng.sol.ns = distinct.len();
+    // fidelity: upstream sol.ns scans the current rover observation list,
+    // not every persistent satellite slot. A satellite absent this epoch does
+    // not contribute even if its stale vsat flag has not yet timed out.
+    eng.sol.ns = distinct
+        .iter()
+        .filter(|&&sat| {
+            eng.ssat
+                .get((sat - 1) as usize)
+                .and_then(|ss| ss.vsat.first())
+                .copied()
+                .unwrap_or(false)
+        })
+        .count();
     if std::env::var("LOCKDBG").is_ok() && (1749240050.0..1749240060.0).contains(&inp.time_gps_s) {
         eprintln!(
             "vsatdbg t={:.0} nvsat={} sample={:?}",
@@ -1511,26 +1764,60 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                             }
                         }
                     }
-                    let exact = inp.reassemble.and_then(|re| {
-                        exact_postfix_chi(
-                            &eng.layout,
-                            &res_final.xa,
-                            re,
-                            &inp.ddopt,
-                            &inp.tropmapf_base,
-                            inp.varerr,
-                            &h,
-                            &eng.x,
-                            &eng.p,
-                            &out.vflg,
-                            &eng.ssat,
-                            inp.maxinno,
-                            inp.maxinno_ext,
-                            inp.dynamics,
-                        )
-                    });
-                    if let Some((chi, rejected)) = exact {
+                    let exact = if merge_active {
+                        merge.and_then(|m| m.reassemble).and_then(|re| {
+                            exact_postfix_chi_multi(
+                                &eng.layout,
+                                &res_final.xa,
+                                re,
+                                &inp.ddopt,
+                                &merge
+                                    .map(|m| m.tropmapf_base_ch.clone())
+                                    .unwrap_or_default(),
+                                merge.map(|m| m.mode).unwrap_or(0),
+                                merge.map(|m| m.same_facility).unwrap_or(false),
+                                inp.varerr,
+                                &h,
+                                &eng.x,
+                                &eng.p,
+                                &out.vflg,
+                                &eng.ssat,
+                                inp.maxinno,
+                                inp.maxinno_ext,
+                                inp.dynamics,
+                            )
+                        })
+                    } else {
+                        inp.reassemble.and_then(|re| {
+                            exact_postfix_chi(
+                                &eng.layout,
+                                &res_final.xa,
+                                re,
+                                &inp.ddopt,
+                                &inp.tropmapf_base,
+                                inp.varerr,
+                                &h,
+                                &eng.x,
+                                &eng.p,
+                                &out.vflg,
+                                &eng.ssat,
+                                inp.maxinno,
+                                inp.maxinno_ext,
+                                inp.dynamics,
+                            )
+                        })
+                    };
+                    if let Some((chi, rejected, formed)) = exact {
                         postfix_chi = chi;
+                        // fidelity: the fixed-state zdres/ddres recompute marks
+                        // every formed residual valid again before residual_test
+                        // applies its own rejections.
+                        for (sat, fr) in formed {
+                            let si = (sat - 1) as usize;
+                            if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+                                eng.ssat[si].vsat[fr] = true;
+                            }
+                        }
                         for (si, fr) in rejected {
                             if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
                                 eng.ssat[si].vsat[fr] = false;
@@ -1608,6 +1895,8 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
                             nf,
                             inp.elmaskhold,
                             inp.varholdamb,
+                            inp.glomodear,
+                            inp.qzsmodear,
                         );
                         let _ = nx_copy;
                         if std::env::var("HOLD_DEBUG").is_ok() {
@@ -1686,14 +1975,25 @@ fn ppp_rtk_epoch_impl(eng: &mut PppRtkEngine, inp: &EpochInput, run_time_update:
 /// one epoch of the PPP-RTK filter, including the upstream udstate_ppp time
 /// update. Existing post-processing callers use this all-in-one lane.
 pub fn ppp_rtk_epoch(eng: &mut PppRtkEngine, inp: &EpochInput) {
-    ppp_rtk_epoch_impl(eng, inp, true)
+    ppp_rtk_epoch_impl(eng, inp, true, None)
 }
 
 /// measurement/AR half of one epoch after `ppp_rtk_time_update` has already
 /// run. Realtime PPP-RTK needs this split because upstream performs the time
 /// update before correction retrieval and measurement assembly.
 pub fn ppp_rtk_epoch_after_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) {
-    ppp_rtk_epoch_impl(eng, inp, false)
+    ppp_rtk_epoch_impl(eng, inp, false, None)
+}
+
+/// multi-channel realtime entry point used after the caller has already run
+/// the upstream-ordered time update. The single-channel `inp` fields still
+/// supply raw udbias/slip/trop context; merge supplies channel-owned zdres lanes.
+pub fn ppp_rtk_epoch_multi_after_time_update(
+    eng: &mut PppRtkEngine,
+    inp: &EpochInput,
+    merge: &MergeEpochInput,
+) {
+    ppp_rtk_epoch_impl(eng, inp, false, Some(merge))
 }
 
 fn lambda_search(
@@ -1803,6 +2103,7 @@ mod tests {
             bias_obs,
             slip_obs: vec![],
             tropmapf_base: vec![0.0; good_obs.len()],
+            posopt: [0; 13],
             ddopt: DdresOpt {
                 nf,
                 iono_est: false,

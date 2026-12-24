@@ -1,19 +1,28 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime 2ch measurement-merge epoch wiring fidelity（12-24——task71/第三刀落地）
+
+- real-data oracle：真实 120s 2ch merge replay 80/80 fixed epochs 的 NMEA refid 全为 upstream merge `0243`，fixed-nsat sequence 与入库 upstream merge oracle 完全一致；回归同时要求 114/114 GGA rows。clean upstream x2 control 的 114 条 GGA 与已入库 x10 oracle **逐行 byte-identical**，因此 Rust regression 改走 x2 pacing；这消除的是 debug-build throughput/wall-clock artifact，不是引擎语义豁免
+- 决定性 root cause：最后仅存 upstream fixed ns15 vs Rust ns16 历元中，raw measurements 与 `cpcpre` 已一致而 geometry delta 不一致；定罪为 Rust `adjust_r_dts` 错用 `satpos_ssr` 分支的 finite-difference `-2·dot(r,v)/c²` clock。upstream 该函数调用 plain `ephpos/eph2pos`，应使用 analytic relativistic broadcast clock。修复后 zdres/model rows 在打印精度内对齐，oracle sequence 闭合；新增 bitwise regression 锁死该 clock ownership
+- 前置 fidelity 链：BINEX decoder 不再用 `QZSL5` env gate suppress supported bands（frequency-pair selection 归 engine）；`clas_osr_selfreqpair` 按 raw slot/posopt 动态选择 GPS/QZSS/Galileo secondary slots；CLAS bias/trop freshness 从错误 60s 对齐 upstream 120s；ddres 的 code-row phase prerequisite、formed phase-DD reference+member `vsat`、postfit/fixed-state formed-`vsat` restoration 语义修正
+- implementation：`MergeEpochInput` 与 rtksvr multi-channel lane 贯通两路 correction-owned zdres observations、per-channel trop map、same-facility flag、multi-channel nonlinear reassembly、MAXREF retry、postfit/fixed-state validation；merge active 时 union rover observations 只服务 upstream solution satellite scan。PPP-RTK dense filter/`matinv`/fixed covariance transform 增加 upstream LP64 LAPACK/BLAS ordering substrate，holdamb constraint ordering 对齐 upstream system-outer/frequency-inner
+- conservation/verification：aligned raw replay regression 通过（122/122 `(Q,ns)` exact 不变）；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 458 passed, 0 failed）；`mrtk-ppprtk --no-default-features` check 也绿。upstream C 临时 instrumentation 已恢复并重建 clean `mrtk`
+- boundary：`pch` 仍是 assembled satellite-count approximation，不是 upstream per-zdres `nvtmp` exact counts；`check_same_fac/clas_lastfac`、`use_ch` switch 的 `set_init_pb` reset、multi-channel phase-discontinuity/backup-age lifecycle 未完成；本刀证明 clipped real-data merge discriminator，未完成 upstream full-hour 2ch/merge_abs/nsat official matrix。LAPACK ordering 是 numerical-layout fidelity substrate，不单独宣称解释 merge 改善
+
 ## realtime 2ch ddres merge primitive fidelity（12-24——task71/第二刀落地）
 
 - red-green：新增五个 merge primitive tests 先 compile-red；落地后覆盖 priority-channel member fallback、single-channel reference 对整组 DD 的约束、later-channel shared `e/azel` overwrite、load-balanced channel alternation、common-reference 双通道 5s clock freshness gate
 - implementation：`ddres_multi_channel` 已按 upstream l6mrg 核心语义移植：channel-owned residual vectors、shared geometry overwrite、`samefac` common/independent reference rules、priority vs balanced member selection、fallback channel、`use_ch` 输出、per-channel `pbslip` consumption（reference correction跨通道求和）以及 correction-clock freshness gate；`DdresObs` 新增 correction clock age，单通道默认 0 不改变既有 lane
 - fidelity evidence：测试同时定罪两个 upstream 非直觉语义并固定为 oracle——common reference 在 member channel 上重读，而不是固定 priority channel；`h=0` 先选任意 common reference，即使它不是全局最高高度角，只有无 common reference 时 `h=1` 才接受单通道 reference
-- boundary：本刀是独立 ddres primitive，尚未接入 `PppRtkEngine`/`rtksvr` epoch flow；`pch` per-channel zdres counts、facility tracking、`use_ch` switch 的 `set_init_pb` reset、phase-discontinuity multi-channel reset 与真实 replay fixed-nsat improvement 仍未闭环，不能宣称 end-to-end measurement merge 完成
+- 当时 boundary：本刀是独立 ddres primitive，尚未接入 `PppRtkEngine`/`rtksvr` epoch flow。engine/rtksvr wiring 与真实 replay fixed-nsat discriminator 已由第三刀收口；`pch` exact per-zdres counts、facility tracking、`use_ch` switch 的 `set_init_pb` reset、phase-discontinuity multi-channel reset 仍在案
 
 ## realtime 2ch correction-channel substrate fidelity（12-24——task71/第一刀落地）
 
 - oracle substrate：已裁剪 upstream `rtkrcv_rt_clas_2ch` 前 120s 三流 time-tag fixture 并生成 persistent upstream x10 NMEA oracle；upstream merge/single 均 114 GGA rows、80 fixed epochs，但 fixed-epoch refid 结构清晰分离（merge 全 `0243`，single 全 `0203`），mean fixed nsat 为 merge `14.6125` vs single `13.725`。该 fixture 是后续 measurement merge 的 structural discriminator
 - red-green：新增 realtime replay regression 先证 merge fixed epochs 全部仍是单通道 `0203`；实现后全部变为 upstream merge `0243` 且测试通过。aligned raw replay 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）
-- implementation：`MeasAssembler` 的 SIS/`cpc`/`pt0` phase-bias continuity 与 facility-change suppression 已按 upstream channel-indexed ownership 分离；rtksvr PPP-RTK lane 现在按 OR semantics prepare/snapshot/assemble 所有 active L6 channels。filter 当前仍消费第一个 assembled channel，本刀只落地 merge substrate/refid，不宣称 measurement selection/merge 完成
+- implementation：`MeasAssembler` 的 SIS/`cpc`/`pt0` phase-bias continuity 与 facility-change suppression 已按 upstream channel-indexed ownership 分离；rtksvr PPP-RTK lane 现在按 OR semantics prepare/snapshot/assemble 所有 active L6 channels。当时 filter 仍消费第一个 assembled channel，本刀只落地 merge substrate/refid；measurement selection/merge 已由第三刀接线并用 clipped oracle 验证
 - regression：真实 ephemeris phase-bias jump 测试现在证明 channel0/channel1 continuity independently detect/consume ±100-cycle repair；untracked probe example 已删除未提交
-- boundary：`ddres` channel selection、priority/load balancing、shared `e/azel` overwrite、`pbslip[ch]`、facility-dependent reset 和 fixed-nsat merge improvement 仍未落地，是 task71 下一核心刀
+- 当时 boundary：`ddres` channel selection、priority/load balancing、shared `e/azel` overwrite 和 fixed-nsat merge improvement 已由第三刀收口；per-channel `pbslip` persistent lifecycle 与 facility-dependent reset 仍在案
 
 ## realtime NMEA primary output fidelity（12-24——task71/2ch oracle 前件落地）
 

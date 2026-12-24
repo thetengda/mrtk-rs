@@ -101,9 +101,10 @@ fn test_sys(sys: i32, m: usize, qzsmodear: i32, code: i32) -> bool {
     base || (m == 4 && qzsmodear == 2 && sys == 1) || (m == 0 && qzsmodear == 2 && sys == 0x10)
 }
 
-// fidelity: validobs — both phase and code rows valid for the slot
-fn validobs(y: &[f64], _nf: usize, f: usize) -> bool {
+// fidelity: validobs — a phase row must be nonzero; a code row additionally requires its matching phase row
+fn validobs(y: &[f64], nf: usize, f: usize) -> bool {
     y.get(f).copied().unwrap_or(0.0) != 0.0
+        && (f < nf || y.get(f - nf).copied().unwrap_or(0.0) != 0.0)
 }
 
 fn take_pbias(work: &mut [(i32, usize, f64)], sat: i32, f: usize) -> f64 {
@@ -378,8 +379,8 @@ fn channel_obs<'a>(input: &'a MultiChannelInput<'a>, ch: usize, sat: i32) -> Opt
         .and_then(|obs| obs.iter().find(|o| o.sat == sat))
 }
 
-fn channel_valid(input: &MultiChannelInput, ch: usize, sat: i32, f: usize) -> bool {
-    channel_obs(input, ch, sat).is_some_and(|o| validobs(&o.y, 1, f))
+fn channel_valid(input: &MultiChannelInput, ch: usize, sat: i32, f: usize, nf: usize) -> bool {
+    channel_obs(input, ch, sat).is_some_and(|o| validobs(&o.y, nf, f))
 }
 
 fn clock_age(input: &MultiChannelInput, ch: usize, sat: i32) -> f64 {
@@ -545,7 +546,7 @@ pub fn ddres_multi_channel(
                     let mut chsel: Option<usize> = None;
                     if input.same_facility || h == 1 {
                         for ch in 0..nch {
-                            if !channel_valid(input, ch, sat, f) || !fresh_ok(ch, sat) {
+                            if !channel_valid(input, ch, sat, f, opt.nf) || !fresh_ok(ch, sat) {
                                 continue;
                             }
                             chsel = Some(ch);
@@ -555,7 +556,8 @@ pub fn ddres_multi_channel(
                             continue;
                         }
                     } else {
-                        if !(0..nch).all(|ch| channel_valid(input, ch, sat, f) && fresh_ok(ch, sat))
+                        if !(0..nch)
+                            .all(|ch| channel_valid(input, ch, sat, f, opt.nf) && fresh_ok(ch, sat))
                         {
                             continue;
                         }
@@ -634,7 +636,9 @@ pub fn ddres_multi_channel(
                 };
 
                 let valid_pair = |ch: usize| -> bool {
-                    if !test_sys(sysj, m, opt.qzsmodear, 0) || !channel_valid(input, ch, satj, f) {
+                    if !test_sys(sysj, m, opt.qzsmodear, 0)
+                        || !channel_valid(input, ch, satj, f, opt.nf)
+                    {
                         return false;
                     }
                     let Some(o) = channel_obs(input, ch, satj) else {
@@ -730,6 +734,13 @@ pub fn ddres_multi_channel(
                         hi[layout.ib(satj as usize, f)] = -lamj;
                     }
                     out.resc.push((satj, f, v));
+                    // fidelity: upstream marks both the reference and member
+                    // satellite valid as soon as a phase DD residual forms.
+                    for sat in [sati, satj] {
+                        if !out.vsat.iter().any(|&(s2, f2)| s2 == sat && f2 == f) {
+                            out.vsat.push((sat, f));
+                        }
+                    }
                     out.ri.push(varerr_fn(sysi, azel_i[1], 0, f as i32));
                     out.rj.push(varerr_fn(sysj, azel_j[1], 0, f as i32));
                     if !out.use_ch.iter().any(|&(f2, s2, _)| f2 == f && s2 == satj) {
@@ -737,9 +748,6 @@ pub fn ddres_multi_channel(
                     }
                 } else {
                     out.resp.push((satj, f - nf, v));
-                    if !out.vsat.iter().any(|&(s2, f2)| s2 == satj && f2 == f - nf) {
-                        out.vsat.push((satj, f - nf));
-                    }
                     out.ri
                         .push(varerr_fn(sysi, azel_i[1], 1, f as i32 - nf as i32));
                     out.rj
@@ -1121,6 +1129,42 @@ mod tests {
             !out.refs.contains(&(0, 0, 1)),
             "stale high-elevation satellite must not become the common reference: {:?}",
             out.refs
+        );
+    }
+
+    #[test]
+    fn merge_phase_residual_marks_reference_and_member_vsat() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let ch = vec![multi_mk(1, 0.8, 100.0, e), multi_mk(2, 0.6, 130.0, e)];
+        let input = MultiChannelInput {
+            obs: &[ch.clone(), ch],
+            tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            merge_mode: 1,
+            same_facility: true,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert!(
+            out.vsat.contains(&(1, 0)),
+            "upstream marks the phase reference valid too: {:?}",
+            out.vsat
+        );
+        assert!(
+            out.vsat.contains(&(2, 0)),
+            "upstream marks the phase member valid: {:?}",
+            out.vsat
         );
     }
 

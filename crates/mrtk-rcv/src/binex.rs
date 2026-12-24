@@ -1118,14 +1118,9 @@ pub fn resolve_slots(so: &BnxSatObs) -> [Option<BnxChan>; 3] {
     let mut best = [0u8; 3];
     for c in so.chans.iter().take(so.nchan) {
         let band = band_of(so.sys, c.code_idx);
-        // upstream QZSS chain is L1+L2 — L5 suppressed (see fn doc).
-        // experiment: QZSL5 inverts the suppression for the L1CL5 config variant
-        // (upstream rnx2rtkp_L1CL5.toml drops J2X — QZSS runs L1+L5; the 022Q
-        // dataset carries band-5 QZSS observations, verified CHANDBG 12-26)
-        let qzsl5 = std::env::var("QZSL5").is_ok();
-        if so.sys == 5 && ((!qzsl5 && band == 5) || (qzsl5 && band == 2)) {
-            continue;
-        }
+        // fidelity: the decoder keeps every supported band. Frequency-pair
+        // selection is an engine concern (clas_osr_selfreqpair through
+        // posopt[10]/[12]), not a stream decoding concern.
         // semantic slots: band1->0, L2-class->1, L5/E5a->2
         // (binex bands: 1=L1/E1, 2=L2, 5=L5/E5a, 7=E5b — E5b has no upstream
         // CLAS usage in the data, dropped)

@@ -6,7 +6,7 @@
 
 /// MAXAGESSR for iono/trop entries (fidelity: upstream constants)
 pub const MAXAGESSR_IONO: f64 = 120.0; // fidelity: mrtk_clas_grid.c — 120s with rate extrapolation covers network-rotation gaps
-pub const MAXAGESSR_TROP: f64 = 60.0;
+pub const MAXAGESSR_TROP: f64 = 120.0;
 
 /// per-satellite STEC entry at one grid point
 #[derive(Clone, Copy, Default)]

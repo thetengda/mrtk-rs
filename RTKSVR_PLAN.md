@@ -125,14 +125,22 @@
 - boundary：extended `outsolexs` GSA/GSV、SOLF_STAT、monitor、XYZ/ENU、postprocessing NMEA writer 与 external geoid-file wiring 仍未落地；本刀只为 2ch upstream NMEA oracle 提供 primary sentence substrate
 - 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
 
+
+**realtime 2ch measurement-merge epoch wiring（12-24——task71 第三刀落地）**：
+- `MergeEpochInput`/multi-channel engine lane 已接入 rtksvr：两路 correction-owned zdres observations、per-channel trop map、same-facility flag、multi-channel nonlinear reassembly、MAXREF retry、postfit/fixed-state validation 与 formed-`vsat` restoration 贯通；merge active 时 rover union observations 只用于 upstream solution satellite scan
+- 真实 120s oracle 已收口：80/80 fixed epochs 的 refid 全为 upstream merge `0243`，fixed-nsat sequence 与入库 upstream merge oracle完全一致；clean upstream x2 control 与入库 x10 oracle 的 114-row GGA/fixed-nsat sequence 完全一致，因此 Rust regression 改走 x2 pacing，避免 debug-build 下 x10 wall-clock throughput artifact
+- 决定性根因链已定罪并落地：BINEX decoder 不再错误 suppress QZSS L5；`clas_osr_selfreqpair` 按 raw slot/posopt 动态选择 frequency pair；CLAS bias/trop freshness 对齐 upstream 120s；ddres phase-row validity/formed-residual `vsat` 语义修正；`adjust_r_dts` 改用 plain `ephpos/eph2pos` 的 analytic relativistic broadcast clock，而非 SSR finite-difference clock（最后的 ns16-vs-ns15 根因）
+- 数值基元随本刀固化：PPP-RTK dense filter/`matinv` 与 fixed covariance transform 可走 upstream 相同 LP64 LAPACK/BLAS ordering，holdamb constraint ordering 对齐 upstream system-outer/frequency-inner；这些是 upstream numerical-layout fidelity substrate，不单独宣称解释 merge 改善
+- boundary：`pch` 仍按 assembled satellite-count approximation 而非 upstream per-zdres `nvtmp` exact counts；`check_same_fac/clas_lastfac`、`use_ch` switch 的 `set_init_pb` reset、multi-channel phase-discontinuity/backup age lifecycle 仍未完整；本刀证明 clipped real-data merge discriminator，未完成 upstream full-hour 2ch/merge_abs/nsat official matrix
+
 **realtime 2ch ddres merge primitive（12-24——task71 第二刀落地）**：
 - `ddres_multi_channel` primitive 已落地并以五个 synthetic oracle 固定 upstream 语义：priority fallback、single-channel reference restriction、shared later-channel geometry overwrite、balanced alternation、common-reference 双通道 freshness
-- 本刀尚未接入 engine/rtksvr epoch flow；下一核心刀是 multi-channel `EpochInput`/`pch` counts/same-facility tracking/`use_ch` phase-bias reset 接线，然后用入库 120s oracle 验证 fixed-nsat improvement
+- 当时边界：尚未接入 engine/rtksvr epoch flow；multi-channel `EpochInput`/same-facility/reassembly 与 120s fixed-nsat oracle 已由第三刀收口，`pch` exact counts/`use_ch` phase-bias reset 仍在案
 
 **realtime 2ch correction-channel substrate（12-24——task71 第一刀落地）**：
 - upstream 前120s 2ch fixture/oracle 入库：merge/single 均 114 rows/80 fixed，merge fixed refid 全 `0243`、single 全 `0203`，mean fixed nsat `14.6125` vs `13.725`
 - `MeasAssembler` channel-local SIS/`cpc`/`pt0`/facility suppression 与 rtksvr per-channel prepare/snapshot/assemble OR loop 已落地；realtime regression red-green 证明 merge fixed epochs 从 `0203` 变为 upstream `0243`
-- 当前 filter 仍只消费第一个 assembled channel；真正 ddres merge selection、priority/load balancing、`pbslip[ch]`、shared `e/azel` overwrite 与 fixed-nsat improvement 仍是下一核心刀
+- 当时边界：filter 仍只消费第一个 assembled channel；ddres merge selection/priority/shared geometry/fixed-nsat discriminator 已由第三刀收口，per-channel `pbslip` persistent lifecycle 仍在案
 
 **P2 MADOCA positioning consumption 勘察定案（12-23 task55）**：
 - upstream chain：`rtkpos` 先 SPP seed；`mode>=PMODE_PPP_KINEMA` 用 fresh `sol.rr` 先 `miono_get_corr`，再 `pppos`；每历元后 `sol.qr→prev_qr`。完整 consumption = generic `satpos_ssr` + MADOCA SSR bias `corr_meas` + `const_iono_corr` 三段

@@ -4,8 +4,149 @@
 //! by the residual test, K=F·Q^-1, xp=x+K·v, Joseph covariance (I-KH')P(I-KH')'
 //! plus the K·R·K' measurement-noise restoration term.
 
+// LAPACK FFI — the upstream reference binary is compiled with LAPACK/BLAS.
+// Matrix factorization and multiplication ordering is part of the numerical
+// baseline for the stiff fix-and-hold covariance recursion.
+#[cfg(feature = "lapack-ffi")]
+pub(crate) mod lapack {
+    pub type DenseFilterResult = Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)>;
+
+    extern "C" {
+        fn dgemm_(
+            transa: *const u8,
+            transb: *const u8,
+            m: *const i32,
+            n: *const i32,
+            k: *const i32,
+            alpha: *const f64,
+            a: *const f64,
+            lda: *const i32,
+            b: *const f64,
+            ldb: *const i32,
+            beta: *const f64,
+            c: *mut f64,
+            ldc: *const i32,
+        );
+        fn dgetrf_(
+            m: *const i32,
+            n: *const i32,
+            a: *mut f64,
+            lda: *const i32,
+            ipiv: *mut i32,
+            info: *mut i32,
+        );
+        fn dgetri_(
+            n: *const i32,
+            a: *mut f64,
+            lda: *const i32,
+            ipiv: *const i32,
+            work: *mut f64,
+            lwork: *const i32,
+            info: *mut i32,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn gemm(
+        ta: u8,
+        tb: u8,
+        m: i32,
+        n: i32,
+        k: i32,
+        alpha: f64,
+        a: &[f64],
+        b: &[f64],
+        beta: f64,
+        c: &mut [f64],
+    ) {
+        let (lda, ldb, ldc) = (
+            if ta == b'N' { m.max(1) } else { k.max(1) },
+            if tb == b'N' { k.max(1) } else { n.max(1) },
+            m.max(1),
+        );
+        dgemm_(
+            &ta,
+            &tb,
+            &m,
+            &n,
+            &k,
+            &alpha,
+            a.as_ptr(),
+            &lda,
+            b.as_ptr(),
+            &ldb,
+            &beta,
+            c.as_mut_ptr(),
+            &ldc,
+        );
+    }
+
+    pub fn matinv(a: &mut [f64], n: usize) -> bool {
+        unsafe {
+            let ni = n as i32;
+            let mut ipiv = vec![0i32; n];
+            let mut info = 0i32;
+            dgetrf_(&ni, &ni, a.as_mut_ptr(), &ni, ipiv.as_mut_ptr(), &mut info);
+            if info != 0 {
+                return false;
+            }
+            let lwork = n * 16;
+            let mut work = vec![0.0; lwork];
+            dgetri_(
+                &ni,
+                a.as_mut_ptr(),
+                &ni,
+                ipiv.as_ptr(),
+                work.as_mut_ptr(),
+                &(lwork as i32),
+                &mut info,
+            );
+            info == 0
+        }
+    }
+
+    /// exact replica of upstream filter_ (mrtk_mat.c), without compaction.
+    pub fn filter_dense(
+        x: &[f64],
+        p: &[f64],
+        h: &[f64],
+        v: &[f64],
+        r: &[f64],
+        n: usize,
+        m: usize,
+    ) -> DenseFilterResult {
+        unsafe {
+            let (ni, mi) = (n as i32, m as i32);
+            let mut f = vec![0.0; n * m];
+            let mut q = r.to_vec();
+            let mut k_gain = vec![0.0; n * m];
+            let mut a_eye = vec![0.0; n * n];
+            for i in 0..n {
+                a_eye[i + i * n] = 1.0;
+            }
+            let mut ap = vec![0.0; n * n];
+            gemm(b'N', b'N', ni, mi, ni, 1.0, p, h, 0.0, &mut f);
+            gemm(b'T', b'N', mi, mi, ni, 1.0, h, &f, 1.0, &mut q);
+            if !matinv(&mut q, m) {
+                return None;
+            }
+            gemm(b'N', b'N', ni, mi, mi, 1.0, &f, &q, 0.0, &mut k_gain);
+            let mut xp = x.to_vec();
+            gemm(b'N', b'N', ni, 1, mi, 1.0, &k_gain, v, 1.0, &mut xp);
+            gemm(b'N', b'T', ni, ni, mi, -1.0, &k_gain, h, 1.0, &mut a_eye);
+            gemm(b'N', b'N', ni, ni, ni, 1.0, &a_eye, p, 0.0, &mut ap);
+            let mut pp = vec![0.0; n * n];
+            gemm(b'N', b'T', ni, ni, ni, 1.0, &ap, &a_eye, 0.0, &mut pp);
+            gemm(b'N', b'N', ni, mi, mi, 1.0, &k_gain, r, 0.0, &mut f);
+            gemm(b'N', b'T', ni, ni, mi, 1.0, &f, &k_gain, 1.0, &mut pp);
+            Some((xp, pp, q, k_gain))
+        }
+    }
+}
+
 /// column-major matrix multiply c = a·b, a:(n,k) b:(k,m) → c:(n,m)
 /// cache-friendly ordering: inner loop over i (contiguous in column-major)
+#[cfg(not(feature = "lapack-ffi"))]
 fn matmul(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
     let mut c = vec![0.0; n * m];
     for j in 0..m {
@@ -23,6 +164,7 @@ fn matmul(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
 }
 
 /// c = a'·b — a:(k,n) b:(k,m) → c:(n,m)
+#[cfg(not(feature = "lapack-ffi"))]
 fn matmul_tn(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
     // c = a'·b — column-major. a^T is n×k with row stride k... expressed
     // directly through dgemm strides: (a^T) row i col l = a[l + i*k] —
@@ -42,50 +184,58 @@ fn matmul_tn(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
 
 /// invert a small symmetric matrix in place (gauss-jordan, partial pivot).
 /// returns false when singular. column-major n×n.
+#[allow(clippy::needless_return)]
 pub fn matinv_cm(a: &mut [f64], n: usize) -> bool {
-    let mut inv = vec![0.0f64; n * n];
-    for i in 0..n {
-        inv[i + i * n] = 1.0;
+    #[cfg(feature = "lapack-ffi")]
+    {
+        return lapack::matinv(a, n);
     }
-    let mut m = a.to_vec();
-    for col in 0..n {
-        // pivot
-        let mut piv = col;
-        for r in col..n {
-            if m[r + col * n].abs() > m[piv + col * n].abs() {
-                piv = r;
+    #[cfg(not(feature = "lapack-ffi"))]
+    {
+        let mut inv = vec![0.0f64; n * n];
+        for i in 0..n {
+            inv[i + i * n] = 1.0;
+        }
+        let mut m = a.to_vec();
+        for col in 0..n {
+            // pivot
+            let mut piv = col;
+            for r in col..n {
+                if m[r + col * n].abs() > m[piv + col * n].abs() {
+                    piv = r;
+                }
             }
-        }
-        if m[piv + col * n].abs() < 1e-30 {
-            return false;
-        }
-        if piv != col {
+            if m[piv + col * n].abs() < 1e-30 {
+                return false;
+            }
+            if piv != col {
+                for c in 0..n {
+                    m.swap(col + c * n, piv + c * n);
+                    inv.swap(col + c * n, piv + c * n);
+                }
+            }
+            let d = m[col + col * n];
             for c in 0..n {
-                m.swap(col + c * n, piv + c * n);
-                inv.swap(col + c * n, piv + c * n);
+                m[col + c * n] /= d;
+                inv[col + c * n] /= d;
+            }
+            for r in 0..n {
+                if r == col {
+                    continue;
+                }
+                let f = m[r + col * n];
+                if f == 0.0 {
+                    continue;
+                }
+                for c in 0..n {
+                    m[r + c * n] -= f * m[col + c * n];
+                    inv[r + c * n] -= f * inv[col + c * n];
+                }
             }
         }
-        let d = m[col + col * n];
-        for c in 0..n {
-            m[col + c * n] /= d;
-            inv[col + c * n] /= d;
-        }
-        for r in 0..n {
-            if r == col {
-                continue;
-            }
-            let f = m[r + col * n];
-            if f == 0.0 {
-                continue;
-            }
-            for c in 0..n {
-                m[r + c * n] -= f * m[col + c * n];
-                inv[r + c * n] -= f * inv[col + c * n];
-            }
-        }
+        a.copy_from_slice(&inv);
+        true
     }
-    a.copy_from_slice(&inv);
-    true
 }
 
 pub struct FilterOut {
@@ -159,6 +309,7 @@ pub fn filter2_update(
     })
 }
 
+#[allow(clippy::needless_return)]
 fn filter2_update_dense(
     x: &[f64],
     p: &[f64],
@@ -168,74 +319,88 @@ fn filter2_update_dense(
     n: usize,
     m: usize,
 ) -> Option<FilterOut> {
-    // F = P·H  (P n×n, H n×m column-major as upstream)
-    let f = matmul(p, h, n, n, m);
-    // Q = H'·F + R — H'·F is m×m: use tn form
-    let mut q = matmul_tn(h, &f, m, n, m);
-    for i in 0..m * m {
-        q[i] += r[i];
+    #[cfg(feature = "lapack-ffi")]
+    {
+        let (xp, pp, q_inv, _) = lapack::filter_dense(x, p, h, v, r, n, m)?;
+        return Some(FilterOut {
+            q_inv,
+            xp,
+            pp,
+            accepted: m,
+            iv: (0..m).collect(),
+        });
     }
-    if !matinv_cm(&mut q, m) {
-        return None;
-    }
-    // K = F·Q^-1
-    let k_gain = matmul(&f, &q, n, m, m);
-    // xp = x + K·v
-    let kv = matmul(&k_gain, v, n, m, 1);
-    let xp: Vec<f64> = x.iter().zip(kv.iter()).map(|(a, b)| a + b).collect();
-    // A = I - K·H' — cache-friendly: amat columns accumulated per outer product
-    let mut amat = vec![0.0f64; n * n];
-    for i in 0..n {
-        amat[i + i * n] = 1.0;
-    }
-    for l in 0..m {
-        for j in 0..n {
-            let hj = h[j + l * n];
-            if hj == 0.0 {
-                continue;
-            }
-            for i in 0..n {
-                amat[i + j * n] -= k_gain[i + l * n] * hj;
-            }
+    #[cfg(not(feature = "lapack-ffi"))]
+    {
+        // F = P·H  (P n×n, H n×m column-major as upstream)
+        let f = matmul(p, h, n, n, m);
+        // Q = H'·F + R — H'·F is m×m: use tn form
+        let mut q = matmul_tn(h, &f, m, n, m);
+        for i in 0..m * m {
+            q[i] += r[i];
         }
-    }
-    // Pp = A·P·A' + K·R·K'
-    let ap = matmul(&amat, p, n, n, n);
-    // (A·P)·A' — c[:,j] = sum_l ap[:,l]·amat[j,l]
-    // perf-note: matrixmultiply dgemm measured slower than these naive loops
-    // in the VM environment (12-24 experiment) — keep the scalar form
-    let mut pp = vec![0.0f64; n * n];
-    for j in 0..n {
-        for l in 0..n {
-            let a2 = amat[j + l * n];
-            if a2 == 0.0 {
-                continue;
-            }
-            for i in 0..n {
-                pp[i + j * n] += ap[i + l * n] * a2;
-            }
+        if !matinv_cm(&mut q, m) {
+            return None;
         }
-    }
-    // K·R·K' — same outer-product form
-    let kr = matmul(&k_gain, r, n, m, m);
-    for j in 0..n {
+        // K = F·Q^-1
+        let k_gain = matmul(&f, &q, n, m, m);
+        // xp = x + K·v
+        let kv = matmul(&k_gain, v, n, m, 1);
+        let xp: Vec<f64> = x.iter().zip(kv.iter()).map(|(a, b)| a + b).collect();
+        // A = I - K·H' — cache-friendly: amat columns accumulated per outer product
+        let mut amat = vec![0.0f64; n * n];
+        for i in 0..n {
+            amat[i + i * n] = 1.0;
+        }
         for l in 0..m {
-            let kg = k_gain[j + l * n];
-            if kg == 0.0 {
-                continue;
-            }
-            for i in 0..n {
-                pp[i + j * n] += kr[i + l * n] * kg;
+            for j in 0..n {
+                let hj = h[j + l * n];
+                if hj == 0.0 {
+                    continue;
+                }
+                for i in 0..n {
+                    amat[i + j * n] -= k_gain[i + l * n] * hj;
+                }
             }
         }
+        // Pp = A·P·A' + K·R·K'
+        let ap = matmul(&amat, p, n, n, n);
+        // (A·P)·A' — c[:,j] = sum_l ap[:,l]·amat[j,l]
+        // perf-note: matrixmultiply dgemm measured slower than these naive loops
+        // in the VM environment (12-24 experiment) — keep the scalar form
+        let mut pp = vec![0.0f64; n * n];
+        for j in 0..n {
+            for l in 0..n {
+                let a2 = amat[j + l * n];
+                if a2 == 0.0 {
+                    continue;
+                }
+                for i in 0..n {
+                    pp[i + j * n] += ap[i + l * n] * a2;
+                }
+            }
+        }
+        // K·R·K' — same outer-product form
+        let kr = matmul(&k_gain, r, n, m, m);
+        for j in 0..n {
+            for l in 0..m {
+                let kg = k_gain[j + l * n];
+                if kg == 0.0 {
+                    continue;
+                }
+                for i in 0..n {
+                    pp[i + j * n] += kr[i + l * n] * kg;
+                }
+            }
+        }
+        Some(FilterOut {
+            q_inv: q,
+            xp,
+            pp,
+            accepted: m,
+            iv: (0..m).collect(),
+        })
     }
-    Some(FilterOut {
-        q_inv: q,
-        xp,
-        pp,
-        accepted: m,
-        iv: (0..m).collect(),
-    })
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判�
 | claslib_ppp_rtk 集成 | ~45 | 🟡 主干四数据集判据过+**变体矩阵 6/9 PASS**（30s/alpha/qzs_ar_off/regularly/snrmask 全过——sf 深水区在案） |
 | claslib_vrs_rtk 集成 | ~25 | ✅ 基线 upstream 级复现（99.9% fixed/RMS 0.048/TTFF epoch1）——变体矩阵未启动（生成侧语义前提在案） |
 | claslib_ssr2obs/ssr2osr | 8 | ❌ 生成侧未移植（规格在 NFREQ3_PLAN.md） |
-| rtkrcv/rtkrcv_rt 实时 | 60 | 🟡 realtime shell 多刀落地（MALIB/CLAS/MADOCA 局部 oracle；NMEA RMC/GGA primary 已落地）——2ch substrate/refid oracle 已落地；完整 ddres merge/console/NMEA-GSA-GSV/stat 与 upstream 60-test matrix 未建 |
+| rtkrcv/rtkrcv_rt 实时 | 60 | 🟡 realtime shell 多刀落地（MALIB/CLAS/MADOCA 局部 oracle；NMEA RMC/GGA primary 已落地）——2ch measurement-merge fixed-nsat oracle 已落地；pch/use_ch/pbslip lifecycle、console/NMEA-GSA-GSV/stat 与 upstream 60-test matrix 未建 |
 | igs_ppp/igs | 36 | 🟡 主干复现——变体未逐项 |
 | madoca | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 的 const_iono_corr core+prefit integration、generic satpos_ssr/SSR corr_meas primitives、realtime code conversion+minimal persistent shell 已落地；LG290P realtime PPP 584/584 data rows 已与 canonical upstream oracle byte-for-byte 一致（position/Q/ns/covariance zero-diff）；upstream 26-test 集成 harness/持久化 oracle 未建 |
 | has | 11 | ❌ 同上 |
@@ -33,7 +33,7 @@ upstream `ctest -N` 全量分类（448 项）与本仓复现状态对照。判�
 | l1cl5_iono_ssr | +iono_comp_ssr.toml 2025 数据 | 同上+数据缺 | 🔴 |
 | bnx | 0627239Q.bnx 直接输入 | binex 车道已在 | 🟡 端到端通——双链互差 0.182（upstream 1mm）——引擎/信号语义层深水区（输入链已平反） |
 | 2023 | 0627044J.bnx 2023 数据 | 数据未采 | 🔴 |
-| 2ch | 2025 双通道 -l6msg 1 | 双通道 substrate/refid oracle 已落地，ddres measurement merge 缺失 | 🟡 |
+| 2ch | 2025 双通道 -l6msg 1 | realtime measurement-merge epoch wiring+fixed-nsat oracle 已落地；pch/use_ch/pbslip lifecycle 残余 | 🟡 |
 | l6mrg_1file | 合并 L6 单文件 | 同上 | 🔴 |
 | ma10p | MA-10P 接收机数据 | 数据未采 | 🔴 |
 | st12 | ref_ST12 | — | ✅ 双 PASS |
@@ -46,7 +46,7 @@ slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+g
 
 ## 下一窗口价值序（12-23 终态——详 TASKS.md 队列）
 1. 收敛瞬态跨引擎公共病+9 状态动力学手术（规格全档 NFREQ3_PLAN.md）
-2. rtksvr/stream 子系统（aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux/weekref rollover-anchor/raw CLAS non-PPP decode/QGC embedded RTCM mirror/MADOCA L6D ret16 redirection/MADOCA L6E SSR ownership-update/QGC HAS-B2B correction redirection 已收口；剩余完整 2ch merge/console/NMEA-GSA-GSV/stat/MADOCA upstream-test harness+持久化 oracle/HAS-B2B positioning consumption/SBF HAS-B2B receiver staging/PVS 等实时面）
+2. rtksvr/stream 子系统（aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux/weekref rollover-anchor/raw CLAS non-PPP decode/QGC embedded RTCM mirror/MADOCA L6D ret16 redirection/MADOCA L6E SSR ownership-update/QGC HAS-B2B correction redirection 已收口；剩余 2ch merge lifecycle/console/NMEA-GSA-GSV/stat/MADOCA upstream-test harness+持久化 oracle/HAS-B2B positioning consumption/SBF HAS-B2B receiver staging/PVS 等实时面）
 3. ssr2obs 生成侧移植
 4. sf/f9p 垂直/l1cl5 稳态深水区
 

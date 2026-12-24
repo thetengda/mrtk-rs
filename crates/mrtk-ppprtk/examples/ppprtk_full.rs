@@ -2180,6 +2180,7 @@ fn main() {
             bias_obs,
             slip_obs,
             tropmapf_base: tropmapf_epoch,
+            posopt: [0; 13],
             ddopt: DdresOpt {
                 ..ddopt_copy(&ddopt)
             },
@@ -2322,6 +2323,7 @@ fn main() {
                         bias_obs: inp.bias_obs.clone(),
                         slip_obs: inp.slip_obs.clone(),
                         tropmapf_base: inp.tropmapf_base.clone(),
+                        posopt: inp.posopt,
                         ddopt: inp.ddopt,
                         varerr: inp.varerr,
                         udion_params: inp.udion_params,

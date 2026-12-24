@@ -14,3 +14,7 @@ mrtk-clas = { path = "../mrtk-clas" }
 [dev-dependencies]
 mrtk-rcv = { path = "../mrtk-rcv" }
 mrtk-spp = { path = "../mrtk-spp" }
+
+[features]
+default = ["lapack-ffi"]
+lapack-ffi = []

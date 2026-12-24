@@ -171,14 +171,62 @@ fn doy(time: Gtime) -> f64 {
     (time.sec - jan1.sec) as f64 / 86400.0 + 1.0
 }
 
-fn pairmask(sys: NavSys) -> u32 {
-    // fidelity: upstream selfreqpair default — GPS/QZS slot1 (L2), Galileo
-    // slot2 (E5a in the CLAS semantic layout)
-    match sys {
-        NavSys::Gal => 2,
-        NavSys::Gps | NavSys::Qzs => 1,
-        _ => 0,
+pub(crate) fn pairmask_from_slots(
+    sysc: u32,
+    posopt: &[i32; 13],
+    slot1_phase: bool,
+    slot1_code: bool,
+    slot2_phase: bool,
+    slot2_code: bool,
+) -> u32 {
+    // fidelity: clas_osr_selfreqpair. The returned bits are secondary slots:
+    // bit0 selects slot1 and bit1 selects slot2. Galileo prefers E5a in slot2;
+    // GPS/QZSS follow posopt[10]/posopt[12], with auto defaulting to L1+L2.
+    const SYS_GPS: u32 = 0x01;
+    const SYS_GAL: u32 = 0x08;
+    const SYS_QZS: u32 = 0x10;
+    if sysc & SYS_GAL != 0 {
+        return if slot2_phase || slot2_code { 2 } else { 0 };
     }
+    let optf = if sysc & SYS_GPS != 0 {
+        posopt[10]
+    } else if sysc & SYS_QZS != 0 {
+        posopt[12]
+    } else {
+        0
+    };
+    const POSL1: i32 = 1;
+    const POSL1L2: i32 = 2;
+    const POSL1L5: i32 = 3;
+    const POSL1L2L5: i32 = 4;
+    const POSL1L5_L2: i32 = 5;
+    if optf == POSL1 {
+        return 0;
+    }
+    if optf == POSL1L2L5 {
+        return 1 + 2;
+    }
+    if optf == POSL1L5 {
+        return 2;
+    }
+    if optf == POSL1L5_L2 && slot2_phase && slot2_code {
+        return 2;
+    }
+    if optf == POSL1L2 {
+        return if slot1_phase || slot1_code { 1 } else { 0 };
+    }
+    1
+}
+
+fn pairmask(sys: NavSys, posopt: &[i32; 13], obs: &MeasObs) -> u32 {
+    pairmask_from_slots(
+        navsys_code(sys) as u32,
+        posopt,
+        obs.l.get(1).copied().unwrap_or(0.0) != 0.0,
+        obs.p.get(1).copied().unwrap_or(0.0) != 0.0,
+        obs.l.get(2).copied().unwrap_or(0.0) != 0.0,
+        obs.p.get(2).copied().unwrap_or(0.0) != 0.0,
+    )
 }
 
 fn build_stec_grid(corr: &ClasCorr, grid: &ClasGrid) -> Option<StecGridBuild> {
@@ -448,7 +496,12 @@ fn adjust_r_dts(
     // fidelity: ephpos selects by teph (the observation epoch), then evaluates
     // that ephemeris at the iterated transmission time.
     let eph = nav.seleph(time, sat, previode)?;
-    let (mut rs6, dts) = ephpos6(dts_time, eph)?;
+    let (mut rs6, _) = ephpos6(dts_time, eph)?;
+    // fidelity: upstream adjust_r_dts calls plain ephpos(), not the SSR clock
+    // branch of satpos_ssr(). Its returned clock is therefore eph2pos()'s
+    // analytic relativistic broadcast clock, not the finite-difference
+    // -2·dot(r,v)/c² recomputation used for the current-IODE SSR geometry.
+    let dts = satpos_eph(dts_time, eph).dts;
     let (er, ea, ec) = rac_frame(&rs6)?;
     let deph = [corr.deph0[isat], corr.deph1[isat], corr.deph2[isat]];
     for c in 0..3 {
@@ -456,7 +509,7 @@ fn adjust_r_dts(
     }
     let rs3 = [rs6[0], rs6[1], rs6[2]];
     let (r, _) = geodist(&rs3, rr);
-    Some((r, dts[0] + corr.c0[isat] / CLIGHT))
+    Some((r, dts + corr.c0[isat] / CLIGHT))
 }
 
 /// fidelity: mrtk_clas_osr.c tidecorr switch translation. Nonzero values
@@ -802,11 +855,10 @@ impl MeasAssembler {
             else {
                 continue;
             };
-
             let mut l3 = [0.0; NF];
             let mut p3 = [0.0; NF];
             let mut lli3 = [0u8; NF];
-            let mask = pairmask(sys_enum);
+            let mask = pairmask(sys_enum, &posopt, o);
             for f in 0..NF {
                 l3[f] = o.l[f];
                 p3[f] = o.p[f];
@@ -967,7 +1019,6 @@ impl MeasAssembler {
                 };
                 prc[f] = prc_model + geom_delta;
                 cpc[f] = cpc_model + geom_delta;
-
                 // fidelity: upstream zdres ±100-cycle phase-bias slip repair.
                 // The continuity key is the SSR orbit/clock correction plus
                 // the fully adjusted CPC correction. A phase-bias generation
@@ -1188,6 +1239,22 @@ mod tests {
         .expect("previous-IODE ephemeris geometry");
         assert!(out.0 > 1.9e7 && out.0 < 2.6e7, "range {}", out.0);
         assert!(out.1.abs() < 1e-2, "clock {} s", out.1);
+
+        // regression for the 2ch merge oracle root cause: upstream
+        // adjust_r_dts uses plain ephpos/eph2pos clock arithmetic, not the
+        // finite-difference SSR clock recomputation used by satpos_ssr.
+        let time = Gtime::gpst(2068, 230460.0);
+        let mut dts_time = time.timeadd(-22_000_000.0 / super::CLIGHT);
+        let eph0 = nav.seleph(dts_time, sat, 44).unwrap();
+        let dt0 = super::ephclk_with(dts_time, eph0).unwrap();
+        dts_time = dts_time.timeadd(-dt0);
+        let eph = nav.seleph(time, sat, 44).unwrap();
+        let analytic = super::satpos_eph(dts_time, eph).dts + corr.c0[isat] / super::CLIGHT;
+        assert_eq!(
+            out.1.to_bits(),
+            analytic.to_bits(),
+            "adjust_r_dts must keep the analytic eph2pos clock"
+        );
     }
 
     #[test]

@@ -651,6 +651,7 @@ impl RtkSvr {
             bias_obs: raw_bias_obs,
             slip_obs: raw_slip_obs,
             tropmapf_base: Vec::new(),
+            posopt: self.prcopt.posopt,
             ddopt: mrtk_ppprtk::ddres::DdresOpt {
                 nf,
                 iono_est: true,
@@ -782,12 +783,11 @@ impl RtkSvr {
         };
         let pos = ecef2pos(&rr3);
         let nch = if self.prcopt.l6mrg != 0 { 2 } else { 1 };
-        /* fidelity: upstream fetches every active L6 channel with OR semantics.
-        The filter lane below still consumes the first assembled channel; this
-        loop is the merge substrate and makes each channel's current snapshot,
-        refid and channel-local continuity state live before ddres selection. */
+        /* fidelity: upstream fetches every active L6 channel with OR semantics,
+        then hands both channel-owned zdres lanes to merge ddres. */
         let mut epochs = Vec::new();
-        for ch in 0..nch {
+        let mut corr_facility = [-1i32; 2];
+        for (ch, facility_slot) in corr_facility.iter_mut().enumerate().take(nch) {
             if !self.prepare_clas_correction(ch, [pos[0], pos[1]], t) {
                 continue;
             }
@@ -826,18 +826,32 @@ impl RtkSvr {
                 )
             };
             if let Some(epoch) = epoch {
-                epochs.push(epoch);
+                *facility_slot = corr.facility;
+                epochs.push((ch, epoch));
             }
         }
-        let Some(epoch) = epochs.into_iter().next() else {
+        if epochs.is_empty() {
             if let Some(engine) = self.ppprtk_engine.as_mut() {
                 restore_gap_outc(engine);
             }
             self.sol.stat = single_stat;
             return true;
+        }
+        let mut ch_epochs: Vec<Option<mrtk_ppprtk::meas::MeasEpoch>> =
+            (0..2).map(|_| None).collect();
+        for (ch, epoch) in epochs {
+            ch_epochs[ch] = Some(epoch);
+        }
+        let merge_ready =
+            self.prcopt.l6mrg != 0 && ch_epochs[0].is_some() && ch_epochs[1].is_some();
+        let same_facility = corr_facility[0] == corr_facility[1];
+        let first_epoch = if merge_ready {
+            ch_epochs[0].as_ref().unwrap()
+        } else {
+            ch_epochs.iter().flatten().next().unwrap()
         };
-        let reasm_data = epoch.reasm.clone();
-        let tide_disp = epoch.tide_disp;
+        let reasm_data = first_epoch.reasm.clone();
+        let tide_disp = first_epoch.tide_disp;
         let time = obs.data[0].time;
         let reasm_closure = move |rr_new: &[f64; 3]| -> Vec<mrtk_ppprtk::ddres::DdresObs> {
             mrtk_ppprtk::meas::MeasAssembler::reassemble(
@@ -849,17 +863,73 @@ impl RtkSvr {
             )
             .0
         };
-        inp.obs = epoch.obs;
-        inp.bias_obs = epoch.bias_obs;
-        inp.slip_obs = epoch.slip_obs;
-        inp.tropmapf_base = epoch.tropmapf_base;
+        if merge_ready {
+            let ep0 = ch_epochs[0].as_ref().unwrap();
+            let ep1 = ch_epochs[1].as_ref().unwrap();
+            let mut union_obs = ep0.obs.clone();
+            for o in &ep1.obs {
+                if !union_obs.iter().any(|u| u.sat == o.sat) {
+                    union_obs.push(o.clone());
+                }
+            }
+            inp.obs = union_obs;
+            inp.bias_obs = ep0.bias_obs.clone();
+            inp.slip_obs = ep0.slip_obs.clone();
+            inp.tropmapf_base = ep0.tropmapf_base.clone();
+        } else {
+            inp.obs = first_epoch.obs.clone();
+            inp.bias_obs = first_epoch.bias_obs.clone();
+            inp.slip_obs = first_epoch.slip_obs.clone();
+            inp.tropmapf_base = first_epoch.tropmapf_base.clone();
+        }
         inp.reassemble = Some(&reasm_closure);
+
+        let merge_input = if merge_ready {
+            let ep0 = ch_epochs[0].as_ref().unwrap();
+            let ep1 = ch_epochs[1].as_ref().unwrap();
+            let reasm_data_ch = [ep0.reasm.clone(), ep1.reasm.clone()];
+            let tide_disp_ch = [ep0.tide_disp, ep1.tide_disp];
+            let reasm_multi_closure =
+                move |rr_new: &[f64; 3]| -> Vec<Vec<mrtk_ppprtk::ddres::DdresObs>> {
+                    reasm_data_ch
+                        .iter()
+                        .zip(tide_disp_ch.iter())
+                        .map(|(data, tide)| {
+                            mrtk_ppprtk::meas::MeasAssembler::reassemble(
+                                data, *rr_new, *tide, elmin, time,
+                            )
+                            .0
+                        })
+                        .collect()
+                };
+            Some((
+                reasm_multi_closure,
+                mrtk_ppprtk::engine::MergeEpochInput {
+                    obs_ch: vec![ep0.obs.clone(), ep1.obs.clone()],
+                    tropmapf_base_ch: vec![ep0.tropmapf_base.clone(), ep1.tropmapf_base.clone()],
+                    mode: self.prcopt.l6mrg,
+                    same_facility,
+                    reassemble: None,
+                },
+            ))
+        } else {
+            None
+        };
         {
             let Some(engine) = self.ppprtk_engine.as_mut() else {
                 self.sol.stat = SOLQ_NONE;
                 return false;
             };
-            mrtk_ppprtk::engine::ppp_rtk_epoch_after_time_update(engine, &inp);
+            if let Some((reasm_multi_closure, mut merge_input)) = merge_input {
+                merge_input.reassemble = Some(&reasm_multi_closure);
+                mrtk_ppprtk::engine::ppp_rtk_epoch_multi_after_time_update(
+                    engine,
+                    &inp,
+                    &merge_input,
+                );
+            } else {
+                mrtk_ppprtk::engine::ppp_rtk_epoch_after_time_update(engine, &inp);
+            }
         }
         let engine = self.ppprtk_engine.as_ref().unwrap();
         if engine.sol.stat == mrtk_ppprtk::engine::SOLQ_NONE {

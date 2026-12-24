@@ -10,7 +10,7 @@
 use crate::corr::ClasCorr;
 use crate::interp::{stec_grid_data, StecSeries};
 
-pub const CLAS_MAXAGESSR_BIAS: f64 = 60.0;
+pub const CLAS_MAXAGESSR_BIAS: f64 = 120.0;
 pub const CLAS_CSSRINVALID: f64 = -10000.0;
 pub const NFREQ: usize = 2;
 pub const NEXOBS: usize = 1;
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn stale_bias_rejected() {
         let (mut ssr, series) = fixture();
-        ssr.t0[4] = 900.0; // cbias 110s old at obs 1010
+        ssr.t0[4] = 889.0; // cbias 121s old at obs 1010; upstream admits 120s
         let corr = ClasCorr::default();
         let g = GridCtx {
             stec_series: &series,
