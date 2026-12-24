@@ -781,51 +781,55 @@ impl RtkSvr {
             [self.sol.rr[0], self.sol.rr[1], self.sol.rr[2]]
         };
         let pos = ecef2pos(&rr3);
-        if !self.prepare_clas_correction(0, [pos[0], pos[1]], t) {
-            if let Some(engine) = self.ppprtk_engine.as_mut() {
-                restore_gap_outc(engine);
+        let nch = if self.prcopt.l6mrg != 0 { 2 } else { 1 };
+        /* fidelity: upstream fetches every active L6 channel with OR semantics.
+        The filter lane below still consumes the first assembled channel; this
+        loop is the merge substrate and makes each channel's current snapshot,
+        refid and channel-local continuity state live before ddres selection. */
+        let mut epochs = Vec::new();
+        for ch in 0..nch {
+            if !self.prepare_clas_correction(ch, [pos[0], pos[1]], t) {
+                continue;
             }
-            self.sol.stat = single_stat;
-            return true;
+            let Some((corr, grid)) = self.clas_correction_snapshot(ch) else {
+                continue;
+            };
+            let tidecorr = mrtk_ppprtk::meas::TideCfg {
+                mode: self.prcopt.tidecorr,
+                station_odisp: if self.prcopt.odisp[0].iter().any(|v| *v != 0.0) {
+                    Some(self.prcopt.odisp[0].as_slice())
+                } else {
+                    None
+                },
+                oloads: Some(self.oloads.as_slice()),
+            };
+            let epoch = {
+                let nav = &self.nav;
+                let plan = &self.prcopt.sigplan;
+                let rcv_pcv = self.rcv_pcv.as_ref();
+                let isb = self.isb.as_ref();
+                let ssat_state = self.ppprtk_engine.as_ref().map(|e| e.ssat.clone());
+                self.meas_asm.assemble_epoch_ch(
+                    ch,
+                    &meas_obs,
+                    &corr,
+                    &grid,
+                    nav,
+                    plan,
+                    rr3,
+                    elmin,
+                    &tidecorr,
+                    self.prcopt.posopt,
+                    rcv_pcv,
+                    isb,
+                    ssat_state.as_deref(),
+                )
+            };
+            if let Some(epoch) = epoch {
+                epochs.push(epoch);
+            }
         }
-        let Some((corr, grid)) = self.clas_correction_snapshot(0) else {
-            if let Some(engine) = self.ppprtk_engine.as_mut() {
-                restore_gap_outc(engine);
-            }
-            self.sol.stat = single_stat;
-            return true;
-        };
-        let tidecorr = mrtk_ppprtk::meas::TideCfg {
-            mode: self.prcopt.tidecorr,
-            station_odisp: if self.prcopt.odisp[0].iter().any(|v| *v != 0.0) {
-                Some(self.prcopt.odisp[0].as_slice())
-            } else {
-                None
-            },
-            oloads: Some(self.oloads.as_slice()),
-        };
-        let epoch = {
-            let nav = &self.nav;
-            let plan = &self.prcopt.sigplan;
-            let rcv_pcv = self.rcv_pcv.as_ref();
-            let isb = self.isb.as_ref();
-            let ssat_state = self.ppprtk_engine.as_ref().map(|e| e.ssat.clone());
-            self.meas_asm.assemble_epoch(
-                &meas_obs,
-                &corr,
-                &grid,
-                nav,
-                plan,
-                rr3,
-                elmin,
-                &tidecorr,
-                self.prcopt.posopt,
-                rcv_pcv,
-                isb,
-                ssat_state.as_deref(),
-            )
-        };
-        let Some(epoch) = epoch else {
+        let Some(epoch) = epochs.into_iter().next() else {
             if let Some(engine) = self.ppprtk_engine.as_mut() {
                 restore_gap_outc(engine);
             }

@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime 2ch correction-channel substrate fidelity（12-24——task71/第一刀落地）
+
+- oracle substrate：已裁剪 upstream `rtkrcv_rt_clas_2ch` 前 120s 三流 time-tag fixture 并生成 persistent upstream x10 NMEA oracle；upstream merge/single 均 114 GGA rows、80 fixed epochs，但 fixed-epoch refid 结构清晰分离（merge 全 `0243`，single 全 `0203`），mean fixed nsat 为 merge `14.6125` vs single `13.725`。该 fixture 是后续 measurement merge 的 structural discriminator
+- red-green：新增 realtime replay regression 先证 merge fixed epochs 全部仍是单通道 `0203`；实现后全部变为 upstream merge `0243` 且测试通过。aligned raw replay 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）
+- implementation：`MeasAssembler` 的 SIS/`cpc`/`pt0` phase-bias continuity 与 facility-change suppression 已按 upstream channel-indexed ownership 分离；rtksvr PPP-RTK lane 现在按 OR semantics prepare/snapshot/assemble 所有 active L6 channels。filter 当前仍消费第一个 assembled channel，本刀只落地 merge substrate/refid，不宣称 measurement selection/merge 完成
+- regression：真实 ephemeris phase-bias jump 测试现在证明 channel0/channel1 continuity independently detect/consume ±100-cycle repair；untracked probe example 已删除未提交
+- boundary：`ddres` channel selection、priority/load balancing、shared `e/azel` overwrite、`pbslip[ch]`、facility-dependent reset 和 fixed-nsat merge improvement 仍未落地，是 task71 下一核心刀
+
 ## realtime NMEA primary output fidelity（12-24——task71/2ch oracle 前件落地）
 
 - scope 定罪：upstream `rtkrcv_rt_clas_2ch*` 的 merge oracle 是 NMEA 车道；Rust 虽有 `out-nmeaintv`/format 配置存储，`writesol` 却无条件写 LLH，且 `start_with_config` 从未把 configured `solopt`/outstr format 传入 server，因此 measurement-merge oracle 前先缺 output substrate

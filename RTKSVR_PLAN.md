@@ -125,6 +125,11 @@
 - boundary：extended `outsolexs` GSA/GSV、SOLF_STAT、monitor、XYZ/ENU、postprocessing NMEA writer 与 external geoid-file wiring 仍未落地；本刀只为 2ch upstream NMEA oracle 提供 primary sentence substrate
 - 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
 
+**realtime 2ch correction-channel substrate（12-24——task71 第一刀落地）**：
+- upstream 前120s 2ch fixture/oracle 入库：merge/single 均 114 rows/80 fixed，merge fixed refid 全 `0243`、single 全 `0203`，mean fixed nsat `14.6125` vs `13.725`
+- `MeasAssembler` channel-local SIS/`cpc`/`pt0`/facility suppression 与 rtksvr per-channel prepare/snapshot/assemble OR loop 已落地；realtime regression red-green 证明 merge fixed epochs 从 `0203` 变为 upstream `0243`
+- 当前 filter 仍只消费第一个 assembled channel；真正 ddres merge selection、priority/load balancing、`pbslip[ch]`、shared `e/azel` overwrite 与 fixed-nsat improvement 仍是下一核心刀
+
 **P2 MADOCA positioning consumption 勘察定案（12-23 task55）**：
 - upstream chain：`rtkpos` 先 SPP seed；`mode>=PMODE_PPP_KINEMA` 用 fresh `sol.rr` 先 `miono_get_corr`，再 `pppos`；每历元后 `sol.qr→prev_qr`。完整 consumption = generic `satpos_ssr` + MADOCA SSR bias `corr_meas` + `const_iono_corr` 三段
 - Rust 缺口：`const_iono_corr` 未移植；`ppp_epoch` 无 nav/pppiono/prev_qr seam；generic `satpos_ssr`/`mcssr_sel_biascode`/SSR `corr_meas` 未移植；rtksvr 无 persistent `Ppp` engine，且非 PPP-RTK mode 目前静默落 SPP；receiver realtime code index 到 PPP RINEX packed code 的 sigplan-aware conversion 未建

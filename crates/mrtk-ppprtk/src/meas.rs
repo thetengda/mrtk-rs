@@ -145,10 +145,10 @@ pub struct MeasAssembler {
     /// upstream prtk_ctx.cpc/pt0 phase-bias continuity history for the
     /// single-channel realtime lane. Keys are semantic frequency slots and
     /// internal satellite indexes; values are `orbit-clock+CPC` in metres.
-    cpc_hist: [[f64; MAXSAT]; NF],
-    pt0_hist: [f64; MAXSAT],
-    last_facility: i32,
-    pbias_suppress: bool,
+    cpc_hist: [[[f64; MAXSAT]; NF]; 2],
+    pt0_hist: [[f64; MAXSAT]; 2],
+    last_facility: [i32; 2],
+    pbias_suppress: [bool; 2],
 }
 
 impl Default for MeasAssembler {
@@ -157,10 +157,10 @@ impl Default for MeasAssembler {
             compst: CompState::default(),
             phw: [0.0; MAXSAT],
             sis: std::array::from_fn(|_| std::array::from_fn(|_| SisState::default())),
-            cpc_hist: [[0.0; MAXSAT]; NF],
-            pt0_hist: [0.0; MAXSAT],
-            last_facility: -1,
-            pbias_suppress: false,
+            cpc_hist: [[[0.0; MAXSAT]; NF]; 2],
+            pt0_hist: [[0.0; MAXSAT]; 2],
+            last_facility: [-1; 2],
+            pbias_suppress: [false; 2],
         }
     }
 }
@@ -574,9 +574,10 @@ impl MeasAssembler {
         }
     }
 
-    /// assemble one rover epoch. `rr_cur` is the current receiver position seed
-    /// (the SPP seed upstream uses for `ppp_rtk_pos`). Returns `None` when the
-    /// correction grid/troposphere interpolation itself is unavailable.
+    /// assemble one rover epoch on the primary correction channel. `rr_cur` is
+    /// the current receiver position seed (the SPP seed upstream uses for
+    /// `ppp_rtk_pos`). Returns `None` when the correction grid/troposphere
+    /// interpolation itself is unavailable.
     #[allow(clippy::too_many_arguments)]
     pub fn assemble_epoch(
         &mut self,
@@ -593,6 +594,33 @@ impl MeasAssembler {
         isb: Option<&IsbTable>,
         ssat: Option<&[crate::resamb::SsatAr]>,
     ) -> Option<MeasEpoch> {
+        self.assemble_epoch_ch(
+            0, obs, corr, grid, nav, plan, rr_cur, elmin, tidecorr, posopt, rcv_pcv, isb, ssat,
+        )
+    }
+
+    /// assemble one rover epoch for a specific CLAS correction channel. The
+    /// SIS and phase-bias continuity histories are channel-local, matching
+    /// upstream prtk_ctx cpc/pt0 indexing; measurement-discontinuity state is
+    /// shared because it tracks receiver observations rather than corrections.
+    #[allow(clippy::too_many_arguments)]
+    pub fn assemble_epoch_ch(
+        &mut self,
+        ch: usize,
+        obs: &[MeasObs],
+        corr: &ClasCorr,
+        grid: &ClasGrid,
+        nav: &Nav,
+        plan: &SigPlan,
+        rr_cur: [f64; 3],
+        elmin: f64,
+        tidecorr: &TideCfg,
+        posopt: [i32; 13],
+        rcv_pcv: Option<&Pcv>,
+        isb: Option<&IsbTable>,
+        ssat: Option<&[crate::resamb::SsatAr]>,
+    ) -> Option<MeasEpoch> {
+        let ch = ch.min(1);
         if obs.is_empty() {
             return None;
         }
@@ -600,17 +628,17 @@ impl MeasAssembler {
         // epoch that detects a correction-facility change, while zdres still
         // rewrites continuity for satellites it processes. The wider engine
         // state reset remains a separate rtksvr queue item.
-        if self.last_facility != corr.facility {
-            if self.last_facility != -1 {
-                self.pbias_suppress = true;
+        if self.last_facility[ch] != corr.facility {
+            if self.last_facility[ch] != -1 {
+                self.pbias_suppress[ch] = true;
             }
-            self.last_facility = corr.facility;
+            self.last_facility[ch] = corr.facility;
         }
-        let suppress_pbias = self.pbias_suppress;
-        self.pbias_suppress = false;
+        let suppress_pbias = self.pbias_suppress[ch];
+        self.pbias_suppress[ch] = false;
         let time = obs[0].time;
         let t = time.sec as f64 + time.frac;
-        self.update_sis_states(time, corr, nav, rr_cur, posopt[9] != 0, 0);
+        self.update_sis_states(time, corr, nav, rr_cur, posopt[9] != 0, ch);
         let mut disp = [0.0; 3];
         if tidecorr.mode != 0 {
             let tutc = time.gpst2utc();
@@ -856,7 +884,7 @@ impl MeasAssembler {
             } else {
                 0.0
             };
-            let scis = self.sis[0][isat];
+            let scis = self.sis[ch][isat];
             let pbias_tow = tow_from_abs(corr.time[isat][5]);
             let (_, _, iodeflag_raw) = adjust_epoch_hop_flag(
                 0.0,
@@ -951,20 +979,20 @@ impl MeasAssembler {
                 };
                 let cpc_key = orb_det - clk_det + cpc[f];
                 let pbias_abs = corr.time[isat][5];
-                let dt_pbias = pbias_abs - self.pt0_hist[isat];
+                let dt_pbias = pbias_abs - self.pt0_hist[ch][isat];
                 pbias_slip[f] = if suppress_pbias {
                     0.0
                 } else {
-                    pbias_slip_repair(self.cpc_hist[f][isat], cpc_key, lam_full[f], dt_pbias)
+                    pbias_slip_repair(self.cpc_hist[ch][f][isat], cpc_key, lam_full[f], dt_pbias)
                 };
-                self.cpc_hist[f][isat] = cpc_key;
+                self.cpc_hist[ch][f][isat] = cpc_key;
                 let (modl_ph, modl_pr) = model_rows(r_model, dts_model, &model_corr);
                 cp_pr[f] = (l3[f], p3[f]);
                 yv[f] = l3[f] * lam_full[f] - modl_ph;
                 yv[3 + f] = p3[f] - modl_pr;
                 bias_obs[f].push((sat, l3[f], p3[f], lam_full[f]));
             }
-            self.pt0_hist[isat] = corr.time[isat][5];
+            self.pt0_hist[ch][isat] = corr.time[isat][5];
             ddobs.push(DdresObs {
                 sat,
                 sys: sysc,
@@ -1406,6 +1434,106 @@ mod tests {
             pbias[0], 0.0,
             "repair is one-shot per phase-bias generation"
         );
+
+        // upstream prtk_ctx cpc/pt0 history is channel-indexed. Seed channel 1
+        // with the pre-jump generation, then prove its ±100-cycle detection and
+        // one-shot consumption evolve independently of channel 0.
+        let mut corr_ch1_base = corr_jump.clone();
+        corr_ch1_base.pbias[25][0] -= 100.0 * lam1;
+        corr_ch1_base.time[25][4] = abs(230430.0);
+        corr_ch1_base.time[25][5] = abs(230430.0);
+        corr_ch1_base.stec[0].data[0].time_gps_s = abs(230430.0);
+        assert!(
+            disabled_asm
+                .assemble_epoch_ch(
+                    1,
+                    &ep2,
+                    &corr_ch1_base,
+                    &grid,
+                    &nav,
+                    &plan,
+                    rr,
+                    0.0,
+                    &super::TideCfg::default(),
+                    posopt,
+                    None,
+                    None,
+                    None,
+                )
+                .is_some(),
+            "channel 1 pre-jump generation assembles"
+        );
+        let jumped_ch1 = disabled_asm
+            .assemble_epoch_ch(
+                1,
+                &ep2,
+                &corr_jump,
+                &grid,
+                &nav,
+                &plan,
+                rr,
+                0.0,
+                &super::TideCfg::default(),
+                posopt,
+                None,
+                None,
+                None,
+            )
+            .expect("channel 1 phase-bias jump epoch assembles");
+        let pbias = &jumped_ch1
+            .obs
+            .iter()
+            .find(|o| o.sat == 26)
+            .expect("channel 1 jumped sat26")
+            .pbias_slip;
+        assert_eq!(pbias[0], -100.0, "channel-local history detects jump");
+        let repeated_ch1 = disabled_asm
+            .assemble_epoch_ch(
+                1,
+                &ep2,
+                &corr_jump,
+                &grid,
+                &nav,
+                &plan,
+                rr,
+                0.0,
+                &super::TideCfg::default(),
+                posopt,
+                None,
+                None,
+                None,
+            )
+            .expect("channel 1 same generation reassembles");
+        let pbias = &repeated_ch1
+            .obs
+            .iter()
+            .find(|o| o.sat == 26)
+            .expect("channel 1 repeated sat26")
+            .pbias_slip;
+        assert_eq!(pbias[0], 0.0, "channel 1 consumes its own repair");
+        let repeated_ch0 = disabled_asm
+            .assemble_epoch(
+                &ep2,
+                &corr_jump,
+                &grid,
+                &nav,
+                &plan,
+                rr,
+                0.0,
+                &super::TideCfg::default(),
+                posopt,
+                None,
+                None,
+                None,
+            )
+            .expect("channel 0 history remains independent");
+        let pbias = &repeated_ch0
+            .obs
+            .iter()
+            .find(|o| o.sat == 26)
+            .expect("channel 0 repeated sat26")
+            .pbias_slip;
+        assert_eq!(pbias[0], 0.0, "channel 1 use does not re-arm channel 0");
 
         // upstream filreset: even if the same +100cy generation jump occurs,
         // a correction-facility change re-anchors continuity and suppresses
