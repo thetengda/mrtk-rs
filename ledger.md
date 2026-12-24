@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP solid-tide arithmetic fidelity（12-24——task68/第六十二刀落地）
+
+- upstream tide arithmetic 补齐：`tide_pl`/`tidedisp` 的 `norm/dot` 改为反向累加；`K2` 恢复 upstream 精确运算分组 `GMp/GME*SQR(RE)*SQR(RE)/(r*r*r)`，不再用代数等价但 rounding 不同的 `RE^4/r^3`
+- red-green：direct upstream probe oracle 收紧到 bitwise 后先证 Rust solid tide 三分量各差 1-2 ulp；落地后 TSKB solid 与 239Q solid+pole 两组完整向量均 bitwise exact
+- scale-literal 修复后的 x2 oracle evidence（本刀前、未含 tide 修复）：584/584 epochs `(Q,ns)` 与 canonical upstream x1 完全一致；first285 mean3d `0.0011266m`、max3d `0.0047280m`，full584 mean3d `0.0014759m`、tail10 mean3d `0.0022241m`。这说明 Galileo `f0` bit-input 是必要的 bitwise fidelity，但残余 mm 级 display divergence 还有其它 rounding/temporal propagation 输入源
+- untracked probe examples 未提交；full verification 以本刀提交记录为准
+
 ## realtime PPP RTCM ephemeris scale-literal fidelity（12-24——task68/第六十一刀落地）
 
 - root cause 定罪：high-precision SSRCLK probe 显示 upstream/Rust 的 transmission time、broadcast position/velocity、relativistic correction、SSR clock interpolation 全部 bitwise exact；首个真实输入差不是 clock arithmetic，而是 Galileo RTCM 1046 解码后的 `eph.f0` 自身相差 1 ulp。该差在 SPP seed iteration0 即存在，并在下一 iteration 的 receiver clock/state 中放大到 nanometre 级

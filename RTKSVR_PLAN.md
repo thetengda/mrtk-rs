@@ -261,6 +261,10 @@
 - red-green：NAV-TIME + RTCM3 prefix production `decoderaw` 实现前 rover buffer 无观测；落地后 rover ring/rover clock/server nav table 贯通
 - 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、station antenna mirror、UBX observation lanes、console/NMEA/stat
 
+**P2 realtime PPP numeric-parity 刀状态（12-24 solid-tide arithmetic 落地）**：
+- `tidedisp` reverse `dot/norm` 与 upstream `K2` multiplication grouping 已 bitwise 对齐；direct solid/solid+pole vectors 已从 1-2 ulp 差收口到 bitwise exact
+- scale-literal 修复后的 x2 run：584/584 `(Q,ns)` exact；残余 position/covariance 仍是 mm/sub-mm display-level nonlinear propagation差，下一步用含 tide 修复的 oracle rerun 与 high-precision matrix boundary 分离 residual source
+
 **P2 realtime PPP numeric-parity 刀状态（12-24 RTCM ephemeris scale literals 落地）**：
 - Galileo RTCM 1046 `f0` 的 1-ulp 输入差已定罪为 truncated decimal scale literal transcription；`P2_34/P2_59/P2_66` 已按 upstream bitwise 修正。修复前 satellite position/velocity/SSR clock chain 本身已 bitwise exact，因此该常量是当前 first divergence 的直接输入源
 - 剩余：修正后 realtime x2 numeric oracle、PPP covariance ill-conditioning 下残余 host/input sensitivity、tide/trop rounding 与 output flush/oracle harness 稳定性

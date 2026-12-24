@@ -45,25 +45,27 @@ fn utest3_tidedisp() {
     // fidelity: upstream tidedisp solid-only vector at TSKB, 1 mm tolerance
     let t = epoch2time(&[2010.0, 6.0, 7.0, 1.0, 2.0, 3.0]);
     let rr = [-3957198.431, 3310198.621, 3737713.474];
-    let dp = [-0.05294, 0.075607, 0.03644];
+    let dp = [
+        -5.28100404736967372e-2,
+        7.54943087117064537e-2,
+        3.63317118944082029e-2,
+    ];
     let dr = tidedisp_solid(t, &rr, 1, &[0.0; 3]);
-    for i in 0..3 {
-        assert!(
-            (dr[i] - dp[i]).abs() < 0.001,
-            "dr[{i}] {} vs {}",
-            dr[i],
-            dp[i]
-        );
-    }
+    assert_eq!(dr, dp, "upstream solid tide vector must match bitwise");
 
     // upstream probe oracle: tidedisp(..., solid+pole) with an empty ERP table
     // at the CLAS 239Q receiver/epoch (2019-08-27 16:00:19 UTC). Empty ERP
     // still enables the mean-pole term upstream because erp itself is nonnull.
     let t239 = epoch2time(&[2019.0, 8.0, 27.0, 16.0, 0.0, 19.0]);
     let rr239 = [-3957240.1233, 3310370.8778, 3737527.7041];
-    let want = [0.070368144140648, -0.029164643397562, -0.089921823032557];
+    let want = [
+        7.03681441406476677e-2,
+        -2.91646433975617583e-2,
+        -8.99218230325569828e-2,
+    ];
     let got = tidedisp(t239, &rr239, 5, &[0.0; 3], None);
-    for i in 0..3 {
-        assert!((got[i] - want[i]).abs() < 1e-12, "solid+pole dr[{i}]");
-    }
+    assert_eq!(
+        got, want,
+        "upstream solid+pole tide vector must match bitwise"
+    );
 }

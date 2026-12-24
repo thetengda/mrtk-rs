@@ -8,6 +8,16 @@ const GMS: f64 = 1.327124e20;
 const GMM: f64 = 4.902801e12;
 const RE_WGS84: f64 = 6378137.0;
 
+fn dot3_upstream(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    // fidelity: upstream dot() accumulates from the last element backwards.
+    a[2] * b[2] + a[1] * b[1] + a[0] * b[0]
+}
+
+fn norm3_upstream(v: &[f64; 3]) -> f64 {
+    // fidelity: upstream norm() delegates to dot().
+    dot3_upstream(v, v).sqrt()
+}
+
 // fidelity: upstream xyz2enu RAW memory fill order. NOTE this is the transpose of
 // mrtk-core's layout — the core version pairs with its own multiply convention in
 // ecef2enu/enu2ecef, but tidedisp accesses raw elements E[2]/E[5]/E[8] (the up vector),
@@ -34,12 +44,12 @@ fn xyz2enu2(pos: &[f64; 2]) -> [f64; 9] {
 fn tide_pl(eu: &[f64; 3], rp: &[f64; 3], gmp: f64, pos: &[f64; 2], dr: &mut [f64; 3]) {
     const H3: f64 = 0.292;
     const L3: f64 = 0.015;
-    let r = (rp[0] * rp[0] + rp[1] * rp[1] + rp[2] * rp[2]).sqrt();
+    let r = norm3_upstream(rp);
     if r <= 0.0 {
         return;
     }
     let ep = [rp[0] / r, rp[1] / r, rp[2] / r];
-    let k2 = gmp / GME * RE_WGS84.powi(4) / r.powi(3);
+    let k2 = gmp / GME * (RE_WGS84 * RE_WGS84) * (RE_WGS84 * RE_WGS84) / (r * r * r);
     let k3 = k2 * RE_WGS84 / r;
     let latp = ep[2].asin();
     let lonp = ep[1].atan2(ep[0]);
@@ -51,7 +61,7 @@ fn tide_pl(eu: &[f64; 3], rp: &[f64; 3], gmp: f64, pos: &[f64; 2], dr: &mut [f64
     let p = (3.0 * sinl * sinl - 1.0) / 2.0;
     let h2 = 0.6078 - 0.0006 * p;
     let l2 = 0.0847 + 0.0002 * p;
-    let a = ep[0] * eu[0] + ep[1] * eu[1] + ep[2] * eu[2];
+    let a = dot3_upstream(&ep, eu);
     let mut dp = k2 * 3.0 * l2 * a;
     let mut du = k2 * (h2 * (1.5 * a * a - 0.5) - 3.0 * l2 * a * a);
 
@@ -108,7 +118,7 @@ fn tide_solid(
 /// solid earth tide displacement (m) in ecef. fidelity: tidedisp opt&1 path —
 /// erp/odisp unhandled bits are the caller's responsibility (v1: opt bit 1/8 only)
 pub fn tidedisp_solid(tutc: Gtime, rr: &[f64; 3], opt: i32, erpv: &[f64; 3]) -> [f64; 3] {
-    let r = (rr[0] * rr[0] + rr[1] * rr[1] + rr[2] * rr[2]).sqrt();
+    let r = norm3_upstream(rr);
     if r <= 0.0 {
         return [0.0; 3];
     }
@@ -141,7 +151,7 @@ pub fn tidedisp(
 ) -> [f64; 3] {
     let tut = tutc.timeadd(erpv[2]);
     let mut dr = [0.0; 3];
-    let r = (rr[0] * rr[0] + rr[1] * rr[1] + rr[2] * rr[2]).sqrt();
+    let r = norm3_upstream(rr);
     if r <= 0.0 {
         return dr;
     }
@@ -175,7 +185,7 @@ pub fn tidedisp(
 /// xyz2enu row ordering. CLAS grid OTL is evaluated in ENU and accumulated by
 /// the caller, mirroring matmul("TN",E,denu) in tidedisp/ocean_tide_clasgrid.
 pub fn enu2ecef_geocentric(rr: &[f64; 3], denu: &[f64; 3]) -> [f64; 3] {
-    let r = (rr[0] * rr[0] + rr[1] * rr[1] + rr[2] * rr[2]).sqrt();
+    let r = norm3_upstream(rr);
     if r <= 0.0 {
         return [0.0; 3];
     }
