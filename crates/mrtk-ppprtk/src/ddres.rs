@@ -29,6 +29,10 @@ pub struct DdresObs {
     /// Upstream zdres writes these into the epoch-local `pbslip` state; ddres
     /// consumes them only for satellites that actually enter DD residuals.
     pub pbias_slip: Vec<f64>,
+    /// age of the channel clock correction at the rover epoch (seconds).
+    /// Multi-channel ddres uses the upstream 5 s freshness gate; single-channel
+    /// callers leave this at zero and are unaffected.
+    pub corr_clock_age: f64,
 }
 
 pub struct DdresOpt {
@@ -67,6 +71,9 @@ pub struct DdresOut {
     /// clears the epoch-local work copy. A later MAXREF attempt redetects the
     /// repair in zdres instead of reusing this consumed entry.
     pub pbias_applied: Vec<(i32, usize, f64)>,
+    /// selected correction channel per phase slot/satellite in merge mode:
+    /// (frequency slot, satellite, channel). Empty in the single-channel lane.
+    pub use_ch: Vec<(usize, i32, usize)>,
 }
 
 // fidelity: test_sys — system selector bitmask mapping of the m loop index
@@ -134,6 +141,7 @@ pub fn ddres_single_channel(
         vsat: Vec::new(),
         refs: Vec::new(),
         pbias_applied: Vec::new(),
+        use_ch: Vec::new(),
     };
     let mut pbias_work: Vec<(i32, usize, f64)> = obs
         .iter()
@@ -350,6 +358,412 @@ pub fn ddres_single_channel(
     out
 }
 
+/// per-channel zdres inputs for the upstream l6mrg merge lane.
+/// `obs[ch]` and `tropmapf_base[ch]` use that channel's own observation order.
+pub struct MultiChannelInput<'a> {
+    pub obs: &'a [Vec<DdresObs>],
+    pub tropmapf_base: &'a [Vec<f64>],
+    /// upstream prcopt.l6mrg: 0 off, 1 priority-channel merge, 2 balanced merge
+    pub merge_mode: i32,
+    /// upstream check_same_fac result for this epoch
+    pub same_facility: bool,
+    /// priority channel selected from per-channel zdres counts
+    pub priority_ch: usize,
+}
+
+fn channel_obs<'a>(input: &'a MultiChannelInput<'a>, ch: usize, sat: i32) -> Option<&'a DdresObs> {
+    input
+        .obs
+        .get(ch)
+        .and_then(|obs| obs.iter().find(|o| o.sat == sat))
+}
+
+fn channel_valid(input: &MultiChannelInput, ch: usize, sat: i32, f: usize) -> bool {
+    channel_obs(input, ch, sat).is_some_and(|o| validobs(&o.y, 1, f))
+}
+
+fn clock_age(input: &MultiChannelInput, ch: usize, sat: i32) -> f64 {
+    channel_obs(input, ch, sat)
+        .map(|o| o.corr_clock_age)
+        .unwrap_or(f64::INFINITY)
+}
+
+fn trop_base(input: &MultiChannelInput, ch: usize, sat: i32) -> f64 {
+    input
+        .obs
+        .get(ch)
+        .and_then(|obs| obs.iter().position(|o| o.sat == sat))
+        .and_then(|k| {
+            input
+                .tropmapf_base
+                .get(ch)
+                .and_then(|base| base.get(k))
+                .copied()
+        })
+        .unwrap_or(0.0)
+}
+
+/// fidelity: upstream merge-mode ddres. Residual vectors remain channel-owned,
+/// while line-of-sight/az-el arrays are shared and overwritten by the later
+/// channel in zdres. The reference is preferentially common to both channels
+/// when their facilities differ; same-facility channels share the correction
+/// basis and each member can independently use whichever channel is valid.
+#[allow(clippy::too_many_arguments)]
+pub fn ddres_multi_channel(
+    layout: &StateLayout,
+    x: &[f64],
+    input: &MultiChannelInput,
+    opt: &DdresOpt,
+    nx: usize,
+    ref_exclude: &[(usize, usize, i32)],
+    varerr_fn: impl Fn(i32, f64, i32, i32) -> f64,
+) -> DdresOut {
+    let nf = opt.nf;
+    let nch = input.obs.len().min(2);
+    let mut out = DdresOut {
+        v: Vec::new(),
+        h: Vec::new(),
+        ri: Vec::new(),
+        rj: Vec::new(),
+        vflg: Vec::new(),
+        nb: Vec::new(),
+        resc: Vec::new(),
+        resp: Vec::new(),
+        vsat: Vec::new(),
+        refs: Vec::new(),
+        pbias_applied: Vec::new(),
+        use_ch: Vec::new(),
+    };
+    if nch == 0 {
+        return out;
+    }
+    if nch == 1 || input.merge_mode == 0 {
+        return ddres_single_channel(
+            layout,
+            x,
+            &input.obs[0],
+            opt,
+            nx,
+            input
+                .tropmapf_base
+                .first()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            ref_exclude,
+            varerr_fn,
+        );
+    }
+
+    /* Upstream iterates the raw rover observation order. Rust assemblers omit
+     * rows without a valid correction, so channel zero supplies the base order
+     * and later channels append satellites missing there. */
+    let mut union: Vec<(i32, i32)> = Vec::new();
+    for obs in input.obs.iter().take(nch) {
+        for o in obs {
+            if !union.iter().any(|&(sat, _)| sat == o.sat) {
+                union.push((o.sat, o.sys));
+            }
+        }
+    }
+
+    /* Shared geometry arrays: channel order overwrite reproduces upstream
+     * clas_osr_zdres writing the same e/azel arrays once per channel. */
+    let mut geom: Vec<Option<([f64; 3], [f64; 2])>> = vec![None; 512];
+    for obs in input.obs.iter().take(nch) {
+        for o in obs {
+            let idx = o.sat as usize;
+            if idx < geom.len() {
+                geom[idx] = Some((o.e, o.azel));
+            }
+        }
+    }
+    let geom_of =
+        |sat: i32| -> Option<([f64; 3], [f64; 2])> { geom.get(sat as usize).copied().flatten() };
+
+    let mut pbias_work: Vec<Vec<(i32, usize, f64)>> = input
+        .obs
+        .iter()
+        .take(nch)
+        .map(|obs| {
+            obs.iter()
+                .flat_map(|o| {
+                    o.pbias_slip
+                        .iter()
+                        .enumerate()
+                        .map(|(f, &v)| (o.sat, f, v))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+        .collect();
+    let pos_llh = ecef2pos_min(x);
+    let mut ch_sig_cnt = [0usize; 2];
+
+    for m in 0..6 {
+        if m == 1 && opt.glomodear == 0 {
+            continue;
+        }
+
+        /* count same-system satellites with fresh clock corrections. Same
+         * facility accepts either channel; different facilities require both. */
+        let mut l = 0usize;
+        for &(sat, sys) in &union {
+            if !test_sys(sys, m, opt.qzsmodear, 0) {
+                continue;
+            }
+            let fresh0 = clock_age(input, 0, sat) < 5.0;
+            let fresh1 = clock_age(input, 1, sat) < 5.0;
+            if input.same_facility {
+                if !fresh0 && !fresh1 {
+                    continue;
+                }
+            } else if !fresh0 || !fresh1 {
+                continue;
+            }
+            l += 1;
+        }
+        let fresh_ok = |ch: usize, sat: i32| l <= 1 || clock_age(input, ch, sat) < 5.0;
+
+        for f in 0..nf * 2 {
+            let block_start = out.v.len();
+            let hmax = if !input.same_facility { 2 } else { 1 };
+            let mut iref: Option<i32> = None;
+            let mut refsatch: Option<usize> = None;
+            let mut sch: Option<usize> = None;
+
+            for h in 0..hmax {
+                for &(sat, sys) in &union {
+                    if !test_sys(sys, m, opt.qzsmodear, 0) {
+                        continue;
+                    }
+                    if ref_exclude
+                        .iter()
+                        .any(|&(m2, f2, sat2)| m2 == m && f2 == f && sat2 == sat)
+                    {
+                        continue;
+                    }
+                    let mut chsel: Option<usize> = None;
+                    if input.same_facility || h == 1 {
+                        for ch in 0..nch {
+                            if !channel_valid(input, ch, sat, f) || !fresh_ok(ch, sat) {
+                                continue;
+                            }
+                            chsel = Some(ch);
+                            break;
+                        }
+                        if chsel.is_none() {
+                            continue;
+                        }
+                    } else {
+                        if !(0..nch).all(|ch| channel_valid(input, ch, sat, f) && fresh_ok(ch, sat))
+                        {
+                            continue;
+                        }
+                    }
+                    let Some((_, azel)) = geom_of(sat) else {
+                        continue;
+                    };
+                    if iref.is_none()
+                        || geom_of(iref.unwrap()).is_none_or(|(_, el)| azel[1] >= el[1])
+                    {
+                        iref = Some(sat);
+                        refsatch = if input.same_facility { chsel } else { None };
+                        sch = if h == 1 { chsel } else { None };
+                    }
+                }
+                if iref.is_some() {
+                    break;
+                }
+            }
+            let Some(sati) = iref else { continue };
+            out.refs.push((m, f, sati));
+            if f < nf {
+                out.use_ch.push((f, sati, 2));
+            }
+
+            let Some((e_i, azel_i)) = geom_of(sati) else {
+                continue;
+            };
+            let im_i = mrtk_models::atmos::ionmapf(&pos_llh, &azel_i);
+            let trop_i = prectrop2(
+                (0..nch)
+                    .map(|ch| trop_base(input, ch, sati))
+                    .find(|v| *v != 0.0)
+                    .unwrap_or(0.0),
+                &azel_i,
+                opt.trop_estg,
+                x[layout.it()],
+                x.get(layout.it() + 1).copied().unwrap_or(0.0),
+                x.get(layout.it() + 2).copied().unwrap_or(0.0),
+            );
+            let sysi = union
+                .iter()
+                .find(|&&(sat, _)| sat == sati)
+                .map(|&(_, sys)| sys)
+                .unwrap_or(0);
+            let Some(ref_obs_for_lam) = (0..nch).find_map(|ch| channel_obs(input, ch, sati)) else {
+                continue;
+            };
+            let lami_ref = ref_obs_for_lam.lam.get(f % nf).copied().unwrap_or(0.0);
+
+            /* Reference phase-bias slip corrections are summed over channels
+             * exactly as upstream pbslip: the state vector is shared even when
+             * measurements remain channel-owned. */
+            let mut pbias_i = 0.0;
+            if f < nf {
+                for work in pbias_work.iter_mut().take(nch) {
+                    let v = take_pbias(work, sati, f);
+                    if v != 0.0 {
+                        pbias_i += v;
+                        out.pbias_applied.push((sati, f, v));
+                    }
+                }
+            }
+
+            for &(satj, sysj) in &union {
+                if satj == sati {
+                    continue;
+                }
+
+                let mut selected = if let Some(ch) = sch {
+                    Some(ch)
+                } else if input.merge_mode == 1 {
+                    Some(input.priority_ch.min(nch - 1))
+                } else {
+                    Some(if ch_sig_cnt[0] <= ch_sig_cnt[1] { 0 } else { 1 })
+                };
+
+                let valid_pair = |ch: usize| -> bool {
+                    if !test_sys(sysj, m, opt.qzsmodear, 0) || !channel_valid(input, ch, satj, f) {
+                        return false;
+                    }
+                    let Some(o) = channel_obs(input, ch, satj) else {
+                        return false;
+                    };
+                    let lamj = o.lam.get(f % nf).copied().unwrap_or(0.0);
+                    lami_ref > 0.0 && lamj > 0.0
+                };
+                if let Some(ch) = selected {
+                    if sch.is_none() && !valid_pair(ch) {
+                        let other = if ch == 1 { 0 } else { 1 };
+                        selected = if valid_pair(other) { Some(other) } else { None };
+                    } else if sch.is_some() && !valid_pair(ch) {
+                        selected = None;
+                    }
+                }
+                let Some(ch) = selected else { continue };
+                let Some(o) = channel_obs(input, ch, satj) else {
+                    continue;
+                };
+                let Some((e_j, azel_j)) = geom_of(satj) else {
+                    continue;
+                };
+                let lamj = o.lam.get(f % nf).copied().unwrap_or(0.0);
+
+                let pbias_j = if f < nf {
+                    let v = take_pbias(&mut pbias_work[ch], satj, f);
+                    if v != 0.0 {
+                        out.pbias_applied.push((satj, f, v));
+                    }
+                    v
+                } else {
+                    0.0
+                };
+
+                /* In same-facility independent selection the reference row is
+                 * read from refsatch; otherwise it belongs to the selected
+                 * member channel. */
+                let ref_measure_ch = refsatch.unwrap_or(ch);
+                let Some(refobs) = channel_obs(input, ref_measure_ch, sati) else {
+                    continue;
+                };
+                if !validobs(&refobs.y, nf, f) {
+                    continue;
+                }
+                let yi = refobs.y[f];
+                let yj = o.y[f];
+                let mut v = yi - yj;
+                let mut hi = vec![0.0f64; nx];
+                for k in 0..3 {
+                    hi[k] = -e_i[k] + e_j[k];
+                }
+                if opt.iono_est {
+                    let im_j = mrtk_models::atmos::ionmapf(&pos_llh, &azel_j);
+                    let fi = lami_ref / opt.lam_carr0;
+                    let fj = lamj / opt.lam_carr0;
+                    let sign = if f < nf { -1.0 } else { 1.0 };
+                    let didxi = sign * fi * fi * im_i;
+                    let didxj = sign * fj * fj * im_j;
+                    v -= didxi * x[layout.ii(sati as usize)] - didxj * x[layout.ii(satj as usize)];
+                    hi[layout.ii(sati as usize)] = didxi;
+                    hi[layout.ii(satj as usize)] = -didxj;
+                }
+                if opt.trop_est {
+                    let trop_j = prectrop2(
+                        (0..nch)
+                            .map(|c| trop_base(input, c, satj))
+                            .find(|v| *v != 0.0)
+                            .unwrap_or(0.0),
+                        &azel_j,
+                        opt.trop_estg,
+                        x[layout.it()],
+                        x.get(layout.it() + 1).copied().unwrap_or(0.0),
+                        x.get(layout.it() + 2).copied().unwrap_or(0.0),
+                    );
+                    v -= trop_i.0 - trop_j.0;
+                    let ntrop = if opt.trop_estg { 3 } else { 1 };
+                    for k in 0..ntrop {
+                        hi[layout.it() + k] = trop_i.1[k] - trop_j.1[k];
+                    }
+                }
+                if f < nf {
+                    let amb = lami_ref
+                        * (x.get(layout.ib(sati as usize, f)).copied().unwrap_or(0.0) + pbias_i)
+                        - lamj
+                            * (x.get(layout.ib(satj as usize, f)).copied().unwrap_or(0.0)
+                                + pbias_j);
+                    v -= amb;
+                    if layout.ib(sati as usize, f) < nx {
+                        hi[layout.ib(sati as usize, f)] = lami_ref;
+                    }
+                    if layout.ib(satj as usize, f) < nx {
+                        hi[layout.ib(satj as usize, f)] = -lamj;
+                    }
+                    out.resc.push((satj, f, v));
+                    out.ri.push(varerr_fn(sysi, azel_i[1], 0, f as i32));
+                    out.rj.push(varerr_fn(sysj, azel_j[1], 0, f as i32));
+                    if !out.use_ch.iter().any(|&(f2, s2, _)| f2 == f && s2 == satj) {
+                        out.use_ch.push((f, satj, ch));
+                    }
+                } else {
+                    out.resp.push((satj, f - nf, v));
+                    if !out.vsat.iter().any(|&(s2, f2)| s2 == satj && f2 == f - nf) {
+                        out.vsat.push((satj, f - nf));
+                    }
+                    out.ri
+                        .push(varerr_fn(sysi, azel_i[1], 1, f as i32 - nf as i32));
+                    out.rj
+                        .push(varerr_fn(sysj, azel_j[1], 1, f as i32 - nf as i32));
+                }
+                out.v.push(v);
+                out.h.push(hi);
+                out.vflg.push(
+                    ((sati as u32) << 16)
+                        | ((satj as u32) << 8)
+                        | ((if f < nf { 0u32 } else { 1 }) << 4)
+                        | (f % nf) as u32,
+                );
+                ch_sig_cnt[ch] += 1;
+            }
+            let cnt = out.v.len() - block_start;
+            if cnt > 0 {
+                out.nb.push(cnt);
+            }
+        }
+    }
+    out
+}
+
 // minimal ecef→llh for the ionosphere shell geometry — delegates to core
 pub fn ecef2pos_min(x: &[f64]) -> [f64; 3] {
     mrtk_core::coord::ecef2pos(&[x[0], x[1], x[2]])
@@ -397,6 +811,7 @@ mod tests {
             lock: vec![10],
             slip: vec![0],
             pbias_slip: vec![0.0],
+            corr_clock_age: 0.0,
         };
         let obs = vec![mk(1, 0.8), mk(2, 0.6), mk(3, 0.4)];
         let opt = DdresOpt {
@@ -434,6 +849,7 @@ mod tests {
             lock: vec![10],
             slip: vec![0],
             pbias_slip: vec![slipcorr],
+            corr_clock_age: 0.0,
         };
         let mut obs = vec![mk(1, 0.8, 0.0), mk(2, 0.6, 100.0)];
         let opt = DdresOpt {
@@ -469,6 +885,242 @@ mod tests {
             (reference.v[0] - 19.0).abs() < 1e-9,
             "reference -100cy also appears as +19m in the reference-member residual: {}",
             reference.v[0]
+        );
+    }
+
+    fn multi_mk(sat: i32, el: f64, phase_y: f64, e: [f64; 3]) -> DdresObs {
+        DdresObs {
+            sat,
+            sys: 1,
+            y: vec![phase_y, 20_000_000.0],
+            e,
+            azel: [0.0, el],
+            lam: vec![0.19],
+            lock: vec![10],
+            slip: vec![0],
+            pbias_slip: vec![0.0],
+            corr_clock_age: 0.0,
+        }
+    }
+
+    fn multi_opt() -> DdresOpt {
+        DdresOpt {
+            nf: 1,
+            iono_est: false,
+            trop_est: false,
+            trop_estg: false,
+            glomodear: 1,
+            qzsmodear: 1,
+            lam_carr0: 0.19,
+            elmaskar: 0.0,
+        }
+    }
+
+    #[test]
+    fn merge_priority_channel_falls_back_for_member_measurement() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let mut ch0_sat2 = multi_mk(2, 0.6, 0.0, e);
+        ch0_sat2.y[0] = 0.0;
+        let ch0 = vec![multi_mk(1, 0.8, 100.0, e), ch0_sat2];
+        let ch1 = vec![multi_mk(1, 0.8, 102.0, e), multi_mk(2, 0.6, 130.0, e)];
+        let input = MultiChannelInput {
+            obs: &[ch0, ch1],
+            tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            merge_mode: 1,
+            same_facility: false,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert_eq!(
+            out.resc.len(),
+            1,
+            "one member phase residual forms through fallback"
+        );
+        assert!(
+            (out.v[0] + 28.0).abs() < 1e-9,
+            "a common reference is reread on the selected member channel: {}",
+            out.v[0]
+        );
+        assert!(out.use_ch.contains(&(0, 2, 1)), "use_ch {:?}", out.use_ch);
+    }
+
+    #[test]
+    fn merge_single_channel_reference_restricts_the_whole_difference() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let mut ch0_ref = multi_mk(1, 0.8, 0.0, e);
+        ch0_ref.y[0] = 0.0;
+        let mut ch0_member = multi_mk(2, 0.6, 110.0, e);
+        ch0_member.y[0] = 0.0;
+        let ch0 = vec![ch0_ref, ch0_member];
+        let ch1 = vec![multi_mk(1, 0.8, 102.0, e), multi_mk(2, 0.6, 132.0, e)];
+        let input = MultiChannelInput {
+            obs: &[ch0, ch1],
+            tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            merge_mode: 1,
+            same_facility: false,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert_eq!(out.resc.len(), 1);
+        assert!(
+            (out.v[0] + 30.0).abs() < 1e-9,
+            "reference valid only on ch1 forces ch1 member residual: {}",
+            out.v[0]
+        );
+        assert!(out.use_ch.contains(&(0, 2, 1)), "use_ch {:?}", out.use_ch);
+    }
+
+    #[test]
+    fn merge_geometry_is_the_shared_later_channel_overwrite() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e0 = [0.6, 0.6, 0.4];
+        let e1 = [0.2, 0.2, 0.9];
+        let ch0 = vec![multi_mk(1, 0.8, 100.0, e0), multi_mk(2, 0.6, 130.0, e0)];
+        let ch1 = vec![multi_mk(1, 0.8, 102.0, e1), multi_mk(2, 0.6, 132.0, e1)];
+        let input = MultiChannelInput {
+            obs: &[ch0, ch1],
+            tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            merge_mode: 1,
+            same_facility: true,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert_eq!(out.resc.len(), 1);
+        let hrow = &out.h[0];
+        assert!(
+            (hrow[0] - 0.0).abs() < 1e-12 && (hrow[1] - 0.0).abs() < 1e-12,
+            "same shared e for ref/member cancels x/y exactly in this synthetic pair: {:?}",
+            &hrow[..3]
+        );
+        assert!(
+            (hrow[2] - 0.0).abs() < 1e-12,
+            "z cancels too when both use the later-channel shared geometry: {:?}",
+            &hrow[..3]
+        );
+    }
+
+    #[test]
+    fn merge_balanced_mode_alternates_channels_by_residual_count() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let sats = vec![
+            multi_mk(1, 0.9, 100.0, e),
+            multi_mk(2, 0.8, 110.0, e),
+            multi_mk(3, 0.7, 120.0, e),
+            multi_mk(4, 0.6, 130.0, e),
+        ];
+        let input = MultiChannelInput {
+            obs: &[sats.clone(), sats],
+            tropmapf_base: &[vec![0.0; 4], vec![0.0; 4]],
+            merge_mode: 2,
+            same_facility: true,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        let phase_choice = |sat| {
+            out.use_ch
+                .iter()
+                .find(|&&(f, s, _)| f == 0 && s == sat)
+                .map(|&(_, _, ch)| ch)
+        };
+        assert_eq!(phase_choice(2), Some(0), "use_ch {:?}", out.use_ch);
+        assert_eq!(phase_choice(3), Some(1), "use_ch {:?}", out.use_ch);
+        assert_eq!(phase_choice(4), Some(0), "use_ch {:?}", out.use_ch);
+    }
+
+    #[test]
+    fn merge_common_reference_requires_fresh_clocks_on_both_channels() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let mk_age = |sat: i32, el: f64, age: f64| {
+            let mut o = multi_mk(sat, el, 100.0 + sat as f64, e);
+            o.corr_clock_age = age;
+            o
+        };
+        let ch0 = vec![
+            mk_age(1, 0.9, 6.0),
+            mk_age(2, 0.8, 0.0),
+            mk_age(3, 0.7, 0.0),
+        ];
+        let ch1 = vec![
+            mk_age(1, 0.9, 0.0),
+            mk_age(2, 0.8, 0.0),
+            mk_age(3, 0.7, 0.0),
+        ];
+        let input = MultiChannelInput {
+            obs: &[ch0, ch1],
+            tropmapf_base: &[vec![0.0; 3], vec![0.0; 3]],
+            merge_mode: 1,
+            same_facility: false,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert!(
+            out.refs.contains(&(0, 0, 2)),
+            "stale ch0 clock disqualifies high-elevation common reference: {:?}",
+            out.refs
+        );
+        assert!(
+            !out.refs.contains(&(0, 0, 1)),
+            "stale high-elevation satellite must not become the common reference: {:?}",
+            out.refs
         );
     }
 

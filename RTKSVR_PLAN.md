@@ -125,6 +125,10 @@
 - boundary：extended `outsolexs` GSA/GSV、SOLF_STAT、monitor、XYZ/ENU、postprocessing NMEA writer 与 external geoid-file wiring 仍未落地；本刀只为 2ch upstream NMEA oracle 提供 primary sentence substrate
 - 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
 
+**realtime 2ch ddres merge primitive（12-24——task71 第二刀落地）**：
+- `ddres_multi_channel` primitive 已落地并以五个 synthetic oracle 固定 upstream 语义：priority fallback、single-channel reference restriction、shared later-channel geometry overwrite、balanced alternation、common-reference 双通道 freshness
+- 本刀尚未接入 engine/rtksvr epoch flow；下一核心刀是 multi-channel `EpochInput`/`pch` counts/same-facility tracking/`use_ch` phase-bias reset 接线，然后用入库 120s oracle 验证 fixed-nsat improvement
+
 **realtime 2ch correction-channel substrate（12-24——task71 第一刀落地）**：
 - upstream 前120s 2ch fixture/oracle 入库：merge/single 均 114 rows/80 fixed，merge fixed refid 全 `0243`、single 全 `0203`，mean fixed nsat `14.6125` vs `13.725`
 - `MeasAssembler` channel-local SIS/`cpc`/`pt0`/facility suppression 与 rtksvr per-channel prepare/snapshot/assemble OR loop 已落地；realtime regression red-green 证明 merge fixed epochs 从 `0203` 变为 upstream `0243`

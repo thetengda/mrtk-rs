@@ -1724,6 +1724,7 @@ mod tests {
             lock: vec![0],
             slip: vec![0],
             pbias_slip: vec![slipcorr],
+            corr_clock_age: 0.0,
         };
         let detected = vec![vec![-100.0]];
         let mut obs = vec![mk(0.0)];
@@ -1766,6 +1767,7 @@ mod tests {
                 lock: vec![10],
                 slip: vec![0],
                 pbias_slip: vec![0.0],
+                corr_clock_age: 0.0,
             })
             .collect();
         let mut bad_obs = good_obs.clone();

@@ -509,6 +509,7 @@ impl MeasAssembler {
                 lock: vec![0; NF],
                 slip: vec![0; NF],
                 pbias_slip: vec![0.0; NF],
+                corr_clock_age: 0.0,
             });
         }
         (bias, slips, sats)
@@ -1003,6 +1004,7 @@ impl MeasAssembler {
                 lock: vec![0; NF],
                 slip: vec![0; NF],
                 pbias_slip: pbias_slip.to_vec(),
+                corr_clock_age: t - corr.time[isat][1],
             });
             slip_obs.push(SlipObs {
                 sat,
@@ -1091,6 +1093,7 @@ impl MeasAssembler {
                 lock: vec![0; NF],
                 slip: vec![0; NF],
                 pbias_slip: vec![0.0; NF],
+                corr_clock_age: 0.0,
             });
             mapfs.push(
                 mrtk_models::atmos::nmf(time, &[posll[0], posll[1], posll[2]], &[azel[0], azel[1]])

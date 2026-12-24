@@ -1961,6 +1961,7 @@ fn main() {
                 lock: vec![0; 3],
                 slip: vec![0; 3],
                 pbias_slip: vec![0.0; 3],
+                corr_clock_age: 0.0,
             });
             // reassembly capture: per-satellite geometric inputs for the
             // upstream SND-pass re-linearization (reassemble with updated rr)
@@ -2138,6 +2139,7 @@ fn main() {
                     lock: vec![0; 3],
                     slip: vec![0; 3],
                     pbias_slip: vec![0.0; 3],
+                    corr_clock_age: 0.0,
                 });
             }
             out

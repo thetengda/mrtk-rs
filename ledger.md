@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime 2ch ddres merge primitive fidelity（12-24——task71/第二刀落地）
+
+- red-green：新增五个 merge primitive tests 先 compile-red；落地后覆盖 priority-channel member fallback、single-channel reference 对整组 DD 的约束、later-channel shared `e/azel` overwrite、load-balanced channel alternation、common-reference 双通道 5s clock freshness gate
+- implementation：`ddres_multi_channel` 已按 upstream l6mrg 核心语义移植：channel-owned residual vectors、shared geometry overwrite、`samefac` common/independent reference rules、priority vs balanced member selection、fallback channel、`use_ch` 输出、per-channel `pbslip` consumption（reference correction跨通道求和）以及 correction-clock freshness gate；`DdresObs` 新增 correction clock age，单通道默认 0 不改变既有 lane
+- fidelity evidence：测试同时定罪两个 upstream 非直觉语义并固定为 oracle——common reference 在 member channel 上重读，而不是固定 priority channel；`h=0` 先选任意 common reference，即使它不是全局最高高度角，只有无 common reference 时 `h=1` 才接受单通道 reference
+- boundary：本刀是独立 ddres primitive，尚未接入 `PppRtkEngine`/`rtksvr` epoch flow；`pch` per-channel zdres counts、facility tracking、`use_ch` switch 的 `set_init_pb` reset、phase-discontinuity multi-channel reset 与真实 replay fixed-nsat improvement 仍未闭环，不能宣称 end-to-end measurement merge 完成
+
 ## realtime 2ch correction-channel substrate fidelity（12-24——task71/第一刀落地）
 
 - oracle substrate：已裁剪 upstream `rtkrcv_rt_clas_2ch` 前 120s 三流 time-tag fixture 并生成 persistent upstream x10 NMEA oracle；upstream merge/single 均 114 GGA rows、80 fixed epochs，但 fixed-epoch refid 结构清晰分离（merge 全 `0243`，single 全 `0203`），mean fixed nsat 为 merge `14.6125` vs single `13.725`。该 fixture 是后续 measurement merge 的 structural discriminator
