@@ -327,6 +327,11 @@ impl crate::svr::RtkSvr {
     /// later rtkrcv lanes; the realtime file-stream configuration itself is
     /// complete here.
     pub fn start_with_config(&mut self, config: &RtkRcvConfig) -> Result<(), String> {
+        /* fidelity: rtkinit set_bdsopt — PRN 1-18 generation is configuration,
+        not a hard-coded PRN rule after the 2026 BeiDou reassignment. Invalid
+        lists reset to all-BDS-3 inside set_bds2prn, matching upstream's
+        warning-but-start behavior. */
+        mrtk_nav::bds::set_bds2prn(Some(&config.sys.prcopt.bds2prn));
         let mut prcopt = config.sys.prcopt.clone();
         /* fidelity: resolve_correction CORR_AUTO inference for the realtime
         correction-source lane; the full mode/correction validity matrix is a

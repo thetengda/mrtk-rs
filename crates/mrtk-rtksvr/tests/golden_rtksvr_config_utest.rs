@@ -45,6 +45,7 @@ mode = "single"
 frequency = "l1+2"
 elevation_mask = 10.0
 systems = ["GPS", "GLONASS", "Galileo", "QZSS"]
+bds2_sats = ["C09", "C10"]
 signals = ["G1C", "G2W", "R1C", "R2C", "E1C", "E5Q", "J1C", "J5Q"]
 
 [positioning.atmosphere]
@@ -109,6 +110,14 @@ format = "llh"
             let mut svr = RtkSvr::new();
             svr.start_with_config(&cfg)
                 .expect("start configured server");
+            assert!(
+                mrtk_nav::bds::is_bds2prn(9) && mrtk_nav::bds::is_bds2prn(10),
+                "start_with_config applies configured BDS-2 PRNs"
+            );
+            assert!(
+                !mrtk_nav::bds::is_bds2prn(7) && !mrtk_nav::bds::is_bds2prn(8),
+                "PRN<=18 is not implicitly BDS-2 after the 2026 reassignment"
+            );
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
             loop {
                 if svr.with_worker(|w| w.nsol >= 8).unwrap_or(false) {
@@ -121,6 +130,7 @@ format = "llh"
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             svr.stop();
+            mrtk_nav::bds::set_bds2prn(None);
             timereset();
             assert_eq!(svr.nsol, 8, "time-tagged replay produced every rover epoch");
 

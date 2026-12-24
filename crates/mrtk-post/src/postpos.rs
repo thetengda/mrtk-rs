@@ -723,6 +723,10 @@ pub fn postpos(
     rov: &str,
     base: &str,
 ) -> i32 {
+    /* fidelity: postpos set_bdsopt — BeiDou PRN 1-18 generation is configured
+    per run after the 2026 reassignment, not hard-coded. Invalid lists reset to
+    all-BDS-3 inside set_bds2prn as upstream warns and continues. */
+    mrtk_nav::bds::set_bds2prn(Some(&popt.bds2prn));
     // validate nf — fidelity: reject outside 1..NFREQ before any processing
     // (upstream build NFREQ=5; utest_nf_reject probes 0/-1/NFREQ+1)
     if !(1..=5).contains(&popt.nf) {

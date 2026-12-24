@@ -39,8 +39,8 @@ pub fn clk_index(sat: i32) -> usize {
         NavSys::Gal => 2,
         NavSys::Cmp => {
             let (_, prn) = mrtk_nav::satpos::satsys(sat);
-            if (1..=18).contains(&prn) {
-                6 // BDS-2
+            if mrtk_nav::bds::is_bds2prn(prn) {
+                6 // configured BDS-2
             } else {
                 3 // BDS-3
             }
@@ -1985,6 +1985,20 @@ mod tests {
             (high - 0.017315615874725).abs() < 2e-8,
             "high elevation sigma {high:.12}"
         );
+    }
+
+    #[test]
+    fn clk_index_uses_configured_bds_generation() {
+        /* upstream 2026 PRN-reassignment semantics: PRN<=18 is not implicitly
+        BDS-2. The LG290P oracle explicitly marks only C09/C10 as BDS-2, so
+        C07/C08 must share the BDS-3 clock state; treating them as BDS-2 seeds
+        a zero unused clock and creates the observed ~14.3 m prefit offset. */
+        mrtk_nav::bds::set_bds2prn(None);
+        assert_eq!(clk_index(112), 3, "C07 defaults to BDS-3 clock");
+        mrtk_nav::bds::set_bds2prn(Some("C09,C10"));
+        assert_eq!(clk_index(112), 3, "configured C07 remains BDS-3 clock");
+        assert_eq!(clk_index(114), 6, "configured C09 uses BDS-2 clock");
+        mrtk_nav::bds::set_bds2prn(None);
     }
 
     #[test]

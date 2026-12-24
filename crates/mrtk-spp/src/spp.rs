@@ -448,7 +448,7 @@ fn rescode(
             drop_stat[0] += 1;
             continue;
         }
-        let Some(si) = sys_index_or_base(obs[i].sys) else {
+        let Some(si) = sys_index_or_base(obs[i].sys, obs[i].sat) else {
             drop_stat[1] += 1;
             continue;
         };
@@ -628,13 +628,20 @@ fn tgd_corr(sys: NavSys, eph: Option<&mrtk_nav::Eph>) -> f64 {
     }
 }
 
-fn sys_index_or_base(sys: NavSys) -> Option<usize> {
+fn sys_index_or_base(sys: NavSys, sat: i32) -> Option<usize> {
     // returns 0 for base (GPS/SBS), or 1..NT-1 offset index into x[3+i]
     match sys {
         NavSys::Gps | NavSys::Sbs => Some(0),
         NavSys::Glo => Some(1),
         NavSys::Gal => Some(2),
-        NavSys::Cmp => Some(3),
+        NavSys::Cmp => {
+            let (_, prn) = mrtk_nav::satpos::satsys(sat);
+            if mrtk_nav::bds::is_bds2prn(prn) {
+                Some(6) // configured BDS-2
+            } else {
+                Some(3) // BDS-3
+            }
+        }
         NavSys::Irn => Some(4),
         NavSys::Qzs => Some(5),
     }
@@ -1601,6 +1608,19 @@ mod tests {
         let (robust, robust_err) = solve_synthetic(100.0, 1, false);
         assert_eq!(robust.ns, 10);
         assert!(robust_err < 5e-8, "robust recovered err {robust_err}");
+    }
+
+    #[test]
+    fn bds_clock_offset_index_uses_configured_generation() {
+        /* upstream satsys_bd2: after the 2026 PRN reassignment C07 is BDS-3
+        unless configured otherwise; only configured C09/C10 use the separate
+        BDS2 receiver-clock column. */
+        mrtk_nav::bds::set_bds2prn(None);
+        assert_eq!(sys_index_or_base(NavSys::Cmp, 112), Some(3));
+        mrtk_nav::bds::set_bds2prn(Some("C09,C10"));
+        assert_eq!(sys_index_or_base(NavSys::Cmp, 112), Some(3));
+        assert_eq!(sys_index_or_base(NavSys::Cmp, 114), Some(6));
+        mrtk_nav::bds::set_bds2prn(None);
     }
 
     #[test]

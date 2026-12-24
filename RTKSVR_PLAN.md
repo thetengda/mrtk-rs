@@ -136,6 +136,11 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第四十七刀状态（12-24 realtime BDS generation/clock-state fidelity 落地）**：
+- C07/C08 在 LG290P 配置中是 BDS-3，Rust PPP 原硬编码 PRN≤18 为 BDS-2 并误用零值 BDS2 clock state；改为 upstream `is_bds2prn` 配置语义后，`06:20:26` C07/C08 prefit 残差从约14.3m 偏差收至厘米级/毫秒级 display parity
+- `start_with_config`/`postpos` 现在应用 `bds2prn`；SPP receiver-clock column 同样区分 configured BDS2。red-green 覆盖 C07 默认 BDS3、C09/C10 configured BDS2
+- LG290P 584/584：mean3d `0.027660m`、max3d `0.131835m`、tail10 mean `0.013570m`；covariance mean/max abs diff `0.000129/0.001700m`，前26历元22个六项 display fields 逐位一致。剩余 `06:22:26–42` 垂直 transient 与 G07 elevation boundary 继续 task68
+
 **P2 第四十六刀状态（12-24 realtime PPP process-noise interval fidelity 落地）**：
 - `ppp.tt/prev_time` 现在在 `ppp_epoch` 入口（含 early insufficient-satellite return 前）按当前历元更新，匹配 upstream `rtkpos` 在 SPP seed 后、`pppos` 前设置 `rtk->tt` 的顺序；不再把第二历元 temporal update 错按 `tt=0`
 - deterministic synthetic red-green：旧顺序下 `dt=0/1s` 第二历元 covariance 不可区分；落地后 trop/iono covariance 严格增大

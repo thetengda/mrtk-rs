@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime BDS generation/clock-state fidelity（12-24——task68/第四十七刀落地）
+
+- 定罪链：upstream 在 2026 BeiDou PRN reassignment 后用 `pos2-bds2prn` 显式配置判断 PRN1-18 是否 BDS-2，默认全是 BDS-3；LG290P oracle 只配置 `C09,C10`。Rust PPP 原硬编码 `prn<=18` 为 BDS-2，导致 C07/C08 错用从未估计的 BDS2 clock state（零值），而不是 BDS3 clock state（约14.2m）
+- direct residual oracle（`06:20:26` prefit）：C07 Rust 修前 `21.88/11.74/27.11/11.74m`，upstream `7.5734/-2.6383/12.8196/-2.6383m`；落地后 Rust `7.5007/-2.6383/12.7302/-2.6383m`。C08 同步从约14.3m 偏差收至厘米级；BDS3 C26 守恒
+- 落地：`clk_index` 与 SPP system-clock column 均改为 `is_bds2prn` 配置语义；`start_with_config`/`postpos` 按 upstream `set_bdsopt` 时机应用 `bds2prn`。red-green unit/config regressions 覆盖 C07 默认/显式配置下仍为 BDS3、C09/C10 为 BDS2
+- LG290P full-window oracle（共同 584/584 epochs）：`(Q,ns)` mismatch 仍为已登记 1 个 G07 10° elevation boundary；mean3d `0.141583→0.027660m`、max3d `0.295441→0.131835m`、tail10 mean/max `0.013570/0.019387m`。covariance display parity 基本闭合：mean/max abs diff `0.000129/0.001700m`，`06:20:16–06:20:41` 前26历元中22历元六项 fields 全逐位一致；剩余最大位置 transient 集中 `06:22:26–42` 垂直约0.12–0.13m，task68 继续定罪
+- conservation/final local verification：aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）；temporary probes 未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 409 passed, 0 failed）
+
 ## realtime PPP process-noise interval fidelity（12-24——task68/第四十六刀落地）
 
 - 定罪链：upstream `rtkpos` 在 SPP seed 后、进入 `pppos` 前即计算 `rtk->tt=timediff(rtk->sol.time,time)`；Rust 原在 `ppp_epoch` 收敛尾部才更新 `tt/prev_time`，导致第二历元仍按 `tt=0` 做 trop/iono/bias temporal update，过程噪声整体晚一历元
