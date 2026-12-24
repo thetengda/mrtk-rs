@@ -71,11 +71,12 @@ fn rtksvrstart_allocates_persistent_ppp_engine_for_ppp_modes() {
 }
 
 #[test]
-fn ppp_shell_suppresses_spp_fallback_by_default_when_ssr_positions_are_absent() {
+fn ppp_shell_suppresses_spp_fallback_by_default_when_ppp_measurements_drop() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
         .spawn(|| {
             let (mut svr, epoch) = decode_fixture(madoca_shell_prcopt());
+            inject_orbit_clock_only_ssr(&mut svr, &epoch);
             svr.ppp_engine = Some(mrtk_ppp::ppp::Ppp::new(ppp_options_from_prcopt(
                 &svr.prcopt,
             )));
@@ -96,6 +97,7 @@ fn ppp_shell_keeps_spp_fallback_when_outsingle_is_enabled() {
             let mut prcopt = madoca_shell_prcopt();
             prcopt.outsingle = 1;
             let (mut svr, epoch) = decode_fixture(prcopt);
+            inject_orbit_clock_only_ssr(&mut svr, &epoch);
             svr.ppp_engine = Some(mrtk_ppp::ppp::Ppp::new(ppp_options_from_prcopt(
                 &svr.prcopt,
             )));
@@ -109,7 +111,7 @@ fn ppp_shell_keeps_spp_fallback_when_outsingle_is_enabled() {
         .unwrap();
 }
 
-fn inject_valid_zero_ssr(svr: &mut RtkSvr, epoch: &mrtk_rtcm::msm::Obs) {
+fn inject_ssr(svr: &mut RtkSvr, epoch: &mrtk_rtcm::msm::Obs, valid_biases: bool, dclk: f64) {
     let time = epoch.data[0].time;
     for d in epoch.data.iter().take(epoch.n).filter(|d| d.rcv == 1) {
         let idx = (d.sat - 1) as usize;
@@ -134,12 +136,23 @@ fn inject_valid_zero_ssr(svr: &mut RtkSvr, epoch: &mrtk_rtcm::msm::Obs) {
         c.iod[1] = 1;
         c.iod[2] = 1;
         c.iode = iode;
-        /* zero-bias+valid is a genuine no-op MADOCA correction upstream.
-        mark every code valid so each sigplan-selected measurement remains usable */
-        c.vcbias.fill(1);
-        c.vpbias.fill(1);
+        if valid_biases {
+            /* zero-bias+valid is a genuine no-op MADOCA correction upstream.
+            mark every code valid so each sigplan-selected measurement remains usable */
+            c.vcbias.fill(1);
+            c.vpbias.fill(1);
+        }
+        c.dclk[0] = dclk;
         svr.nav_ssr_ch[idx] = c;
     }
+}
+
+fn inject_valid_zero_ssr(svr: &mut RtkSvr, epoch: &mrtk_rtcm::msm::Obs) {
+    inject_ssr(svr, epoch, true, 0.0);
+}
+
+fn inject_orbit_clock_only_ssr(svr: &mut RtkSvr, epoch: &mrtk_rtcm::msm::Obs) {
+    inject_ssr(svr, epoch, false, 0.0);
 }
 
 #[test]
@@ -181,6 +194,49 @@ fn ppp_shell_consumes_valid_zero_ssr_and_outputs_persistent_ppp_solution() {
                 variances.last().unwrap() < variances.first().unwrap(),
                 "persistent ambiguity/ionosphere states tighten the covariance: {:?}",
                 variances
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn inject_valid_clock_ssr(svr: &mut RtkSvr, epoch: &mrtk_rtcm::msm::Obs, dclk: f64) {
+    inject_ssr(svr, epoch, true, dclk);
+}
+
+#[test]
+fn ppp_spp_seed_uses_ssr_positions_when_ephemeris_option_is_ssrapc() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let mut broadcast_only_prc = madoca_shell_prcopt();
+            broadcast_only_prc.outsingle = 1;
+            let (mut zero_ssr, epoch_zero) = decode_fixture(broadcast_only_prc);
+            inject_valid_zero_ssr(&mut zero_ssr, &epoch_zero);
+            assert!(zero_ssr.rtkpos_ppp(&epoch_zero));
+            let clock_without = zero_ssr.spp_dtr;
+            let rr_without = zero_ssr.sol.rr;
+
+            let mut ssr_prc = madoca_shell_prcopt();
+            ssr_prc.outsingle = 1;
+            let (mut with_ssr, epoch_with) = decode_fixture(ssr_prc);
+            inject_valid_clock_ssr(&mut with_ssr, &epoch_with, 30.0);
+            assert!(with_ssr.rtkpos_ppp(&epoch_with));
+
+            let clock_delta = clock_without
+                .iter()
+                .zip(with_ssr.spp_dtr.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f64, f64::max);
+            let rr_delta = rr_without
+                .iter()
+                .zip(with_ssr.sol.rr.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f64, f64::max);
+            assert!(
+                clock_delta > 1.0 || rr_delta > 1.0,
+                "upstream pntpos keeps sateph=SSRAPC for the PPP seed; a valid 30 m SSR clock must change the seed, clock_delta={clock_delta} rr_delta={rr_delta}"
             );
         })
         .unwrap()

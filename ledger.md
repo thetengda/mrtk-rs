@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP SSR-aware SPP seed fidelity（12-24——task68/第四十三刀落地）
+
+- 定罪根因：upstream `rtkpos` 把 `rtk->opt` 拷贝进 rover SPP seed，只有 PPP-RTK/VRS 强制 `EPHOPT_BRDC`；PMODE_PPP 保留 `brdc+ssrapc`。Rust seed 却无条件走 broadcast `satposs`，导致 GLONASS broadcast URA variance 恰好多约 `25m²`、seed geometry/clock 与 upstream 偏离；这不是 PPP filter 本身问题
+- `rtkpos_ppp` seed 现在按 effective `sateph` 使用 realtime `nav_ssr_ch` + `satposs_ssr` transmission-time lane 生成 `SatData` 并调用 `pntpos_ext`；PPP-RTK/VRS 保持 upstream private-copy broadcast override。invalid/missing SSR correction 按 upstream satpos failure 丢弃 satellite，不再 silently fallback broadcast
+- red-green regression：新增 `ppp_spp_seed_uses_ssr_positions_when_ephemeris_option_is_ssrapc` 实现前 zero/30m SSR clock 的 seed clock/position 完全一致而失败；落地后差异贯通。原“无 SSR 也可 SPP fallback”测试语义被纠正：upstream `sateph=SSRAPC` 下无 valid SSR positions 时 satellite dropout；outsingle fallback 改用 orbit/clock-valid 但 bias-invalid SSR 触发 PPP measurement drop
+- LG290P oracle evidence：首历元 GLONASS SPP residual sigma `4.767950` 与 upstream 逐位一致；GLONASS combined clock seed 约 `18.197m` vs upstream `18.291m`（修前约 `22.91m`）。首 PPP 位置差从约 `0.58m` 收至 `0.035m`，首 covariance display 基本逐位一致（仅末位 `0.0001` 级 float/rounding 差）
+- 全窗如实登记：common 584/584、`(Q,ns)` mismatch 仍 1（`06:23:34` G07 elevation boundary），max3d `0.670188m`、mean3d `0.270555m`、tail10 mean/max `0.073896/0.078709m`。收敛段 transient 仍未 parity，task68 继续；该 fidelity 修正按 upstream semantics 落地，不以短期 mean 指标回退
+- conservation/final local verification：aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）；temporary PPP/SPP probe instrumentation 已移除未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 402 passed, 0 failed）
+
 ## realtime PPP upstream fixed-threshold GF slip fidelity（12-24——task67 追加刀落地）
 
 - 定罪并删除一个伪 upstream oracle：原 `golden_ppp_gfslip_utest` 宣称 rate-learning GF detector 来自 `t_ppp_gfslip.c`，但当前 MRTKLIB 树不存在该测试或 `ppp_gfslip` 函数；upstream `detslp_gf` 实际是每个 frequency pair 存 `ssat.gf[f]`，仅用 `fabs(g1-g0)>thresslip` 的固定逐历元门限，不按时间间隔学习/外推速率

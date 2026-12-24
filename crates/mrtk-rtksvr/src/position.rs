@@ -13,7 +13,8 @@ use mrtk_opt::types::PrcOpt;
 use mrtk_post::sol::{outsol, solhead, Sol};
 use mrtk_rtcm::msm::{Obs, SNR_UNIT};
 use mrtk_spp::spp::{
-    pntpos_with_init, pntpos_with_init_tdcp, SppObs, SppOptions, SppPrevSolution, NX,
+    pntpos_ext, pntpos_with_init, pntpos_with_init_tdcp, SatData, SppObs, SppOptions,
+    SppPrevSolution, NX,
 };
 use mrtk_stream::stream::{strwrite, tickget};
 
@@ -227,7 +228,64 @@ impl RtkSvr {
                     .sqrt()
                     > 0.0,
         };
-        let solution = if opt.tdcp {
+        // fidelity: rtkpos copies rtk->opt into the private SPP options. Only
+        // PPP-RTK/VRS override that copy to broadcast; PPP keeps sateph=SSRAPC/
+        // SSRCOM, so the seed's satposs lane must consume the realtime SSR table
+        // rather than silently falling back to broadcast ephemeris.
+        let force_brdc = matches!(self.prcopt.mode, PMODE_PPP_RTK | PMODE_VRS_RTK);
+        let use_ssr = !force_brdc && matches!(self.prcopt.sateph, 3 | 4);
+        let ssr_sd = if use_ssr {
+            let reference = if self.prcopt.sateph == 4 {
+                mrtk_models::ssrpos::SsrReference::Com
+            } else {
+                mrtk_models::ssrpos::SsrReference::Apc
+            };
+            let teph = spobs[0].time;
+            Some(
+                spobs
+                    .iter()
+                    .map(|o| {
+                        let mut row = SatData {
+                            rs: [0.0; 3],
+                            rsv: [0.0; 3],
+                            dts: 0.0,
+                            ddts: 0.0,
+                            var: 0.0,
+                            ok: false,
+                        };
+                        let idx = (o.sat - 1).max(0) as usize;
+                        let Some(ssr) = self.nav_ssr_ch.get(idx) else {
+                            return row;
+                        };
+                        let pos = mrtk_models::ssrpos::satposs_ssr(
+                            teph,
+                            o.time,
+                            o.sat,
+                            &[o.p, o.p2],
+                            &self.nav,
+                            ssr,
+                            reference,
+                            None,
+                            Some(&self.prcopt.sigplan),
+                        );
+                        if pos.ok {
+                            row.rs = [pos.rs[0], pos.rs[1], pos.rs[2]];
+                            row.rsv = [pos.rs[3], pos.rs[4], pos.rs[5]];
+                            row.dts = pos.dts[0];
+                            row.ddts = pos.dts[1];
+                            row.var = pos.var;
+                            row.ok = true;
+                        }
+                        row
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            None
+        };
+        let solution = if let Some(sd) = ssr_sd.as_ref() {
+            pntpos_ext(&spobs, sd, &self.nav, &opt, &ion, &mut self.spp_x)
+        } else if opt.tdcp {
             pntpos_with_init_tdcp(
                 &spobs,
                 &self.nav,

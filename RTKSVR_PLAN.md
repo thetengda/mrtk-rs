@@ -136,6 +136,12 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第四十三刀状态（12-24 realtime PPP SSR-aware SPP seed fidelity 落地）**：
+- upstream `rtkpos` seed semantics 定罪：PMODE_PPP 保留 `sateph=SSRAPC/SSRCOM`，只有 PPP-RTK/VRS private copy 强制 broadcast；Rust seed 原无条件 broadcast，产生 GLONASS `+25m²` variance 与 seed clock/geometry 偏差
+- seed 现在用 realtime `nav_ssr_ch` + `satposs_ssr` transmission-time positions 调 `pntpos_ext`；red-green 用 valid zero SSR vs 30m SSR clock 证明 seed 真消费 SSR，missing SSR 不再 broadcast fallback。outsingle suppression tests 改为 orbit/clock-valid 但 bias-invalid 的 upstream-shaped PPP failure lane
+- LG290P：首历元 SPP sigma 与 upstream 逐位一致、GLONASS clock seed 18.197m vs upstream18.291m（修前22.91m）、首 PPP 位置差 0.035m/首 covariance 末位级一致；全窗仍 max3d0.670188m/mean0.270555m、`(Q,ns)` 1 mismatch，收敛 transient 与 covariance display 收口继续 task68
+- aligned raw rover+CLAS replay 守恒（122/122 `(Q,ns)` exact、max3d0.000111m）
+
 **P2 realtime QGC/RTCM multisystem decode 前排状态（12-24）**：
 - LG290P embedded RTCM 所需的 Galileo/SBAS/QZSS/IRN MSM4-7 dispatch、MSM compact-cell cursor、BDS/QZSS/Galileo ephemeris decode 与 Galileo F/NAV second-set storage 已按 upstream 对齐
 - 真实 byte oracle：MSM epoch fixture 只返 1 个 ret1、`obs.n=48` 且 key code/P/L/D 精确；三帧 ephemeris fixture 覆盖 BDS sat106/QZSS sat97/Galileo sat62；whole-file scan ret2=126 与 upstream C oracle 完全一致
