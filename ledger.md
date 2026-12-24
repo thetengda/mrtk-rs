@@ -1,10 +1,19 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime NMEA primary output fidelity（12-24——task71/2ch oracle 前件落地）
+
+- scope 定罪：upstream `rtkrcv_rt_clas_2ch*` 的 merge oracle 是 NMEA 车道；Rust 虽有 `out-nmeaintv`/format 配置存储，`writesol` 却无条件写 LLH，且 `start_with_config` 从未把 configured `solopt`/outstr format 传入 server，因此 measurement-merge oracle 前先缺 output substrate
+- upstream fidelity：`outnmea_rmc/outnmea_gga` 已移植——UTC rollover、`deg2dms` rounding carry、RMC mode/velocity-direction static memory、GGA inverse quality map、embedded geoid height、checksum/CRLF、`SOLQ_NONE` empty sentences、`nmeaintv[0]`/`maxsolstd`/`clasrefid` 主路径均按 upstream；direct C probe oracle 的 valid/empty 四句子字符串级一致
+- rtksvr wiring：`writesol` 按 per-stream `SolOpt.posf` 分发，NMEA stream suppress header；`start_with_config` 复现 rtkrcv 的 solopt base copy + `outstr1/2-format` override，headers 在 start 前按最终 posf 写出；PPP-RTK successful solution 从 current correction channel(s) 编码 `sol.refid`
+- red-green：`nmea_rmc_gga_match_direct_upstream_oracle` 先 compile-red 后字符串级通过；`writesol_uses_upstream_nmea_primary_sentences_for_nmea_stream` 先证 NMEA stream 仍输出 LLH、落地后两主句与 upstream direct oracle byte-identical；`output_stream_formats_override_solution_posf_before_start` 先证 config lane 仍 `[0,0]`、落地后 `[3,0]`；`clas_current_channels_encode_upstream_nmea_refid` 覆盖 single/2ch/facility-mismatch digits
+- conservation：aligned raw replay regression 通过；full verification `cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 451 passed, 0 failed）
+- boundary：extended `outsolexs` GSA/GSV、SOLF_STAT、monitor、XYZ/ENU、postprocessing NMEA writer、external geoid-file wiring 未落地；本刀只为 2ch upstream NMEA oracle 提供 primary sentence substrate，不宣称 console/output-management 完成
+
 ## realtime/post .pos default header spacing fidelity（12-24——rtksvr 输出小项落地）
 
 - root cause 定罪：upstream `outsolheads` 默认 `timef=1/timeu=3` 的时间列宽度是 `(16+timeu+1)=20` 且 left-aligned，latitude/longitude 为 `%14s`；Rust 写成 16/16/16，导致第二行 header 与 upstream 差若干空格。numeric data rows 不受该 formatting defect 影响
 - red-green：`default_llh_header_matches_upstream_column_widths` 先复现 Rust header `GPST` 后少两空格、latitude/longitude 间距错误，落地后与 canonical upstream header 字符串精确一致；realtime short replay 前两行 header 已与 upstream byte-for-byte equal
-- boundary：本刀只修默认 SOLF_LLH/GPST/timef=1/timeu=3/degf=0 header spacing；动态 `out-timeform/out-timeu`、velocity/XYZ/ENU/NMEA/stat header 仍是后续输出选项 fidelity，不借本刀宣称完成
+- boundary：本刀只修默认 SOLF_LLH/GPST/timef=1/timeu=3/degf=0 header spacing；动态 `out-timeform/out-timeu`、velocity/XYZ/ENU/NMEA extended/stat header 仍是后续输出选项 fidelity，不借本刀宣称完成
 - full x2 replay evidence：同一 numeric implementation 下 rerun LG290P x2，最终 `.pos` **整文件 586/586 行（含两行 header+584 data rows）与 canonical upstream byte-for-byte identical**；这是 realtime MADOCA PPP numeric+default LLH output formatting 的完整 display-parity 证据
 - full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 447 passed, 0 failed）
 

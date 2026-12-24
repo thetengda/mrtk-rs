@@ -359,6 +359,12 @@ impl crate::svr::RtkSvr {
             config.rcv.nmeapos[2],
         ];
         let nmeapos = pos2ecef(&nmea_llh);
+        /* fidelity: rtkrcv keeps one configured solopt base per output stream,
+        then overrides posf from outstr1/2-format before rtksvrstart writes the
+        stream headers. */
+        self.solopt = [config.sys.solopt.clone(), config.sys.solopt.clone()];
+        self.solopt[0].posf = config.rcv.strfmt[3];
+        self.solopt[1].posf = config.rcv.strfmt[4];
         self.start(
             config.rcv.svrcycle,
             config.rcv.buffsize,

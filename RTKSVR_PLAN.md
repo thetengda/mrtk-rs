@@ -78,14 +78,14 @@
 - TOML stream/server 映射接通：`streams.input.*`/`streams.output.*`/`streams.log.*` 的 type/path/format、`server.cycle_ms/buffer_size`、console passwd/timetype/soltype/solflag、`files.cmd_file_*` 均有 Rust 存储目标；`start_with_config` 在 start 前排执行 `finalize+apply_obsdef`、NMEA lat/lon/deg→ECEF、correction format 8→SP3 兼容
 - fidelity 修正：`positioning.systems` 的 SBAS/GLONASS bit 原先互错（SBAS=0x02/GLO=0x04）；mrtk-stream `STR_FTP/STR_HTTP` 常量由错误的 11/12 改 upstream 7/8，并补齐 full stream-type enum
 - 验证：真实 TOML 文件→`load_config_file`→`start_with_config`→time-tagged MALIB SBF replay→stream3 solution file；8/8 历元 ns=14、Q=5，upstream oracle 对照 max N 0.009m/E 0.019m/U 0.046m；原 positioning 测试 oracle 门同步收紧到该 cm 级事实
-- 明确延期：全局 stream timeout/reconnect/swap options、solution output `SolOpt.posf` 格式选择、command-file readcmd/periodic command、console/monitor/antenna/DCB/geoid 辅助文件、save/restart 修改语义
+- 明确延期：全局 stream timeout/reconnect/swap options、solution output 的 SOLF_XYZ/ENU/stat 与 extended NMEA、command-file readcmd/periodic command、console/monitor/antenna/DCB/geoid 辅助文件、save/restart 修改语义
 
 **第七刀落地——realtime SPP covariance/time 输出 fidelity（12-23）**：
 - `mrtk-spp` LSQ inverse normal matrix 按 upstream `sol->qr` 顺序传出（xx/yy/zz/xy/yz/zx）；rtksvr `Sol.qr` 不再置零
 - `outsol` 移植 `soltocov+covenu`：ECEF covariance 旋转到 ENU，sdn/sde/sdu 与 signed sdne/sdeu/sdun 按 upstream `SQRT/sqvar` 语义输出；`timeu=3` 与进位规则修正（原先错误打印 6 位小数）
 - upstream `estpos` 解时刻修正接通：realtime `sol.time=obs.time-dtr/CLIGHT`（`SppSolution.dtr` 仍为 metre 供 post/PPP solver seed 车道使用）
 - oracle 证据：MALIB 8/8 历元 timestamp 与 upstream 逐字符串一致；当时 covariance 前 7 历元全部字段显示精度逐位一致，epoch7 仅 `sdn` 末位差 0.0001，位置残差仍 max N 0.009m/E 0.019m/U 0.046m。第二十八刀补齐 upstream `sol_t::qr` float 量子化后该 covariance 末位差也消失，完整 solution fields 已逐 token 一致
-- 明确延期：post lanes 尚未把 `SppSolution.qr` 写入 post `Sol`；velocity covariance/outvel、geoid height、SOLF_XYZ/ENU/NMEA/stat 仍后续
+- 明确延期：post lanes 尚未把 `SppSolution.qr` 写入 post `Sol`；velocity covariance/outvel、geoid height、post lanes 的 SOLF_XYZ/ENU/NMEA/stat 仍后续
 
 **第八刀落地——CLAS 改正流到达消费（12-23）**：
 - `decoderaw` 接入 raw `STRFMT_CLAS` 车道：inpstr2(index1)→CLAS ch1、inpstr3(index2)→ch0 的 upstream 反向映射按代码事实复现；`rtksvrstart` 仅在 `PMODE_PPP_RTK` 且存在 CLAS 输入时分配两通道 decode state
@@ -117,6 +117,13 @@
 - 测试证据：首 70 frames 后 rover epoch t=1566921665 network7 snapshot gridnum=22、orbit=1566921660、clock=1566921665、trop=1566921645、facility=0；人为清空 gridstat 后 backup bridge 仍恢复 network7/clock1665，backup invalidated 后正确失败
 - upstream `clas_update_local` 本身仍系 Phase-4 placeholder/no-op；本地 trop/STEC measurement interpolation 不属于该函数而系后续 zdres/corrmeas lane
 - 明确延期：`prepare_clas_correction` 尚未接入 `process_positioning` 自动调度；measurement correction assembly、satposs SSRAPC、PppRtkEngine epoch、2ch merge、ocean loading、container L6 demux 未闭环
+
+**realtime NMEA primary output prerequisite（12-24——task71 oracle 前件落地）**：
+- upstream `outnmea_rmc/outnmea_gga` 移植到 `mrtk-post`：UTC rollover、deg2dms carry、RMC mode/velocity-direction memory、GGA quality inverse mapping、embedded geoid height、checksum/CRLF 与 `SOLQ_NONE` empty sentences 均按 upstream；direct C probe oracle 的 valid/empty 四句子字符串级一致
+- rtksvr `writesol` 现按 per-stream `SolOpt.posf` 分发：NMEA stream 输出 RMC+GGA 主句并 suppress header，LLH stream 守恒；`nmeaintv[0]`/`maxsolstd`/`clasrefid` 主路径接通；PPP-RTK successful solution 从 current correction channel(s) 编码 `sol.refid`
+- 验证：rtksvr seam red-green 证明实现前 NMEA stream 仍输出 LLH、落地后两主句与 upstream direct oracle byte-identical；aligned raw replay regression 守恒
+- boundary：extended `outsolexs` GSA/GSV、SOLF_STAT、monitor、XYZ/ENU、postprocessing NMEA writer 与 external geoid-file wiring 仍未落地；本刀只为 2ch upstream NMEA oracle 提供 primary sentence substrate
+- 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
 
 **P2 MADOCA positioning consumption 勘察定案（12-23 task55）**：
 - upstream chain：`rtkpos` 先 SPP seed；`mode>=PMODE_PPP_KINEMA` 用 fresh `sol.rr` 先 `miono_get_corr`，再 `pppos`；每历元后 `sol.qr→prev_qr`。完整 consumption = generic `satpos_ssr` + MADOCA SSR bias `corr_meas` + `const_iono_corr` 三段
@@ -393,7 +400,7 @@
 
 ### P3——控制台协议+输出管理
 1. TCP console server（status/reset/stop/slots——rcvcmd.rs 骨架已有）
-2. .stat 输出+小时切档+NMEA 流
+2. .stat 输出+小时切档+NMEA extended GSA/GSV 流
 验收：console 四测试等价物
 
 ### P4——测试矩阵+判据对齐

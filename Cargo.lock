@@ -115,6 +115,7 @@ version = "0.1.0"
 dependencies = [
  "mrtk-core",
  "mrtk-io",
+ "mrtk-models",
  "mrtk-nav",
  "mrtk-opt",
  "mrtk-ppp",

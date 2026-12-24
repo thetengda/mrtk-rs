@@ -313,6 +313,7 @@ fn procpos_single(
                 ns: sol.ns as i32,
                 age: 0.0,
                 ratio: 0.0,
+                refid: 0,
             });
         }
     }
@@ -421,6 +422,7 @@ fn procpos_rtk(
                 ns: rv.len() as i32,
                 age: 0.0,
                 ratio: rtk.ratio,
+                refid: 0,
             });
         }
     }
@@ -719,6 +721,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 ns: used.len() as i32,
                 age: 0.0,
                 ratio: 0.0,
+                refid: 0,
             });
         } else {
             last_time = Some(time);

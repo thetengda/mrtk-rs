@@ -158,3 +158,42 @@ format = "llh"
         .join()
         .unwrap();
 }
+
+#[test]
+fn output_stream_formats_override_solution_posf_before_start() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let cfg = load_config_str(
+                r##"
+[streams.input.rover]
+type = "off"
+
+[streams.input.base]
+type = "off"
+
+[streams.input.correction]
+type = "off"
+
+[streams.output.stream1]
+format = "nmea"
+
+[streams.output.stream2]
+format = "llh"
+"##,
+                true,
+            )
+            .unwrap();
+            let mut svr = RtkSvr::new();
+            svr.start_with_config(&cfg).unwrap();
+            assert_eq!(
+                svr.with_worker(|w| [w.solopt[0].posf, w.solopt[1].posf])
+                    .unwrap(),
+                [3, 0]
+            );
+            svr.stop();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

@@ -10,7 +10,7 @@ use mrtk_core::time::timeset;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_nav::satpos::NavSys;
 use mrtk_opt::types::PrcOpt;
-use mrtk_post::sol::{outsol, solhead, Sol};
+use mrtk_post::sol::{outsolheads, outsols, Sol};
 use mrtk_rtcm::msm::{Obs, SNR_UNIT};
 use mrtk_spp::spp::{
     pntpos_ext, pntpos_with_init, pntpos_with_init_tdcp, SatData, SppObs, SppOptions,
@@ -365,6 +365,7 @@ impl RtkSvr {
             ns: solution.ns as i32,
             age: 0.0,
             ratio: 0.0,
+            refid: 0,
         };
         !solution.rejected
     }
@@ -557,6 +558,7 @@ impl RtkSvr {
                 ns,
                 age: ppp.age as f64,
                 ratio: ppp.ratio as f64,
+                refid: 0,
             };
         }
         true
@@ -886,6 +888,8 @@ impl RtkSvr {
             ];
         }
         let rr_state = if fixed { &engine.xa } else { &engine.x };
+        let nch = if self.prcopt.l6mrg != 0 { 2 } else { 1 };
+        let refid = self.current_clas_refid(nch);
         self.sol = Sol {
             time: sol_time,
             rr: [rr_state[0], rr_state[1], rr_state[2], 0.0, 0.0, 0.0],
@@ -911,8 +915,23 @@ impl RtkSvr {
                 }
             },
             ratio: engine.sol.ratio,
+            refid,
         };
         true
+    }
+
+    /// fidelity: clas_nmea_refid over the active current-correction channels
+    fn current_clas_refid(&self, nch: usize) -> i32 {
+        let channels: Vec<(bool, i32, i32)> = self
+            .clas
+            .as_ref()
+            .map(|chs| {
+                chs.iter()
+                    .map(|ch| (ch.current.in_use, ch.current.l6prn, ch.current.facility))
+                    .collect()
+            })
+            .unwrap_or_default();
+        mrtk_clas::health::clas_nmea_refid(&channels, nch)
     }
 
     /// fidelity: saveoutbuf — append as much solution text as fits in the
@@ -931,8 +950,8 @@ impl RtkSvr {
     /// their peek buffers and append the solution ring. SOLF_STAT/outsolexs are
     /// later output-format lanes; default rtkrcv LLH output is complete here.
     pub fn writesol(&mut self) {
-        let text = outsol(&self.sol);
         for i in 0..2 {
+            let text = outsols(&self.sol, &self.solopt[i]);
             let stream_index = i + 3;
             strwrite(&mut self.stream[stream_index], text.as_bytes());
             self.saveoutbuf(text.as_bytes(), i);
@@ -982,9 +1001,9 @@ impl RtkSvr {
 
     /// fidelity: writesolhead for the two solution streams during rtksvrstart
     pub fn write_solution_headers(&mut self) {
-        let head = solhead();
-        for stream in self.stream.iter_mut().take(5).skip(3) {
-            strwrite(stream, head.as_bytes());
+        for i in 0..2 {
+            let head = outsolheads(&self.solopt[i]);
+            strwrite(&mut self.stream[i + 3], head.as_bytes());
         }
     }
 }
@@ -1024,6 +1043,60 @@ mod tests {
             "clock and inter-system states restart at zero: {:?}",
             &svr.spp_x[..10]
         );
+    }
+
+    #[test]
+    fn writesol_uses_upstream_nmea_primary_sentences_for_nmea_stream() {
+        let mut svr = RtkSvr::new();
+        svr.solopt[0].posf = 3;
+        svr.sol = Sol {
+            time: mrtk_core::time::Gtime {
+                sec: 1749240018,
+                frac: 0.0,
+            },
+            rr: [
+                -3961911.0755610503,
+                3348999.2628501812,
+                3698215.0416781060,
+                0.12,
+                -0.34,
+                0.56,
+            ],
+            stat: 6,
+            ns: 14,
+            age: 1.2,
+            refid: 452,
+            ..Sol::default()
+        };
+        svr.sbuf[0] = vec![0; 4096];
+        svr.writesol();
+        let n = svr.nsb[0] as usize;
+        let out = String::from_utf8(svr.sbuf[0][..n].to_vec()).unwrap();
+        assert_eq!(
+            out,
+            concat!(
+                "$GNRMC,200000.00,A,3539.9789092,N,13947.5319072,E,1.29,0.00,060625,0.0,E,P,V*44\r\n",
+                "$GNGGA,200000.00,3539.9789092,N,13947.5319072,E,3,14,1.0,30.822,M,37.540,M,1.2,0452*6D\r\n"
+            )
+        );
+    }
+
+    #[test]
+    fn clas_current_channels_encode_upstream_nmea_refid() {
+        let mut svr = RtkSvr::new();
+        let mut ch0 = mrtk_clas::dispatch::ChannelState::default();
+        ch0.current.in_use = true;
+        ch0.current.l6prn = 195;
+        ch0.current.facility = 2;
+        let mut ch1 = mrtk_clas::dispatch::ChannelState::default();
+        ch1.current.in_use = true;
+        ch1.current.l6prn = 193;
+        ch1.current.facility = 2;
+        svr.clas = Some(vec![ch0, ch1]);
+        assert_eq!(svr.current_clas_refid(1), 303);
+        assert_eq!(svr.current_clas_refid(2), 313);
+        svr.clas.as_mut().unwrap()[1].current.facility = 3;
+        assert_eq!(svr.current_clas_refid(2), 319);
     }
 
     #[test]
