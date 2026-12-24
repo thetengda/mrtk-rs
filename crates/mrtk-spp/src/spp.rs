@@ -100,6 +100,10 @@ pub struct SppSolution {
     /// upstream pntpos return status failure after the solution state was
     /// already written (currently TDCP jump rejection)
     pub rejected: bool,
+    /// final-iteration azimuth/elevation rows in input observation order.
+    /// fidelity: upstream estpos copies these into rtk->ssat before the
+    /// positioning engine's temporal updates.
+    pub azels: Vec<[f64; 2]>,
 }
 
 /// observation input item: one satellite at one epoch
@@ -1229,6 +1233,7 @@ fn estpos_core(
                     qv: [0.0; 6],
                     converged: true,
                     rejected: false,
+                    azels: azels.clone(),
                 },
                 azels,
                 vsat,

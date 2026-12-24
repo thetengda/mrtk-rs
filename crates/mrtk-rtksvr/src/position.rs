@@ -310,6 +310,27 @@ impl RtkSvr {
         // fidelity: upstream pntpos writes the freshly estimated state before
         // later validation/jump rejection can clear only the solution status.
         self.spp_dtr = solution.dtr;
+        // fidelity: upstream estpos clears and rewrites rtk->ssat azel for
+        // every input observation before the positioning engine continues.
+        // PPP temporal updates (notably ionospheric process noise) consume
+        // this current-epoch SPP geometry rather than stale PPP residuals.
+        if matches!(
+            self.prcopt.mode,
+            PMODE_PPP_KINEMA | PMODE_PPP_STATIC | PMODE_PPP_FIXED
+        ) {
+            if let Some(ppp) = self.ppp_engine.as_mut() {
+                for ssat in &mut ppp.ssat {
+                    ssat.azel_el = 0.0;
+                }
+                for (row, o) in spobs.iter().enumerate() {
+                    if (1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
+                        if let Some(azel) = solution.azels.get(row) {
+                            ppp.ssat[(o.sat - 1) as usize].azel_el = azel[1];
+                        }
+                    }
+                }
+            }
+        }
         self.sol = Sol {
             // fidelity: upstream estpos sets sol->time to
             // timeadd(obs[0].time,-x[3]/CLIGHT); SppSolution::dtr remains in

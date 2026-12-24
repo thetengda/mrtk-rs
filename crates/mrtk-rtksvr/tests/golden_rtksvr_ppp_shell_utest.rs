@@ -244,6 +244,52 @@ fn ppp_spp_seed_uses_ssr_positions_when_ephemeris_option_is_ssrapc() {
         .unwrap();
 }
 
+fn iono_covariance_with_stale_azel(stale_el: f64) -> f64 {
+    let (mut svr, epoch) = decode_fixture(madoca_shell_prcopt());
+    inject_valid_zero_ssr(&mut svr, &epoch);
+    let sat = epoch
+        .data
+        .iter()
+        .take(epoch.n)
+        .find(|d| d.rcv == 1 && d.sat == 26)
+        .unwrap()
+        .sat;
+    let idx = mrtk_ppp::ppp::ii(sat);
+    let mut ppp = mrtk_ppp::ppp::Ppp::new(ppp_options_from_prcopt(&svr.prcopt));
+    ppp.x[idx] = 0.5;
+    ppp.p[idx + idx * mrtk_ppp::ppp::NX] = 0.01;
+    svr.ppp_engine = Some(ppp);
+    assert!(svr.rtkpos_ppp(&epoch));
+    /* process noise is inactive on the first epoch (tt=0), so seed the stale
+    elevation only after that epoch and measure the second. Upstream overwrites
+    it with the current SPP azel before udstate. */
+    svr.ppp_engine.as_mut().unwrap().ssat[(sat - 1) as usize].azel_el = stale_el;
+    let epoch2 = svr.merged_epoch(1);
+    assert!(svr.rtkpos_ppp(&epoch2));
+    let ppp = svr.ppp_engine.as_ref().unwrap();
+    ppp.p[idx + idx * mrtk_ppp::ppp::NX]
+}
+
+#[test]
+fn spp_seed_refreshes_ppp_ssat_elevation_before_udiono() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            /* fidelity: upstream pntpos rewrites rtk->ssat azel for the current
+            epoch before pppos/udstate. udiono therefore never consumes a stale
+            previous-epoch elevation for ionospheric process noise. */
+            let low = iono_covariance_with_stale_azel(5.0f64.to_radians());
+            let high = iono_covariance_with_stale_azel(80.0f64.to_radians());
+            assert!(
+                (low - high).abs() < 1e-15,
+                "current-epoch SPP azel must overwrite the stale seed: low={low:.15e} high={high:.15e}"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn process_positioning_routes_ppp_modes_to_persistent_shell() {
     std::thread::Builder::new()

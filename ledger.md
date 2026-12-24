@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP ssat azel ownership fidelity（12-24——task68/第五十一刀落地）
+
+- 定罪根因：upstream `pntpos/estpos` 在每历元 SPP seed 内先清空再重写 `rtk->ssat.azel`，随后 `pppos/udiono` 的 iono 过程噪声使用该**当前历元**几何；Rust realtime shell 未把 SPP azel 传入 PPP persistent `ssat`，除首历元 fallback 外实际消费的是上一历元 `ppp_res` elevation
+- red-green：同一 MADOCA fixture 第二历元人为分别注入 5°/80° stale elevation；修前 iono covariance 差 `1.178983414180084e-4`，落地后差 `<1e-15`，证明 stale state 被 current-epoch SPP azel 覆写
+- LG290P x1 deterministic oracle（584/584 common，upstream x1 repeat 已证明逐位可重复）：`(Q,ns)` 584/584 exact 守恒；mean3d `0.001003m`、max3d `0.004389m`、tail10 mean3d `0.001829m`。covariance mean max-field diff `0.000131` 基本未动——本刀是 upstream ownership fidelity，不是 covariance systematic 主根因；root cause 继续向 phase-bias outage/slip temporal update 收口
+- conservation/full verification：aligned realtime replay oracle守恒；unttracked probe examples 未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿
+
 ## realtime PPP udiono expiry/reinit ordering fidelity（12-24——task68/第五十刀落地）
 
 - 定罪根因：upstream `udiono_ppp` 先用独立 `MAXSAT` pass 清除 `outc>GAP_RESION` 的旧 iono state，再扫描当前观测；因此同一历元可立即 reinitialize。Rust 原把 reset 放在 per-observation `else` 分支并 `continue`，新升星/长期未用卫星会交替出现“本历元清零、下历元才初始化”
