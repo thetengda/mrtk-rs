@@ -9,6 +9,7 @@ use mrtk_nav::satpos::NavSys;
 pub const CORR_NONE: i32 = 0;
 pub const CORR_IGS: i32 = 1;
 pub const CORR_QZS_MADOCA: i32 = 3;
+pub const CORR_GAL_HAS: i32 = 4;
 
 const CODE_NONE: u8 = 0;
 const CODE_L5Q: u8 = 25;

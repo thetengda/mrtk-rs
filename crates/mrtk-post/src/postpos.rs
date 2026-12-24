@@ -476,6 +476,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         elmaskar: pop.elmaskar,
         ionocorr: pop.ionocorr != 0,
         pppopt: pop.pppopt.clone(),
+        sateph: pop.sateph,
         ..PppOptions::default()
     });
     // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m

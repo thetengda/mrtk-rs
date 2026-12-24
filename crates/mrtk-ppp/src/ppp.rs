@@ -97,6 +97,10 @@ pub struct PppOptions {
     pub sigplan: mrtk_io::sigplan::SigPlan,
     /// prefit innovation gate — fidelity: opt.maxinno
     pub maxinno: f64,
+    /// geometry-free slip threshold — fidelity: opt.thresslip
+    pub thresslip: f64,
+    /// satellite ephemeris/clock option — fidelity: opt.sateph
+    pub sateph: i32,
     /// solid/pole tide receiver displacement — fidelity: opt.tidecorr != 0
     pub tidecorr: bool,
     /// phase windup correction — fidelity: opt.posopt[2] != 0
@@ -120,6 +124,8 @@ impl Default for PppOptions {
             correction: crate::ssr_meas::CORR_IGS,
             sigplan: mrtk_io::sigplan::SigPlan::default_layout(),
             maxinno: MAXINNO,
+            thresslip: 0.05,
+            sateph: 0,
             tidecorr: false,
             phase_windup: false,
         }
@@ -148,6 +154,8 @@ pub struct PppSsat {
     pub gfr: f64,
     /// AR fix status per frequency, 0=float 1=WL-fixed 2=NL-fixed (fidelity: ssat.fix)
     pub fix: [u8; NFREQ],
+    /// last SSR phase-bias discontinuity indicator per frequency (fidelity: ssat.discont)
+    pub discont: [i32; NFREQ],
 }
 
 pub struct Ppp {
@@ -478,6 +486,55 @@ pub fn ppp_gfslip(ssat: &mut PppSsat, time: Gtime, g1: f64, thres: f64) -> bool 
     dt.abs() <= GF_RATE_MINDT || (dg - rate * dt).abs() > thres
 }
 
+/// fidelity: detslp_ssr — phase-bias discontinuity indicator per observation frequency.
+/// MADOCA uses the direct mcssr bias-code mapping; HAS uses its valid-bias fallback chain.
+fn detslp_ssr(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has::Ssr]>) {
+    if !(ppp.opt.sateph == 3 || ppp.opt.sateph == 4) {
+        return;
+    }
+    let Some(table) = ssr else {
+        return;
+    };
+    for (k, &sat) in sats.iter().enumerate() {
+        if sat < 1 || sat as usize > MAXSAT {
+            continue;
+        }
+        let Some(rec) = table.get((sat - 1) as usize) else {
+            continue;
+        };
+        if rec.t0[5].sec == 0 {
+            continue;
+        }
+        let sys = mrtk_nav::satpos::satsys(sat).0;
+        let sysbits = match sys {
+            mrtk_nav::satpos::NavSys::Gps => mrtk_nav::has::SYS_GPS,
+            mrtk_nav::satpos::NavSys::Gal => mrtk_nav::has::SYS_GAL,
+            _ => 0,
+        };
+        for f in 0..NFREQ {
+            let code = crate::ssr_meas::packed_obs_code(obs[k].code[f]);
+            if code == 0 {
+                continue;
+            }
+            let ssrcode = if ppp.opt.correction == crate::ssr_meas::CORR_GAL_HAS {
+                mrtk_nav::has::has_sel_bias(rec, sysbits, code, true)
+            } else {
+                mrtk_nav::mcssr::mcssr_sel_biascode(sys, code)
+            };
+            if ssrcode == 0 || rec.pbias[(ssrcode - 1) as usize] == 0.0 {
+                continue;
+            }
+            let si = (sat - 1) as usize;
+            let discont0 = ppp.ssat[si].discont[f];
+            let discont1 = rec.discnt[(ssrcode - 1) as usize];
+            ppp.ssat[si].discont[f] = discont1;
+            if discont0 != discont1 {
+                ppp.ssat[si].slip[f] |= 1;
+            }
+        }
+    }
+}
+
 /// fidelity: udbias_ppp core — process noise + init bias as L-P difference (IFLC v1: per freq non-iflc)
 fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has::Ssr]>) {
     let tt = ppp.tt.abs();
@@ -492,6 +549,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             ssi.slip[f] = 0;
         }
     }
+    detslp_ssr(ppp, obs, sats, ssr);
     for (k, &sat) in sats.iter().enumerate() {
         let o = obs[k];
         let sys = mrtk_nav::satpos::satsys(sat).0;
@@ -512,7 +570,14 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
                     ss.gf,
                 );
             }
-            gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], o.time, g1, 0.05);
+            if ppp.opt.thresslip != 0.0 {
+                gf_slip = ppp_gfslip(
+                    &mut ppp.ssat[(sat - 1) as usize],
+                    o.time,
+                    g1,
+                    ppp.opt.thresslip,
+                );
+            }
             if gf_slip {
                 ppp.ssat[(sat - 1) as usize].slip[0] |= 1;
                 ppp.ssat[(sat - 1) as usize].slip[1] |= 1;
@@ -552,7 +617,10 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
                     sat, f, o.lli[f], gf_slip
                 );
             }
-            if o.lli[f] & 1 != 0 || gf_slip {
+            if o.l[f] != 0.0 && o.lli[f] & 3 != 0 {
+                ppp.ssat[(sat - 1) as usize].slip[f] = 1;
+            }
+            if ppp.ssat[(sat - 1) as usize].slip[f] & 1 != 0 {
                 initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, j);
             }
             // init new bias — fidelity: udbias_ppp — bias = L - P + 2*ion*(freq1/freq3)^2
@@ -1784,4 +1852,107 @@ fn ppp_res(
         eprintln!("rowsat ep{} {:?}", EPOCH_NO.with(|e| e.get()), us);
     }
     (nv, v, hfinal, rmat, rr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packed_code(s: &str) -> u16 {
+        let b = s.as_bytes();
+        ((b[0] as u16) << 8) | b[1] as u16
+    }
+
+    #[test]
+    fn ssr_phase_bias_discontinuity_sets_epoch_slip_test() {
+        let mut opt = PppOptions::default();
+        opt.sateph = 3;
+        let mut ppp = Ppp::new(opt);
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = 1;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2W");
+        let mut rec = mrtk_nav::has::Ssr::default();
+        rec.t0[5].sec = 1000;
+        let code = mrtk_io::sigplan::obs2code("1C");
+        rec.pbias[(code - 1) as usize] = 0.1;
+        rec.discnt[(code - 1) as usize] = 1;
+        let mut table = vec![mrtk_nav::has::Ssr::default(); MAXSAT];
+        table[0] = rec.clone();
+
+        detslp_ssr(&mut ppp, &[&o], &[1], Some(&table));
+        assert_eq!(
+            ppp.ssat[0].slip[0], 1,
+            "first nonzero indicator is a discontinuity"
+        );
+
+        ppp.ssat[0].slip = [0, 0];
+        detslp_ssr(&mut ppp, &[&o], &[1], Some(&table));
+        assert_eq!(ppp.ssat[0].slip[0], 0, "unchanged indicator does not slip");
+
+        table[0].discnt[(code - 1) as usize] = 2;
+        detslp_ssr(&mut ppp, &[&o], &[1], Some(&table));
+        assert_eq!(ppp.ssat[0].slip[0], 1, "changed indicator slips");
+    }
+
+    #[test]
+    fn ssr_phase_bias_discontinuity_requires_ssr_ephemeris_mode() {
+        let mut ppp = Ppp::new(PppOptions::default());
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        o.sat = 1;
+        o.code[0] = packed_code("1C");
+        let mut rec = mrtk_nav::has::Ssr::default();
+        rec.t0[5].sec = 1000;
+        let code = mrtk_io::sigplan::obs2code("1C");
+        rec.pbias[(code - 1) as usize] = 0.1;
+        rec.discnt[(code - 1) as usize] = 1;
+        let mut table = vec![mrtk_nav::has::Ssr::default(); MAXSAT];
+        table[0] = rec;
+
+        detslp_ssr(&mut ppp, &[&o], &[1], Some(&table));
+        assert_eq!(
+            ppp.ssat[0].slip[0], 0,
+            "upstream only runs detslp_ssr for SSR APC/COM ephemeris modes"
+        );
+    }
+
+    #[test]
+    fn udbias_honors_configured_gf_slip_threshold() {
+        let mut opt = PppOptions::default();
+        opt.thresslip = 0.15;
+        let mut ppp = Ppp::new(opt);
+        let time = Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        let mut o1 = Obs::default();
+        o1.time = time;
+        o1.sat = 1;
+        o1.code[0] = packed_code("1C");
+        o1.code[1] = packed_code("2W");
+        o1.p = [22_000_000.0, 22_000_100.0, 0.0, 0.0];
+        o1.l = [115_000_000.0, 90_000_000.0, 0.0, 0.0];
+        let mut o2 = o1;
+        o2.time = time.timeadd(1.0);
+        /* raise the L1 geometric-free combination by 0.10 m: below the
+        configured 0.15 m threshold but above the upstream default 0.05 m */
+        o2.l[0] += 0.10 * FREQ1 / CLIGHT;
+
+        udbias(&mut ppp, &[&o1], &[1], None);
+        assert_eq!(ppp.ssat[0].slip, [0, 0]);
+        udbias(&mut ppp, &[&o2], &[1], None);
+        assert_eq!(
+            ppp.ssat[0].slip,
+            [0, 0],
+            "0.10 m GF jump must not slip when thresslip=0.15"
+        );
+    }
 }

@@ -53,6 +53,8 @@ pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::
         correction: prc.correction,
         sigplan: prc.sigplan,
         maxinno: prc.maxinno,
+        thresslip: prc.thresslip,
+        sateph: prc.sateph,
         tidecorr: prc.tidecorr != 0,
         phase_windup: prc.posopt[2] != 0,
         ..Default::default()

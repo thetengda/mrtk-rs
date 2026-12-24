@@ -1,5 +1,16 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP usable-satellite/slip fidelity（12-24——task67/第四十二刀落地）
+
+- upstream `rtksvrinit` ephemeris sentinel fidelity 修复：server `nav.eph` empty slots 现在按 upstream `eph0={0,-1,-1}` 初始化 `iode/iodc=-1`，GLONASS `geph0={0,-1}` 初始化 `iode=-1`。这不是 cosmetic default：`update_ssr` 只比较 IODE，Rust 原 zero default 会让 empty previous ephemeris slot 错误验证 `iode=0` 的 MADOCA orbit correction
+- LG290P dropout root cause 定罪：sat80/GAL E21 在 `06:21:35` 先收到一帧 `iode=0` orbit correction，随后约 1KB 后才收到 iode122 broadcast ephemeris。Rust 因 empty previous slot `iode=0` 把 invalid correction复制进 `nav_ssr_ch`，导致 `06:21:33-06:22:03` `satposs_ssr` 无 matching broadcast ephemeris；upstream sentinel `-1` 阻止该 copy，保留 iode121 correction 并用 previous ephemeris 桥接，直到 iode122 correction 到达
+- red-green regression：`zero_iode_madoca_orbit_does_not_match_empty_ephemeris_slot` 实现前复制 `t0=1796365295` 失败，落地后 zero-IODE correction 未复制到 server SSR store，empty server slot 不匹配
+- upstream slip-detector fidelity 前排补齐：`PrcOpt.thresslip/sateph` 现在进入 realtime/post `PppOptions`，LG290P configured `0.15m` 不再被 hard-coded `0.05m` 替代，`thresslip=0` disable gate 保留；LLI bits 按 upstream `&3` 置 slip；MADOCA/HAS SSR phase-bias discontinuity indicator `detslp_ssr`（限 SSR APC/COM ephemeris mode）与 persistent `ssat.discont` 已落地，indicator change 当历元 reset ambiguity
+- LG290P upstream-oracle replay Quantified improvement：common timestamps 仍为 584/584；`(Q,ns)` mismatch 从 31/584 降至 **1/584**；`06:21:33-06:22:03` sat80/ns29 dropout 完全消失。全窗 max3d `0.640200m`、mean3d `0.164318m`（前值 max `0.929864m`/mean `0.202427m`）；剩余唯一 mismatch 为 `06:23:34` upstream ns31 vs Rust ns30，下一历元 Rust ns31
+- 剩余 mismatch 证据：G07 在 upstream `06:23:34` 以 el≈10.0° 首次入列；Rust 同历元 `PPP_PROBE` 显示 `el 10.0 < mask`、下一历元入列。该一历元差是 elevation-mask 边界上的收敛/卫星位置数值差，不是 correction availability 或 usable-satellite dropout；数值根因并入 task68 convergence parity
+- conservation：aligned raw rover+CLAS realtime replay regression 在 workspace suite 内守恒；temporary probe/instrumentation 未提交。final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 400 passed, 0 failed）
+- 剩余：convergence/covariance display parity、upstream `detslp_dop/detslp_code` 与 `pt/ph` state、official IFLC lane、`udbiass` product-file hookup、static/fixed dynamics modes
+
 ## realtime PMODE_PPP persistent shell minimal closed-loop fidelity（12-24——task64/第四十一刀落地）
 
 - `rtkpos_ppp` 前排闭环落地：rover-only SPP seed → upstream out-outsingle suppression → fresh `sol.rr` 的 `miono_get_corr` seam → per-satellite `satposs_ssr` transmission-time/APC-or-COM positioning → realtime `obsd_t` conversion → persistent `Ppp` filter → upstream `update_stat` lock/outc/ns/covariance/solution writeback。PPP failure 不再把 SPP seed 冒充 SOLQ_PPP；默认 `single_output=false` 时失败 epoch 输出 SOLQ_NONE，`outsingle` 开启才保留 SPP fallback。`MIN_NSAT_SOL=4` 已按 upstream 修正

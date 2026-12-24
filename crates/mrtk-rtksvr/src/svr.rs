@@ -17,6 +17,26 @@ pub const MAXSTRRTK: usize = 8;
 pub const MAXSAT: usize = 231;
 pub const NSATGLO: usize = 27;
 pub const NSATSBS: usize = 39;
+
+/// fidelity: rtksvrinit's eph0={0,-1,-1}/geph0={0,-1}. The negative IODE
+/// sentinel is load-bearing: an empty broadcast slot must not validate a
+/// zero-IODE SSR orbit correction in update_ssr. SBAS seph0 remains zeroed upstream.
+fn empty_eph() -> Eph {
+    Eph {
+        sat: 0,
+        iode: -1,
+        iodc: -1,
+        ..Eph::default()
+    }
+}
+
+fn empty_geph() -> Geph {
+    Geph {
+        sat: 0,
+        iode: -1,
+        ..Geph::default()
+    }
+}
 pub const MAXSBSMSG: usize = 32;
 
 /// fidelity: sbsmsg_t — SBAS message buffer entry
@@ -276,8 +296,8 @@ impl RtkSvr {
                 .collect(),
             /* fidelity: nav table allocation sizes — upstream n=MAXSAT*4,
             ng=NSATGLO*2, ns=NSATSBS*2 */
-            nav_eph: vec![Eph::default(); MAXSAT * 4],
-            nav_geph: vec![Geph::default(); NSATGLO * 2],
+            nav_eph: vec![empty_eph(); MAXSAT * 4],
+            nav_geph: vec![empty_geph(); NSATGLO * 2],
             nav_seph: vec![Eph::default(); NSATSBS * 2],
             sbsmsg: vec![SbsMsgEnt::default(); MAXSBSMSG],
             stream: std::array::from_fn(|_| Stream::default()),

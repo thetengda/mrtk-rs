@@ -130,6 +130,12 @@
 - LG290P upstream-oracle replay：Rust 584/584 PPP epochs 有输出，首 PPP 时刻与 ns30 jump 对齐；全窗数值尚非 parity（31/584 `(Q,ns)` mismatch、max3d 0.929864m 集中在收敛段），steady tail 约 cm 级（N/E 1-2cm、U 3cm）。该差距已登记为下一刀数值收口对象
 - 剩余：收敛路径 usable-satellite/ephemeris-selection parity、ns dropout、official IFLC lane、`udbiass` product-file hookup、static/fixed dynamics modes
 
+**P2 第四十二刀状态（12-24 realtime PPP usable-satellite/slip fidelity 落地）**：
+- `rtksvrinit` empty ephemeris sentinel 对齐 upstream：`eph iode/iodc=-1`、`geph iode=-1`；`update_ssr` 不再让 empty previous slot 错误验证 zero-IODE MADOCA orbit。真实 LG290P 定罪链：sat80 在 broadcast iode122 到达前先收 zero-IODE orbit，Rust 原先进 copy 后丢失 sat80 30s；upstream 保留 iode121 correction/previous ephemeris 桥接
+- `thresslip` realtime mapping 修复（LG290P 配置 0.15m，替代原 hard-coded 0.05m）、LLI `&3` upstream semantics、MADOCA/HAS SSR phase-bias discontinuity detector（限 SSR APC/COM ephemeris mode）与 persistent `ssat.discont` 落地
+- oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
+- 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
+
 **P2 realtime QGC/RTCM multisystem decode 前排状态（12-24）**：
 - LG290P embedded RTCM 所需的 Galileo/SBAS/QZSS/IRN MSM4-7 dispatch、MSM compact-cell cursor、BDS/QZSS/Galileo ephemeris decode 与 Galileo F/NAV second-set storage 已按 upstream 对齐
 - 真实 byte oracle：MSM epoch fixture 只返 1 个 ret1、`obs.n=48` 且 key code/P/L/D 精确；三帧 ephemeris fixture 覆盖 BDS sat106/QZSS sat97/Galileo sat62；whole-file scan ret2=126 与 upstream C oracle 完全一致

@@ -222,3 +222,28 @@ fn golden_rtksvr_madoca_l6e_ownership_and_iod_gates() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn zero_iode_madoca_orbit_does_not_match_empty_ephemeris_slot() {
+    let mut svr = mrtk_rtksvr::svr::RtkSvr::new();
+    svr.format[0] = mrtk_rcv::STRFMT_QGC;
+    let t = mrtk_core::time::Gtime {
+        sec: 1_796_365_295,
+        frac: 0.0,
+    };
+    let mut correction = mrtk_rcv::mcssr::Ssr::default();
+    correction.t0[0] = t;
+    correction.t0[1] = t;
+    correction.iod[0] = 2;
+    correction.iod[1] = 2;
+    correction.iode = 0;
+    correction.update = 1;
+    svr.qgc[0].ssr[79] = correction;
+
+    svr.update_ssr(0);
+
+    assert_eq!(
+        svr.nav_ssr_ch[79].t0[0].sec, 0,
+        "upstream empty ephemeris slots carry iode=-1, so a zero-IODE SSR orbit is not copied"
+    );
+}
