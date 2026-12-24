@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## full-hour official rtkrcv_rt_clas matrix（12-24——task80落地）
+
+- upstream baseline：按 upstream commit `62f07aa00a3023f91c3a0268ce3be593752fab34` 跑 `claslib_setup`+`rtkrcv_rt_clas`+`rtkrcv_rt_clas_abs_check`；4/4 PASS（含 fixture cleanup），总 wall time 372.46s、realtime replay 370.95s。2019/239 BINEX/L6 input、synchronized tags、GSI-F5 `960627.19.pos`、archived reference metrics/hash、captured live x10 gzip output 与 gate 细节入库在 `crates/mrtk-rtksvr/tests/data/clas239_full/upstream_matrix_oracle.txt`
+- upstream live captured oracle：3595 GGA rows、3553 fixed、fixed mean nsat 10.522375457359978、abs p68 3.128cm/p95 4.668cm/fix 98.83%/max 1.92368m。archived `rtkrcv_clas_ref.nmea` 只用于 upstream line-count gate（3599 rows、integer threshold 3239），其老 nsat 分布不是当前语义 oracle
+- Rust harness `golden_rtksvr_clas239_full_utest.rs` 已入库：ignored release test 用 separate child process 跑 full-hour x10 lane（upstream process-global/non-reentrant `timeget/timeset` 语义），复现 official line-count+F5 absolute aggregate gates；非 ignored cheap tests 固定 F5 official window、NMEA coordinate parsing 与 compile/process-spawn guard
+- Rust first full-hour execution PASS in 374.89s：3595/3595 epoch sequence 与 captured upstream 完全一致、quality 3595/3595 exact、fixed epochs 3553/3553 same、abs p68 3.130cm/p95 4.660cm/fix 98.83%/max 1.924m。fixed 后 upstream-Rust position residual mean horizontal 0.031mm、max horizontal 7.674mm、max3d 23.170mm；详细对照入库在 `rust_matrix_execution_2026-12-24.txt`
+- 已登记但不扩大 task80 的残余：early float transient（160030-160137 max horizontal 1.2985m）、nsat 195-row windows、GGA correction age early/all-zero mismatch、RMC speed systematic zero、extended GSA/GSV 未落地。transient/nsat-window 与 correction-age/RMC-speed 分别转入独立小任务；extended NMEA 属 P3 output management
+
 ## rtksvr upstream matrix 文档面校正（12-24——task79落地）
 
 - 定时仓库审阅发现 `RTKSVR_PLAN.md` 仍把 upstream 写成 `~42` 个 rtkrcv 族测试，并虚构了 `status_rtcm/console_slots/reset/stop` 四个 console CTest；按 upstream commit `62f07aa` 当前 `ctest -N` 实证，精确面是 55 个 rtkrcv 族测试：baseline 3、CLAS realtime 22、MADOCA/HAS/B2B/PVS 13、handover 17

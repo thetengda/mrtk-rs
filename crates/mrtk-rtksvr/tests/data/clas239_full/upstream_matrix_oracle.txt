@@ -1,0 +1,50 @@
+upstream full-hour rtkrcv_rt_clas official matrix oracle
+captured: 2026-12-24T21:44Z
+upstream: /home/ubuntu/repos/MRTKLIB 62f07aa00a3023f91c3a0268ce3be593752fab34
+command: ctest --test-dir build -R '^(claslib_setup|rtkrcv_rt_clas|rtkrcv_rt_clas_abs_check)$' --output-on-failure
+result: 4/4 tests passed including claslib fixture setup/cleanup; realtime replay and absolute check passed; total wall time 372.46 s; realtime replay 370.95 s; absolute check 0.16 s
+
+official gates and parameters:
+replay: x10 time-tag file playback through conf/claslib/rtkrcv.toml, port 52005, timeout 600 s in CMake (run script max_timeout argument 500 s)
+line-count gate: GGA rows in the live output must be at least 90% of rows in the archived reference output
+absolute gate: compare_nmea_abs.py --f5 tests/data/claslib/960627.19.pos --date 2019/08/27 --tolerance 0.090 --min-epochs 3240 --min-fix-rate 90 --max-error 30
+tag-sync property checked separately upstream: generated L6 tags put frames 0..+2 s before the newest complete BINEX epoch; this fixture's copied 2019239Q.l6.tag reports min +0.0 median +1.0 max +1.0 s over 3580 frames
+
+archived reference output (tests/data/claslib/rtkrcv_clas_ref.nmea in upstream; not duplicated in this repository because the matrix needs only its recorded row count):
+reference_gga_epochs=3599
+reference_line_threshold_90pct_integer=3239
+reference_abs_epochs=3599
+reference_abs_p68_2d_m=0.04519
+reference_abs_p95_2d_m=0.08726
+reference_fix_rate_percent=97.72
+reference_max_2d_m=1.69726
+reference_ttff_s=82.0
+reference_precise_mean_nsat=7.75
+note: the archived reference is used upstream only for the line-count gate; its older nsat distribution is not a semantic oracle for the current upstream binary.
+
+captured live upstream x10 output (upstream_live_x10.nmea.gz):
+live_gga_epochs=3595
+live_fixed_epochs=3553
+live_fixed_mean_nsat=10.522375457359978
+live_precise_mean_nsat=10.523046655424396
+live_abs_epochs=3595
+live_abs_p68_2d_m=0.03128
+live_abs_p95_2d_m=0.04668
+live_fix_rate_percent=98.83
+live_max_2d_m=1.92368
+live_ttff_s=42.0
+first_gga=$GNGGA,160006.00,3606.2180088,N,14005.1791659,E,1,05,1.0,32.140,M,38.037,M,4.0,0000*6A
+last_gga=$GNGGA,170000.00,3606.2180129,N,14005.1791215,E,4,09,1.0,31.845,M,38.037,M,23.0,0101*58
+
+artifact hashes (sha256):
+0627239Q.bnx size=4676571 sha256=02ab1cedb7a19c570907cdcd6cff89b786a4dca49286a9d2dc93c8b10498a65a
+0627239Q.bnx.tag size=28860 sha256=6cce04b9744f58074f8efee4f7fb8b2d9393af15bb11a622e465235aa087ee79
+2019239Q.l6 size=900000 sha256=9617fa4c03e700e6d0671323a3d3a3537dadedf001a2601bfe6d1f72debedc15
+2019239Q.l6.tag size=28884 sha256=52042ec93aee1234925edd02c77b546f5c0c9728a0e85003b347dfca987ca305
+960627.19.pos size=48181 sha256=111b8c1c1d97b282e5cd7d179301a7277bef5f97871e705f8e174eebfcf52360
+rtkrcv_clas_full.template.toml size=6380 sha256=c095c79e893046d644bbce6a739ace3e1f1beaa4d0f628a08db03834d0db09db
+upstream archived rtkrcv_clas_ref.nmea size=2334889 sha256=e893ef1f7454b94dde146a4d8102750b31587629df4624153ba17f3c1f85ed63 (not vendored)
+upstream_live_x10.nmea.gz size=131336 sha256=facc5b0c1af27ac98d2e760ab6011a0c2fcf86d2d124f5820985064101a0a09b
+upstream_live_x10.nmea uncompressed size=2325657 sha256=1ea36b6302cd5399931075874a133eea5ea2bef38b5067f3645122d5206e9a8a
+
+realtime scatter note: upstream documents that realtime replay can scatter under host load. This oracle therefore records hashes and aggregate gates for reproduction provenance; byte equality is not an official upstream realtime matrix gate.

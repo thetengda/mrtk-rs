@@ -1,0 +1,48 @@
+Rust full-hour rtkrcv_rt_clas matrix execution
+captured: 2026-12-24T21:54Z
+tree: mrtk-rs master parent d1954c8 plus the task80 harness/fixture under test
+command: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas239_full_utest -- --ignored --nocapture
+result: PASS in 374.89 s (one x10 realtime lane in a separate child process; child lane time 374.88 s)
+
+official matrix gates:
+line-count gate: 3595 GGA rows >= 3239 (90% integer threshold of the 3599-row archived reference) PASS
+absolute epochs: 3595 >= 3240 PASS
+absolute p68_2d: 0.03130 m < 0.090 m PASS
+absolute p95_2d: 0.04660 m < 0.090 m PASS
+fix rate: 98.83% >= 90% PASS
+max 2d error: 1.924 m <= 30 m PASS
+
+captured upstream live-run comparison (upstream_live_x10.nmea.gz, same day and x10 pacing):
+upstream rows: 3595; rust rows: 3595; epoch sequence exactly equal
+quality exact: 3595/3595
+quality+nsat exact: 3400/3595
+GGA exact lines: 3223/3595
+fixed epochs: upstream 3553, rust 3553
+fixed mean nsat: upstream 10.522375457359978, rust 10.573599774838165
+upstream abs p68/p95/fix/max: 0.03128 m / 0.04668 m / 98.83% / 1.92368 m
+rust abs p68/p95/fix/max: 0.03130 m / 0.04660 m / 98.83% / 1.924 m
+
+position residual vs captured upstream GGA positions:
+all common epochs: mean horizontal 3.157 mm, max horizontal 1.298514 m at 160033, max vertical 0.092 m, max 3d 1.298700 m
+after first fixed epoch 160048: mean horizontal 0.031 mm, max horizontal 7.674 mm, max vertical 22.000 mm, max 3d 23.170 mm at 165308
+after 160200: mean horizontal 0.008 mm, max horizontal 7.270 mm, max vertical 22.000 mm, max 3d 23.170 mm
+
+field-level comparison over the 3595 common GGA rows:
+quality exact 3595/3595; hdop/geoid/station exact 3595/3595
+latitude exact 3466/3595; longitude exact 3486/3595; altitude exact 3521/3595
+nsat differences: 195 rows, concentrated in ranges 160030-160042, 160313-160329, 160530-160559, 165116-165259, 165930-170000
+correction-age differences: 38 rows; Rust writes 0.0 through 160006-160042 while upstream writes the cyclic correction age, plus one row at 163157
+
+primary-sentence comparison:
+upstream has extended GSA/GSV sentences; Rust currently emits only RMC/GGA, so full-file byte equality is not expected yet
+ordered RMC+GGA primary rows: 7190 upstream and 7190 rust
+RMC exact lines: 24/3595
+RMC status/course/magnetic-variation/mode exact for all rows; positions mirror the GGA differences
+RMC speed exact only 37/3595 because Rust currently writes 0.00 while upstream writes the receiver/filter speed noise (typical stationary magnitude 0.03-0.17 m/s)
+
+rust output artifact from this run (not committed; reproducible by the ignored harness):
+path during run: /tmp/mrtk-rs-clas239-full-1093612-1798148722993035797.nmea
+lines=7190 bytes=607569 sha256=afc6de6dafbdc4662d689047e0e919706009bbc5bc5351bfeac69079ac00ed45
+
+interpretation:
+the official upstream matrix is reproduced and passes. Numerical positioning parity after the initial transient is already centimeter-level or better in this run, but the early float transient, several later one-satellite nsat windows, NMEA correction age, and RMC speed are real fidelity gaps. They are registered for separate small tasks; this matrix task does not alter engine or output semantics.

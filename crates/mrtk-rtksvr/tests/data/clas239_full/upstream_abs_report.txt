@@ -1,0 +1,45 @@
+Reference : crates/mrtk-rtksvr/tests/data/clas239_full/960627.19.pos
+Eval date : 2019/08/27  (±7-day median, 15 days)
+Ref coord : 36.10363362°N  140.08631869°E  69.7740 m
+Ref prec  : 6.94 mm (68th-pctile of F5 daily scatter)
+Test      : /home/ubuntu/repos/MRTKLIB/build/out_rtkrcv_rt_clas.nmea
+Tolerance : 9.0 cm  (evaluated on 2D horizontal error)
+
+True pos  : 36.10363362°N  140.08631869°E  69.7740 m (ellipsoidal)
+Epochs    : 3595
+
+  ENU RMS:
+    East   :    6.275 cm
+    North  :    6.307 cm
+    Up     :   19.362 cm
+
+  2D horizontal error distribution:
+    Bias   :    3.331 cm  (mean)
+    RMS    :    8.897 cm
+    1σ     :    3.128 cm  (68th percentile)
+    95%    :    4.668 cm  (95th percentile)
+    Max    :  192.368 cm
+
+  3D error distribution:
+    RMS    :   21.308 cm
+    1σ     :    8.296 cm
+    95%    :   12.489 cm
+    Max    :  461.988 cm
+
+  Fix rate : 98.83%  (GGA quality = 4: RTK fixed)
+  Ref prec : 0.694 cm  (GSI-F5/2019/08/27)
+
+  Satellites over Fix/Float/PPP epochs  (3558 epochs):
+    Mean   :    10.52
+    Min    :        8
+    Max    :       11
+
+  TTFF     : 42.0 s  (epoch 43/3595; fix & 2D<=30cm & Up<=50cm, held 5 min)
+
+PASS [1σ  (2D)]: 3.128 cm  (< tol 9.0 cm)
+PASS [95% (2D)]: 4.668 cm  (< tol 9.0 cm)
+PASS [fix-rate]: 98.83% >= min 90.00%
+PASS [max-error]: 1.924 m <= max 30.000 m
+PASS [epochs]: 3595 >= min 3240
+
+RESULT: PASS
