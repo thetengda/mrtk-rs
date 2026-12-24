@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PMODE_PPP persistent shell minimal closed-loop fidelity（12-24——task64/第四十一刀落地）
+
+- `rtkpos_ppp` 前排闭环落地：rover-only SPP seed → upstream out-outsingle suppression → fresh `sol.rr` 的 `miono_get_corr` seam → per-satellite `satposs_ssr` transmission-time/APC-or-COM positioning → realtime `obsd_t` conversion → persistent `Ppp` filter → upstream `update_stat` lock/outc/ns/covariance/solution writeback。PPP failure 不再把 SPP seed 冒充 SOLQ_PPP；默认 `single_output=false` 时失败 epoch 输出 SOLQ_NONE，`outsingle` 开启才保留 SPP fallback。`MIN_NSAT_SOL=4` 已按 upstream 修正
+- `rtksvrstart` lifecycle ownership 落地：PMODE_PPP_KINEMA/STATIC/FIXED 每次 start 重建 persistent PPP filter；`PrcOpt→PppOptions` mapping 覆盖 elmin/error ratios/process noise/maxinno/thresar/armaxiter/elmaskar/modear/ionocorr/pppopt/correction/sigplan/tidecorr/phase-windup。`PppOptions` 新增 production gates 后，`PPP_TIDES/PPP_PHW` 仅保留 experimental override
+- red-green regression：新增 shell tests 初版因 `rtkpos_ppp`/persistent engine seam 不存在编译失败；落地后 5/5 绿。覆盖 start allocation、无 SSR 时默认 suppression、outsingle fallback、valid-zero SSR 八历元 persistent covariance tightening、process_positioning routing。aligned raw rover+CLAS replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）
+- 真实 LG290P oracle（同一 10min QGC、upstream/Rust 均 `mode=ppp-kine`/`est-stec`/MADOCA APC、`single_output=false`）：Rust 现在 584/584 个 upstream PPP epochs 全有输出且无早期 Q=5 泄漏；upstream `06:20:16` 首 PPP、Rust 同刻首 PPP；`06:20:26` 两侧均跳到 ns30。逐 timestamp common set=584/584
+- 数值差距在案，不宣称 display parity：全窗 31/584 `(Q,ns)` mismatch（`06:21:34-06:22:03` Rust ns29 vs upstream30，另 `06:23:34` ns30 vs31）；全窗 max3d `0.929864m`/mean `0.202427m`，最大分歧集中在 PPP 收敛前 40s。steady tail `06:29:50-06:29:59` 每历元约 N -1.3~-2.0cm、E +0.6~+1.3cm、U -2.5~-3.1cm。首 epoch covariance几乎同量级但不逐位（upstream `12.4499/8.1511/13.6418` vs Rust `12.4498/8.1510/13.6417`）
+- final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 396 passed）
+- 剩余：LG290P 收敛路径/ns dropout/ephemeris-selection usable-satellite parity 数值深水区、official IFLC lane、`udbiass` bias-product file hookup、static/fixed dynamics modes、完整 NMEA/stat/console
+
 ## QGC embedded RTCM multisystem MSM/ephemeris decode fidelity（12-24——realtime PPP shell 前排落地）
 
 - MSM dispatch 补齐 upstream Galileo/SBAS/QZSS/IRN 1094-1137 与既有 GPS/GLO/BDS lane；LG290P 一个 epoch 的真实帧序 `1127,1127,1077,1087,1097,1117` 只有末帧 QZSS sync=0 时返回 ret1，与 upstream byte-oracle 一致

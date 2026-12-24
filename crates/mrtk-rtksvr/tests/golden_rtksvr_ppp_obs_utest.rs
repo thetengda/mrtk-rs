@@ -4,7 +4,7 @@
 
 use mrtk_io::sigplan::obs2code;
 use mrtk_rtcm::msm::{Obsd, SNR_UNIT};
-use mrtk_rtksvr::ppp_realtime::obsd_to_ppp_obs;
+use mrtk_rtksvr::ppp_realtime::{obsd_to_ppp_obs, ppp_options_from_prcopt};
 use mrtk_rtksvr::svr::RtkSvr;
 
 fn packed(s: &str) -> u16 {
@@ -78,4 +78,47 @@ fn real_sbf_sigplan_rows_convert_without_slot_remapping() {
     check(40, "2C");
     check(61, "5Q");
     check(97, "5Q");
+}
+
+#[test]
+fn prcopt_maps_into_realtime_ppp_options_without_defaults_drift() {
+    let mut prc = mrtk_opt::types::PrcOpt::default();
+    prc.elmin = 10.0f64.to_radians();
+    prc.err[1] = 0.004;
+    prc.err[2] = 0.005;
+    prc.eratio = [300.0, 250.0, 100.0];
+    prc.prn[0] = 2e-4;
+    prc.prn[1] = 2e-2;
+    prc.prn[2] = 3e-4;
+    prc.prn[4] = 4e-2;
+    prc.maxinno = 50.0;
+    prc.correction = 3;
+    prc.ionocorr = 0;
+    prc.pppopt = "-IONOCORR_REJ_STD=0.5".to_string();
+    prc.thresar[0] = 1.5;
+    prc.thresar[1] = 0.2;
+    prc.armaxiter = 10;
+    prc.elmaskar = 15.0f64.to_radians();
+    prc.modear = 0;
+    prc.tidecorr = 1;
+    prc.posopt[2] = 1;
+    prc.sigplan.set = true;
+
+    let opt = ppp_options_from_prcopt(&prc);
+    assert_eq!(opt.elmin, prc.elmin);
+    assert_eq!(opt.err[1], 0.004);
+    assert_eq!(opt.eratio[0], 300.0);
+    assert_eq!(opt.prn[0], 2e-4);
+    assert_eq!(opt.prn[4], 4e-2);
+    assert_eq!(opt.maxinno, 50.0);
+    assert_eq!(opt.correction, 3);
+    assert!(!opt.ionocorr);
+    assert_eq!(opt.pppopt, prc.pppopt);
+    assert_eq!(opt.thresar, [1.5, 0.2]);
+    assert_eq!(opt.armaxiter, 10);
+    assert_eq!(opt.elmaskar, prc.elmaskar);
+    assert!(!opt.ar, "modear=off disables PPP-AR");
+    assert!(opt.tidecorr);
+    assert!(opt.phase_windup);
+    assert!(opt.sigplan.set);
 }

@@ -124,6 +124,12 @@
 - 下一刀最小 red-green：`mrtk-ppp` 的 `const_iono_corr` core + prefit integration。upstream extern 可用 direct synthetic probe 精确比对 nv/v/H/var/bsys 与 gates；`ionocorr=off` 车道不变
 - 后续次序：generic SSR positioning primitives → realtime PMODE_PPP shell/conversion/prev_qr → SBF L6D+L6E MADOCA PPP-AR/IONO end-to-end；LG290P float oracle 另需 IFLC PPP combination，不作为第一 realtime oracle
 
+**P2 第四十一刀状态（12-24 realtime PMODE_PPP persistent shell 落地）**：
+- upstream `rtkpos` PPP branch 最小闭环接通：SPP seed/outsingle suppression/`miono_get_corr`/`satposs_ssr`/persistent `Ppp`/`update_stat` writeback；`rtksvrstart` mode6-8 reset ownership 与 `PrcOpt→PppOptions` production mapping 已落地
+- synthetic red-green regression 覆盖 start allocation、SOLQ_NONE suppression vs outsingle fallback、valid-zero SSR 八历元 covariance tightening、process_positioning routing；aligned replay 守恒
+- LG290P upstream-oracle replay：Rust 584/584 PPP epochs 有输出，首 PPP 时刻与 ns30 jump 对齐；全窗数值尚非 parity（31/584 `(Q,ns)` mismatch、max3d 0.929864m 集中在收敛段），steady tail 约 cm 级（N/E 1-2cm、U 3cm）。该差距已登记为下一刀数值收口对象
+- 剩余：收敛路径 usable-satellite/ephemeris-selection parity、ns dropout、official IFLC lane、`udbiass` product-file hookup、static/fixed dynamics modes
+
 **P2 realtime QGC/RTCM multisystem decode 前排状态（12-24）**：
 - LG290P embedded RTCM 所需的 Galileo/SBAS/QZSS/IRN MSM4-7 dispatch、MSM compact-cell cursor、BDS/QZSS/Galileo ephemeris decode 与 Galileo F/NAV second-set storage 已按 upstream 对齐
 - 真实 byte oracle：MSM epoch fixture 只返 1 个 ret1、`obs.n=48` 且 key code/P/L/D 精确；三帧 ephemeris fixture 覆盖 BDS sat106/QZSS sat97/Galileo sat62；whole-file scan ret2=126 与 upstream C oracle 完全一致

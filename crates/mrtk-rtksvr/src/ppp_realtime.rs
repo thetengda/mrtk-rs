@@ -37,3 +37,29 @@ pub fn obsd_to_ppp_obs(d: &Obsd, nf: usize) -> PppObs {
     }
     out
 }
+
+/// fidelity: rtksvrstart's prcopt→rtk.opt consumption for the PPP subset.
+/// The existing postprocessing default remains untouched; realtime ownership
+/// copies the configured solver values explicitly.
+pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::PppOptions {
+    let mut opt = mrtk_ppp::ppp::PppOptions {
+        elmin: prc.elmin,
+        semicodeless_fact: prc.semicodeless_fact,
+        armaxiter: prc.armaxiter.max(0) as usize,
+        elmaskar: prc.elmaskar,
+        ar: prc.modear >= 1,
+        ionocorr: prc.ionocorr != 0,
+        pppopt: prc.pppopt.clone(),
+        correction: prc.correction,
+        sigplan: prc.sigplan,
+        maxinno: prc.maxinno,
+        tidecorr: prc.tidecorr != 0,
+        phase_windup: prc.posopt[2] != 0,
+        ..Default::default()
+    };
+    opt.err = prc.err;
+    opt.eratio = prc.eratio;
+    opt.prn.copy_from_slice(&prc.prn[..6]);
+    opt.thresar = [prc.thresar[0], prc.thresar[1]];
+    opt
+}

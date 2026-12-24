@@ -191,6 +191,7 @@ dependencies = [
  "mrtk-nav",
  "mrtk-opt",
  "mrtk-post",
+ "mrtk-ppp",
  "mrtk-ppprtk",
  "mrtk-rcv",
  "mrtk-rtcm",

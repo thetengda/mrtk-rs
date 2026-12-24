@@ -81,6 +81,8 @@ pub struct RtkSvr {
     pub spp_x: [f64; crate::position::SPP_NX],
     /// pntpos-private previous-carrier memory for the enhanced seed TDCP lane
     pub spp_tdcp: mrtk_spp::spp::SppTdcpState,
+    /// rover SPP clock/inter-system states in metres, consumed by PPP udclk
+    pub spp_dtr: [f64; mrtk_spp::spp::NT],
     pub rtk: Rtk,
     /// fidelity: prcopt_t backing rtk.opt — kept whole because realtime
     /// stream filtering and correction routing need fields outside the
@@ -138,6 +140,8 @@ pub struct RtkSvr {
     /// persistent PPP-RTK filter for PMODE_PPP_RTK (upstream rtk->x/P/ssat
     /// ownership concentrated in rtk_t)
     pub ppprtk_engine: Option<mrtk_ppprtk::engine::PppRtkEngine>,
+    /// persistent PPP filter for PMODE_PPP_* modes
+    pub ppp_engine: Option<mrtk_ppp::ppp::Ppp>,
     /// persistent corrected-measurement assembly state (phase windup and
     /// displacement compensation upstream keeps in the CLAS/OSR contexts)
     pub meas_asm: mrtk_ppprtk::meas::MeasAssembler,
@@ -229,6 +233,7 @@ impl RtkSvr {
             sol: Sol::default(),
             spp_x: [0.0; crate::position::SPP_NX],
             spp_tdcp: mrtk_spp::spp::SppTdcpState::default(),
+            spp_dtr: [0.0; mrtk_spp::spp::NT],
             rtk: Rtk::new([0.0; 3], mrtk_rtk::rtk::RtkOptions::default()),
             prcopt: PrcOpt::default(),
             nb: [0; 3],
@@ -262,6 +267,7 @@ impl RtkSvr {
             has: None,
             b2b: None,
             ppprtk_engine: None,
+            ppp_engine: None,
             meas_asm: mrtk_ppprtk::meas::MeasAssembler::default(),
             rcv_pcv: None,
             isb: None,

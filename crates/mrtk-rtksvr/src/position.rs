@@ -19,7 +19,11 @@ use mrtk_stream::stream::{strwrite, tickget};
 
 pub const SOLQ_NONE: i32 = 0;
 pub const SOLQ_SINGLE: i32 = 5;
+pub const SOLQ_PPP: i32 = 6;
 pub const PMODE_SINGLE: i32 = 0;
+pub const PMODE_PPP_KINEMA: i32 = 6;
+pub const PMODE_PPP_STATIC: i32 = 7;
+pub const PMODE_PPP_FIXED: i32 = 8;
 pub const PMODE_PPP_RTK: i32 = 9;
 pub const PMODE_VRS_RTK: i32 = 12;
 const PMODE_FIXED: i32 = 5;
@@ -245,6 +249,7 @@ impl RtkSvr {
         };
         // fidelity: upstream pntpos writes the freshly estimated state before
         // later validation/jump rejection can clear only the solution status.
+        self.spp_dtr = solution.dtr;
         self.sol = Sol {
             // fidelity: upstream estpos sets sol->time to
             // timeadd(obs[0].time,-x[3]/CLIGHT); SppSolution::dtr remains in
@@ -288,6 +293,165 @@ impl RtkSvr {
                 lli: d.lli,
             })
             .collect()
+    }
+
+    /// fidelity: the PMODE_PPP_* branch of rtkpos. The rover SPP seed is
+    /// computed first. It remains the fallback state when the persistent PPP
+    /// filter has no valid update, subject to upstream out-outsingle suppression,
+    /// matching upstream's unconditional rtkpos return after pppos. The minimal
+    /// shell is the broadcast+SSR APC/COM lane.
+    pub fn rtkpos_ppp(&mut self, obs: &Obs) -> bool {
+        if !matches!(
+            self.prcopt.mode,
+            PMODE_PPP_KINEMA | PMODE_PPP_STATIC | PMODE_PPP_FIXED
+        ) {
+            return false;
+        }
+        if obs.n == 0 {
+            self.sol.stat = SOLQ_NONE;
+            return false;
+        }
+        let sppok = self.spp_seed(obs);
+        if !sppok && self.prcopt.dynamics == 0 {
+            self.sol.stat = SOLQ_NONE;
+            return false;
+        }
+        /* fidelity: rtkpos suppresses the intermediate single solution before
+        PPP unless out-outsingle is enabled; a failed PPP then outputs SOLQ_NONE
+        rather than leaking the SPP seed as a solution-quality result. */
+        if self.prcopt.outsingle == 0 {
+            self.sol.stat = SOLQ_NONE;
+        }
+
+        let nf = self.prcopt.nf.clamp(1, 2) as usize;
+        let sysbit = |sys: NavSys| -> i32 {
+            match sys {
+                NavSys::Gps => 0x01,
+                NavSys::Sbs => 0x02,
+                NavSys::Glo => 0x04,
+                NavSys::Gal => 0x08,
+                NavSys::Qzs => 0x10,
+                NavSys::Cmp => 0x20,
+                NavSys::Irn => 0x40,
+            }
+        };
+        let rover: Vec<&mrtk_rtcm::msm::Obsd> = obs
+            .data
+            .iter()
+            .take(obs.n)
+            .filter(|d| d.rcv == 1)
+            .filter(|d| {
+                satno2sysprn(d.sat).is_some_and(|(sys, _)| self.prcopt.navsys & sysbit(sys) != 0)
+            })
+            .filter(|d| {
+                !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&d.sat)
+                    || self.prcopt.exsats[(d.sat - 1) as usize] == 0
+            })
+            .collect();
+
+        let iono_corr = self.nav.pppiono.as_mut().map(|p| {
+            let rr = [self.sol.rr[0], self.sol.rr[1], self.sol.rr[2]];
+            mrtk_nav::pppiono::miono_get_corr(&rr, p);
+            p.corr.clone()
+        });
+
+        let reference = if self.prcopt.sateph == 4 {
+            mrtk_models::ssrpos::SsrReference::Com
+        } else {
+            mrtk_models::ssrpos::SsrReference::Apc
+        };
+        let mut ppp_obs = Vec::new();
+        let mut rs = Vec::new();
+        let mut vel = Vec::new();
+        let mut dts = Vec::new();
+        for d in rover {
+            let idx = (d.sat - 1) as usize;
+            if idx >= crate::svr::MAXSAT {
+                continue;
+            }
+            let pos = mrtk_models::ssrpos::satposs_ssr(
+                obs.data[0].time,
+                d.time,
+                d.sat,
+                &d.p,
+                &self.nav,
+                &self.nav_ssr_ch[idx],
+                reference,
+                None,
+                Some(&self.prcopt.sigplan),
+            );
+            if !pos.ok {
+                continue;
+            }
+            ppp_obs.push(crate::ppp_realtime::obsd_to_ppp_obs(d, nf));
+            rs.push([pos.rs[0], pos.rs[1], pos.rs[2]]);
+            vel.push([pos.rs[3], pos.rs[4], pos.rs[5]]);
+            dts.push(pos.dts[0]);
+        }
+
+        let out = {
+            let Some(ppp) = self.ppp_engine.as_mut() else {
+                return sppok;
+            };
+            ppp.glo_fcn.fill(0);
+            for g in &self.nav.geph {
+                if g.sat > 0 && (g.sat as usize) <= mrtk_ppp::ppp::MAXSAT {
+                    ppp.glo_fcn[(g.sat - 1) as usize] = g.frq + 8;
+                }
+            }
+            let obs_refs: Vec<&mrtk_io::rinex_obs::Obs> = ppp_obs.iter().collect();
+            let rr0 = [self.sol.rr[0], self.sol.rr[1], self.sol.rr[2]];
+            let mut dtr = [0.0; mrtk_ppp::ppp::NC];
+            dtr.copy_from_slice(&self.spp_dtr[..mrtk_ppp::ppp::NC]);
+            mrtk_ppp::ppp::ppp_epoch(
+                ppp,
+                obs.data[0].time,
+                &obs_refs,
+                &rs,
+                &vel,
+                &dts,
+                &rr0,
+                &dtr,
+                iono_corr.as_ref(),
+                Some(&self.nav_ssr_ch[..crate::svr::MAXSAT]),
+            )
+        };
+        let Some((pos, quality)) = out else {
+            /* fidelity: pppos failure leaves the pre-PPP solution state in rtk->sol */
+            return sppok;
+        };
+
+        let mut ns = 0i32;
+        if let Some(ppp) = self.ppp_engine.as_mut() {
+            for o in &ppp_obs {
+                let si = (o.sat - 1) as usize;
+                if si >= ppp.ssat.len() {
+                    continue;
+                }
+                for f in 0..nf.min(mrtk_ppp::ppp::NFREQ) {
+                    if ppp.ssat[si].vsat[f] == 0 {
+                        continue;
+                    }
+                    ppp.ssat[si].lock[f] += 1;
+                    ppp.ssat[si].outc[f] = 0;
+                    if f == 0 {
+                        ns += 1;
+                    }
+                }
+            }
+            let mut rr = self.sol.rr;
+            rr[..3].copy_from_slice(&pos);
+            self.sol = Sol {
+                time: self.sol.time,
+                rr,
+                qr: ppp.prev_qr,
+                stat: if ns < 4 { SOLQ_NONE } else { quality as i32 },
+                ns,
+                age: ppp.age as f64,
+                ratio: ppp.ratio as f64,
+            };
+        }
+        true
     }
 
     /// fidelity: PMODE_PPP_RTK branch of rtkpos. The rover SPP seed is computed
@@ -685,6 +849,11 @@ impl RtkSvr {
             let obs = self.merged_epoch(i);
             let solved = if self.prcopt.mode == PMODE_PPP_RTK {
                 self.rtkpos_ppprtk(&obs)
+            } else if matches!(
+                self.prcopt.mode,
+                PMODE_PPP_KINEMA | PMODE_PPP_STATIC | PMODE_PPP_FIXED
+            ) {
+                self.rtkpos_ppp(&obs)
             } else {
                 self.rtkpos_single(&obs)
             };

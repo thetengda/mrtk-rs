@@ -95,6 +95,12 @@ pub struct PppOptions {
     pub correction: i32,
     /// per-solver signal plan — fidelity: opt.sigplan/nav.sigplan use in sat2freq
     pub sigplan: mrtk_io::sigplan::SigPlan,
+    /// prefit innovation gate — fidelity: opt.maxinno
+    pub maxinno: f64,
+    /// solid/pole tide receiver displacement — fidelity: opt.tidecorr != 0
+    pub tidecorr: bool,
+    /// phase windup correction — fidelity: opt.posopt[2] != 0
+    pub phase_windup: bool,
 }
 
 impl Default for PppOptions {
@@ -113,6 +119,9 @@ impl Default for PppOptions {
             pppopt: String::new(),
             correction: crate::ssr_meas::CORR_IGS,
             sigplan: mrtk_io::sigplan::SigPlan::default_layout(),
+            maxinno: MAXINNO,
+            tidecorr: false,
+            phase_windup: false,
         }
     }
 }
@@ -758,8 +767,8 @@ pub fn ppp_epoch(
     let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
     // fidelity: model_phw is gated by opt.posopt[2] upstream — DEFAULT OFF. applying it
     // unconditionally was a fidelity bug (broke the init/residual identity upstream keeps).
-    // enable with PPP_PHW=1 for experiments only.
-    if std::env::var("PPP_PHW").is_ok() {
+    // configured posopt[2] is the production gate; PPP_PHW=1 remains an experiment override.
+    if ppp.opt.phase_windup || std::env::var("PPP_PHW").is_ok() {
         for (i, &sat) in sats.iter().enumerate() {
             let rs6 = [
                 rs[i][0], rs[i][1], rs[i][2], vel[i][0], vel[i][1], vel[i][2],
@@ -1476,9 +1485,9 @@ fn ppp_res(
     // position in geometric computation. EMPIRICAL: the reference series behaves
     // as generated WITHOUT tide correction (enabling diverges mean3d 0.034→0.203,
     // vertical +17cm systematic) — default OFF, PPP_TIDES=1 enables the upstream
-    // path for configurations that do apply it
+    // path for configurations that apply it; configured tidecorr is the production gate
     let mut rr = [x[0], x[1], x[2]];
-    if std::env::var("PPP_TIDES").is_ok() && !obs.is_empty() {
+    if (ppp.opt.tidecorr || std::env::var("PPP_TIDES").is_ok()) && !obs.is_empty() {
         let erpv = [0.0f64; 3];
         let tutc = obs[0].time.gpst2utc();
         let dr = mrtk_models::tides::tidedisp_solid(tutc, &rr, 1, &erpv);
@@ -1703,7 +1712,7 @@ fn ppp_res(
             }
             rvec.push(var);
             // prefit rejection — fidelity: upstream excludes the whole satellite, sticky
-            if prefit && yv.abs() > MAXINNO {
+            if prefit && yv.abs() > ppp.opt.maxinno {
                 exc[i] = true;
                 v.pop();
                 msat.pop();

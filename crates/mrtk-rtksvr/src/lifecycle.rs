@@ -114,6 +114,7 @@ impl RtkSvr {
         }
         self.sol = Default::default();
         self.spp_x = [0.0; crate::position::SPP_NX];
+        self.spp_dtr = [0.0; mrtk_spp::spp::NT];
         self.obsdata = vec![mrtk_rtcm::msm::Obsd::default(); crate::svr::MAXOBSBUF];
         /* fidelity: rtksvrstart allocates the CLAS decoder context for raw
         STRFMT_CLAS inputs, and for L6-capable receiver containers in PPP-RTK
@@ -157,6 +158,14 @@ impl RtkSvr {
         self.nav.pppiono = None;
         if prcopt.correction == 3 && prcopt.ionocorr != 0 && prcopt.ionoopt == 4 {
             self.init_madoca_iono();
+        }
+        if (6..=8).contains(&prcopt.mode) {
+            // fidelity: rtksvrstart resets persistent PPP state on every start
+            self.ppp_engine = Some(mrtk_ppp::ppp::Ppp::new(
+                crate::ppp_realtime::ppp_options_from_prcopt(prcopt),
+            ));
+        } else {
+            self.ppp_engine = None;
         }
         if prcopt.mode == 9 {
             // fidelity: rtksvrstart resets rtk engine state on every start;
