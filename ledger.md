@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP udiono expiry/reinit ordering fidelity（12-24——task68/第五十刀落地）
+
+- 定罪根因：upstream `udiono_ppp` 先用独立 `MAXSAT` pass 清除 `outc>GAP_RESION` 的旧 iono state，再扫描当前观测；因此同一历元可立即 reinitialize。Rust 原把 reset 放在 per-observation `else` 分支并 `continue`，新升星/长期未用卫星会交替出现“本历元清零、下历元才初始化”
+- red-green：用真实 G07 `06:23:34` L1C/L2X 原始观测与有效 MADOCA SSR bias 构造 `outc=121`；修前 state 归零且当历元不重建，落地后同历元重建为 corrected-GF oracle `-0.7558608845919175m`（误差 `<1e-12`）
+- LG290P x2 realtime oracle（584/584 common）：`(Q,ns)` mismatch `1→0`，G07 高度角边界 `06:23:34/35` 均为 upstream 的 `ns=31`；mean3d `0.001994m`、max3d `0.011788m`、tail10 mean3d `0.001524m`
+- covariance 仍未完全逐位：mean max-field diff `0.000136`、max `0.0014`（最大在 `06:22:26`）。upstream x2 自重复噪声包络本身为 mean3d `0.004987m`/max3d `0.030755m`/tail10 `0.002707m`/cov mean-max `0.000108`/max `0.0046`；Rust 位置差已在该包络内，covariance display parity 与 `06:23:06–19` 小 transient 继续收口
+- full workspace verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 412 passed, 0 failed）
+
 ## realtime PPP maxinno disable-gate fidelity（12-24——task68 追加刀落地）
 
 - upstream `ppp_res` prefit innovation rejection 有 `opt->maxinno > 0.0` 前提；`maxinno=0` 是禁用门，不是拒绝一切非零 innovation。Rust 原缺该 guard

@@ -136,6 +136,10 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第五十刀状态（12-24 realtime PPP udiono expiry/reinit ordering fidelity 落地）**：
+- upstream 先独立 expire `outc>GAP_RESION` 的 iono state、再扫描当前历元；Rust 已在同历元重建。真实 G07 `outc=121` red-green 归零不重建→重建 `-0.7558608845919175m`
+- LG290P x2 oracle `(Q,ns)` mismatch `1→0`、584/584 exact；mean3d `0.001994m`、max3d `0.011788m`、tail10 `0.001524m`。位置差已落入 upstream x2 自重复噪声包络；covariance display 与 `06:23:06–19` 小 transient 继续收口
+
 **P2 第四十九刀状态（12-24 realtime PPP maxinno disable-gate fidelity 落地）**：
 - upstream prefit gate 的 `maxinno>0` 前提已补；`maxinno=0` 现在按 upstream 禁用 innovation rejection。synthetic 100m code-innovation red-green `nv=0/exc=true→nv=4/exc=false`
 - LG290P oracle innovation=50，本刀为结构 fidelity 清理，不改变当前 oracle lane

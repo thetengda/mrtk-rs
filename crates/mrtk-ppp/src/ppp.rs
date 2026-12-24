@@ -345,6 +345,16 @@ fn udiono(
     azels: &[[f64; 2]],
     ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) {
+    /* fidelity: upstream first expires old ionosphere states in a separate
+    MAXSAT pass, then scans the current observations. This ordering permits an
+    expired state to re-initialize in the same epoch; upstream clears only the
+    value here, with initx restoring the variance when measurements are valid. */
+    for sat in 1..=MAXSAT as i32 {
+        let idx = ii(sat);
+        if ppp.x[idx] != 0.0 && ppp.ssat[(sat - 1) as usize].outc[0] > 120 {
+            ppp.x[idx] = 0.0;
+        }
+    }
     for (k, &sat) in sats.iter().enumerate() {
         let i = ii(sat);
         let o = obs[k];
@@ -404,12 +414,6 @@ fn udiono(
                 };
             }
         } else {
-            // fidelity: GAP_RESION=120 — reset the slant iono state after a long phase outage
-            // so it re-initializes from the GF code combination on re-acquisition
-            if ppp.ssat[(sat - 1) as usize].outc[0] > 120 {
-                initx(&mut ppp.x, &mut ppp.p, 0.0, 0.0, i);
-                continue;
-            }
             // fidelity: udiono_ppp — elevation-scaled process noise + phase steering:
             // the slant iono state is stepped by the change in carrier-derived iono (mm-precision
             // phase evolution) so the state tracks ionospheric drift between measurement updates
@@ -1988,6 +1992,63 @@ mod tests {
         assert!(
             (high - 0.017315615874725).abs() < 2e-8,
             "high elevation sigma {high:.12}"
+        );
+    }
+
+    #[test]
+    fn udiono_expired_state_reinitializes_in_the_same_epoch() {
+        /* fidelity: upstream udiono_ppp first expires old iono states in a
+        separate MAXSAT pass, then scans the epoch and may immediately
+        re-initialize the same satellite. Keeping the reset inside the
+        per-observation else-branch skips re-initialization for one epoch and
+        produces alternating valid/invalid states for a newly rising satellite. */
+        let mut opt = PppOptions {
+            correction: crate::ssr_meas::CORR_QZS_MADOCA,
+            ..PppOptions::default()
+        };
+        opt.uraratio = 0.1;
+        let mut ppp = Ppp::new(opt);
+        let sat = 7;
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1_796_365_414,
+            frac: 0.0,
+        };
+        o.sat = sat;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2X");
+        o.p[0] = 25_361_643.280;
+        o.p[1] = 25_361_642.791;
+        o.l[0] = 133_276_350.941;
+        o.l[1] = 103_851_701.317;
+        let mut rec = mrtk_nav::has::Ssr::default();
+        for code in ["1C", "2X"] {
+            let c = mrtk_io::sigplan::obs2code(code);
+            rec.cbias[(c - 1) as usize] = 0.1;
+            rec.pbias[(c - 1) as usize] = 0.01;
+            rec.vcbias[(c - 1) as usize] = 1;
+            rec.vpbias[(c - 1) as usize] = 1;
+        }
+        let mut table = vec![mrtk_nav::has::Ssr::default(); MAXSAT];
+        table[(sat - 1) as usize] = rec;
+        let idx = ii(sat);
+        ppp.x[idx] = 0.4;
+        ppp.ssat[(sat - 1) as usize].outc[0] = 121;
+        let obs = [&o];
+        udiono(
+            &mut ppp,
+            &obs,
+            &[sat],
+            &[[0.0, 20.0f64.to_radians()]],
+            Some(&table),
+        );
+        assert_ne!(
+            ppp.x[idx], 0.0,
+            "expired iono state must be re-initialized in the same epoch"
+        );
+        assert!(
+            (ppp.x[idx] - -0.755_860_884_591_917_5).abs() < 1e-12,
+            "same-epoch initialization uses the corrected GF code oracle"
         );
     }
 
