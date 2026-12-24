@@ -1028,9 +1028,20 @@ impl RtkSvr {
         if merge_ready {
             let ep0 = ch_epochs[0].as_ref().unwrap();
             let ep1 = ch_epochs[1].as_ref().unwrap();
-            let mut union_obs = ep0.obs.clone();
-            for o in &ep1.obs {
-                if !union_obs.iter().any(|u| u.sat == o.sat) {
+            let mut union_obs = Vec::new();
+            for raw in &meas_obs {
+                if union_obs
+                    .iter()
+                    .any(|u: &mrtk_ppprtk::ddres::DdresObs| u.sat == raw.sat)
+                {
+                    continue;
+                }
+                if let Some(o) = ep0
+                    .obs
+                    .iter()
+                    .find(|o| o.sat == raw.sat)
+                    .or_else(|| ep1.obs.iter().find(|o| o.sat == raw.sat))
+                {
                     union_obs.push(o.clone());
                 }
             }
@@ -1071,6 +1082,7 @@ impl RtkSvr {
                 mrtk_ppprtk::engine::MergeEpochInput {
                     obs_ch: vec![ep0.obs.clone(), ep1.obs.clone()],
                     tropmapf_base_ch: vec![ep0.tropmapf_base.clone(), ep1.tropmapf_base.clone()],
+                    rover_order: meas_obs.iter().map(|o| o.sat).collect(),
                     mode: self.prcopt.l6mrg,
                     same_facility,
                     reassemble: None,

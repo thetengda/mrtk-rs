@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime 2ch union row ordering fidelity（12-24——task77落地）
+
+- upstream 勘察定论：merge-mode `ddres` 按 raw rover observation array `obs[0..n]` 顺序扫描 reference/member；两个 channel 的 zdres residual 都按同一 raw index 寻址，correction 缺失只是 zero/invalid row。upstream solution `ns` scan 只计数、顺序本身不影响数量，但 reference equal-elevation tie、member residual row permutation 与后续 filter arithmetic 都依赖该 raw ordering，不能用 channel0-valid rows + channel1-only rows append ordering 替代
+- implementation：`MultiChannelInput` 现在显式携带 `rover_order`；realtime production 从已按 upstream `sortobs`（time/rcv/sat）排序的 `meas_obs` 传入 raw rover order，prefit/SND nonlinear validation/TRD exact postfix 全部贯通。merge union scan 先按 raw order 过滤出任一 channel valid/correction-assembled satellite，再把遗漏项作为 malformed-input defensive fallback 追加；`inp.obs` union 也按 raw order 组建，不再把 channel1-only satellite 一律排到尾部
+- red-green：`merge_union_scan_follows_rover_observation_order` 先 compile-red（`MultiChannelInput` 无 `rover_order` seam），随后在 equal-elevation tie 中证明 raw `[1,2,3]` 选择 sat3 而非 append `[1,3,2]` 的 sat2；`merge_member_rows_follow_rover_observation_order` 固定 member phase rows 为 raw `[2,3,4]`，而非 append `[3,4,2]`
+- conservation：真实 120s 2ch oracle x2 通过；aligned raw replay regression 通过（122/122 `(Q,ns)` exact、max3d `0.000111m`）
+- verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 476 passed, 0 failed）
+- boundary：full-hour official 2ch/merge_abs/nsat matrix 仍未建设；本次 synthetic oracle 直接证明 ordering seam，clipped real-data oracle 是守恒证据而非 natural tie oracle
+
 ## realtime per-channel pbslip persistent lifecycle fidelity（12-24——task76落地）
 
 - upstream 勘察定论：`pbslip[ch]` 本身是每历元新分配的 epoch-local 工作数组，前三项只承载 zdres 需要的 receiver position；真正跨历元 persistent continuity 是 per-channel `prtk_ctx.cpc/pt0`。ddres 对 reference satellite 汇总消费两通道 correction、对 member satellite 只消费选中 channel，并把已消费项清零；MAXREF retry 重新组建工作数组，因此 unused correction 不丢
@@ -7,7 +16,7 @@
 - red-green：`reassemble_commits_recomputed_pbias_continuity_key` 先 compile-red（`ReasmSat` 无 continuity seam），随后证明 pbreset 移除 compL 时 persistent key 从 first-pass compensated CPC 更新为 postfit recomputed CPC；真实 fixture 的 POSL1 secondary-slot regression 先证 inactive slot `cpc[1]==0`，随后证明 correction/CPC continuity key 仍按 upstream 提交。aligned replay 又红绿暴露 residual/continuity 必须拆分：inactive slots 的 correction continuity 要提交，但 residual rows 仍由 selfreqpair 排除。既有 integration seams 继续覆盖 `<120s` correction-age window、±100-cycle sign/window、one-shot consumption、per-channel independent history、facility-change suppression、reference/member ddres consumption 与 MAXREF retry reuse
 - conservation：真实 120s 2ch oracle x2 通过；aligned raw replay regression 通过（122/122 `(Q,ns)` exact、max3d `0.000111m`）。正常 clipped windows 未自然触发 pbias generation jump，因此它们是守恒证据而非 repair-trigger oracle
 - verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 474 passed, 0 failed）
-- boundary：nonlinear reassembly 仍不重算 antenna/windup 等全部 position-dependent correction terms；upstream MAXREF `cpc_/pt0_` transaction rollback 的罕见 edge（postfit commit 后 retry 在 postfit 前失败）尚未逐字建模且无 oracle evidence；union row ordering 与 full-hour official 2ch matrix 仍未完成
+- boundary：nonlinear reassembly 仍不重算 antenna/windup 等全部 position-dependent correction terms；upstream MAXREF `cpc_/pt0_` transaction rollback 的罕见 edge（postfit commit 后 retry 在 postfit 前失败）尚未逐字建模且无 oracle evidence；union row ordering 已由 task77 收口，full-hour official 2ch matrix 仍未完成
 
 ## realtime CLAS phase-discontinuity lifecycle fidelity（12-24——task75落地）
 
@@ -17,7 +26,7 @@
 - red-green：bank packing unit 先证 raw `2` vs upstream packed global `96`；rtksvr seam 先 compile-red（missing `detect_clas_phase_discontinuity`），落地后覆盖 first-valid initialization、counter transition reset、measurement-missing clear、per-channel persistent memory；base-composition OR regression 固定 network+global bit union
 - conservation：真实 120s 2ch oracle x2 通过；aligned raw replay regression 通过。两者是守恒证据，未单独证明 natural discontinuity-transition real-data oracle
 - verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 473 passed, 0 failed）
-- boundary：union row ordering、full-hour official 2ch matrix 仍未完成；`discnt` 生命周期按 Rust server/filter engine scope 持有，而不是 upstream process-static `prtk_ctx` 跨 server restart 生命周期；per-channel `pbslip` lifecycle 已由 task76 收口
+- boundary：full-hour official 2ch matrix 仍未完成；`discnt` 生命周期按 Rust server/filter engine scope 持有，而不是 upstream process-static `prtk_ctx` 跨 server restart 生命周期；per-channel `pbslip` lifecycle 与 union row ordering 已由 task76/77 收口
 
 ## realtime pbreset nonlinear reassembly compensation fidelity（12-24——task74落地）
 
@@ -26,7 +35,7 @@
 - red-green：direct reassembly seam 先 compile-red（missing pbreset/ssat API）；CSSR case 验证 reassembly 后 compensation 被移除且 persistent coefficient 归零，meas case 验证当次 GF compensation 被跳过；channel-ownership test 先 compile-red（single shared state 不可索引）；engine MAXREF seam 另证 callback 收到 `udbias/set_init_pb` 写入的 transient `pbreset`
 - conservation：真实 120s 2ch oracle x2 与 aligned raw replay regression 均通过；`mrtk-ppprtk` crate tests 全绿
 - verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 468 passed, 0 failed）
-- boundary：nonlinear reassembly 仍只重算几何与 compensation，不把 antenna/windup 等所有 position-dependent correction terms 完整重做；union row ordering 与 full-hour official 2ch matrix 仍未完成；multi-channel phase-discontinuity reset 与 per-channel `pbslip` lifecycle 已由后续刀收口
+- boundary：nonlinear reassembly 仍只重算几何与 compensation，不把 antenna/windup 等所有 position-dependent correction terms 完整重做；full-hour official 2ch matrix 仍未完成；multi-channel phase-discontinuity reset、per-channel `pbslip` lifecycle 与 union row ordering 已由后续刀收口
 
 ## realtime 2ch OR retrieval/shared-grid lifecycle fidelity（12-24——task73/第二小步落地）
 

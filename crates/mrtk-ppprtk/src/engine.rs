@@ -166,6 +166,8 @@ pub type ReassembleMultiFn<'a> =
 pub struct MergeEpochInput<'a> {
     pub obs_ch: Vec<Vec<DdresObs>>,
     pub tropmapf_base_ch: Vec<Vec<f64>>,
+    /// upstream raw rover observation order shared by both zdres lanes
+    pub rover_order: Vec<i32>,
     /// upstream prcopt.l6mrg: 1 priority channel, 2 balanced channel
     pub mode: i32,
     pub same_facility: bool,
@@ -374,6 +376,7 @@ fn ddres_epoch_attempt(
     nx: usize,
     ref_exclude: &[(usize, usize, i32)],
     varerr: &dyn Fn(i32, f64, i32, i32) -> f64,
+    rover_order: &[i32],
     merge_mode: i32,
     same_facility: bool,
 ) -> crate::ddres::DdresOut {
@@ -399,6 +402,7 @@ fn ddres_epoch_attempt(
         let input = MultiChannelInput {
             obs: obs_ch,
             tropmapf_base: trop_ch,
+            rover_order,
             merge_mode,
             same_facility,
             priority_ch,
@@ -508,6 +512,7 @@ fn exact_postfix_chi_multi(
     reassemble: ReassembleMultiFn,
     ddopt: &DdresOpt,
     tropmapf_base_ch: &[Vec<f64>],
+    rover_order: &[i32],
     merge_mode: i32,
     same_facility: bool,
     varerr: &dyn Fn(i32, f64, i32, i32) -> f64,
@@ -536,6 +541,7 @@ fn exact_postfix_chi_multi(
         nx,
         &[],
         varerr,
+        rover_order,
         merge_mode,
         same_facility,
     );
@@ -975,6 +981,11 @@ fn ppp_rtk_epoch_impl(
             &ref_exclude,
             inp.varerr,
             if merge_active {
+                merge.map(|m| m.rover_order.as_slice()).unwrap_or(&[])
+            } else {
+                &[]
+            },
+            if merge_active {
                 merge.map(|m| m.mode).unwrap_or(0)
             } else {
                 0
@@ -1144,6 +1155,7 @@ fn ppp_rtk_epoch_impl(
                         nx,
                         &ref_exclude,
                         inp.varerr,
+                        merge.map(|m| m.rover_order.as_slice()).unwrap_or(&[]),
                         merge.map(|m| m.mode).unwrap_or(0),
                         merge.map(|m| m.same_facility).unwrap_or(false),
                     );
@@ -1173,6 +1185,7 @@ fn ppp_rtk_epoch_impl(
                     nx,
                     &ref_exclude,
                     inp.varerr,
+                    &[],
                     0,
                     false,
                 );
@@ -1954,6 +1967,7 @@ fn ppp_rtk_epoch_impl(
                                 &merge
                                     .map(|m| m.tropmapf_base_ch.clone())
                                     .unwrap_or_default(),
+                                merge.map(|m| m.rover_order.as_slice()).unwrap_or(&[]),
                                 merge.map(|m| m.mode).unwrap_or(0),
                                 merge.map(|m| m.same_facility).unwrap_or(false),
                                 inp.varerr,
@@ -2465,6 +2479,7 @@ mod tests {
                 let merge = MergeEpochInput {
                     obs_ch: vec![obs0, obs1],
                     tropmapf_base_ch: vec![vec![0.0; union.len()], vec![0.0; union.len()]],
+                    rover_order: all.to_vec(),
                     mode: 1,
                     same_facility: false,
                     reassemble: None,

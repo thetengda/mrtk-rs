@@ -370,6 +370,9 @@ pub fn ddres_single_channel(
 pub struct MultiChannelInput<'a> {
     pub obs: &'a [Vec<DdresObs>],
     pub tropmapf_base: &'a [Vec<f64>],
+    /// upstream raw rover observation order. Correction assembly may omit
+    /// invalid rows, but merge-mode ddres still scans satellites in this order.
+    pub rover_order: &'a [i32],
     /// upstream prcopt.l6mrg: 0 off, 1 priority-channel merge, 2 balanced merge
     pub merge_mode: i32,
     /// upstream check_same_fac result for this epoch
@@ -462,10 +465,21 @@ pub fn ddres_multi_channel(
         );
     }
 
-    /* Upstream iterates the raw rover observation order. Rust assemblers omit
-     * rows without a valid correction, so channel zero supplies the base order
-     * and later channels append satellites missing there. */
+    /* Upstream iterates the raw rover observation order even though zdres
+     * leaves zero rows for corrections that are unavailable on a channel.
+     * Rust assemblers omit those rows, so the caller supplies the raw order
+     * explicitly; channel rows are then appended only as a defensive fallback
+     * for malformed incomplete ordering input. */
     let mut union: Vec<(i32, i32)> = Vec::new();
+    for &sat in input.rover_order {
+        if union.iter().any(|&(sat2, _)| sat2 == sat) {
+            continue;
+        }
+        let Some(o) = input.obs.iter().take(nch).flatten().find(|o| o.sat == sat) else {
+            continue;
+        };
+        union.push((sat, o.sys));
+    }
     for obs in input.obs.iter().take(nch) {
         for o in obs {
             if !union.iter().any(|&(sat, _)| sat == o.sat) {
@@ -933,6 +947,88 @@ mod tests {
     }
 
     #[test]
+    fn merge_union_scan_follows_rover_observation_order() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let ch0 = vec![multi_mk(1, 0.8, 100.0, e), multi_mk(3, 0.8, 300.0, e)];
+        let ch1 = vec![multi_mk(2, 0.8, 200.0, e), multi_mk(3, 0.8, 300.0, e)];
+        let rover_order = [1, 2, 3];
+        let input = MultiChannelInput {
+            obs: &[ch0, ch1],
+            tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            rover_order: &rover_order,
+            merge_mode: 1,
+            same_facility: true,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert!(
+            out.refs.iter().all(|&(_, _, sat)| sat == 3),
+            "equal-elevation ties scan upstream's raw rover order [1,2,3], not channel-append order [1,3,2]: {:?}",
+            out.refs
+        );
+    }
+
+    #[test]
+    fn merge_member_rows_follow_rover_observation_order() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let ch0 = vec![
+            multi_mk(1, 0.9, 100.0, e),
+            multi_mk(3, 0.7, 300.0, e),
+            multi_mk(4, 0.6, 400.0, e),
+        ];
+        let ch1 = vec![
+            multi_mk(1, 0.9, 100.0, e),
+            multi_mk(2, 0.8, 200.0, e),
+            multi_mk(4, 0.6, 400.0, e),
+        ];
+        let rover_order = [1, 2, 3, 4];
+        let input = MultiChannelInput {
+            obs: &[ch0, ch1],
+            tropmapf_base: &[vec![0.0; 3], vec![0.0; 3]],
+            rover_order: &rover_order,
+            merge_mode: 1,
+            same_facility: true,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        let phase_members = out
+            .merge_rows
+            .iter()
+            .filter(|&&(_, f, _, _, _)| f == 0)
+            .map(|&(_, _, _, satj, _)| satj)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            phase_members,
+            vec![2, 3, 4],
+            "member rows follow upstream raw rover order, not channel-append order [3,4,2]"
+        );
+    }
+
+    #[test]
     fn merge_priority_channel_falls_back_for_member_measurement() {
         let layout = StateLayout::new(1, false, false, 0);
         let nx = layout.nx();
@@ -946,6 +1042,7 @@ mod tests {
         let input = MultiChannelInput {
             obs: &[ch0, ch1],
             tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            rover_order: &[1, 2],
             merge_mode: 1,
             same_facility: false,
             priority_ch: 0,
@@ -988,6 +1085,7 @@ mod tests {
         let input = MultiChannelInput {
             obs: &[ch0, ch1],
             tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            rover_order: &[1, 2],
             merge_mode: 1,
             same_facility: false,
             priority_ch: 0,
@@ -1023,6 +1121,7 @@ mod tests {
         let input = MultiChannelInput {
             obs: &[ch0, ch1],
             tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            rover_order: &[1, 2],
             merge_mode: 1,
             same_facility: true,
             priority_ch: 0,
@@ -1066,6 +1165,7 @@ mod tests {
         let input = MultiChannelInput {
             obs: &[sats.clone(), sats],
             tropmapf_base: &[vec![0.0; 4], vec![0.0; 4]],
+            rover_order: &[1, 2, 3, 4],
             merge_mode: 2,
             same_facility: true,
             priority_ch: 0,
@@ -1115,6 +1215,7 @@ mod tests {
         let input = MultiChannelInput {
             obs: &[ch0, ch1],
             tropmapf_base: &[vec![0.0; 3], vec![0.0; 3]],
+            rover_order: &[1, 2, 3],
             merge_mode: 1,
             same_facility: false,
             priority_ch: 0,
@@ -1151,6 +1252,7 @@ mod tests {
         let input = MultiChannelInput {
             obs: &[ch.clone(), ch],
             tropmapf_base: &[vec![0.0, 0.0], vec![0.0, 0.0]],
+            rover_order: &[1, 2],
             merge_mode: 1,
             same_facility: true,
             priority_ch: 0,
