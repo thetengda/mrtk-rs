@@ -23,11 +23,11 @@ const P2_43: f64 = 1.136868377216160E-13;
 const P2_55: f64 = 2.775557561562891E-17;
 const P2_6: f64 = 0.015625;
 const P2_32: f64 = 2.328306436538696E-10;
-const P2_34: f64 = 5.820766091346741E-11;
+const P2_34: f64 = 5.820766091346740E-11;
 const P2_46: f64 = 1.421085471520200E-14;
 const P2_50: f64 = 8.881784197001252E-16;
-const P2_59: f64 = 1.734723475976807E-18;
-const P2_66: f64 = 1.355252715606881E-20;
+const P2_59: f64 = 1.734723475976810E-18;
+const P2_66: f64 = 1.355252715606880E-20;
 
 /// fidelity: sign-extended two-complement bit read
 fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
@@ -767,4 +767,21 @@ pub fn decode_type1033(rtcm: &mut Rtcm) -> i32 {
     rtcm.sta_recver = ver;
     rtcm.sta_recsno = rsn;
     5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{P2_34, P2_59, P2_66};
+
+    #[test]
+    fn ephemeris_scale_literals_match_upstream_truncated_decimals() {
+        /* fidelity: upstream writes these scale factors as truncated decimal
+        literals, not exact powers of two. Adjacent decimal roundings change
+        decoded Galileo clock coefficients by one f64 ulp, which is visible in
+        realtime PPP seed covariance propagation. */
+        assert_eq!(-6_203_590.0 * P2_34, -3.61096463166177219e-4);
+        assert_eq!(P2_34, 5.820766091346740E-11);
+        assert_eq!(P2_59, 1.734723475976810E-18);
+        assert_eq!(P2_66, 1.355252715606880E-20);
+    }
 }

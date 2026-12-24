@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP RTCM ephemeris scale-literal fidelity（12-24——task68/第六十一刀落地）
+
+- root cause 定罪：high-precision SSRCLK probe 显示 upstream/Rust 的 transmission time、broadcast position/velocity、relativistic correction、SSR clock interpolation 全部 bitwise exact；首个真实输入差不是 clock arithmetic，而是 Galileo RTCM 1046 解码后的 `eph.f0` 自身相差 1 ulp。该差在 SPP seed iteration0 即存在，并在下一 iteration 的 receiver clock/state 中放大到 nanometre 级
+- 修复 upstream literal fidelity：RTCM ephemeris 缩放常量必须使用 upstream 的 truncated decimal literals，而不是数学上更接近 2^-n 的相邻 decimal。`P2_34/P2_59/P2_66` 由相邻 float 改为 upstream bitwise 值；sat65 oracle raw `-6203590*P2_34` 现在精确等于 upstream `-3.61096463166177219e-4`
+- red-green：`ephemeris_scale_literals_match_upstream_truncated_decimals` 先证 Rust 旧值输出 `-3.61096463166177273e-4`、随后落地通过；这是实时 Galileo ephemeris decode 的 bit-input 修复，不宣称已单独闭合 covariance display parity
+- full verification 与 replay impact 以本刀提交后的 CI/oracle rerun 为准；untracked probe examples 未提交
+
 ## realtime PPP invalid-row temporal scan/upstream arithmetic fidelity（12-24——task68/第六十刀落地）
 
 - upstream `pppos` ownership 补齐：SSR orbit/clock 不可用的 rover observation 仍进入 `udstate_ppp` 前的完整观测扫描；该行以 zero geometry 由 `ppp_res` 排除，但继续参与 `udbias/udiono` slip、outage、process-noise 与 phase-bias 初始化 bookkeeping
