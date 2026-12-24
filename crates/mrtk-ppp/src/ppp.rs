@@ -865,19 +865,6 @@ pub fn ppp_epoch(
     EPOCH_NO.with(|e| e.set(e.get() + 1));
     let _rows_probe = std::env::var("PPP_ROWS").is_ok();
     let sats: Vec<i32> = obs.iter().map(|o| o.sat).collect();
-    // fidelity: model_phw is gated by opt.posopt[2] upstream — DEFAULT OFF. applying it
-    // unconditionally was a fidelity bug (broke the init/residual identity upstream keeps).
-    // configured posopt[2] is the production gate; PPP_PHW=1 remains an experiment override.
-    if ppp.opt.phase_windup || std::env::var("PPP_PHW").is_ok() {
-        for (i, &sat) in sats.iter().enumerate() {
-            let rs6 = [
-                rs[i][0], rs[i][1], rs[i][2], vel[i][0], vel[i][1], vel[i][2],
-            ];
-            let mut phw = ppp.ssat[(sat - 1) as usize].phw;
-            phase_windup(time, &rs6, rr0, &mut phw);
-            ppp.ssat[(sat - 1) as usize].phw = phw;
-        }
-    }
     // temporal updates
     udpos(ppp, rr0);
     udclk(ppp, dtr);
@@ -904,6 +891,16 @@ pub fn ppp_epoch(
     // root cause of the ep52+ iono divergence; ledger session 16-17)
     udbias(ppp, obs, &sats, ssr);
     udiono(ppp, obs, &sats, &azels, ssr);
+    // fidelity: pppos computes the tidal receiver displacement once from the
+    // temporal pre-epoch state and passes that fixed dr into every residual pass;
+    // it is not recomputed from the post-filter position.
+    let tide_dr = if (ppp.opt.tidecorr || std::env::var("PPP_TIDES").is_ok()) && !obs.is_empty() {
+        let erpv = [0.0f64; 3];
+        let rr_state = [ppp.x[0], ppp.x[1], ppp.x[2]];
+        mrtk_models::tides::tidedisp(time.gpst2utc(), &rr_state, 1, &erpv, None)
+    } else {
+        [0.0; 3]
+    };
     // fidelity: upstream pppos iteration — each iteration restarts from the pre-epoch state
     // copy and applies ONE filter update; the loop only repeats when postfit residual rejection
     // excludes another satellite (worst-first, one per iteration). It is an outlier-exclusion
@@ -916,7 +913,7 @@ pub fn ppp_epoch(
         xp.copy_from_slice(&ppp.x);
         pp.copy_from_slice(&ppp.p);
         let (nv, v, h, r, _pos_ecef) = ppp_res(
-            ppp, true, obs, rs, dts, var_rs, &xp, &mut exc, iono_corr, ssr,
+            ppp, true, obs, rs, vel, dts, var_rs, &xp, &tide_dr, &mut exc, iono_corr, ssr,
         );
         if std::env::var("PPP_DEBUG").is_ok() {
             let vmax = v.iter().cloned().fold(0.0f64, |a, b| a.max(b.abs()));
@@ -1003,7 +1000,7 @@ pub fn ppp_epoch(
         if let Ok(mc) = std::env::var("PPP_MULTI") {
             for _ in 0..mc.parse::<usize>().unwrap_or(0) {
                 let (nvx, vx, hx, rx, _) = ppp_res(
-                    ppp, true, obs, rs, dts, var_rs, &xp, &mut exc, iono_corr, ssr,
+                    ppp, true, obs, rs, vel, dts, var_rs, &xp, &tide_dr, &mut exc, iono_corr, ssr,
                 );
                 if nvx == 0 || !filter_update(&mut xp, &mut pp, &hx, &vx, &rx, nvx) {
                     break;
@@ -1012,7 +1009,7 @@ pub fn ppp_epoch(
         }
         // postfit residuals — ppp_res excludes the worst outlier satellite and reports failure
         let (nv2, _v2, _h2, _r2, _) = ppp_res(
-            ppp, false, obs, rs, dts, var_rs, &xp, &mut exc, iono_corr, ssr,
+            ppp, false, obs, rs, vel, dts, var_rs, &xp, &tide_dr, &mut exc, iono_corr, ssr,
         );
         if nv2 > 0 {
             ok = true;
@@ -1128,9 +1125,11 @@ pub fn ppp_epoch(
             false,
             obs,
             rs,
+            vel,
             dts,
             var_rs,
             &xp,
+            &tide_dr,
             &mut exc.clone(),
             iono_corr,
             ssr,
@@ -1593,9 +1592,11 @@ fn ppp_res(
     prefit: bool,
     obs: &[&Obs],
     rs: &[[f64; 3]],
+    vel: &[[f64; 3]],
     dts: &[f64],
     var_rs: &[f64],
     x: &[f64],
+    dr: &[f64; 3],
     exc: &mut [bool],
     iono_corr: Option<&mrtk_nav::pppiono::PppIonoCorr>,
     ssr: Option<&[mrtk_nav::has::Ssr]>,
@@ -1606,20 +1607,10 @@ fn ppp_res(
     for ssat in &mut ppp.ssat {
         ssat.vsat = [0; NFREQ];
     }
-    // fidelity: upstream ppppos tidecorr path — tidedisp displaces the receiver
-    // position in geometric computation. EMPIRICAL: the reference series behaves
-    // as generated WITHOUT tide correction (enabling diverges mean3d 0.034→0.203,
-    // vertical +17cm systematic) — default OFF, PPP_TIDES=1 enables the upstream
-    // path for configurations that apply it; configured tidecorr is the production gate
-    let mut rr = [x[0], x[1], x[2]];
-    if (ppp.opt.tidecorr || std::env::var("PPP_TIDES").is_ok()) && !obs.is_empty() {
-        let erpv = [0.0f64; 3];
-        let tutc = obs[0].time.gpst2utc();
-        let dr = mrtk_models::tides::tidedisp_solid(tutc, &rr, 1, &erpv);
-        rr[0] += dr[0];
-        rr[1] += dr[1];
-        rr[2] += dr[2];
-    }
+    // fidelity: ppp_res consumes the fixed epoch displacement evaluated once
+    // by pppos; it deliberately does not re-evaluate tide displacement from the
+    // post-filter position passed as x.
+    let rr = [x[0] + dr[0], x[1] + dr[1], x[2] + dr[2]];
     let pos = ecef2pos(&rr);
     let mut v = Vec::new();
     let mut msat = Vec::new(); // satellite index per measurement row, for postfit exclusion
@@ -1662,6 +1653,15 @@ fn ppp_res(
         let zhd = tropmodel(&pos, &zazel0, 0.0);
         let ztd_state = x[it()];
         let dtrp = m_h * zhd + m_w * (ztd_state - zhd);
+        // fidelity: model_phw is evaluated inside every residual pass from the
+        // tide-displaced receiver position, not once per epoch from the SPP seed.
+        if ppp.opt.phase_windup || std::env::var("PPP_PHW").is_ok() {
+            let sv = vel.get(i).copied().unwrap_or([0.0; 3]);
+            let rs6 = [rs[i][0], rs[i][1], rs[i][2], sv[0], sv[1], sv[2]];
+            let mut phw = ppp.ssat[(sat - 1) as usize].phw;
+            phase_windup(obs[0].time, &rs6, &rr, &mut phw);
+            ppp.ssat[(sat - 1) as usize].phw = phw;
+        }
         let (sat_sys0, _) = mrtk_nav::satpos::satsys(sat);
         // fidelity: corr_meas returns no-sufficient-data unless the first
         // iono-free pair has both corrected carrier and pseudorange. upstream
@@ -2035,7 +2035,18 @@ mod tests {
         let mut exc = [false];
         let x = ppp.x.clone();
         let (nv, _v, _h, rmat, _rr) = ppp_res(
-            &mut ppp, true, &obs, &rs, &dts, &var_rs, &x, &mut exc, None, None,
+            &mut ppp,
+            true,
+            &obs,
+            &rs,
+            &[],
+            &dts,
+            &var_rs,
+            &x,
+            &[0.0; 3],
+            &mut exc,
+            None,
+            None,
         );
         assert!(nv >= 3, "synthetic R07 rows nv={nv}");
         rmat[0].sqrt()
@@ -2195,7 +2206,18 @@ mod tests {
         let mut exc = [false];
         let x = ppp.x.clone();
         let (nv, _v, _h, _rmat, _rr) = ppp_res(
-            &mut ppp, true, &obs, &rs, &dts, &var_rs, &x, &mut exc, None, None,
+            &mut ppp,
+            true,
+            &obs,
+            &rs,
+            &[],
+            &dts,
+            &var_rs,
+            &x,
+            &[0.0; 3],
+            &mut exc,
+            None,
+            None,
         );
         assert_eq!(
             nv, 4,
@@ -2292,6 +2314,98 @@ mod tests {
     }
 
     #[test]
+    fn ppp_res_updates_phase_windup_from_displaced_receiver() {
+        /* fidelity: model_phw runs inside every ppp_res pass using rr=x+dr.
+        Keeping only the epoch-entry rr0 value misses the solid-tide displacement
+        and post-filter receiver movement at the nanometer level. */
+        let time = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        let rr0 = [-3_950_159.0, 3_354_560.0, 3_700_470.0];
+        let range = 23_254_000.0;
+        let e = test_los_ecef(&rr0, 20.0, 30.0);
+        let rs = [[
+            rr0[0] + range * e[0],
+            rr0[1] + range * e[1],
+            rr0[2] + range * e[2],
+        ]];
+        let vel = [[-700.0, 1200.0, 2400.0]];
+        let mut o = Obs::default();
+        o.time = time;
+        o.sat = 39;
+        let obs = [&o];
+        let mut opt = PppOptions {
+            elmin: 10.0f64.to_radians(),
+            phase_windup: true,
+            tidecorr: true,
+            ..PppOptions::default()
+        };
+        opt.maxinno = 0.0;
+        let mut ppp = Ppp::new(opt);
+        ppp.x[0] = rr0[0];
+        ppp.x[1] = rr0[1];
+        ppp.x[2] = rr0[2];
+        let x = ppp.x.clone();
+        let dr = [0.123456, -0.054321, 0.067891];
+        let rr_geom = [x[0] + dr[0], x[1] + dr[1], x[2] + dr[2]];
+        let rs6 = [
+            rs[0][0], rs[0][1], rs[0][2], vel[0][0], vel[0][1], vel[0][2],
+        ];
+        let mut expected = 0.0;
+        phase_windup(time, &rs6, &rr_geom, &mut expected);
+        let dts = [0.0];
+        let var_rs = [0.0];
+        let mut exc = [false];
+        let (_nv, _v, _h, _r, _rr) = ppp_res(
+            &mut ppp, true, &obs, &rs, &vel, &dts, &var_rs, &x, &dr, &mut exc, None, None,
+        );
+        assert_eq!(
+            ppp.ssat[38].phw.to_bits(),
+            expected.to_bits(),
+            "phase windup must be evaluated in ppp_res at the displaced receiver"
+        );
+    }
+
+    #[test]
+    fn ppp_res_uses_epoch_fixed_tide_displacement() {
+        /* fidelity: pppos evaluates tidedisp once from the temporal pre-epoch
+        state and passes that fixed dr into every prefit/postfit residual pass.
+        A post-filter x must be displaced by the epoch dr, not by tide(x). */
+        let mut ppp = Ppp::new(PppOptions::default());
+        ppp.opt.tidecorr = true;
+        ppp.x[0] = -3_950_159.0;
+        ppp.x[1] = 3_354_560.0;
+        ppp.x[2] = 3_700_470.0;
+        let mut x = ppp.x.clone();
+        x[0] += 1.0;
+        let dr = [0.123456, -0.054321, 0.067891];
+        let obs: [&Obs; 0] = [];
+        let mut exc: [bool; 0] = [];
+        let (_nv, _v, _h, _r, rr) = ppp_res(
+            &mut ppp,
+            true,
+            &obs,
+            &[],
+            &[],
+            &[],
+            &[],
+            &x,
+            &dr,
+            &mut exc,
+            None,
+            None,
+        );
+        for i in 0..3 {
+            assert_eq!(
+                rr[i].to_bits(),
+                (x[i] + dr[i]).to_bits(),
+                "residual receiver position must use the epoch-fixed tide displacement"
+            );
+        }
+    }
+
+    #[test]
     fn ppp_res_clears_vsat_before_marking_current_rows() {
         /* fidelity: upstream ppp_res clears ssat.vsat at every residual pass;
         stale usage bits must not survive into update_stat when a satellite or
@@ -2308,7 +2422,9 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             &x,
+            &[0.0; 3],
             &mut exc,
             None,
             None,

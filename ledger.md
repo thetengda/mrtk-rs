@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP epoch-fixed tide/per-pass phase-windup fidelity（12-24——task68/第五十五刀落地）
+
+- 修复两个 upstream `pppos/ppp_res` 时序偏差：solid-tide receiver displacement 现在只在每历元 temporal pre-state 上计算一次并固定传入 prefit/filter/postfit/AR residual passes，不再从 post-filter `x` 重算；phase windup 现在在每次 `ppp_res` 内用 `rr=x+dr` 与卫星速度评估，而不是历元入口用 SPP seed 预先计算一次
+- red-green：`ppp_res_uses_epoch_fixed_tide_displacement` 先证明旧实现忽略固定 dr，落地后逐 bit 等于 `x+dr`；`ppp_res_updates_phase_windup_from_displaced_receiver` 先证明 pass 内 phw 不更新，落地后与 direct `phase_windup(time,rs6,rr_geom)` oracle bitwise 一致
+- matrix evidence（`06:20:33`/internal ep28）：first-prefit tide-only 对比 bitwise 不变，符合 upstream 语义（首轮 prefit x 仍是 temporal pre-state）；phw 落地后 H/R/prior-P 仍仅 `2.7e-15/2.1e-14/1e-8` 级，x maxdiff `9.52e-7m`、v maxdiff `5.44e-7m`，说明该刀是必须修的 postfit/retry/AR fidelity 而非残余首 prefit divergence 的充分根因
+- high-precision boundary evidence：临时 upstream/Rust SPP probe 显示 `06:20:06` iteration0 的 P/cdts/dion/dtrp/x 全部逐 bit 一致，绝大多数 v/r 也逐 bit 一致；残余首差集中 GLONASS RK4/clock 的 1e-11–1e-8m host floating-point roundoff。SPP measurement-chain 不再有 meter 级结构错，后续重点回到 PPP state/filter propagation 与精确 upstream timing inputs。probe instrumentation 未提交，upstream tree 已恢复
+
 ## realtime SPP LAPACK oracle host-kernel portability（12-24——task68/CI 修复落地）
 
 - GitHub Actions 对 `ed6b687`/`1d4f47b` 的严格 bitwise LAPACK oracle 失败；直接 oracle 数值差为 OpenBLAS 按宿主 CPU 选择不同 vectorized `dgemm` kernel 造成的 1e-17–1e-15 级 roundoff，不是算法序列错误。测试改为固定 upstream bit-pattern oracle 的 roundoff 容差对照（x ≤1e-13，Q 相对/绝对混合 ≤1e-12），仍防止矩阵布局、调用序列或逆矩阵语义回归
