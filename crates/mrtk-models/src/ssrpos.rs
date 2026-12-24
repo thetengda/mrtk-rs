@@ -7,8 +7,9 @@ use mrtk_core::time::Gtime;
 use mrtk_io::sigplan::{SigPlan, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
 use mrtk_nav::b2b::SSR_VENDOR_B2B;
 use mrtk_nav::eph::{Geph, Nav};
+use mrtk_nav::ephclk::ephclk_with;
 use mrtk_nav::has::Ssr;
-use mrtk_nav::satpos::{geph2pos, satpos_eph, satsys, NavSys, CLIGHT};
+use mrtk_nav::satpos::{geph2clk, geph2pos, satpos_eph, satsys, NavSys, CLIGHT};
 use mrtk_nav::sbas::SSR_VENDOR_PVS;
 
 const MAXAGESSR: f64 = 60.0;
@@ -20,6 +21,7 @@ const DEFURASSR: f64 = 0.15;
 const MAXECORSSR: f64 = 10.0;
 const MAXCCORSSR: f64 = 1e-6 * CLIGHT;
 const MAXDTOE_GLO: f64 = 1800.0;
+const STD_BRDCCLK: f64 = 30.0;
 
 /// SSR orbit correction reference frame — fidelity: EPHOPT_SSRAPC/SSRCOM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,5 +294,66 @@ pub fn satpos_ssr(
     out.dts[0] += dclk / CLIGHT;
     out.var = var_urassr(ssr.ura);
     out.ok = true;
+    out
+}
+
+/// satellite clock by broadcast ephemeris with upstream ephclk's teph-based
+/// ephemeris selection. SBAS clock selection is outside the current realtime
+/// MADOCA lane; GPS/GAL/QZS/BDS/IRN and GLONASS are covered.
+fn ephclk_rt(time: Gtime, teph: Gtime, sat: i32, nav: &Nav) -> Option<f64> {
+    let (sys, _) = satsys(sat);
+    match sys {
+        NavSys::Gps | NavSys::Gal | NavSys::Qzs | NavSys::Cmp | NavSys::Irn => {
+            let eph = nav.seleph(teph, sat, -1)?;
+            ephclk_with(time, eph)
+        }
+        NavSys::Glo => {
+            let geph = selgeph(nav, teph, sat, -1)?;
+            if geph.taun.abs() > 1.0 {
+                return None;
+            }
+            Some(geph2clk(time, geph))
+        }
+        NavSys::Sbs => None,
+    }
+}
+
+/// fidelity: upstream satposs for the SSR ephemeris lane. The first nonzero
+/// pseudorange in the five engine slots estimates transmission time; the
+/// broadcast clock at that estimate shifts the evaluation epoch once more.
+/// If the service clock is zero, the final broadcast clock and upstream
+/// STD_BRDCCLK variance are substituted.
+#[allow(clippy::too_many_arguments)]
+pub fn satposs_ssr(
+    teph: Gtime,
+    obs_time: Gtime,
+    sat: i32,
+    pseudoranges: &[f64],
+    nav: &Nav,
+    ssr: &Ssr,
+    reference: SsrReference,
+    pcv: Option<&Pcv>,
+    plan: Option<&SigPlan>,
+) -> SsrPosition {
+    let Some(pr) = pseudoranges.iter().take(5).copied().find(|p| *p != 0.0) else {
+        return SsrPosition::default();
+    };
+    let t0 = obs_time.timeadd(-pr / CLIGHT);
+    let Some(dt) = ephclk_rt(t0, teph, sat, nav) else {
+        return SsrPosition::default();
+    };
+    let time = t0.timeadd(-dt);
+    let mut out = satpos_ssr(time, teph, sat, nav, ssr, reference, pcv, plan);
+    if !out.ok {
+        return out;
+    }
+    if out.dts[0] == 0.0 {
+        let Some(dt) = ephclk_rt(time, teph, sat, nav) else {
+            return SsrPosition::default();
+        };
+        out.dts[0] = dt;
+        out.dts[1] = 0.0;
+        out.var = STD_BRDCCLK * STD_BRDCCLK;
+    }
     out
 }

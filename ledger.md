@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime satposs SSR transmission-time integration fidelity（12-24——task66/第四十刀落地）
+
+- `mrtk-models::ssrpos::satposs_ssr` 落地 upstream `satposs` SSR orchestration：首个非零 pseudorange（前五 engine slots）→`obs.time-pr/c` transmission estimate→broadcast clock correction→`satpos_ssr`。service clock 为 0 时按 upstream fallback 使用 final broadcast clock、drift=0、`STD_BRDCCLK²=900` variance
+- `ephclk_rt` 按 upstream `ephclk` 使用 observation epoch `teph` 做 ephemeris selection；GPS/GAL/QZS/BDS/IRN 用 polynomial broadcast clock，GLONASS 用 iterative `geph2clk` 并保留 `|taun|>1` corrupt-clock reject。SBAS clock lane 明排除
+- upstream direct synthetic oracle/red-green：新增 test 初版因 `satposs_ssr` 不存在编译失败（E0432）；落地后 GPS SSR APC position/velocity/clock/variance 在 `2e-8m/2e-9m/s/1e-15s` 内一致，GLONASS 同精度一致且 corrupt-clock reject 贯通；no-pseudorange/no-broadcast 空解。probe 文件未提交
+- 本刀只提供 shell 前置 ephemeris orchestration；persistent realtime PPP shell、`PrcOpt→PppOptions` mapping 与 LG290P oracle replay 仍后续
+
 ## realtime PPP observation/code conversion fidelity（12-24——task62/第三十九刀落地）
 
 - `mrtk-rtksvr::ppp_realtime::obsd_to_ppp_obs` 落地 realtime `obsd_t`→RINEX-facing PPP row conversion。upstream 当前 `mrtk_sigplan_resolve` 是 engine-slot identity，因此 conversion 不做 slot remapping；按 `nf` 复制前 nf 个 slot，OBSCODES index→packed two-character code，SNR 按 `SNR_UNIT` 回 dB-Hz，L/P/D/LLI/rcv/time 守恒

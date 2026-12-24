@@ -124,12 +124,18 @@
 - 下一刀最小 red-green：`mrtk-ppp` 的 `const_iono_corr` core + prefit integration。upstream extern 可用 direct synthetic probe 精确比对 nv/v/H/var/bsys 与 gates；`ionocorr=off` 车道不变
 - 后续次序：generic SSR positioning primitives → realtime PMODE_PPP shell/conversion/prev_qr → SBF L6D+L6E MADOCA PPP-AR/IONO end-to-end；LG290P float oracle 另需 IFLC PPP combination，不作为第一 realtime oracle
 
+**P2 第四十刀状态（12-24 realtime satposs SSR transmission-time integration 落地）**：
+- `mrtk-models::ssrpos::satposs_ssr` 新增 upstream `satposs` SSR lane orchestration：扫描前五个 engine slots 的首个非零 pseudorange，`obs.time-pr/c` 初估 transmission time，先求 broadcast clock 再二次平移 evaluation epoch，最后调用既有 `satpos_ssr`；service clock 为 0 时按 upstream fallback 重取 final broadcast clock、`dts drift=0`、variance=`STD_BRDCCLK²=900`
+- `ephclk_rt` 覆盖 GPS/GAL/QZS/BDS/IRN broadcast polynomial clock 与 GLONASS `geph2clk`；ephemeris selection 固定用 observation epoch `teph`，GLONASS `|taun|>1` corrupt-clock gate 与 upstream 一致。SBAS clock lane 仍明排除
+- upstream direct synthetic oracle：GPS SSR APC transmission-time chain position/velocity/clock/ variance 与 Rust 在 `2e-8m/2e-9m/s/1e-15s` 内一致；GLONASS 同精度一致且 corrupt-clock reject 贯通；no-pseudorange/no-broadcast 均空解
+- 剩余：persistent realtime PPP shell 将该 helper 接入 rover epoch，`PrcOpt.sigplan/posopt/tidecorr→PppOptions` mapping、LG290P est-stec oracle replay
+
 **P2 第三十九刀状态（12-24 realtime PPP observation/code conversion 落地）**：
 - `mrtk-rtksvr::ppp_realtime::obsd_to_ppp_obs` 新增 realtime `obsd_t`→RINEX-facing PPP row conversion：upstream 当前 `mrtk_sigplan_resolve` 是 engine-slot identity，因此不重排 slots，只按 `nf` 复制前 nf 个 slot；OBSCODES index→two-character packed code，SNR 按 `SNR_UNIT` 回 dB-Hz，L/P/D/LLI/rcv/time 保留
 - `mrtk-ppp` 新增 `PppOptions.sigplan` 与 `freq_of_obs`：upstream `sat2freq/code2freq` 语义改为 observed-code band 决定频率，而不是 slot nominal frequency；band 不在 configured signal plan 时频率为 0
 - upstream direct probe oracle：GPS slot1 observed L5X 在 default plan 下 `1176450000.000`、L1+L2 trimmed plan 下 `0.000`、L2W 在 trimmed plan 下 `1227600000.000`；GLONASS unknown FDMA channel `0.000`、upstream shifted `fcn+8=8/9` 时 `1602000000.000/1602562500.000`。Rust red-green tests 同值贯通
 - regression：synthetic conversion 2 slots 精确；真实 `malib_sbf_posseed.sbf` sigcfg rows 转换后 GPS L2W/GLO L2C/GAL L5Q/QZS L5Q packed codes 正确且 slots 不重排；mrtk-ppp suite 与 aligned raw rover+CLAS replay 守恒（max3d `0.000111m`）
-- 剩余：`satposs` SSR transmission-time orchestration、persistent realtime PPP shell、`PrcOpt.sigplan→PppOptions` start-time mapping、LG290P est-stec oracle replay
+- 剩余：persistent realtime PPP shell、`PrcOpt.sigplan→PppOptions` start-time mapping、LG290P est-stec oracle replay
 
 **P2 realtime PMODE_PPP shell 勘察定案（12-23 task61）**：
 - upstream `rtkpos` chain 已确认：rover SPP seed 先行；`mode>=PMODE_PPP_KINEMA(6)` 用 fresh `sol.rr` 调 `miono_get_corr`，再 `pppos`；`pppos` 内部 `udstate_ppp→satposs(transmission time)→prefit/filter/postfit→AR/update_stat`，solution covariance 从 validated `Pa` 或 float `P` 写出
