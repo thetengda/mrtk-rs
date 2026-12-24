@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP broadcast-eph sincos fidelity（12-24——task68/第六十三刀落地）
+
+- root cause 定罪：upstream `eph2pos` 源内 `cosi=cos(i)` 与后续 `sin(i)` 在 GCC `-O3` 下被合并为一次 glibc `sincos`；clean object disassembly 中 `eph2pos` 有 8 处 `R_X86_64_PLT32 sincos`。对 realtime G08 关键输入，`sincos` 的 sine 比单独 `sin()` 高 1 ulp，broadcast z/velocity-z 进而改变 SSR clock/position seed
+- red-green：realtime LG290P RTCM 1019 fixture 在 transmission-time `1796365207.9284691692902668` 下，修前 Rust z 与 clean upstream direct `eph2pos` probe 差 1 bit；`eph2pos_realtime_g08_sincos_sensitive_z_is_bitwise` 落地后与 clean upstream oracle `[-5.45956616422793362e6, 2.48869320220221132e7, 6.28337850760467071e6]` bitwise exact。38,400 个 GPS ephemeris/time evaluations 的临时扫描也未再发现 `rs/dts` bit mismatch；probe 未提交
+- realtime seed evidence：修复后前三个 PPP seed/tide rows（`1796365206–1796365208`）的 `x/dr` high-precision probe bitwise identical；这说明该 compiler/libm pairing 是真实 first-divergence 源，而不是 test-only 常量巧合
+- x2 display oracle rerun：584/584 epochs `(Q,ns)` 与 canonical upstream x1 完全一致；mean3d `0.0014805m`、max3d `0.0055357m`、tail10 mean3d `0.0028391m`；covariance mean max-field diff `0.0001012m`、max `0.0007m`。相比上一刀 cross-run 未出现可定罪的 display closure，残余仍按 realtime nonlinear/rounding propagation 处理，不用单次 replay 噪声包装成收益
+- `model_phw` direct upstream oracle 同时收紧为 exact-bit assertion；这是对既有已绿 oracle 的 regression hardening，不改实现
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 444 passed, 0 failed）；untracked probe examples 未提交。剩余：eph2pos 之外的 SSR correction/trop/iono/covariance propagation 输入源、host-dependent LAPACK/libm sensitivity、covariance末位 display parity
+
 ## realtime PPP solid-tide arithmetic fidelity（12-24——task68/第六十二刀落地）
 
 - upstream tide arithmetic 补齐：`tide_pl`/`tidedisp` 的 `norm/dot` 改为反向累加；`K2` 恢复 upstream 精确运算分组 `GMp/GME*SQR(RE)*SQR(RE)/(r*r*r)`，不再用代数等价但 rounding 不同的 `RE^4/r^3`

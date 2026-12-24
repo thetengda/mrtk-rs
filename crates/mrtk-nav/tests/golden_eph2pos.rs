@@ -81,3 +81,70 @@ fn eph2pos_matches_c_reference() {
         assert!((sp.var - 23.5225).abs() < 1e-6, "var {}", sp.var);
     }
 }
+
+fn realtime_g08_eph() -> Eph {
+    /* realtime LG290P RTCM 1019 record captured in rtkrcv.nav at
+    2026-12-23 06:20:02 GPST; upstream eph2pos oracle at transmission-time
+    evaluation 1796365207.9284691692902668. This geometry is sincos-sensitive:
+    upstream GCC merges cos(i)+sin(i) into glibc sincos, whose sine is one ulp
+    above the separate sin() result. */
+    let mut e = Eph {
+        sat: 8,
+        iode: 94,
+        iodc: 94,
+        week: 0,
+        ..Default::default()
+    };
+    e.toe = Gtime {
+        sec: 1796371200,
+        frac: 0.0,
+    };
+    e.toc = e.toe;
+    e.ttr = Gtime {
+        sec: 1796365202,
+        frac: 0.0,
+    };
+    e.a = 2.65595087430269644e7;
+    e.e = 1.24044944532215578e-2;
+    e.i0 = 9.40410491825989348e-1;
+    e.omg0 = -2.92823554460409419e0;
+    e.omg = 5.72197165325824209e-1;
+    e.m0 = 6.09353568536303070e-1;
+    e.deln = 4.99235080859285920e-9;
+    e.omgd = -8.54321300197032523e-9;
+    e.idot = 1.17504894550511577e-10;
+    e.crc = 2.705625e2;
+    e.crs = 9.475e1;
+    e.cuc = 5.05894422531127930e-6;
+    e.cus = 5.06266951560974121e-6;
+    e.cic = -4.84287738800048828e-8;
+    e.cis = 2.49594449996948242e-7;
+    e.toes = 460800.0;
+    e.fit = 4.0;
+    e.f0 = 2.66495160758495331e-4;
+    e.f1 = -1.23918653116561440e-11;
+    e.f2 = 0.0;
+    e.tgd[0] = 4.65661287307739e-9;
+    e
+}
+
+#[test]
+fn eph2pos_realtime_g08_sincos_sensitive_z_is_bitwise() {
+    let sp = satpos_eph(
+        Gtime {
+            sec: 1796365207,
+            frac: 0.9284691692902668,
+        },
+        &realtime_g08_eph(),
+    );
+    let want = [
+        -5.45956616422793362e6,
+        2.48869320220221132e7,
+        6.28337850760467071e6,
+    ];
+    assert_eq!(
+        sp.rs.map(f64::to_bits),
+        want.map(f64::to_bits),
+        "upstream eph2pos position must match bitwise; z depends on glibc sincos pairing"
+    );
+}

@@ -123,7 +123,9 @@ pub fn satpos_eph(time: Gtime, eph: &Eph) -> SatPos {
     i += eph.cis * sin2u + eph.cic * cos2u;
     let x = r * u.cos();
     let y = r * u.sin();
-    let cosi = i.cos();
+    // fidelity: upstream GCC merges cos(i) and sin(i) into one glibc sincos
+    // call at -O3; sincos can differ by one ulp from separate sin/cos calls.
+    let (sin_i, cosi) = i.sin_cos();
 
     if sys == NavSys::Cmp && (prn <= 5 || prn >= 59) {
         // BeiDou GEO: ref [9] table 4-1
@@ -131,7 +133,7 @@ pub fn satpos_eph(time: Gtime, eph: &Eph) -> SatPos {
         let (sin_o, cos_o) = o.sin_cos();
         let xg = x * cos_o - y * cosi * sin_o;
         let yg = x * sin_o + y * cosi * cos_o;
-        let zg = y * i.sin();
+        let zg = y * sin_i;
         let (sino, coso) = (omge * tk).sin_cos();
         out.rs[0] = xg * coso + yg * sino * COS_5 + zg * sino * SIN_5;
         out.rs[1] = -xg * sino + yg * coso * COS_5 + zg * coso * SIN_5;
@@ -141,7 +143,7 @@ pub fn satpos_eph(time: Gtime, eph: &Eph) -> SatPos {
         let (sin_o, cos_o) = o.sin_cos();
         out.rs[0] = x * cos_o - y * cosi * sin_o;
         out.rs[1] = x * sin_o + y * cosi * cos_o;
-        out.rs[2] = y * i.sin();
+        out.rs[2] = y * sin_i;
     }
 
     let tk = time.timediff(&eph.toc);
