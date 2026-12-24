@@ -1,5 +1,10 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime SPP LAPACK oracle host-kernel portability（12-24——task68/CI 修复落地）
+
+- GitHub Actions 对 `ed6b687`/`1d4f47b` 的严格 bitwise LAPACK oracle 失败；直接 oracle 数值差为 OpenBLAS 按宿主 CPU 选择不同 vectorized `dgemm` kernel 造成的 1e-17–1e-15 级 roundoff，不是算法序列错误。测试改为固定 upstream bit-pattern oracle 的 roundoff 容差对照（x ≤1e-13，Q 相对/绝对混合 ≤1e-12），仍防止矩阵布局、调用序列或逆矩阵语义回归
+- local verification：同一 targeted test 在开发机 reproduce direct oracle x/Q 后 green；full workspace fmt/clippy/test 通过后随本刀提交。该例外登记为 **host-kernel roundoff portability**，不登记为 upstream algorithm divergence
+
 ## realtime PPP udbias frequency-ratio arithmetic fidelity（12-24——task68/第五十四刀落地）
 
 - 定罪并消除一个真实 rounding-order divergence：upstream `udbias_ppp` 用未缩放实际频率比 `ion=(P0-P1)/(1-(freq1/freq2)^2)`、`bias=L-P+2*ion*SQR(freq1/freq3)`；Rust 原用代数等价但 rounding 不同的 GPS-L1-scaled denominator/factor。BDS B1I/B3I direct C oracle 下旧形式差数个 ulp，`SQR` 的乘法 grouping 也已按 macro 展开语义修正
