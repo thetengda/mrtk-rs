@@ -136,6 +136,11 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第四十六刀状态（12-24 realtime PPP process-noise interval fidelity 落地）**：
+- `ppp.tt/prev_time` 现在在 `ppp_epoch` 入口（含 early insufficient-satellite return 前）按当前历元更新，匹配 upstream `rtkpos` 在 SPP seed 后、`pppos` 前设置 `rtk->tt` 的顺序；不再把第二历元 temporal update 错按 `tt=0`
+- deterministic synthetic red-green：旧顺序下 `dt=0/1s` 第二历元 covariance 不可区分；落地后 trop/iono covariance 严格增大
+- LG290P 584/584：`06:20:17–06:20:25` 六项 covariance display fields 连续 10 历元与 upstream 逐位一致；`(Q,ns)` 仍仅 1 个 G07 elevation-boundary mismatch，mean3d `0.141583m`、tail10 mean `0.035947m`。ns6→30 后 cross-covariance sign/magnitude 继续收口
+
 **P2 第四十五刀状态（12-24 realtime MADOCA URA/variance fidelity 落地）**：
 - ST7 URA bit-width 从 Rust 3bit 修为 upstream 6bit；live upstream trace R07=`0x1A`，synthetic red-green C09 `0x07→0x1A`。该 bug 既截断 URA 也错位后续 compact-CSSR bit cursor
 - realtime PPP measurement variance 现在贯通 `satposs_ssr.var → var_rs → opt.uraratio*var_rs`；R07 phase sigma direct oracle el13.2°/68° 与 upstream `0.0258/0.0173m` 在 `2e-8m` 内一致。postprocessing precise lane 显式传 `vare+varc`，但 SP3 std parsing 仍多为 0，后续另行收口

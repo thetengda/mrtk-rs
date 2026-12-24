@@ -794,6 +794,15 @@ pub fn ppp_epoch(
     ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) -> Option<([f64; 3], u8)> {
     let n = obs.len();
+    // fidelity: rtkpos sets rtk->tt from the newly seeded solution time before
+    // pppos, including epochs whose PPP update later fails. Computing it here
+    // (rather than after convergence) makes process noise active from the
+    // second epoch instead of delayed by one epoch.
+    ppp.tt = match ppp.prev_time {
+        Some(pt) => time.timediff(&pt),
+        None => 0.0,
+    };
+    ppp.prev_time = Some(time);
     if n < 4 {
         return None;
     }
@@ -1055,15 +1064,6 @@ pub fn ppp_epoch(
             (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]).sqrt()
         );
     }
-    // fidelity: rtkpos — tt is the actual epoch interval; ZERO on the first epoch
-    // (upstream keeps the initial 0.0 when no previous time exists), so no process
-    // noise is applied before the first filter update
-    ppp.tt = match ppp.prev_time {
-        Some(pt) => time.timediff(&pt),
-        None => 0.0,
-    };
-    ppp.prev_time = Some(time);
-
     // fidelity: mrtk_ppp.c pppos tail — ambiguity resolution on xp/Pp, validated by a
     // postfit ppp_res pass (iter=9); fixed states land in xa/Pa, quality 6 when NL-fixed
     // fidelity: upstream stat=SOLQ_PPP(6) for every successful PPP solution —

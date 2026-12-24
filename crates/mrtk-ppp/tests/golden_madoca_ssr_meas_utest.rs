@@ -14,7 +14,7 @@ use mrtk_io::rinex_obs::Obs;
 use mrtk_nav::has::Ssr;
 use mrtk_nav::mcssr::mcssr_sel_biascode;
 use mrtk_nav::satpos::NavSys;
-use mrtk_ppp::ppp::{ib, ppp_epoch, Ppp, PppOptions, NC};
+use mrtk_ppp::ppp::{ib, ii, it, ppp_epoch, Ppp, PppOptions, NC};
 use mrtk_ppp::ssr_meas::{corr_meas_madoca, packed_obs_code, CORR_QZS_MADOCA};
 
 const CODE_L1C: u8 = 1;
@@ -246,6 +246,145 @@ fn synthetic_madoca_epoch(
         &mut ppp, time, &obs, &rs, &vel, &dts, &var_rs, &rr, &dtr, None, table_opt,
     )?;
     Some((out, ppp))
+}
+
+fn process_noise_interval_case(dt: f64) -> Ppp {
+    let time0 = Gtime::gpst(2447, 454800.0);
+    let rr = [-3950159.0, 3354560.0, 3700470.0];
+    let sats = [1, 2, 3, 4];
+    let f0 = 1.57542e9;
+    let f1 = 1.22760e9;
+    let ion0 = [0.8, 0.9, 1.0, 1.1];
+    let cbias = [0.2, -0.1, 0.15, -0.2];
+    let pbias = [0.03, -0.02, 0.01, -0.04];
+    let a0 = 1.0;
+    let a1 = (f0 / f1) * (f0 / f1);
+    let mut obs_storage = Vec::new();
+    let mut rs = Vec::new();
+    let mut table = vec![Ssr::default(); 221];
+    for (k, &sat) in sats.iter().enumerate() {
+        let e = los_ecef(&rr, 20.0 + k as f64 * 80.0, 48.0 + k as f64 * 5.0);
+        let range = 20_200_000.0 + k as f64 * 80_000.0;
+        rs.push([
+            rr[0] + range * e[0],
+            rr[1] + range * e[1],
+            rr[2] + range * e[2],
+        ]);
+        let ion = ion0[k];
+        let cb = cbias[k];
+        let pb = pbias[k];
+        let mut o = Obs {
+            time: time0,
+            sat,
+            ..Obs::default()
+        };
+        o.p[0] = range + a0 * ion - cb;
+        o.p[1] = range + a1 * ion - cb;
+        o.l[0] = (range - a0 * ion - pb) * f0 / CLIGHT;
+        o.l[1] = (range - a1 * ion - pb) * f1 / CLIGHT;
+        o.code[0] = (b'1' as u16) << 8 | b'C' as u16;
+        o.code[1] = (b'2' as u16) << 8 | b'X' as u16;
+        obs_storage.push(o);
+        let rec = &mut table[(sat - 1) as usize];
+        for (code, cbv, pbv) in [
+            (CODE_L1C, cbias[k], pbias[k]),
+            (CODE_L2X, cbias[k], pbias[k]),
+        ] {
+            let q = (code - 1) as usize;
+            rec.cbias[q] = cbv as f32;
+            rec.pbias[q] = pbv;
+            rec.vcbias[q] = 1;
+            rec.vpbias[q] = 1;
+        }
+    }
+    let vel = vec![[0.0; 3]; obs_storage.len()];
+    let dts = vec![0.0; obs_storage.len()];
+    let var_rs = vec![0.0; obs_storage.len()];
+    let dtr = [0.0; NC];
+    let mut opt = PppOptions {
+        elmin: 10.0f64.to_radians(),
+        ar: false,
+        correction: CORR_QZS_MADOCA,
+        ..PppOptions::default()
+    };
+    opt.pppopt.clear();
+    /* amplify the configured upstream random walks so the ordering regression
+    is observable after the measurement update rather than only in hidden
+    pre-update covariance */
+    opt.prn[1] = 1.0;
+    opt.prn[2] = 1.0;
+    let mut ppp = Ppp::new(opt);
+    let obs0: Vec<&Obs> = obs_storage.iter().collect();
+    assert!(
+        ppp_epoch(
+            &mut ppp,
+            time0,
+            &obs0,
+            &rs,
+            &vel,
+            &dts,
+            &var_rs,
+            &rr,
+            &dtr,
+            None,
+            Some(&table)
+        )
+        .is_some(),
+        "first synthetic epoch solvable"
+    );
+    let time1 = time0.timeadd(dt);
+    /* keep the trop state in the random-walk branch: the bias-free synthetic
+    measurements can drive the true-zero ZTD exactly to zero, in which case
+    upstream reinitialization (not process noise) is correctly taken instead */
+    ppp.x[it()] = 0.5;
+    for o in &mut obs_storage {
+        o.time = time1;
+    }
+    let obs1: Vec<&Obs> = obs_storage.iter().collect();
+    assert!(
+        ppp_epoch(
+            &mut ppp,
+            time1,
+            &obs1,
+            &rs,
+            &vel,
+            &dts,
+            &var_rs,
+            &rr,
+            &dtr,
+            None,
+            Some(&table)
+        )
+        .is_some(),
+        "second synthetic epoch solvable dt={dt}"
+    );
+    ppp
+}
+
+#[test]
+fn ppp_epoch_applies_process_noise_using_current_interval_before_temporal_updates() {
+    /* Upstream rtkpos computes rtk->tt immediately after the SPP seed and
+    before pppos. If tt is instead assigned at the end of ppp_epoch, the
+    second epoch is indistinguishable from dt=0 because no tropo/iono process
+    noise has been added yet. Compare otherwise identical deterministic runs. */
+    let zero = process_noise_interval_case(0.0);
+    let one = process_noise_interval_case(1.0);
+    let zt = it() + it() * mrtk_ppp::ppp::NX;
+    assert!(
+        one.p[zt] > zero.p[zt] + 1e-12,
+        "trop covariance dt1={:.15e} dt0={:.15e}",
+        one.p[zt],
+        zero.p[zt]
+    );
+    for sat in 1..=4 {
+        let z = ii(sat) + ii(sat) * mrtk_ppp::ppp::NX;
+        assert!(
+            one.p[z] > zero.p[z] + 1e-12,
+            "sat{sat} iono covariance dt1={:.15e} dt0={:.15e}",
+            one.p[z],
+            zero.p[z]
+        );
+    }
 }
 
 #[test]

@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP process-noise interval fidelity（12-24——task68/第四十六刀落地）
+
+- 定罪链：upstream `rtkpos` 在 SPP seed 后、进入 `pppos` 前即计算 `rtk->tt=timediff(rtk->sol.time,time)`；Rust 原在 `ppp_epoch` 收敛尾部才更新 `tt/prev_time`，导致第二历元仍按 `tt=0` 做 trop/iono/bias temporal update，过程噪声整体晚一历元
+- red-green regression：同一 deterministic MADOCA synthetic fixture 的第二历元分别按 `dt=0/1s` 重放；旧顺序下两者 covariance 不可区分，落地后 trop 与四个 iono state covariance 均严格增大。为避开 true-zero ZTD 被 upstream reinitialization 分支接管，测试显式保持非零 trop state，并放大配置过程噪声
+- LG290P full-window oracle（共同 584/584 epochs）：`(Q,ns)` mismatch 仍为已登记的 1 个 G07 10° elevation boundary；mean3d `0.141583m`、max3d `0.295441m`、tail10 mean/max `0.035947/0.040662m`。最重要的是 `06:20:17–06:20:25` 10 个连续历元六项 covariance display fields 已与 upstream 逐位一致；`06:20:26` ns6→30 后 cross-covariance sign/magnitude 仍分歧，task68 继续
+- conservation/final local verification：aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）；temporary probes 未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 407 passed, 0 failed）
+
 ## realtime MADOCA URA/variance fidelity（12-24——task68/第四十五刀落地）
 
 - 定罪链一：MADOCA compact-SSR ST7 `decode_mcssr_ura` 在 upstream 每卫星消费 **6bit**，Rust 原只消费 3bit。upstream level4 trace 的 live oracle 证明 R07=`0x1A`；red-green synthetic message 中 C09 实现前解为 `0x07`、落地后为 `0x1A`。该错误同时截断 URA 并错位后续 subtype bit cursor
