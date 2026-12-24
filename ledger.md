@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime rt_clas failed-solution position/reset（12-24——task82第三刀，transient 收口）
+
+- upstream 语义定罪：`ppp_rtk_pos` 不在 lack-of-valid-satellites rejection 处返回；它继续到 final epilogue，把 failure reset 前的 filter position/covariance 写入 `rtk->sol`，外部暴露 `SOLQ_SINGLE`，然后才清 persistent filter state。Rust 原实现提前 return，既不写 pre-reset position，也不 reset state；rtksvr 因而输出纯 SPP seed，造成 160030-160137 transient 最大 1.3005m 水平差
+- 红绿证据：`failed_low_ns_epoch_writes_prereset_position_then_resets_state` 先红（动态 3-valid-satellite epoch 后 x 仍保留 seed）；实现 upstream final solution-write/reset epilogue 后转绿。`mrtk-ppprtk` lib 43/43、`mrtk-rtksvr` lib 16/16 绿，aligned replay 守恒 122/122/max3d 0.000111m
+- full-hour direct oracle：`golden_rtksvr_clas239_full_utest` release x10 PASS in 375.11s，official gates 不变（3595 rows、abs p68 3.128cm/p95 4.668cm、fix 98.83%、max 1.924m）。与 captured upstream keyed comparison：quality/nsat/RMC speed 全部 **3595/3595 exact**，correction age **3594/3595 exact**；160030-160137 early transient **67/67 历元 NMEA display position 完全 zero-diff**。ordered exact lines 提升到 GGA **3582/3595**、RMC **3585/3595**；全窗 upstream-Rust mean horizontal **0.000485mm**、max horizontal **0.238218mm**。证据入库 `crates/mrtk-rtksvr/tests/data/clas239_full/failed_solution_position_execution_2026-12-24.txt`
+- 残余边界：唯一 correction-age mismatch 是 161742 upstream 5.0 vs Rust 0.0；随后 161742-161834 的少量 ordered-line diff 符合“one-epoch correction-arrival phase difference + short filter transient”指纹，max horizontal 0.238mm。它指向 realtime correction-input scheduling boundary，但根因未定罪，不能声称 scheduler parity。Rust 仍未覆盖所有 fail-before-measurement-acceptance 的 upstream final-copy/reset 路径；本刀收口的是到达 measurement/AR epilogue 后的 low-ns transient
+
 ## realtime rt_clas DD-row vsat（12-24——task82第二刀）
 
 - upstream 语义定罪：`ddres` 只在 phase DD residual row 真正形成时同时标记 reference/member `ssat.vsat`；reference-candidate scanning 与 code rows 都不设置 `vsat`。Rust 原单通道实现把“有效 reference candidate”提前计入 valid satellite，导致该卫星即使没有任何 member pair/DD row 也被 epilogue 计入 `sol.ns`

@@ -57,7 +57,7 @@
 6. ~~fix-and-hold~~ ✅ 结案（12-23）：minfix=1 逐位守恒实证——upstream 默认已启用——毒化机理随浮点质量修复死亡
 7. 2023/ma10p 数据采集
 8. postprocessing `claslib_ppp_rtk_2ch`/`l6mrg_1file` harness——realtime `rtkrcv_rt_clas_2ch` full-hour matrix 不能冒充 postprocessing variant；upstream post oracle 未采
-9. realtime rt_clas early float-transient position parity 诊断：correction age/RMC speed/quality/nsat 已 3595/3595 exact，fixed 后 upstream-Rust mean horizontal 0.023mm/max horizontal 7.677mm；残余 160030-160137 Q1 低 ns transient quality/nsat exact 但 position max horizontal 1.3005m/max3d 1.3007m，需定罪 filter-state/x evolution、correction timing 或 seed/fallback 语义；不能因 output-field parity 或 official aggregate PASS 谎称 full position/scheduler parity
+9. ~~realtime rt_clas transient/nsat parity~~ ✅ 结案（12-24）：measurement-epilogue ns、DD-row-only vsat、failed-solution pre-reset position/reset 三刀收口；quality/nsat/RMC speed 3595/3595 exact，160030-160137 transient 67/67 display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595。残余不归入本项：161742 one-epoch correction-arrival phase difference（age upstream 5.0 vs Rust 0.0）与 fail-before-measurement-acceptance final-copy/reset 覆盖面，转 rtksvr realtime correction-input scheduling/output-boundary 后续诊断，不能声称 scheduler parity
 10. speculative scaffold 审理：`rcvcmd/rcvevent` 两处重复 event-ring、内部 lifecycle 测试与若干非 official regression 已在 12-24 审计中降级；后续实现 TCP console 前按当前 `rtkrcv.c` 决定保留、重写或删除，不能继续把它们当 upstream parity 资产
 
 ## 方法学资产（跨会话复用）

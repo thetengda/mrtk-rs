@@ -23,6 +23,7 @@ pub const CLAS_GAP_BRIDGE: f64 = 5.0;
 pub struct Solution {
     pub stat: i32,
     pub rr: [f64; 6],
+    pub qr: [f64; 6],
     pub ratio: f64,
     pub ns: usize,
     pub age: f64,
@@ -63,6 +64,9 @@ pub struct PppRtkEngine {
     /// whether the current epoch reached the upstream measurement-update
     /// epilogue that rewrites rtk->sol.ns. Reset at every epoch entry.
     sol_ns_written: bool,
+    /// whether the current epoch reached the upstream final solution-write
+    /// epilogue before any failure reset. Reset at every epoch entry.
+    sol_position_written: bool,
     /// float-persistence counter (fidelity: prtk_ctx.float_count)
     pub float_count: usize,
     /// suppress phase-bias reset reporting for the single udbias pass after a
@@ -130,12 +134,14 @@ impl PppRtkEngine {
             sol: Solution {
                 stat: SOLQ_NONE,
                 rr: [0.0; 6],
+                qr: [0.0; 6],
                 ratio: 0.0,
                 ns: 0,
                 age: 0.0,
                 refid: 0,
             },
             sol_ns_written: false,
+            sol_position_written: false,
             float_count: 0,
             floatcnt_reset: false,
             excsat: 0,
@@ -149,6 +155,10 @@ impl PppRtkEngine {
 
     pub fn sol_ns_from_measurement_update(&self) -> Option<usize> {
         self.sol_ns_written.then_some(self.sol.ns)
+    }
+
+    pub fn sol_position_written(&self) -> bool {
+        self.sol_position_written
     }
 }
 
@@ -898,6 +908,7 @@ fn ppp_rtk_epoch_impl(
     merge: Option<&MergeEpochInput>,
 ) {
     eng.sol_ns_written = false;
+    eng.sol_position_written = false;
     let nx = eng.layout.nx();
     let nf = inp.ddopt.nf;
     let fresh = if run_time_update {
@@ -1434,14 +1445,13 @@ fn ppp_rtk_epoch_impl(
     }
     if eng.sol.ns < 4 {
         eng.sol.stat = SOLQ_NONE;
-        eng.prev_time = inp.time_gps_s;
-        return;
+    } else {
+        eng.sol.stat = SOLQ_FLOAT;
     }
-    eng.sol.stat = SOLQ_FLOAT;
     // ---- ambiguity resolution
     eng.sol.ratio = 0.0;
     let posvar = (eng.p[0] + eng.p[1 + nx] + eng.p[2 + 2 * nx]) / 3.0;
-    if inp.posvar_ar_gate <= 0.0 || posvar <= inp.posvar_ar_gate {
+    if eng.sol.stat != SOLQ_NONE && (inp.posvar_ar_gate <= 0.0 || posvar <= inp.posvar_ar_gate) {
         for o in &inp.obs {
             eng.ssat[(o.sat - 1) as usize].sys = o.sys;
             eng.ssat[(o.sat - 1) as usize].el = o.azel[1];
@@ -2164,6 +2174,28 @@ fn ppp_rtk_epoch_impl(
             inp.time_gps_s, eng.ssat[7].lock
         );
     }
+    // fidelity: upstream writes the output solution before the failure reset.
+    // Even a SOLQ_NONE epoch exposes the pre-reset filter position/covariance;
+    // early returns before correction retrieval never reach this epilogue.
+    let fixed = eng.sol.stat == SOLQ_FIX && eng.na_ar >= 3;
+    let (pos, cov, nstate) = if fixed {
+        ([eng.xa[0], eng.xa[1], eng.xa[2]], &eng.pa, eng.na_ar)
+    } else {
+        ([eng.x[0], eng.x[1], eng.x[2]], &eng.p, nx)
+    };
+    eng.sol.rr[..3].copy_from_slice(&pos);
+    if nstate >= 3 && cov.len() >= nstate * nstate {
+        eng.sol.qr = [
+            cov[0],
+            cov[1 + nstate],
+            cov[2 + 2 * nstate],
+            cov[1],
+            cov[1 + 2 * nstate],
+            cov[2],
+        ];
+    }
+    eng.sol_position_written = true;
+
     // fidelity: upstream updates the consecutive-FLOAT watchdog from the
     // internal positioning result, and zeroes x on measurement failure. As
     // with the threshold reset, covariance is intentionally left in place.
@@ -2253,6 +2285,107 @@ mod tests {
         // unconsumed by ddres: upstream's epoch-local work accumulates on retry
         add_pbias_detection(&mut obs, &detected);
         assert_eq!(obs[0].pbias_slip[0], -200.0);
+    }
+
+    #[test]
+    fn failed_low_ns_epoch_writes_prereset_position_then_resets_state() {
+        /* fidelity: upstream reaches the solution-write epilogue even when the
+        measurement update is later rejected by lack of valid satellites. The
+        output sees the pre-reset filter position, while the persistent state
+        itself is cleared for the next epoch. */
+        let nf = 1;
+        let lam = 0.19;
+        let es = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let obs: Vec<DdresObs> = (1..=3)
+            .map(|sat| DdresObs {
+                sat,
+                sys: 1,
+                y: vec![lam, 1000.0],
+                e: es[(sat - 1) as usize],
+                azel: [0.0, 1.0 - sat as f64 * 0.05],
+                lam: vec![lam],
+                lock: vec![10],
+                slip: vec![0],
+                pbias_slip: vec![0.0],
+                corr_clock_age: 0.0,
+            })
+            .collect();
+        let varerr = |_sys: i32, _el: f64, _ty: i32, _f: i32| 1.0;
+        let bias_obs = vec![obs
+            .iter()
+            .map(|o| (o.sat, (lam + 1.0) / lam, 1.0, lam))
+            .collect::<Vec<_>>()];
+        let seed = [6_378_137.0, 100.0, 200.0, 0.0, 0.0, 0.0];
+        let inp = EpochInput {
+            adaptive_iono: false,
+            forgetion: 0.0,
+            afgainion: 0.0,
+            elmaskhold: 0.0,
+            varholdamb: 0.0,
+            partial_ar: false,
+            dynamics: true,
+            time_gps_s: 1.0,
+            sol_rr: seed,
+            obs: obs.clone(),
+            bias_obs,
+            slip_obs: vec![],
+            tropmapf_base: vec![0.0; obs.len()],
+            posopt: [0; 13],
+            ddopt: DdresOpt {
+                nf,
+                iono_est: false,
+                trop_est: false,
+                trop_estg: false,
+                glomodear: 1,
+                qzsmodear: 1,
+                lam_carr0: lam,
+                elmaskar: 0.0,
+            },
+            varerr: &varerr,
+            udion_params: UdionParams {
+                std1: 0.0,
+                prn1: 0.0,
+                prnionomax: 0.0,
+                adaptive: false,
+                maxout: 5,
+            },
+            udbias_params: UdbiasParams {
+                maxout: 5,
+                minlock: 0,
+                prn0: 0.0,
+                std0: 1.0,
+                modear_inst: false,
+                ionoopt_iflc: false,
+            },
+            std2_trop: 0.0,
+            prn2_trop: 0.0,
+            trop_estg: false,
+            stats_tconstiono: 0.0,
+            thresslip: 0.05,
+            elmaskar: 0.0,
+            glomodear: 1,
+            qzsmodear: 1,
+            thresar: 3.0,
+            alphaar: 4,
+            thres_fix: 5.0,
+            posvar_ar_gate: 0.0,
+            maxinno: 1e9,
+            maxinno_ext: [1e9; 5],
+            minamb: 6,
+            corrmat_t: 0.0,
+            floatcnt: 0,
+            reassemble: None,
+        };
+        let mut eng = PppRtkEngine::new_dyn(nf, true, false, 0);
+        ppp_rtk_epoch(&mut eng, &inp);
+        assert_eq!(eng.sol.stat, SOLQ_NONE);
+        assert_eq!(eng.sol.ns, 3);
+        assert!(
+            eng.x.iter().all(|v| *v == 0.0),
+            "failed dynamic epoch must reset the persistent state after output write: {:?}",
+            &eng.x[..6]
+        );
+        assert_eq!(&eng.sol.rr[..3], &seed[..3]);
     }
 
     #[test]

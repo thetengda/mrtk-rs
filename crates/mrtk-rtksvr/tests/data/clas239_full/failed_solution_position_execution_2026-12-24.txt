@@ -1,0 +1,31 @@
+realtime rt_clas failed-solution position/reset execution
+captured: 2026-12-24T23:08Z
+tree: mrtk-rs master 58e8992 plus task82 failed-solution position/reset wiring under test
+command: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas239_full_utest -- --ignored --nocapture
+result: PASS in 375.11 s; official matrix gates unchanged (3595 rows, evaluated 3595, abs p68 0.03128 m, p95 0.04668 m, fix 98.83%, max 1.924 m)
+
+red-green evidence:
+red before implementation: cargo test -p mrtk-ppprtk failed_low_ns_epoch_writes_prereset_position_then_resets_state --lib failed because a dynamic three-valid-satellite epoch returned before the upstream final solution-write/reset epilogue; x still held the seed position instead of being cleared.
+green after implementation: the same test passes. It proves that the output-facing solution carries the pre-reset filter position while the persistent dynamic state is reset for the next epoch. mrtk-ppprtk lib tests pass 43/43 and mrtk-rtksvr lib tests pass 16/16. Aligned raw rover+CLAS replay conservation passes 122/122 epochs with max3d 0.000111 m.
+
+upstream semantic:
+ppp_rtk_pos does not return at the lack-of-valid-satellites rejection. It reaches the final epilogue, copies the pre-reset filter position/covariance into rtk->sol, exposes SOLQ_SINGLE externally, and only then resets the persistent filter state. Early correction-retrieval returns are different: they never reach that epilogue and keep the SPP seed position.
+
+direct comparison against captured upstream live x10 output (upstream_live_x10.nmea.gz):
+primary keyed rows: 7190 upstream, 7190 rust, 7190 common
+GGA quality exact: 3595/3595
+GGA nsat exact: 3595/3595
+RMC speed exact: 3595/3595
+GGA correction age exact: 3594/3595; sole mismatch 161742 upstream 5.0 vs rust 0.0
+early transient 160030-160137: 67/67 epochs exactly match upstream position at NMEA display precision; mean/max horizontal and max3d residuals are all 0.0 mm
+ordered exact lines: GGA 3582/3595, RMC 3585/3595
+all-epoch upstream-Rust position residual: mean horizontal 0.000485 mm, max horizontal 0.238218 mm, max3d 1.000000 mm
+both-fixed residual: mean horizontal 0.000491 mm, max horizontal 0.238218 mm, max3d 1.000000 mm
+remaining ordered-line differences are confined to 161742-161834 (GGA diff times 161742, 161744, 161745, 161748, 161753-161758, 161801, 161813, 161834; RMC subset through 161801). Their fingerprint is one epoch of correction-arrival phase difference followed by a short filter transient, not a persistent positioning error. This is evidence of a remaining realtime correction-input scheduling boundary, not proof of its root cause.
+
+rust output artifact from this run (not committed; reproducible by the ignored harness):
+path during run: /tmp/mrtk-rs-clas239-full-1115074-1798153281609553382.nmea
+lines=7190 bytes=607569 sha256=df68296a7cb8854f4a4dae07aa4ba51ad924039171eedae850192c67c2743a84
+
+boundary:
+This slice implements the upstream final solution-write/reset semantics for epochs that reach the measurement/AR epilogue, including lack-of-valid-satellites rejection. Paths that fail before measurement acceptance still return early in Rust and do not yet exercise every upstream final-copy/reset path. The remaining one-epoch correction-arrival phase difference is a realtime scheduling artifact/boundary; do not claim exact correction-input scheduler parity even though the early float-transient position divergence is closed.

@@ -20,7 +20,7 @@
 
 ## 我方现状（12-24 校正）
 - mrtk-rtksvr 已非骨架：time-tag file replay、多流同步、server-thread 输入 decode、SBF/BINEX/RTCM 导航与观测消费、realtime SPP/PPP/PPP-RTK persistent shell、CLAS/MADOCA correction ingress 与 NMEA RMC/GGA primary output 已落地
-- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（同 lane correction age/RMC speed 3595/3595 exact）
+- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（quality/nsat/RMC speed 3595/3595 exact，early transient display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）
 - 主要缺口转为输出管理（`.stat`/extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
 
 ## 分期实施
@@ -467,7 +467,7 @@
 原条目：
 1. obs+corr 双流时间对齐（L6/CLAS 流——mrtk-clas decode 已在）
 2. 多 channel（2ch merge 变体前提）
-验收：rtkrcv_rt_clas 等价物——upstream 参考判据对照。**12-24 已落地**：`golden_rtksvr_clas239_full_utest.rs` full-hour x10 official matrix PASS，3595/3595 epoch sequence+quality 与 captured upstream exact；残余 output/transient 小差异转独立任务
+验收：rtkrcv_rt_clas 等价物——upstream 参考判据对照。**12-24 已落地并收口 transient/nsat**：`golden_rtksvr_clas239_full_utest.rs` full-hour x10 official matrix PASS，quality/nsat/RMC speed 3595/3595 exact，160030-160137 transient 67/67 display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；残余仅 161742 one-epoch correction-arrival scheduling boundary 与 extended output 面
 
 ### P3——输出管理+console 功能面
 1. `.stat` 输出+小时切档（sat_usage official checks 的必要前件）

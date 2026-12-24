@@ -1153,11 +1153,18 @@ impl RtkSvr {
         let engine = self.ppprtk_engine.as_ref().unwrap();
         let correction_age = ppprtk_correction_age(obs, &self.nav_ssr_ch, nch);
         if engine.sol.stat == mrtk_ppprtk::engine::SOLQ_NONE {
-            /* fidelity: upstream writes the SSR age in the PPP-RTK epilogue even
-            when the measurement update fails; only the status/refid fall back. */
+            /* fidelity: when the PPP-RTK final solution-write epilogue is
+            reached, upstream exposes the SSR age and pre-reset filter position
+            even for a failed measurement epoch; only the status/refid fall back.
+            Early correction-retrieval returns never reach that epilogue and keep
+            the SPP seed position. */
             self.sol.age = correction_age;
             self.sol.ns =
                 ppprtk_failed_solution_ns(self.sol.ns, engine.sol_ns_from_measurement_update());
+            if engine.sol_position_written() {
+                self.sol.rr = ppprtk_solution_rr_with_position(self.sol.rr, &engine.sol.rr);
+                self.sol.qr = engine.sol.qr;
+            }
             self.sol.stat = single_stat;
             return true;
         }
