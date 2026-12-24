@@ -124,6 +124,11 @@
 - 下一刀最小 red-green：`mrtk-ppp` 的 `const_iono_corr` core + prefit integration。upstream extern 可用 direct synthetic probe 精确比对 nv/v/H/var/bsys 与 gates；`ionocorr=off` 车道不变
 - 后续次序：generic SSR positioning primitives → realtime PMODE_PPP shell/conversion/prev_qr → SBF L6D+L6E MADOCA PPP-AR/IONO end-to-end；LG290P float oracle 另需 IFLC PPP combination，不作为第一 realtime oracle
 
+**P2 realtime QGC/RTCM multisystem decode 前排状态（12-24）**：
+- LG290P embedded RTCM 所需的 Galileo/SBAS/QZSS/IRN MSM4-7 dispatch、MSM compact-cell cursor、BDS/QZSS/Galileo ephemeris decode 与 Galileo F/NAV second-set storage 已按 upstream 对齐
+- 真实 byte oracle：MSM epoch fixture 只返 1 个 ret1、`obs.n=48` 且 key code/P/L/D 精确；三帧 ephemeris fixture 覆盖 BDS sat106/QZSS sat97/Galileo sat62；whole-file scan ret2=126 与 upstream C oracle 完全一致
+- 剩余：persistent realtime PPP shell 数值 oracle、early SPP usable-satellite/ephemeris-selection parity、IFLC 官方 lane
+
 **P2 第四十刀状态（12-24 realtime satposs SSR transmission-time integration 落地）**：
 - `mrtk-models::ssrpos::satposs_ssr` 新增 upstream `satposs` SSR lane orchestration：扫描前五个 engine slots 的首个非零 pseudorange，`obs.time-pr/c` 初估 transmission time，先求 broadcast clock 再二次平移 evaluation epoch，最后调用既有 `satpos_ssr`；service clock 为 0 时按 upstream fallback 重取 final broadcast clock、`dts drift=0`、variance=`STD_BRDCCLK²=900`
 - `ephclk_rt` 覆盖 GPS/GAL/QZS/BDS/IRN broadcast polynomial clock 与 GLONASS `geph2clk`；ephemeris selection 固定用 observation epoch `teph`，GLONASS `|taun|>1` corrupt-clock gate 与 upstream 一致。SBAS clock lane 仍明排除

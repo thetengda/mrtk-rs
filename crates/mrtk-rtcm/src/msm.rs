@@ -22,10 +22,13 @@ pub const LLI_SLIP: u8 = 0x01;
 pub const LLI_HALFC: u8 = 0x02;
 
 pub const SYS_GPS: i32 = 1;
+pub const SYS_SBS: i32 = 2;
 pub const SYS_GLO: i32 = 4;
 pub const SYS_GAL: i32 = 8;
-pub const SYS_CMP: i32 = 32;
 pub const SYS_QZS: i32 = 16;
+pub const SYS_CMP: i32 = 32;
+pub const SYS_IRN: i32 = 64;
+pub const SYS_BD2: i32 = 0x100;
 
 // observation codes (subset — upstream mrtk_const.h values)
 pub const CODE_NONE: u8 = 0;
@@ -58,10 +61,10 @@ pub fn sigplan_default() -> SigPlan {
     p.freq_num[1] = [1, 2, 0, 0, 0, 0, 0]; // GLO G1/G2
     p.freq_num[2] = [1, 5, 7, 6, 8, 0, 0]; // GAL E1/E5a/E5b/E6/E5ab
     p.freq_num[3] = [1, 5, 2, 6, 0, 0, 0]; // QZS L1/L5/L2/L6
-    p.freq_num[4] = [1, 5, 0, 0, 0, 0, 0]; // SBS
-    p.freq_num[5] = [2, 6, 7, 5, 0, 0, 0]; // CMP B1/B3/B2i/B2a (v1 upstream order check pending)
-    p.freq_num[6] = [1, 5, 0, 0, 0, 0, 0]; // IRN
-    p.freq_num[7] = [2, 6, 7, 5, 0, 0, 0]; // BD2
+    p.freq_num[4] = [1, 5, 0, 0, 0, 0, 0]; // SBS L1/L5
+    p.freq_num[5] = [2, 6, 7, 1, 5, 8, 0]; // BDS B1I/B3/B2b/B1C/B2a/B2ab
+    p.freq_num[6] = [5, 9, 0, 0, 0, 0, 0]; // IRN L5/S
+    p.freq_num[7] = [2, 6, 7, 0, 0, 0, 0]; // BD2 B1I/B3/B2I
     p
 }
 
@@ -71,26 +74,67 @@ fn sigplan_row(sys: i32) -> usize {
         SYS_GLO => 1,
         SYS_GAL => 2,
         SYS_QZS => 3,
+        SYS_SBS => 4,
         SYS_CMP => 5,
+        SYS_IRN => 6,
+        SYS_BD2 => 7,
         _ => usize::MAX,
     }
 }
 
-/// fidelity: apply_pppsig GPS selection — slot i gets freq_num of the selection
-/// (from the default table, so selections do not stack)
+/// fidelity: apply_pppsig — slot i gets the frequency number of each selected
+/// per-constellation PPP signal plan (from the default table, so selections
+/// do not stack)
 pub fn apply_pppsig(plan: &mut SigPlan, pppsig: &[i32; 5]) {
     if !plan.set {
         *plan = sigplan_default();
     }
-    let fn_l1l2 = [1, 2, 0, 0, 0, 0, 0];
-    let fn_l1l5 = [1, 5, 0, 0, 0, 0, 0];
-    let fn_l1l2l5 = [1, 2, 5, 0, 0, 0, 0];
-    let sel = match pppsig[0] {
-        1 => fn_l1l5,
-        2 => fn_l1l2l5,
-        _ => fn_l1l2,
-    };
-    plan.freq_num[0] = sel;
+    const L1L2: [i32; MAXFREQ] = [1, 2, 0, 0, 0, 0, 0];
+    const L1L5: [i32; MAXFREQ] = [1, 5, 0, 0, 0, 0, 0];
+    const L1L2L5: [i32; MAXFREQ] = [1, 2, 5, 0, 0, 0, 0];
+    const L1L5L2: [i32; MAXFREQ] = [1, 5, 2, 0, 0, 0, 0];
+    const E1E5A: [i32; MAXFREQ] = [1, 5, 0, 0, 0, 0, 0];
+    const E1E5B: [i32; MAXFREQ] = [1, 7, 0, 0, 0, 0, 0];
+    const E1E6: [i32; MAXFREQ] = [1, 6, 0, 0, 0, 0, 0];
+    const E1E5AE5BE6: [i32; MAXFREQ] = [1, 5, 7, 6, 0, 0, 0];
+    const E1E5AE6E5B: [i32; MAXFREQ] = [1, 5, 6, 7, 0, 0, 0];
+    const B1B3: [i32; MAXFREQ] = [2, 6, 0, 0, 0, 0, 0];
+    const B1B2I: [i32; MAXFREQ] = [2, 7, 0, 0, 0, 0, 0];
+    const B1B2A: [i32; MAXFREQ] = [2, 5, 0, 0, 0, 0, 0];
+    const B1B3B2I: [i32; MAXFREQ] = [2, 6, 7, 0, 0, 0, 0];
+    const B1B3B2A: [i32; MAXFREQ] = [2, 6, 5, 0, 0, 0, 0];
+    match pppsig[0] {
+        0 => set_obsdef(plan, SYS_GPS, &L1L2),
+        1 => set_obsdef(plan, SYS_GPS, &L1L5),
+        2 => set_obsdef(plan, SYS_GPS, &L1L2L5),
+        _ => {}
+    }
+    match pppsig[1] {
+        0 => set_obsdef(plan, SYS_QZS, &L1L5),
+        1 => set_obsdef(plan, SYS_QZS, &L1L2),
+        2 => set_obsdef(plan, SYS_QZS, &L1L5L2),
+        _ => {}
+    }
+    match pppsig[2] {
+        0 => set_obsdef(plan, SYS_GAL, &E1E5A),
+        1 => set_obsdef(plan, SYS_GAL, &E1E5B),
+        2 => set_obsdef(plan, SYS_GAL, &E1E6),
+        3 => set_obsdef(plan, SYS_GAL, &E1E5AE5BE6),
+        4 => set_obsdef(plan, SYS_GAL, &E1E5AE6E5B),
+        _ => {}
+    }
+    match pppsig[3] {
+        0 => set_obsdef(plan, SYS_BD2, &B1B3),
+        1 => set_obsdef(plan, SYS_BD2, &B1B2I),
+        2 => set_obsdef(plan, SYS_BD2, &B1B3B2I),
+        _ => {}
+    }
+    match pppsig[4] {
+        0 => set_obsdef(plan, SYS_CMP, &B1B3),
+        1 => set_obsdef(plan, SYS_CMP, &B1B2A),
+        2 => set_obsdef(plan, SYS_CMP, &B1B3B2A),
+        _ => {}
+    }
 }
 
 /// fidelity: freq_num2freq_idx — slot of the band or -1 when not in the plan
@@ -136,50 +180,138 @@ pub fn code2freq_idx_plan(sys: i32, code: u8, plan: &SigPlan) -> i32 {
     freq_num2freq_idx(sys, code2freq_num(sys, code), plan)
 }
 
+/// fidelity: MSM signal-ID tables, RTCM 10403.3 tables 3.5-91/96/99/102/105/108
+pub const MSM_SIG_GPS: [&str; 32] = [
+    "", "1C", "1P", "1W", "", "", "", "2C", "2P", "2W", "", "", "", "", "2S", "2L", "2X", "", "",
+    "", "", "5I", "5Q", "5X", "", "", "", "", "", "1S", "1L", "1X",
+];
+const MSM_SIG_GLO: [&str; 32] = [
+    "", "1C", "1P", "", "", "", "", "2C", "2P", "", "", "", "", "", "", "", "", "", "", "", "", "",
+    "", "", "", "", "", "", "", "", "", "",
+];
+const MSM_SIG_GAL: [&str; 32] = [
+    "", "1C", "1A", "1B", "1X", "1Z", "", "6C", "6A", "6B", "6X", "6Z", "", "7I", "7Q", "7X", "",
+    "8I", "8Q", "8X", "", "5I", "5Q", "5X", "", "", "", "", "", "", "", "",
+];
+const MSM_SIG_SBS: [&str; 32] = [
+    "", "1C", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "5I", "5Q",
+    "5X", "", "", "", "", "", "", "", "", "",
+];
+const MSM_SIG_QZS: [&str; 32] = [
+    "", "1C", "", "", "", "", "", "", "6S", "6L", "6X", "", "", "", "2S", "2L", "2X", "", "", "",
+    "", "5I", "5Q", "5X", "", "", "", "", "", "1S", "1L", "1X",
+];
 /// fidelity: msm_sig_cmp — ref table 3.5-108 + Amendment 2 B2b (#333)
 const MSM_SIG_CMP: [&str; 32] = [
     "", "2I", "2Q", "2X", "", "", "", "6I", "6Q", "6X", "", "", "", "7I", "7Q", "7X", "", "", "",
     "", "", "5D", "5P", "5X", "7D", "7P", "7Z", "", "", "1D", "1P", "1X",
 ];
-/// fidelity: msm_sig_gps — ref table 3.5-91
-pub const MSM_SIG_GPS: [&str; 32] = [
-    "", "1C", "1P", "1W", "", "", "", "2C", "2P", "2W", "", "", "", "", "2S", "2L", "2X", "", "",
-    "", "", "5I", "5Q", "5X", "", "", "", "", "", "1S", "1L", "1X",
+const MSM_SIG_IRN: [&str; 32] = [
+    "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "5A", "",
+    "", "", "", "", "", "", "", "", "",
 ];
 
-/// code → rinex obs string (v1 subset)
-pub fn code2obs(code: u8) -> &'static str {
-    match code {
-        CODE_L1C => "1C",
-        CODE_L2W => "2W",
-        CODE_L5Q => "5Q",
-        CODE_L2I => "2I",
-        CODE_L7I => "7I",
-        CODE_L7D => "7D",
-        CODE_L7P => "7P",
-        CODE_L7Z => "7Z",
-        _ => "",
+fn msm_sig_table(sys: i32) -> Option<&'static [&'static str; 32]> {
+    match sys {
+        SYS_GPS => Some(&MSM_SIG_GPS),
+        SYS_GLO => Some(&MSM_SIG_GLO),
+        SYS_GAL => Some(&MSM_SIG_GAL),
+        SYS_QZS => Some(&MSM_SIG_QZS),
+        SYS_SBS => Some(&MSM_SIG_SBS),
+        SYS_CMP => Some(&MSM_SIG_CMP),
+        SYS_IRN => Some(&MSM_SIG_IRN),
+        _ => None,
     }
 }
 
-/// fidelity: code2freq GPS (sigplan-free lanes)
-pub fn code2freq(sys: i32, code: u8, fcn: i32) -> f64 {
-    if sys == SYS_GLO {
-        /* fidelity: freq_num2freq GLO branch — band base + dfrq*fcn */
-        return match code2freq_num(sys, code) {
-            1 => 1.60200e9 + 0.56250e6 * fcn as f64,
-            2 => 1.24600e9 + 0.43750e6 * fcn as f64,
+/// fidelity: code2obs — canonical obscodes table lookup
+pub fn code2obs(code: u8) -> &'static str {
+    OBSCODES.get(code as usize).copied().unwrap_or("")
+}
+
+/// fidelity: obs2code — exact RINEX obs-code reverse lookup
+pub fn obs2code(obs: &str) -> u8 {
+    OBSCODES
+        .iter()
+        .position(|&c| !c.is_empty() && c == obs)
+        .map(|i| i as u8)
+        .unwrap_or(CODE_NONE)
+}
+
+fn base_freq(sys: i32, freq_num: i32) -> f64 {
+    const FREQ1: f64 = 1.57542e9;
+    const FREQ2: f64 = 1.22760e9;
+    const FREQ5: f64 = 1.17645e9;
+    const FREQ6: f64 = 1.27875e9;
+    const FREQ7: f64 = 1.20714e9;
+    const FREQ8: f64 = 1.191795e9;
+    const FREQ9: f64 = 2.492028e9;
+    const FREQ1_CMP: f64 = 1.561098e9;
+    const FREQ2_CMP: f64 = 1.20714e9;
+    const FREQ3_CMP: f64 = 1.26852e9;
+    match sys {
+        SYS_GPS | SYS_QZS | SYS_SBS | SYS_GAL => match freq_num {
+            1 => FREQ1,
+            2 if sys != SYS_SBS && sys != SYS_GAL => FREQ2,
+            5 => FREQ5,
+            6 if sys == SYS_QZS || sys == SYS_GAL => FREQ6,
+            7 if sys == SYS_GAL => FREQ7,
+            8 if sys == SYS_GAL => FREQ8,
             _ => 0.0,
-        };
-    }
-    match code {
-        CODE_L1C => 1.57542e9,
-        CODE_L2W => 1.22760e9,
-        CODE_L5Q => 1.17645e9,
-        CODE_L2I => 1.561098e9,
-        CODE_L7I | CODE_L7D | CODE_L7P | CODE_L7Z => 1.20714e9,
+        },
+        SYS_GLO => match freq_num {
+            1 => 1.60200e9,
+            2 => 1.24600e9,
+            3 => 1.202025e9,
+            _ => 0.0,
+        },
+        SYS_CMP | SYS_BD2 => match freq_num {
+            1 if sys == SYS_CMP => FREQ1,
+            2 => FREQ1_CMP,
+            5 if sys == SYS_CMP => FREQ5,
+            6 => FREQ3_CMP,
+            7 => FREQ2_CMP,
+            8 if sys == SYS_CMP => FREQ8,
+            _ => 0.0,
+        },
+        SYS_IRN => match freq_num {
+            5 => FREQ5,
+            9 => FREQ9,
+            _ => 0.0,
+        },
         _ => 0.0,
     }
+}
+
+/// fidelity: freq_num2freq — carrier frequency gated by whether the band has a
+/// slot in the supplied signal plan, with GLONASS FDMA channel offsets
+pub fn freq_num2freq_plan(sys: i32, freq_num: i32, fcn: i32, plan: &SigPlan) -> f64 {
+    if freq_num <= 0 || freq_num2freq_idx(sys, freq_num, plan) < 0 {
+        return 0.0;
+    }
+    if sys == SYS_GLO && !(-7..=6).contains(&fcn) {
+        return 0.0;
+    }
+    let base = base_freq(sys, freq_num);
+    if base == 0.0 {
+        return 0.0;
+    }
+    let dfrq = match (sys, freq_num) {
+        (SYS_GLO, 1) => 0.56250e6,
+        (SYS_GLO, 2) => 0.43750e6,
+        _ => 0.0,
+    };
+    base + dfrq * fcn as f64
+}
+
+/// fidelity: code2freq with an explicit signal plan
+pub fn code2freq_plan(sys: i32, code: u8, fcn: i32, plan: &SigPlan) -> f64 {
+    freq_num2freq_plan(sys, code2freq_num(sys, code), fcn, plan)
+}
+
+/// fidelity: code2freq using the default signal plan (compat seam for tests)
+pub fn code2freq(sys: i32, code: u8, fcn: i32) -> f64 {
+    code2freq_plan(sys, code, fcn, &sigplan_default())
 }
 
 #[derive(Clone, Copy)]
@@ -322,13 +454,32 @@ fn getcodepri(sys: i32, code: u8, _plan: &SigPlan) -> i32 {
         return 0;
     }
     let plist: &[u8] = match (sys, freq_num) {
-        /* fidelity: SIG_PRIORITY_TABLE (mrtk_obs.c) — real upstream code numbers */
-        (SYS_GPS, 1) => &[1, 2, 4, 3, 5, 6, 7, 8], /* 1C/1P/1Y/1W/1M/1N/1S/1L */
-        (SYS_GPS, 2) => &[19, 21, 20, 14, 22, 23, 15, 17, 16, 18], /* 2P/2Y/2W/2C/2M/2N/2D/2L/2S/2X */
-        (SYS_GPS, 5) => &[25, 26, 24],                             /* 5Q/5X/5I */
-        (SYS_CMP, 2) => &[40, 41, 18],                             /* 2I/2Q/2X */
-        (SYS_CMP, 6) => &[42, 43, 33],                             /* 6I/6Q/6X */
-        (SYS_CMP, 7) => &[61, 27, 28, 29], /* 7D/7I/7Q/7X — 7P/7Z absent: priority 0 */
+        /* fidelity: SIG_PRIORITY_TABLE (mrtk_obs.c), ordered high to low */
+        (SYS_GPS, 1) => &[1, 2, 4, 3, 5, 6, 7, 8],
+        (SYS_GPS, 2) => &[19, 21, 20, 14, 22, 23, 15, 17, 16, 18],
+        (SYS_GPS, 5) => &[25, 26, 24],
+        (SYS_GLO, 1) => &[1, 2],
+        (SYS_GLO, 2) => &[14, 19],
+        (SYS_GLO, 3) => &[44, 45, 46],
+        (SYS_GAL, 1) => &[1, 10, 11, 12, 13],
+        (SYS_GAL, 5) => &[25, 26, 24],
+        (SYS_GAL, 7) => &[28, 29, 27],
+        (SYS_GAL, 6) => &[32, 33, 60],
+        (SYS_GAL, 8) => &[38, 39, 37],
+        (SYS_QZS, 1) => &[8, 12, 7, 1, 9],
+        (SYS_QZS, 5) => &[25, 26, 24],
+        (SYS_QZS, 2) => &[17, 18, 16],
+        (SYS_QZS, 6) => &[35, 60, 34],
+        (SYS_SBS, 1) => &[1],
+        (SYS_SBS, 5) => &[24, 25, 26],
+        (SYS_CMP, 2) | (SYS_BD2, 2) => &[40, 41, 18],
+        (SYS_CMP, 6) | (SYS_BD2, 6) => &[42, 43, 33],
+        (SYS_CMP, 7) | (SYS_BD2, 7) => &[61, 27, 28, 29],
+        (SYS_CMP, 1) => &[2, 12, 56],
+        (SYS_CMP, 5) => &[58, 26, 57],
+        (SYS_CMP, 8) => &[65, 39, 64],
+        (SYS_IRN, 5) => &[49, 50, 51, 26],
+        (SYS_IRN, 9) => &[52, 53, 54, 55],
         _ => return 0,
     };
     for (i, c) in plist.iter().enumerate() {
@@ -446,17 +597,23 @@ pub fn decode_msm_head(rtcm: &mut Rtcm, sys: i32) -> Option<(MsmH, i32, i32, usi
 
 /// fidelity: adjday_glot — daily rollover of GLONASS time (v1 simplified to
 /// the same week machinery; GLO lanes land with their consumers)
-fn adjday_glot(rtcm: &mut Rtcm, tod: f64) {
-    let (week, tow) = rtcm.time.time2gpst();
+fn adjday_glot(rtcm: &mut Rtcm, mut tod: f64) {
+    if rtcm.time.sec == 0 {
+        // upstream falls back to cpu time; realtime input seeds NAV-TIME here
+    }
+    /* fidelity: adjday_glot — GLONASS MSM time-of-day is Moscow time
+    (UTC+3); resolve the day rollover in that frame and convert back to GPST */
+    let time = rtcm.time.gpst2utc().timeadd(10800.0);
+    let (week, tow) = time.time2gpst();
     let tod_p = tow % 86400.0;
     let base = tow - tod_p;
-    let mut t = tod;
-    if t < tod_p - 43200.0 {
-        t += 86400.0;
-    } else if t > tod_p + 43200.0 {
-        t -= 86400.0;
+    if tod < tod_p - 43200.0 {
+        tod += 86400.0;
+    } else if tod > tod_p + 43200.0 {
+        tod -= 86400.0;
     }
-    rtcm.time = Gtime::gpst(week, base + t - 10800.0);
+    let time = Gtime::gpst(week, base + tod);
+    rtcm.time = time.timeadd(-10800.0).utc2gpst();
 }
 
 /// fidelity: save_msm_obs — signal id → code → band slot, highest priority wins
@@ -472,40 +629,32 @@ pub fn save_msm_obs(
     rrf: Option<&[f64]>,
     cnr: &[f64],
     lock: &[i32],
+    ex: Option<&[i32]>,
     half: &[i32],
 ) {
+    let plan = rtcm.sigplan.clone();
     let mut code = [CODE_NONE; 32];
     let mut idx = [-1i32; 32];
     for i in 0..h.nsig {
-        let sig = match sys {
-            SYS_GPS => MSM_SIG_GPS[(h.sigs[i] - 1) as usize],
-            SYS_CMP => MSM_SIG_CMP[(h.sigs[i] - 1) as usize],
-            _ => "",
-        };
-        code[i] = match sig {
-            "1C" => CODE_L1C,
-            "2W" => CODE_L2W,
-            "5Q" => CODE_L5Q,
-            "2I" => CODE_L2I,
-            "7I" => CODE_L7I,
-            "7D" => CODE_L7D,
-            "7P" => CODE_L7P,
-            "7Z" => CODE_L7Z,
-            _ => CODE_NONE,
-        };
+        let sig = msm_sig_table(sys)
+            .map(|tbl| tbl[(h.sigs[i] - 1) as usize])
+            .unwrap_or("");
+        code[i] = obs2code(sig);
         idx[i] = if code[i] != CODE_NONE {
-            code2freq_idx_plan(sys, code[i], &rtcm.sigplan)
+            code2freq_idx_plan(sys, code[i], &plan)
         } else {
             -1
         };
     }
-    sigindex(sys, &code[..h.nsig], &mut idx[..h.nsig], &rtcm.sigplan);
+    sigindex(sys, &code[..h.nsig], &mut idx[..h.nsig], &plan);
 
     let mut j = 0usize;
     for i in 0..h.nsat {
         let mut prn = h.sats[i];
         if sys == SYS_QZS {
             prn += 192;
+        } else if sys == SYS_SBS {
+            prn += 119;
         }
         let sat = satno_of(sys, prn);
         let tt = rtcm.obs.data[0].time.timediff(&rtcm.time);
@@ -518,12 +667,35 @@ pub fn save_msm_obs(
         } else {
             -1
         };
+        let mut fcn = 0;
+        if sys == SYS_GLO && sat > 0 {
+            /* fidelity: MSM extended satellite info carries the GLONASS FDMA
+            channel; otherwise fall back to the decoded ephemeris or the learned
+            rtcm->nav.glo_fcn slot, all using upstream's shifted fcn+8 store */
+            fcn = -8;
+            let exfcn = ex.and_then(|e| e.get(i)).copied().unwrap_or(15);
+            let gslot = (prn - 1).max(0) as usize;
+            if exfcn <= 13 {
+                fcn = exfcn - 7;
+                if gslot < rtcm.glo_fcn.len() && rtcm.glo_fcn[gslot] == 0 {
+                    rtcm.glo_fcn[gslot] = (fcn + 8) as u8;
+                }
+            } else if gslot < rtcm.nav_geph.len() && rtcm.nav_geph[gslot].sat == sat {
+                fcn = rtcm.nav_geph[gslot].frq;
+            } else if gslot < rtcm.glo_fcn.len() && rtcm.glo_fcn[gslot] > 0 {
+                fcn = rtcm.glo_fcn[gslot] as i32 - 8;
+            }
+        }
         for k in 0..h.nsig {
             if h.cellmask[k + i * h.nsig] == 0 {
                 continue;
             }
             if sat > 0 && index >= 0 && idx[k] >= 0 {
-                let f = code2freq(sys, code[k], 0);
+                let f = if fcn < -7 {
+                    0.0
+                } else {
+                    code2freq_plan(sys, code[k], fcn, &plan)
+                };
                 let slot = idx[k] as usize;
                 if r[i] != 0.0 && pr[j] > -1e12 {
                     rtcm.obs.data[index as usize].p[slot] = r[i] + pr[j];
@@ -546,6 +718,8 @@ pub fn save_msm_obs(
         }
     }
 }
+
+pub const MAXSAT: usize = 231;
 
 /// canonical upstream satno band layout (subset)
 pub fn satno_of(sys: i32, prn: i32) -> i32 {
@@ -600,6 +774,7 @@ macro_rules! decode_msm_body {
             let mut rrf = [-1e16f64; 64];
             let mut cnr = [0.0f64; 64];
             let mut lock = [0i32; 64];
+            let mut ex = [15i32; 64];
             let mut half = [0i32; 64];
             for j in 0..h.nsat {
                 let rng = getbitu(&rtcm.buff, i, 8);
@@ -609,8 +784,9 @@ macro_rules! decode_msm_body {
                 }
             }
             if $with_rate {
-                for _ in 0..h.nsat {
-                    i += 4; // extended info
+                for j in 0..h.nsat {
+                    ex[j] = getbitu(&rtcm.buff, i, 4) as i32;
+                    i += 4;
                 }
             }
             for j in 0..h.nsat {
@@ -688,10 +864,13 @@ macro_rules! decode_msm_body {
                     Some(&rrf),
                     &cnr,
                     &lock,
+                    Some(&ex),
                     &half,
                 );
             } else {
-                save_msm_obs(rtcm, sys, &h, &r, &pr, &cp, None, None, &cnr, &lock, &half);
+                save_msm_obs(
+                    rtcm, sys, &h, &r, &pr, &cp, None, None, &cnr, &lock, None, &half,
+                );
             }
             rtcm.obsflag = if sync == 0 { 1 } else { 0 };
             if sync != 0 {

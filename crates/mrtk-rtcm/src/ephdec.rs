@@ -21,12 +21,19 @@ const P2_33: f64 = 1.164153218269348E-10;
 const P2_40: f64 = 9.094947017729280E-13;
 const P2_43: f64 = 1.136868377216160E-13;
 const P2_55: f64 = 2.775557561562891E-17;
+const P2_6: f64 = 0.015625;
+const P2_32: f64 = 2.328306436538696E-10;
+const P2_34: f64 = 5.820766091346741E-11;
+const P2_46: f64 = 1.421085471520200E-14;
+const P2_50: f64 = 8.881784197001252E-16;
+const P2_59: f64 = 1.734723475976807E-18;
+const P2_66: f64 = 1.355252715606881E-20;
 
 /// fidelity: sign-extended two-complement bit read
 fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
     let bits = getbitu(buff, pos, len);
     if len < 32 && (bits >> (len - 1)) & 1 != 0 {
-        (bits as i32) - (1i32 << len)
+        ((bits as i64) - (1i64 << len)) as i32
     } else {
         bits as i32
     }
@@ -35,6 +42,9 @@ fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
 pub const SYS_GPS: i32 = 1;
 pub const SYS_SBS: i32 = 2;
 pub const SYS_GLO: i32 = 4;
+pub const SYS_GAL: i32 = 8;
+pub const SYS_QZS: i32 = 16;
+pub const SYS_CMP: i32 = 32;
 
 /// fidelity: getbitg — GLONASS sign-magnitude bits
 pub fn getbitg(buff: &[u8], pos: usize, len: usize) -> f64 {
@@ -60,6 +70,15 @@ pub fn adjgpsweek(week: i32, now: Gtime) -> i32 {
         w = 1560;
     }
     week + (((w as i64) - week as i64 + 1) / 1024 * 1024) as i32
+}
+
+/// fidelity: adjbdtweek — expand the broadcast BDT week against current time
+pub fn adjbdtweek(week: i32, now: Gtime) -> i32 {
+    let (mut w, _) = now.utc2gpst().gpst2bdt().time2bdt();
+    if w < 1 {
+        w = 1;
+    }
+    week + (((w as i64) - week as i64 + 512) / 1024 * 1024) as i32
 }
 
 /// fidelity: test_staid — first/mismatched station id semantics
@@ -289,6 +308,418 @@ pub fn decode_type1020(rtcm: &mut Rtcm) -> i32 {
     } else {
         -1
     }
+}
+
+fn finish_gpslike_eph(rtcm: &mut Rtcm, mut eph: Eph, week: i32, toc: f64, sqrt_a: f64) -> i32 {
+    eph.week = adjgpsweek(week, timeget());
+    if rtcm.time.sec == 0 {
+        rtcm.time = timeget().utc2gpst();
+    }
+    let tt = Gtime::gpst(eph.week, eph.toes).timediff(&rtcm.time);
+    if tt < -302400.0 {
+        eph.week += 1;
+    } else if tt >= 302400.0 {
+        eph.week -= 1;
+    }
+    eph.toe = Gtime::gpst(eph.week, eph.toes);
+    eph.toc = Gtime::gpst(eph.week, toc);
+    eph.ttr = rtcm.time;
+    eph.a = sqrt_a * sqrt_a;
+    let idx = (eph.sat - 1) as usize;
+    if !rtcm.opt.contains("-EPHALL")
+        && idx < rtcm.nav_eph.len()
+        && eph.iode == rtcm.nav_eph[idx].iode
+        && eph.iodc == rtcm.nav_eph[idx].iodc
+    {
+        return 0;
+    }
+    rtcm.nav_eph[idx] = eph;
+    rtcm.ephsat = eph.sat;
+    rtcm.ephset = 0;
+    2
+}
+
+/// fidelity: decode_type1044 — QZSS ephemeris
+pub fn decode_type1044(rtcm: &mut Rtcm) -> i32 {
+    let mut eph = Eph::default();
+    let mut i = 24 + 12usize;
+    if i + 473 > rtcm.len * 8 {
+        return -1;
+    }
+    let prn = getbitu(&rtcm.buff, i, 4) as i32 + 192;
+    i += 4;
+    let toc = getbitu(&rtcm.buff, i, 16) as f64 * 16.0;
+    i += 16;
+    eph.f2 = getbits(&rtcm.buff, i, 8) as f64 * P2_55;
+    i += 8;
+    eph.f1 = getbits(&rtcm.buff, i, 16) as f64 * P2_43;
+    i += 16;
+    eph.f0 = getbits(&rtcm.buff, i, 22) as f64 * P2_31;
+    i += 22;
+    eph.iode = getbitu(&rtcm.buff, i, 8) as i32;
+    i += 8;
+    eph.crs = getbits(&rtcm.buff, i, 16) as f64 * P2_5;
+    i += 16;
+    eph.deln = getbits(&rtcm.buff, i, 16) as f64 * P2_43 * SC2RAD;
+    i += 16;
+    eph.m0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cuc = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.e = getbitu(&rtcm.buff, i, 32) as f64 * P2_33;
+    i += 32;
+    eph.cus = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    let sqrt_a = getbitu(&rtcm.buff, i, 32) as f64 * P2_19;
+    i += 32;
+    eph.toes = getbitu(&rtcm.buff, i, 16) as f64 * 16.0;
+    i += 16;
+    eph.cic = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.omg0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cis = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.i0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.crc = getbits(&rtcm.buff, i, 16) as f64 * P2_5;
+    i += 16;
+    eph.omg = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.omgd = getbits(&rtcm.buff, i, 24) as f64 * P2_43 * SC2RAD;
+    i += 24;
+    eph.idot = getbits(&rtcm.buff, i, 14) as f64 * P2_43 * SC2RAD;
+    i += 14;
+    eph.code = getbitu(&rtcm.buff, i, 2) as i32;
+    i += 2;
+    let week = getbitu(&rtcm.buff, i, 10) as i32;
+    i += 10;
+    eph.sva = getbitu(&rtcm.buff, i, 4) as i32;
+    i += 4;
+    eph.svh = getbitu(&rtcm.buff, i, 6) as i32;
+    i += 6;
+    eph.tgd[0] = getbits(&rtcm.buff, i, 8) as f64 * P2_31;
+    i += 8;
+    eph.iodc = getbitu(&rtcm.buff, i, 10) as i32;
+    i += 10;
+    eph.fit = if getbitu(&rtcm.buff, i, 1) != 0 {
+        0.0
+    } else {
+        2.0
+    };
+    let sat = crate::msm::satno_of(SYS_QZS, prn);
+    if sat == 0 {
+        return -1;
+    }
+    eph.sat = sat;
+    eph.type_ = 0;
+    eph.flag = 1;
+    finish_gpslike_eph(rtcm, eph, week, toc, sqrt_a)
+}
+
+/// fidelity: decode_type1045 — Galileo F/NAV ephemeris
+pub fn decode_type1045(rtcm: &mut Rtcm) -> i32 {
+    if rtcm.opt.contains("-GALINAV") {
+        return 0;
+    }
+    let mut eph = Eph::default();
+    let mut i = 24 + 12usize;
+    if i + 484 > rtcm.len * 8 {
+        return -1;
+    }
+    let prn = getbitu(&rtcm.buff, i, 6) as i32;
+    i += 6;
+    let week = getbitu(&rtcm.buff, i, 12) as i32;
+    i += 12;
+    eph.iode = getbitu(&rtcm.buff, i, 10) as i32;
+    i += 10;
+    eph.sva = getbitu(&rtcm.buff, i, 8) as i32;
+    i += 8;
+    eph.idot = getbits(&rtcm.buff, i, 14) as f64 * P2_43 * SC2RAD;
+    i += 14;
+    let toc = getbitu(&rtcm.buff, i, 14) as f64 * 60.0;
+    i += 14;
+    eph.f2 = getbits(&rtcm.buff, i, 6) as f64 * P2_59;
+    i += 6;
+    eph.f1 = getbits(&rtcm.buff, i, 21) as f64 * P2_46;
+    i += 21;
+    eph.f0 = getbits(&rtcm.buff, i, 31) as f64 * P2_34;
+    i += 31;
+    eph.crs = getbits(&rtcm.buff, i, 16) as f64 * P2_5;
+    i += 16;
+    eph.deln = getbits(&rtcm.buff, i, 16) as f64 * P2_43 * SC2RAD;
+    i += 16;
+    eph.m0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cuc = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.e = getbitu(&rtcm.buff, i, 32) as f64 * P2_33;
+    i += 32;
+    eph.cus = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    let sqrt_a = getbitu(&rtcm.buff, i, 32) as f64 * P2_19;
+    i += 32;
+    eph.toes = getbitu(&rtcm.buff, i, 14) as f64 * 60.0;
+    i += 14;
+    eph.cic = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.omg0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cis = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.i0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.crc = getbits(&rtcm.buff, i, 16) as f64 * P2_5;
+    i += 16;
+    eph.omg = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.omgd = getbits(&rtcm.buff, i, 24) as f64 * P2_43 * SC2RAD;
+    i += 24;
+    eph.tgd[0] = getbits(&rtcm.buff, i, 10) as f64 * P2_32;
+    i += 10;
+    let e5a_hs = getbitu(&rtcm.buff, i, 2) as i32;
+    i += 2;
+    let e5a_dvs = getbitu(&rtcm.buff, i, 1) as i32;
+    i += 1;
+    let _rsv = getbitu(&rtcm.buff, i, 7);
+    let sat = crate::msm::satno_of(SYS_GAL, prn);
+    if sat == 0 {
+        return -1;
+    }
+    eph.sat = sat;
+    eph.type_ = 1;
+    eph.week = week + 1024;
+    if rtcm.time.sec == 0 {
+        rtcm.time = timeget().utc2gpst();
+    }
+    let tt = Gtime::gpst(eph.week, eph.toes).timediff(&rtcm.time);
+    if tt < -302400.0 {
+        eph.week += 1;
+    } else if tt >= 302400.0 {
+        eph.week -= 1;
+    }
+    eph.toe = Gtime::gpst(eph.week, eph.toes);
+    eph.toc = Gtime::gpst(eph.week, toc);
+    eph.ttr = rtcm.time;
+    eph.a = sqrt_a * sqrt_a;
+    eph.svh = (e5a_hs << 4) + (e5a_dvs << 3);
+    eph.code = (1 << 1) + (1 << 8);
+    eph.iodc = eph.iode;
+    let idx = (sat - 1) as usize + crate::msm::MAXSAT;
+    if !rtcm.opt.contains("-EPHALL")
+        && idx < rtcm.nav_eph.len()
+        && eph.iode == rtcm.nav_eph[idx].iode
+    {
+        return 0;
+    }
+    rtcm.nav_eph[idx] = eph;
+    rtcm.ephsat = sat;
+    rtcm.ephset = 1;
+    2
+}
+
+/// fidelity: decode_type1046 — Galileo I/NAV ephemeris
+pub fn decode_type1046(rtcm: &mut Rtcm) -> i32 {
+    if rtcm.opt.contains("-GALFNAV") {
+        return 0;
+    }
+    let mut eph = Eph::default();
+    let mut i = 24 + 12usize;
+    if i + 492 > rtcm.len * 8 {
+        return -1;
+    }
+    let prn = getbitu(&rtcm.buff, i, 6) as i32;
+    i += 6;
+    let week = getbitu(&rtcm.buff, i, 12) as i32;
+    i += 12;
+    eph.iode = getbitu(&rtcm.buff, i, 10) as i32;
+    i += 10;
+    eph.sva = getbitu(&rtcm.buff, i, 8) as i32;
+    i += 8;
+    eph.idot = getbits(&rtcm.buff, i, 14) as f64 * P2_43 * SC2RAD;
+    i += 14;
+    let toc = getbitu(&rtcm.buff, i, 14) as f64 * 60.0;
+    i += 14;
+    eph.f2 = getbits(&rtcm.buff, i, 6) as f64 * P2_59;
+    i += 6;
+    eph.f1 = getbits(&rtcm.buff, i, 21) as f64 * P2_46;
+    i += 21;
+    eph.f0 = getbits(&rtcm.buff, i, 31) as f64 * P2_34;
+    i += 31;
+    eph.crs = getbits(&rtcm.buff, i, 16) as f64 * P2_5;
+    i += 16;
+    eph.deln = getbits(&rtcm.buff, i, 16) as f64 * P2_43 * SC2RAD;
+    i += 16;
+    eph.m0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cuc = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.e = getbitu(&rtcm.buff, i, 32) as f64 * P2_33;
+    i += 32;
+    eph.cus = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    let sqrt_a = getbitu(&rtcm.buff, i, 32) as f64 * P2_19;
+    i += 32;
+    eph.toes = getbitu(&rtcm.buff, i, 14) as f64 * 60.0;
+    i += 14;
+    eph.cic = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.omg0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cis = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.i0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.crc = getbits(&rtcm.buff, i, 16) as f64 * P2_5;
+    i += 16;
+    eph.omg = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.omgd = getbits(&rtcm.buff, i, 24) as f64 * P2_43 * SC2RAD;
+    i += 24;
+    eph.tgd[0] = getbits(&rtcm.buff, i, 10) as f64 * P2_32;
+    i += 10;
+    eph.tgd[1] = getbits(&rtcm.buff, i, 10) as f64 * P2_32;
+    i += 10;
+    let e5b_hs = getbitu(&rtcm.buff, i, 2) as i32;
+    i += 2;
+    let e5b_dvs = getbitu(&rtcm.buff, i, 1) as i32;
+    i += 1;
+    let e1_hs = getbitu(&rtcm.buff, i, 2) as i32;
+    i += 2;
+    let e1_dvs = getbitu(&rtcm.buff, i, 1) as i32;
+    let sat = crate::msm::satno_of(SYS_GAL, prn);
+    if sat == 0 {
+        return -1;
+    }
+    eph.sat = sat;
+    eph.type_ = 0;
+    eph.week = week + 1024;
+    if rtcm.time.sec == 0 {
+        rtcm.time = timeget().utc2gpst();
+    }
+    let tt = Gtime::gpst(eph.week, eph.toes).timediff(&rtcm.time);
+    if tt < -302400.0 {
+        eph.week += 1;
+    } else if tt >= 302400.0 {
+        eph.week -= 1;
+    }
+    eph.toe = Gtime::gpst(eph.week, eph.toes);
+    eph.toc = Gtime::gpst(eph.week, toc);
+    eph.ttr = rtcm.time;
+    eph.a = sqrt_a * sqrt_a;
+    eph.svh = (e5b_hs << 7) + (e5b_dvs << 6) + (e1_hs << 1) + e1_dvs;
+    eph.code = (1 << 0) + (1 << 2) + (1 << 9);
+    eph.iodc = eph.iode;
+    let idx = (sat - 1) as usize;
+    if !rtcm.opt.contains("-EPHALL")
+        && idx < rtcm.nav_eph.len()
+        && eph.iode == rtcm.nav_eph[idx].iode
+    {
+        return 0;
+    }
+    rtcm.nav_eph[idx] = eph;
+    rtcm.ephsat = sat;
+    rtcm.ephset = 0;
+    2
+}
+
+/// fidelity: decode_type1042/63 — BeiDou ephemeris
+pub fn decode_type1042(rtcm: &mut Rtcm) -> i32 {
+    let mut eph = Eph::default();
+    let mut i = 24 + 12usize;
+    if i + 499 > rtcm.len * 8 {
+        return -1;
+    }
+    let prn = getbitu(&rtcm.buff, i, 6) as i32;
+    i += 6;
+    let week = getbitu(&rtcm.buff, i, 13) as i32;
+    i += 13;
+    eph.sva = getbitu(&rtcm.buff, i, 4) as i32;
+    i += 4;
+    eph.idot = getbits(&rtcm.buff, i, 14) as f64 * P2_43 * SC2RAD;
+    i += 14;
+    eph.iode = getbitu(&rtcm.buff, i, 5) as i32;
+    i += 5;
+    let toc = getbitu(&rtcm.buff, i, 17) as f64 * 8.0;
+    i += 17;
+    eph.f2 = getbits(&rtcm.buff, i, 11) as f64 * P2_66;
+    i += 11;
+    eph.f1 = getbits(&rtcm.buff, i, 22) as f64 * P2_50;
+    i += 22;
+    eph.f0 = getbits(&rtcm.buff, i, 24) as f64 * P2_33;
+    i += 24;
+    eph.iodc = getbitu(&rtcm.buff, i, 5) as i32;
+    i += 5;
+    eph.crs = getbits(&rtcm.buff, i, 18) as f64 * P2_6;
+    i += 18;
+    eph.deln = getbits(&rtcm.buff, i, 16) as f64 * P2_43 * SC2RAD;
+    i += 16;
+    eph.m0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cuc = getbits(&rtcm.buff, i, 18) as f64 * P2_31;
+    i += 18;
+    eph.e = getbitu(&rtcm.buff, i, 32) as f64 * P2_33;
+    i += 32;
+    eph.cus = getbits(&rtcm.buff, i, 18) as f64 * P2_31;
+    i += 18;
+    let sqrt_a = getbitu(&rtcm.buff, i, 32) as f64 * P2_19;
+    i += 32;
+    eph.toes = getbitu(&rtcm.buff, i, 17) as f64 * 8.0;
+    i += 17;
+    eph.cic = getbits(&rtcm.buff, i, 18) as f64 * P2_31;
+    i += 18;
+    eph.omg0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cis = getbits(&rtcm.buff, i, 18) as f64 * P2_31;
+    i += 18;
+    eph.i0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.crc = getbits(&rtcm.buff, i, 18) as f64 * P2_6;
+    i += 18;
+    eph.omg = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.omgd = getbits(&rtcm.buff, i, 24) as f64 * P2_43 * SC2RAD;
+    i += 24;
+    eph.tgd[0] = getbits(&rtcm.buff, i, 10) as f64 * 1E-10;
+    i += 10;
+    eph.tgd[1] = getbits(&rtcm.buff, i, 10) as f64 * 1E-10;
+    i += 10;
+    eph.svh = getbitu(&rtcm.buff, i, 1) as i32;
+    let sat = crate::msm::satno_of(SYS_CMP, prn);
+    if sat == 0 {
+        return -1;
+    }
+    eph.sat = sat;
+    eph.type_ = if (6..=58).contains(&prn) { 0 } else { 1 };
+    eph.week = adjbdtweek(week, timeget());
+    if rtcm.time.sec == 0 {
+        rtcm.time = timeget().utc2gpst();
+    }
+    let tt = Gtime::bdt(eph.week, eph.toes)
+        .bdt2gpst()
+        .timediff(&rtcm.time);
+    if tt < -302400.0 {
+        eph.week += 1;
+    } else if tt >= 302400.0 {
+        eph.week -= 1;
+    }
+    eph.toe = Gtime::bdt(eph.week, eph.toes).bdt2gpst();
+    eph.toc = Gtime::bdt(eph.week, toc).bdt2gpst();
+    eph.ttr = rtcm.time;
+    eph.a = sqrt_a * sqrt_a;
+    let idx = (sat - 1) as usize;
+    if !rtcm.opt.contains("-EPHALL")
+        && idx < rtcm.nav_eph.len()
+        && eph.toe.timediff(&rtcm.nav_eph[idx].toe) == 0.0
+        && eph.iode == rtcm.nav_eph[idx].iode
+        && eph.iodc == rtcm.nav_eph[idx].iodc
+    {
+        return 0;
+    }
+    rtcm.nav_eph[idx] = eph;
+    rtcm.ephset = 0;
+    rtcm.ephsat = sat;
+    2
 }
 
 /// fidelity: decode_type1033 — receiver + antenna descriptor

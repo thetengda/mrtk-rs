@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## QGC embedded RTCM multisystem MSM/ephemeris decode fidelity（12-24——realtime PPP shell 前排落地）
+
+- MSM dispatch 补齐 upstream Galileo/SBAS/QZSS/IRN 1094-1137 与既有 GPS/GLO/BDS lane；LG290P 一个 epoch 的真实帧序 `1127,1127,1077,1087,1097,1117` 只有末帧 QZSS sync=0 时返回 ret1，与 upstream byte-oracle 一致
+- MSM compact cell indexing fidelity 修复：upstream `if (!cellmask) continue` 不推进 compacted-cell cursor；Rust 原先对 absent cell 也 `j++`，导致多系统混排时 pseudorange/carrier/Doppler 错列。真实 1953-byte fixture oracle：ret1、`obs.n=48`、BDS/GPS/GLO/GAL/QZS code slots 与 GPS PRN4 P/L/D 均通过
+- RTCM ephemeris decode 补齐 upstream type1042/63 BDS、1044 QZSS、1045 Galileo F/NAV、1046 Galileo I/NAV；signed bit extraction、BDT week conversion、Galileo F/NAV second ephemeris-set storage 与 current/previous replacement 语义贯通。Rust whole-file QGC scan ret2 count 与 upstream `input_qgc` oracle 均为 126
+- upstream unique-ephemeris oracle：118 total = GPS32/GLO24/GAL25/QZS3/BDS34；206-byte three-frame regression fixture 对 BDS sat106、QZSS sat97、Galileo sat62 的 week/toe/toc/A/f0/f1/tgd 显示精度逐项断言
+- QGC embedded ephemeris mirror 连锁修复：Galileo F/NAV copy source 现在包含 second ephemeris-set offset，不再把 set1 coverage 错读成 empty set0
+- conservation/final local verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 396 passed）；aligned raw rover+CLAS replay regression 包含在 workspace suite 内守恒
+- 本刀范围只覆盖 RTCM/MSM/ephemeris input fidelity；realtime persistent PPP shell、upstream LG290P solution oracle 数值收口、ephemeris selection/SPP early-ns 差异仍后续
+
 ## realtime satposs SSR transmission-time integration fidelity（12-24——task66/第四十刀落地）
 
 - `mrtk-models::ssrpos::satposs_ssr` 落地 upstream `satposs` SSR orchestration：首个非零 pseudorange（前五 engine slots）→`obs.time-pr/c` transmission estimate→broadcast clock correction→`satpos_ssr`。service clock 为 0 时按 upstream fallback 使用 final broadcast clock、drift=0、`STD_BRDCCLK²=900` variance

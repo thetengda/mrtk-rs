@@ -917,8 +917,8 @@ impl RtkSvr {
                                     *dst = src;
                                 }
                             } else if sat > 0 {
-                                let src_idx = (sat - 1) as usize;
-                                let dst_idx = src_idx + MAXSAT * set.max(0) as usize;
+                                let src_idx = (sat - 1) as usize + MAXSAT * set.max(0) as usize;
+                                let dst_idx = src_idx;
                                 if let (Some(&src), Some(dst)) = (
                                     self.qgc[index].rtcm.nav_eph.get(src_idx),
                                     self.raw[index].nav_eph.get_mut(dst_idx),

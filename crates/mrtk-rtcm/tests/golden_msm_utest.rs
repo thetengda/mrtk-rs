@@ -444,3 +444,50 @@ mod bds_b2b {
         }
     }
 }
+
+/// fidelity oracle: one real LG290P MSM7 epoch carrying BDS/GPS/GLO/GAL/QZS.
+/// Upstream decode_rtcm3 emits the completed epoch only when the final QZSS
+/// MSM sync=0 arrives; missing Galileo/QZSS dispatch leaves obs.n nonzero but
+/// never returns ret=1.
+#[test]
+fn golden_lg290p_msm7_multisystem_epoch() {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/lg290p_msm_epoch.rtcm3"),
+    )
+    .unwrap();
+    let mut rtcm = Rtcm::default();
+    rtcm.time = Gtime {
+        sec: 1796365200,
+        frac: 0.0,
+    };
+    let mut rets = Vec::new();
+    for &b in &bytes {
+        let ret = input_rtcm3(&mut rtcm, b);
+        if ret != 0 {
+            rets.push(ret);
+        }
+    }
+    assert_eq!(rets, vec![1], "upstream returns one completed rover epoch");
+    assert_eq!(rtcm.obs.n, 48);
+
+    let row = |sat: i32| {
+        (0..rtcm.obs.n)
+            .map(|i| rtcm.obs.data[i])
+            .find(|d| d.sat == sat)
+            .unwrap_or_else(|| panic!("sat {sat}"))
+    };
+    assert_eq!(&row(106).code[..3], &[40, 42, 61], "BDS B1I/B3I/B2b");
+    assert_eq!(&row(4).code[..3], &[1, 18, 25], "GPS L1/L2X/L5");
+    assert_eq!(&row(38).code[..2], &[1, 14], "GLO G1/G2C");
+    assert_eq!(&row(63).code[..4], &[1, 25, 28, 32], "GAL E1/E5a/E5b/E6");
+    assert_eq!(&row(97).code[..3], &[1, 25, 18], "QZS L1/L5/L2X");
+
+    let g4 = row(4);
+    assert!((g4.p[0] - 23008004.109).abs() < 1e-3);
+    assert!((g4.p[1] - 23008004.633).abs() < 1e-3);
+    assert!((g4.l[0] - 120907908.916).abs() < 1e-3);
+    assert!((g4.l[1] - 94213994.778).abs() < 1e-3);
+    assert!((g4.d[0] + 1913.207).abs() < 1e-3);
+    assert!((g4.d[1] + 1490.771).abs() < 1e-3);
+    assert!(row(38).l[0] != 0.0 && row(38).l[1] != 0.0);
+}
