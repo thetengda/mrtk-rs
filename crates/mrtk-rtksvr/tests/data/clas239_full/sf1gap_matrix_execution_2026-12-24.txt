@@ -1,0 +1,39 @@
+rust rtkrcv_rt_clas_sf1gap execution evidence
+date: 2026-12-24
+test: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas_sf1gap_utest -- --ignored --nocapture
+result: PASS in 135.12 s wall time
+
+fixture generation:
+- source 2019239Q.l6 sha256=9617fa4c03e700e6d0671323a3d3a3537dadedf001a2601bfe6d1f72debedc15
+- generated 2019239Q_sf1gap.l6 sha256=b43d80cfac928b59f2febb0a91726fda6c827f7c3f2f6572ac283dba703d8b79
+- copied .tag sha256=52042ec93aee1234925edd02c77b546f5c0c9728a0e85003b347dfca987ca305, same as source .tag
+- generated fixture hash exactly matches the upstream-style probe artifact hash recorded for scripts/tests/make_clas_sf1_gap.py
+- event schedule: 12 events, PRN 193, ST1 TOW 230400 then every 300 s through 233700; five consecutive 250-byte frames zero-filled in place
+
+official matrix gates:
+- GGA rows=3594; quality-keyed epochs=3594
+- upstream line-count gate threshold 2700 (90% of reference 3000): PASS
+- evaluated gap events=3; failed=0; max single/missing=0
+  T=60300 single+missing=0 refix=yes
+  T=60600 single+missing=0 refix=yes
+  T=60900 single+missing=0 refix=yes
+
+Rust output artifact from this execution:
+path: /tmp/mrtk-rs-clas239-sf1gap-1120683-1798154283127801803.nmea
+lines=7188 bytes=607810 sha256=dce4ff18466bd4d04cce29a3ee2894dce1d682f2ee9d91f6ae3e6b36fc1fbdbf
+
+captured upstream/Rust primary-output comparison:
+- common keyed RMC+GGA rows 7188/7188; no missing keyed primary rows
+- GGA full lines byte-identical 2521/3594; RMC full lines byte-identical 2545/3594
+- GGA quality exact 3557/3594; nsat exact 3563/3594; correction age exact 3564/3594; refid exact 3563/3594
+- RMC speed exact 3594/3594
+- after 164205, quality/nsat/correction age are 1076/1076 exact through end of data
+- all-epoch position residual mean horizontal 5.200 mm, max horizontal 1.060 m, max3d 2.560 m; these maxima include early burst/startup Single epochs and the +2400 catch-up transition
+- both-fixed residual mean horizontal 1.258 mm, max horizontal 15.332 mm, max3d 33.490 mm; max horizontal is the 164205-164207 short post-transition transient, while max3d is a 33 mm vertical display difference at 164502 inside the first evaluated gap window
+- late fixed tail 165000-165959: mean horizontal 0.459 mm, max horizontal 3.668 mm, max3d 15.442 mm
+
+interpretation/scope:
+- this is an official-gate integration matrix, not a claim of exact realtime scheduler parity
+- the 164130-164159 correction-age/refid mismatch is a +2400 burst/catch-up correction-arrival phase difference: upstream reports ages cycling 1.0-5.0 while Rust reports 0.0; quality/refid consequently differ during that 30 s interval, followed by a short 164200-164207 transient
+- the first gap-window vertical residual is consistent with inherited filter-state differences from the catch-up transition, but that mechanism is not root-caused; it must not be represented as exact engine parity
+- extended upstream NMEA GSA/GSV output is not implemented in Rust; comparison here is limited to RMC/GGA primary output and the official GGA-keyed sf1gap gates

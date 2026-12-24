@@ -1,0 +1,28 @@
+upstream rtkrcv_rt_clas_sf1gap oracle
+date: 2026-12-24
+upstream: /home/ubuntu/repos/MRTKLIB commit 62f07aa build tree
+command: ctest --test-dir /home/ubuntu/repos/MRTKLIB/build -R '^(claslib_setup|rtkrcv_rt_clas_sf1gap_setup|rtkrcv_rt_clas_sf1gap|rtkrcv_rt_clas_sf1gap_check)$' --output-on-failure
+result: 5/5 PASS in 133.58 s wall time; rtkrcv_rt_clas_sf1gap itself PASS in 131.79 s
+
+fixture semantics:
+- scripts/tests/make_clas_sf1_gap.py blanked 12 subframe-1 groups in 2019239Q.l6: PRN 193, ST1 TOW 230400 then every 300 s through 233700
+- each group is five consecutive 250-byte L6 frames zero-filled in place; file length and .tag are unchanged
+- rtkrcv_sf1gap.toml rewrites both rover and correction inputs to ::T::+2400::x10
+- upstream time-tag +start does not seek past input bytes. It starts the replay clock at +2400 s, so the first 2400 s of input is consumed as an initial burst and the output still covers nearly the full hour
+
+upstream output artifact:
+path: /home/ubuntu/repos/MRTKLIB/build/out_rtkrcv_rt_clas_sf1gap.nmea
+persistent compressed copy: crates/mrtk-rtksvr/tests/data/clas239_full/upstream_sf1gap_x10.nmea.gz (gzip sha256 eb46e83f8ffa735c2342ee9b76e7304a273c3ea02dcfc5bf79a8d8741f5332e2)
+lines=35925 bytes=2328117 sha256=bda823b4a48927355b3ffb3ad3149fd5653c622228751e03bbd1a20da0c5ffda
+GGA rows=3594
+official line-count gate: numeric reference 3000 -> threshold 2700; upstream output passes with 3594
+
+upstream check_clas_sf1_gap output:
+T=60300 single+missing= 0 refix=yes ok  44444444444444444444444444444444444444444444444444444444444444444444444
+T=60600 single+missing= 0 refix=yes ok  44444444444444444444444444444444444444444444444444444444444444444444444
+T=60900 single+missing= 0 refix=yes ok  44444444444444444444444444444444444444444444444444444444444444444444444
+3 events, 0 failed (max single/missing 8 s, Fix again by T+70 s)
+
+scope warning:
+- upstream output contains extended NMEA sentences beyond Rust's current RMC/GGA primary output. The sf1gap official gates key only GGA quality/epoch presence, so this oracle does not evidence extended-NMEA parity.
+- the burst/catch-up boundary exposes realtime correction-input scheduling differences. Do not use this matrix alone to claim exact correction-age or scheduler parity.

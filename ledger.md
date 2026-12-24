@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime rt_clas_sf1gap integration matrix（12-24——task84落地）
+
+- upstream 语义/基线：`rtkrcv_rt_clas_sf1gap` 用 `make_clas_sf1_gap.py` 把 2019239Q.l6 中 PRN193、ST1 TOW 230400 起每 300s 的 5 个连续 250-byte L6 frames 原地清零（12 组，文件长度和 `.tag` 不变），rover/correction replay 都改 `::T::+2400::x10`；upstream `+start` 不跳过前 2400s 字节，而是平移 replay tick，因此开头发生 catch-up burst。upstream commit `62f07aa` 5/5 PASS（rtkrcv lane 131.79s），输出 3594 GGA，official line gate 2700 PASS，`check_clas_sf1_gap` 3 events/0 failed/max single+missing 0。baseline、hash 与压缩输出入库在 `crates/mrtk-rtksvr/tests/data/clas239_full/sf1gap_upstream_matrix_oracle.txt`
+- Rust harness：`golden_rtksvr_clas_sf1gap_utest.rs` 原样移植 upstream fixture bit extraction/blanking 与 checker 语义（GGA UTC+18s keyed by GPST sod、缺失 epoch 计 Single、`t-1` 必须 Fixed、70s window、T+30 后必须 refix）。ignored release lane 用 separate child process，避免 process-global/non-reentrant replay clock 污染；普通 workspace tests 覆盖 fixture schedule、空白区外 byte conservation 与 missing-epoch evaluator
+- Rust execution PASS in 135.12s：生成 fixture sha256 `b43d80cfac928b59f2febb0a91726fda6c827f7c3f2f6572ac283dba703d8b79`，与 upstream-style artifact hash 完全一致；输出 3594/3594 quality-keyed epochs，official line/recovery gates 全过，3 events/0 failed/max single+missing 0。执行证据入库 `crates/mrtk-rtksvr/tests/data/clas239_full/sf1gap_matrix_execution_2026-12-24.txt`
+- direct comparison：RMC+GGA keyed rows 7188/7188 全覆盖；RMC speed 3594/3594 exact，quality 3557/3594、nsat 3563/3594、correction age 3564/3594 exact；164205 后 quality/nsat/correction age 到数据末尾均 1076/1076 exact。残余差异集中在 +2400 catch-up transition：164130-164159 upstream 有 correction age/refid 而 Rust 仍 Single，随后 164200-164207 短 transient；both-fixed residual mean horizontal 1.258mm/max horizontal 15.332mm（max horizontal 在该 transient）；max3d 33.490mm 是 164502 first-gap window 的 vertical display difference，符合继承自 transition 的 filter-state 差异指纹但未定罪。它是 realtime correction-input scheduling boundary，不定罪为引擎语义差异
+- boundary：本矩阵只证明 upstream official sf1gap gates 与 fixture/recovery harness parity，不声称 scheduler parity；upstream extended GSA/GSV 未落地，比较仅限 RMC/GGA primary output；full matrix 因 x10 realtime 成本继续 `#[ignore]`，不进入默认 workspace tests/CI
+
 ## realtime rt_clas failed-solution position/reset（12-24——task82第三刀，transient 收口）
 
 - upstream 语义定罪：`ppp_rtk_pos` 不在 lack-of-valid-satellites rejection 处返回；它继续到 final epilogue，把 failure reset 前的 filter position/covariance 写入 `rtk->sol`，外部暴露 `SOLQ_SINGLE`，然后才清 persistent filter state。Rust 原实现提前 return，既不写 pre-reset position，也不 reset state；rtksvr 因而输出纯 SPP seed，造成 160030-160137 transient 最大 1.3005m 水平差
@@ -39,7 +47,7 @@
 
 - 定时仓库审阅发现 `RTKSVR_PLAN.md` 仍把 upstream 写成 `~42` 个 rtkrcv 族测试，并虚构了 `status_rtcm/console_slots/reset/stop` 四个 console CTest；按 upstream commit `62f07aa` 当前 `ctest -N` 实证，精确面是 55 个 rtkrcv 族测试：baseline 3、CLAS realtime 22、MADOCA/HAS/B2B/PVS 13、handover 17
 - upstream `run_rtkrcv_test.sh` 只用独立 cwd、端口参数、输出稳定轮询与 SIGTERM/SIGKILL 收束 replay；它不通过 TCP console 停止，也没有 console slots/reset 命令。`rtkrcv.c` 的真实 console 命令面是 start/stop/restart/status/stream/satellite/observ/navidata/ssr/error/option/set/load/save/log/shutdown 等
-- 计划已重排：`.stat` 输出+小时切档是 sat_usage official checks 的必要前件；TCP console 降级为独立功能面，不再充当官方 matrix 验收。`COVERAGE.md`/`TASKS.md` 的 60-test 估算同步改为 55 个精确 upstream CTest，剩余面改写为 integration-matrix 广度+output management，而不是虚构 console 四测试
+- 计划已重排：`.stat` 输出+upstream `INT_SWAP_STAT=86400s` 日切档是 sat_usage official checks 的必要前件（12-24 源码复核校正：文件名虽含时分但轮转间隔是日，非小时）；TCP console 降级为独立功能面，不再充当官方 matrix 验收。`COVERAGE.md`/`TASKS.md` 的 60-test 估算同步改为 55 个精确 upstream CTest，剩余面改写为 integration-matrix 广度+output management，而不是虚构 console 四测试
 - 同次审阅发现 `COVERAGE.md` 总标题/总数仍是过时的 448-ctest、`t_*` 114 估算。已按当前 upstream `ctest -N` 391 项重算总览并补齐 87 项 post/fuzz/helper 未审计桶，使类别计数精确合计 391；utest 行改为 textual audit：79/79 upstream utest source names 均至少有一个 Rust lane/reference；早前把 `utest_t_ppp`、`utest_glo_l2_pri` 当精确缺口是误判（前者由 `golden_astro_utest.rs` 分条覆盖，后者在 `golden_sbf_utest.rs` 内），但该 textual audit 不证明断言级一对一完备，别名/合并 lane 与断言粒度仍待逐项复核
 - 代码注释审计同步校正一批虚假 upstream 测试引用：`rcvcmd.c/rcvevent.c/utest_rcvcmd_events.c/utest_rcvevent.c/utest_rtksvr_lifecycle.c` 在当前 upstream 均不存在，相关模块/测试只能算 internal scaffold/regression，不能计入 upstream parity；`utest_bias_incoherent.c`、`utest_gzip_zlib.c`、`utest_trace_sink.c`、`utest_sta_limit.c`、`utest_ntripc_request.c`、`utest_stream_ftp_path.c` 的引用同样改为非 official coverage。后续若恢复/删除这些 scaffold，应以当前 upstream 源文件重新审理，而不是继承早期假设
 

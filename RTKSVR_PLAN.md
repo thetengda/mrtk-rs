@@ -20,7 +20,7 @@
 
 ## 我方现状（12-24 校正）
 - mrtk-rtksvr 已非骨架：time-tag file replay、多流同步、server-thread 输入 decode、SBF/BINEX/RTCM 导航与观测消费、realtime SPP/PPP/PPP-RTK persistent shell、CLAS/MADOCA correction ingress 与 NMEA RMC/GGA primary output 已落地
-- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（quality/nsat/RMC speed 3595/3595 exact，early transient display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）
+- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（quality/nsat/RMC speed 3595/3595 exact，early transient display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）、`rtkrcv_rt_clas_sf1gap` full-hour official matrix PASS（3 events/0 failed；164130-164207 catch-up transition 是 scheduling boundary）
 - 主要缺口转为输出管理（`.stat`/extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
 
 ## 分期实施
@@ -132,6 +132,13 @@
 - Rust harness `golden_rtksvr_clas2ch_full_utest.rs` 已入库：full-hour rover/L6/F5 fixture，ignored release test 用 separate child processes 并行跑 single/merge lanes（`timeget/timeset` 是 process-global/non-reentrant），复现 upstream official aggregate gates；不是 clipped 120s oracle，也不要求 exact NMEA line equality（upstream 自身注明 realtime repeated runs 有 scatter）
 - Rust execution PASS（375.12s）：single/merge 各 3594 GGA rows、3547 fixed epochs，fixed mean nsat `14.621934028756696`/`15.56752184945024`、delta `0.9455878206935431` 均与 captured upstream baseline 一致；merge absolute gates p68 6.332cm、p95 7.174cm、fix 98.69%、max 5.183m 全 PASS。执行证据在 `rust_matrix_execution_2026-12-24.txt`
 - direct comparison：merge 3594/3594 `(quality,nsat)` pairs exact；single quality exact、早期 float 仅 3 个 nsat difference；single 3543/3594、merge 3129/3594 GGA lines byte-identical，坐标残余系 upstream documented realtime scatter level（merge max 约 14.4mm horizontal/9mm vertical）。本任务只建矩阵，不做引擎语义修复；full matrix 因成本/release 要求继续 `#[ignore]`
+
+**full-hour official rt_clas_sf1gap matrix（12-24——task84 落地）**：
+- upstream fixture/gate semantics 已移植：`make_clas_sf1_gap.py` 的 ST1 bit extraction、每 300s 触发、五连续 250-byte frames 原地清零、`.tag` 原样复制；`check_clas_sf1_gap.py` 的 GPST=UTC+18 keying、missing-as-Single、`t-1` Fixed 才评估、70s window、T+30 后 refix gate 均在 `golden_rtksvr_clas_sf1gap_utest.rs`
+- upstream baseline 入库：commit `62f07aa` 5/5 PASS，rtkrcv lane 131.79s；输出 3594 GGA，`T=60300/60600/60900` 三事件均 0 single+missing 且 refix；压缩 oracle 与详细 hash 在 `crates/mrtk-rtksvr/tests/data/clas239_full/sf1gap_upstream_matrix_oracle.txt`
+- Rust execution PASS in 135.12s：生成 fixture hash 与 upstream-style artifact 完全一致，输出 3594 rows/quality-keyed epochs，official line gate 2700 与 recovery gate 全过；执行证据在 `crates/mrtk-rtksvr/tests/data/clas239_full/sf1gap_matrix_execution_2026-12-24.txt`
+- direct comparison：RMC+GGA keyed rows 7188/7188 全覆盖，RMC speed 3594/3594 exact；quality 3557/3594、nsat 3563/3594、correction age 3564/3594 exact；164205 后三项均 1076/1076 exact。残余集中在 `::+2400` catch-up transition（164130-164207），不是本矩阵定罪对象
+- boundary：本项是 integration-matrix 广度，不声称 correction-input scheduler parity；extended GSA/GSV 未落地，比较仅限 RMC/GGA primary output；release x10 成本下继续 `#[ignore]`
 
 **realtime 2ch union row ordering（12-24——task77 落地）**：
 - upstream merge-mode `ddres` 按 raw rover observation array 顺序扫描 reference/member；两个 channel 的 zdres residual 以同一 raw index 寻址，correction 缺失只是 invalid zero row。solution `ns` scan 只计数、顺序不影响数量，但 reference tie、member row permutation 与 filter arithmetic 都依赖 raw ordering
@@ -470,13 +477,13 @@
 验收：rtkrcv_rt_clas 等价物——upstream 参考判据对照。**12-24 已落地并收口 transient/nsat**：`golden_rtksvr_clas239_full_utest.rs` full-hour x10 official matrix PASS，quality/nsat/RMC speed 3595/3595 exact，160030-160137 transient 67/67 display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；残余仅 161742 one-epoch correction-arrival scheduling boundary 与 extended output 面
 
 ### P3——输出管理+console 功能面
-1. `.stat` 输出+小时切档（sat_usage official checks 的必要前件）
+1. `.stat` 输出+upstream `INT_SWAP_STAT=86400s` 日切档（sat_usage official checks 的必要前件；文件名虽含时分但轮转间隔是日）
 2. NMEA extended GSA/GSV 流
 3. TCP console server（`rtkrcv.c` 功能面；当前 upstream matrix 没有四个独立 console CTest，不能再拿虚构的 console 四测试当验收。既有 `rcvcmd.rs/rcvevent.rs` 是早期 speculative scaffold，当前 upstream 无 `rcvcmd.c/rcvevent.c/utest_rcvcmd_events.c` 对应物，实现 console 前必须重新以 `rtkrcv.c` 为准审理，不能把该 scaffold 当 upstream parity 资产）
 验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据
 
 ### P4——55-test integration matrix+判据对齐
-逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 已落地）→sf1gap/rtcm3/empty/dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再用 `.stat` 补 sat_usage gates
+逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 与 `rtkrcv_rt_clas_sf1gap` 已落地）→rtcm3/empty/dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再用 `.stat` 补 sat_usage gates
 
 ## 风险与纪律
 - wall-clock pacing 测试对宿主负载敏感（upstream 自身 flaky——文档明判）——判据复现须容忍时序噪声
