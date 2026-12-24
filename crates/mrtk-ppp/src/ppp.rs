@@ -176,6 +176,8 @@ pub struct Ppp {
     pub xa: Vec<f64>,
     pub pa: Vec<f64>,
     pub tt: f64,
+    /// clock-adjusted SPP solution time for this epoch (fidelity: rtk->sol.time)
+    pub sol_time: Gtime,
     /// previous epoch time for tt computation (fidelity: rtkpos — tt = timediff(sol.time,
     /// prev_time), zero on the first epoch so no process noise is applied there)
     pub prev_time: Option<Gtime>,
@@ -224,6 +226,7 @@ impl Ppp {
             xa: vec![0.0; NX],
             pa: vec![0.0; NX * NX],
             tt: 0.0,
+            sol_time: Gtime::default(),
             prev_time: None,
             osb_code: Vec::new(),
             osb_phase: Vec::new(),
@@ -840,15 +843,18 @@ pub fn ppp_epoch(
     ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) -> Option<([f64; 3], u8)> {
     let n = obs.len();
-    // fidelity: rtkpos sets rtk->tt from the newly seeded solution time before
+    // fidelity: estpos writes sol.time=timeadd(obs[0].time,-x[3]/CLIGHT);
+    // rtkpos then sets rtk->tt from that clock-adjusted solution time before
     // pppos, including epochs whose PPP update later fails. Computing it here
     // (rather than after convergence) makes process noise active from the
     // second epoch instead of delayed by one epoch.
+    let sol_time = time.timeadd(-dtr[0] / CLIGHT);
+    ppp.sol_time = sol_time;
     ppp.tt = match ppp.prev_time {
-        Some(pt) => time.timediff(&pt),
+        Some(pt) => sol_time.timediff(&pt),
         None => 0.0,
     };
-    ppp.prev_time = Some(time);
+    ppp.prev_time = Some(sol_time);
     if n < 4 {
         return None;
     }
@@ -1659,7 +1665,7 @@ fn ppp_res(
             let sv = vel.get(i).copied().unwrap_or([0.0; 3]);
             let rs6 = [rs[i][0], rs[i][1], rs[i][2], sv[0], sv[1], sv[2]];
             let mut phw = ppp.ssat[(sat - 1) as usize].phw;
-            phase_windup(obs[0].time, &rs6, &rr, &mut phw);
+            phase_windup(ppp.sol_time, &rs6, &rr, &mut phw);
             ppp.ssat[(sat - 1) as usize].phw = phw;
         }
         let (sat_sys0, _) = mrtk_nav::satpos::satsys(sat);
@@ -2352,8 +2358,10 @@ mod tests {
         let rs6 = [
             rs[0][0], rs[0][1], rs[0][2], vel[0][0], vel[0][1], vel[0][2],
         ];
+        let sol_time = time.timeadd(-0.001);
+        ppp.sol_time = sol_time;
         let mut expected = 0.0;
-        phase_windup(time, &rs6, &rr_geom, &mut expected);
+        phase_windup(sol_time, &rs6, &rr_geom, &mut expected);
         let dts = [0.0];
         let var_rs = [0.0];
         let mut exc = [false];
@@ -2364,6 +2372,57 @@ mod tests {
             ppp.ssat[38].phw.to_bits(),
             expected.to_bits(),
             "phase windup must be evaluated in ppp_res at the displaced receiver"
+        );
+    }
+
+    #[test]
+    fn ppp_epoch_interval_uses_clock_adjusted_solution_time() {
+        /* fidelity: rtkpos computes rtk->tt from sol.time, and estpos has
+        already shifted sol.time by -x[3]/CLIGHT. Raw observation epochs alone
+        miss the receiver-clock adjustment. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let t0 = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        let t1 = t0.timeadd(1.0);
+        let obs: [&Obs; 0] = [];
+        let dtr0 = [0.0; NC];
+        let mut dtr1 = [0.0; NC];
+        dtr1[0] = 0.25 * CLIGHT;
+        let none: Option<&[mrtk_nav::has::Ssr]> = None;
+        let _ = ppp_epoch(
+            &mut ppp,
+            t0,
+            &obs,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[0.0; 3],
+            &dtr0,
+            None,
+            none,
+        );
+        let _ = ppp_epoch(
+            &mut ppp,
+            t1,
+            &obs,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[0.0; 3],
+            &dtr1,
+            None,
+            none,
+        );
+        let sol0 = t0.timeadd(-dtr0[0] / CLIGHT);
+        let sol1 = t1.timeadd(-dtr1[0] / CLIGHT);
+        assert_eq!(
+            ppp.tt.to_bits(),
+            sol1.timediff(&sol0).to_bits(),
+            "process-noise interval must use clock-adjusted SPP solution times"
         );
     }
 

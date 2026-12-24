@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP clock-adjusted solution-time fidelity（12-24——task68/第五十六刀落地）
+
+- 修复 upstream `rtkpos/pppos` 时间基准偏差：SPP `estpos` 的 `sol.time=timeadd(obs[0].time,-x[3]/CLIGHT)` 现在存入 persistent PPP state；`rtk->tt` 过程噪声间隔和 `model_phw` 均消费该 clock-adjusted solution time，不再直接用 raw observation epoch
+- red-green：`ppp_epoch_interval_uses_clock_adjusted_solution_time` 先证 raw epoch 1s 间隔未扣除 receiver-clock shift，落地后与 `sol1-sol0` direct oracle bitwise 一致；既有 displaced-receiver phase-windup oracle 也改为显式验证 pass 内使用 `ppp.sol_time` 而非 raw obs time
+- 该刀主要消除 convergence/transient 期的 timing-input divergence；不声称仅凭 1e-7s 级时钟修正解释全部 mm 级残差。full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿
+
 ## realtime PPP epoch-fixed tide/per-pass phase-windup fidelity（12-24——task68/第五十五刀落地）
 
 - 修复两个 upstream `pppos/ppp_res` 时序偏差：solid-tide receiver displacement 现在只在每历元 temporal pre-state 上计算一次并固定传入 prefit/filter/postfit/AR residual passes，不再从 post-filter `x` 重算；phase windup 现在在每次 `ppp_res` 内用 `rr=x+dr` 与卫星速度评估，而不是历元入口用 SPP seed 预先计算一次
