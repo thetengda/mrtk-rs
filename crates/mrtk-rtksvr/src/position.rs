@@ -566,10 +566,10 @@ impl RtkSvr {
 
     /// fidelity: PMODE_PPP_RTK branch of rtkpos. The rover SPP seed is computed
     /// first; correction preparation, zero-difference measurement assembly and
-    /// the persistent PPP-RTK filter then consume the same epoch. The current
-    /// lane is single-channel and uses the validated semantic-plan frequency
-    /// pair selection; l6mrg and satellite PCO remain documented later-layer
-    /// gaps rather than silent approximations.
+    /// the persistent PPP-RTK filter then consume the same epoch. Single-channel
+    /// and upstream l6mrg correction-owned measurement lanes share this shell.
+    /// Satellite PCO remains a documented later-layer gap rather than a silent
+    /// approximation.
     pub fn rtkpos_ppprtk(&mut self, obs: &Obs) -> bool {
         if self.prcopt.mode != PMODE_PPP_RTK {
             return false;
@@ -873,12 +873,13 @@ impl RtkSvr {
                 }
             }
             inp.obs = union_obs;
-            inp.bias_obs = ep0.bias_obs.clone();
+            // fidelity: keep bias_obs as the raw rover measurements captured
+            // before correction assembly. udbias/udion have already consumed
+            // them, and merge-mode set_init_pb must use the same raw input.
             inp.slip_obs = ep0.slip_obs.clone();
             inp.tropmapf_base = ep0.tropmapf_base.clone();
         } else {
             inp.obs = first_epoch.obs.clone();
-            inp.bias_obs = first_epoch.bias_obs.clone();
             inp.slip_obs = first_epoch.slip_obs.clone();
             inp.tropmapf_base = first_epoch.tropmapf_base.clone();
         }

@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime 2ch use_ch phase-bias lifecycle fidelity（12-24——task71/第四刀落地）
+
+- adjudication：`pch` 不是 approximation。upstream `clas_osr_zdres` 对每个进入 assembly 的卫星即使单行频率无效也分别给 phase/code 增加 `nf`，因此 `nvtmp=2*nf*assembled_satellites`；两通道 `nf` 相同，Rust 比较 assembled satellite counts 是 exact upstream priority comparison。该文档性边界已关闭
+- implementation：`use_ch/refsat2` 已升为 `PppRtkEngine` persistent state；每个 merge-mode ddres pass 先复制 `use_ch` 为上一轮状态再重建本轮 channel，SND/TRD validation 与失败的 MAXREF attempt 也会留下 upstream 的跨历元 mutation。`use_ch` 每轮重置 -1；`refsat2` 未找到新 reference 时保留旧值。upstream static context 首轮 zero-initialized `pre_use_ch` quirk 逐位保留：第一轮 channel0 member 不触发 reset，后续 unused 才是 -1
+- fidelity：different-facility FST pass 按 upstream `(pre_use_ch[f][sati]!=ch && refchgflg) || pre_use_ch[f][satj]!=ch` 调用 `set_init_pb`，输入为 raw rover observations；phase-bias state 重置、covariance isolation、`-minlock`、`pbreset` 与 FST-only ordering 已落地。实现保留 upstream `xp`/`rtk->x` ownership split：本轮 residuals 仍由 reset 前 `xp` 形成，filter2 初始状态使用 reset 后 `rtk->x/P`，且 MAXREF failure 不回滚 reset mutation
+- raw-input ownership：rtksvr 不再以 correction-assembled/ISB-adjusted rows 覆写 `EpochInput.bias_obs`；`udbias/udion` 与 `set_init_pb` 现在共享 upstream raw rover measurement seam
+- red-green：`merge_channel_switch_reinitializes_phase_bias` 先证 priority channel 0→1 后 `pbreset` 仍 false，落地后通过；mutation review 另证若错误地把 initial `use_ch` 设为 -1，首轮 lock 会从 upstream 11 变成 1 并立即失败。focused `mrtk-ppprtk` 35/35、clippy、fmt 通过；真实 120s merge oracle x2 守恒（同 fixture same-facility，因此是 conservation evidence，不是 different-facility reset oracle）；aligned raw replay 守恒
+- verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（154 suites, 459 passed, 0 failed）
+- boundary：`check_same_fac/clas_lastfac` gap semantics、multi-channel phase-discontinuity reset、reset 后 `pbreset` 对 nonlinear reassembly compensation 的消费、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀没有不同 facility real-data oracle
+
 ## realtime 2ch measurement-merge epoch wiring fidelity（12-24——task71/第三刀落地）
 
 - real-data oracle：真实 120s 2ch merge replay 80/80 fixed epochs 的 NMEA refid 全为 upstream merge `0243`，fixed-nsat sequence 与入库 upstream merge oracle 完全一致；回归同时要求 114/114 GGA rows。clean upstream x2 control 的 114 条 GGA 与已入库 x10 oracle **逐行 byte-identical**，因此 Rust regression 改走 x2 pacing；这消除的是 debug-build throughput/wall-clock artifact，不是引擎语义豁免

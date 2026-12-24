@@ -7,7 +7,7 @@
 //! (bank retrieval, grid selection, zdres correction) are wired through the
 //! mrtk-clas crate.
 
-use crate::state::StateLayout;
+use crate::state::{StateLayout, MAXSAT};
 
 pub const SOLQ_NONE: i32 = 0;
 pub const SOLQ_FIX: i32 = 1;
@@ -72,6 +72,15 @@ pub struct PppRtkEngine {
     /// per-satellite first-valid time of continuous DD-pair presence (gps s) —
     /// experiment infrastructure for the correction-maturity gate (CORRMAT_T)
     pub corr_since: Vec<f64>,
+    /// upstream prtk_ctx.use_ch flattened as [frequency][satellite]: -1 unused,
+    /// 0/1 correction channel, 2 reference satellite. The static upstream context
+    /// starts zeroed; the first ddres pass copies that zeroed state before filling
+    /// the current pass with -1, an observable first-epoch quirk. Mutated by every
+    /// merge-mode ddres pass, including validation passes and failed MAXREF attempts.
+    use_ch: Vec<i32>,
+    /// upstream prtk_ctx.refsat2 flattened as [system group][frequency/code slot].
+    /// Unlike use_ch, stale entries persist when no reference is found.
+    refsat2: Vec<i32>,
 }
 
 impl PppRtkEngine {
@@ -124,6 +133,8 @@ impl PppRtkEngine {
             floatcnt_reset: false,
             excsat: 0,
             corr_since: vec![0.0; 300],
+            use_ch: vec![0; 3 * (MAXSAT + 1)],
+            refsat2: vec![0; 6 * 3 * 2],
             prev_time: 0.0,
         }
     }
@@ -134,7 +145,9 @@ use crate::ddres::{
 };
 use crate::filter::filter2_update;
 use crate::resamb::{ddmat, resamb_assemble, resamb_validate};
-use crate::udstate::{udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, UdionParams};
+use crate::udstate::{
+    set_init_pb, udbias, udion, udpos, udtrop, SsatBias, UdbiasParams, UdionParams,
+};
 
 /// per-epoch inputs the caller (integration layer) must resolve
 /// geometric reassembly closure: maps an updated receiver position to freshly assembled measurements
@@ -213,8 +226,8 @@ pub struct EpochInput<'a> {
 }
 
 /// one epoch of the PPP-RTK filter — time update, measurement update, AR.
-/// fidelity: ppp_rtk_pos single-channel core flow (l6mrg scaffolding excluded
-/// until the multi-channel lane is validated)
+/// fidelity: ppp_rtk_pos core flow. The same machinery backs the validated
+/// single-channel lane and the multi-channel l6mrg measurement-merge lane.
 /// fixed-solution validation chi-square — upstream TRD-pass approximation:
 /// posterior residuals v_post = v - H·(x_upd - x_pre), then adjusted for the
 /// fixed state xa: v_fix = v_post - H·(xa - x_upd), normalized by the posterior
@@ -359,9 +372,11 @@ fn ddres_epoch_attempt(
     same_facility: bool,
 ) -> crate::ddres::DdresOut {
     if merge_mode != 0 && obs_ch.len() >= 2 {
-        /* upstream nvtmp counts nf rows for both measurement types per
-         * assembled satellite, so channel observation-row counts preserve the
-         * priority comparison without duplicating the zdres internals here. */
+        /* upstream zdres increments nvtmp by nf once for phase and once for
+         * code for every assembled satellite, even when individual frequency
+         * rows are invalid. Since nf is common to both channels, comparing the
+         * assembled satellite counts is exactly the upstream nvtmp priority
+         * comparison rather than an approximation. */
         let priority_ch = if obs_ch[0].len() >= obs_ch[1].len() {
             0
         } else {
@@ -401,7 +416,16 @@ fn ddres_epoch_attempt(
 /// DD residuals at the fixed state xa, keep the original H with the posterior
 /// float covariance, and run the same residual_test chi accounting as filter2
 /// stage 2. Returns the chi and carrier slots rejected by that validation.
-type PostfixChiOut = Option<(f64, Vec<(usize, usize)>, Vec<(i32, usize)>)>;
+struct PostfixChiResult {
+    chi: f64,
+    dimension_match: bool,
+    rejected_phase: Vec<(usize, usize)>,
+    formed_vsat: Vec<(i32, usize)>,
+    use_ch: Vec<(usize, i32, usize)>,
+    refs: Vec<(usize, usize, i32)>,
+}
+
+type PostfixChiOut = Option<PostfixChiResult>;
 
 #[allow(clippy::too_many_arguments)]
 fn exact_postfix_chi(
@@ -426,7 +450,14 @@ fn exact_postfix_chi(
     let outfix = ddres_single_channel(layout, xa, &obsfix, ddopt, nx, tropmapf_base, &[], varerr);
     let nv = outfix.v.len();
     if nv != base_vflg.len() || outfix.vflg != base_vflg {
-        return None;
+        return Some(PostfixChiResult {
+            chi: f64::INFINITY,
+            dimension_match: false,
+            rejected_phase: Vec::new(),
+            formed_vsat: Vec::new(),
+            use_ch: Vec::new(),
+            refs: Vec::new(),
+        });
     }
     let rfix = crate::ddres::ddcov(&outfix.nb, &outfix.ri, &outfix.rj, nv);
     let qfix = innovation_covariance(x_float, h_orig, p_post, &rfix, nx, nv);
@@ -452,7 +483,14 @@ fn exact_postfix_chi(
                 .any(|&(s, f)| s as usize == sat + 1 && f == freq)
         },
     );
-    Some((rt.chisq, rt.rejected_phase, outfix.vsat.clone()))
+    Some(PostfixChiResult {
+        chi: rt.chisq,
+        dimension_match: true,
+        rejected_phase: rt.rejected_phase,
+        formed_vsat: outfix.vsat.clone(),
+        use_ch: Vec::new(),
+        refs: Vec::new(),
+    })
 }
 
 /// multi-channel variant of `exact_postfix_chi`; the fixed-state nonlinear
@@ -497,7 +535,14 @@ fn exact_postfix_chi_multi(
     );
     let nv = outfix.v.len();
     if nv != base_vflg.len() || outfix.vflg != base_vflg {
-        return None;
+        return Some(PostfixChiResult {
+            chi: f64::INFINITY,
+            dimension_match: false,
+            rejected_phase: Vec::new(),
+            formed_vsat: Vec::new(),
+            use_ch: outfix.use_ch.clone(),
+            refs: outfix.refs.clone(),
+        });
     }
     let rfix = crate::ddres::ddcov(&outfix.nb, &outfix.ri, &outfix.rj, nv);
     let qfix = innovation_covariance(x_float, h_orig, p_post, &rfix, nx, nv);
@@ -518,7 +563,14 @@ fn exact_postfix_chi_multi(
                 .any(|&(s, f)| s as usize == sat + 1 && f == freq)
         },
     );
-    Some((rt.chisq, rt.rejected_phase, outfix.vsat.clone()))
+    Some(PostfixChiResult {
+        chi: rt.chisq,
+        dimension_match: true,
+        rejected_phase: rt.rejected_phase,
+        formed_vsat: outfix.vsat.clone(),
+        use_ch: outfix.use_ch.clone(),
+        refs: outfix.refs.clone(),
+    })
 }
 
 pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
@@ -713,6 +765,112 @@ fn add_pbias_detection(obs: &mut [DdresObs], detected: &[Vec<f64>]) {
     }
 }
 
+fn merge_use_ch_index(f: usize, sat: i32) -> Option<usize> {
+    if f < 3 && (1..=MAXSAT as i32).contains(&sat) {
+        Some(f * (MAXSAT + 1) + sat as usize)
+    } else {
+        None
+    }
+}
+
+fn merge_refsat_index(m: usize, f: usize) -> Option<usize> {
+    if m < 6 && f < 6 {
+        Some(m * 6 + f)
+    } else {
+        None
+    }
+}
+
+/// Upstream use_ch/refsat2 bookkeeping plus the FST-pass set_init_pb side
+/// effect. ddres itself forms residuals from the epoch's xp copy; set_init_pb
+/// mutates rtk->x/P underneath that copy and filter2 subsequently starts from
+/// the mutated rtk->x. Applying the ordered resets after residual formation but
+/// before filter2 preserves that exact ownership split.
+fn merge_use_ch_lifecycle(
+    eng: &mut PppRtkEngine,
+    inp: &EpochInput,
+    out: &crate::ddres::DdresOut,
+    same_facility: bool,
+    apply_resets: bool,
+) {
+    if apply_resets && !same_facility {
+        let pre_use_ch = eng.use_ch.clone();
+        let pre_refsat2 = eng.refsat2.clone();
+        for &(m, f, sati, satj, ch) in &out.merge_rows {
+            let Some(ri) = merge_refsat_index(m, f) else {
+                continue;
+            };
+            let Some(ui_ref) = merge_use_ch_index(f, sati) else {
+                continue;
+            };
+            let Some(ui_member) = merge_use_ch_index(f, satj) else {
+                continue;
+            };
+            let ch_i = ch as i32;
+            let ref_changed = pre_refsat2[ri] != 0 && pre_refsat2[ri] != sati;
+            if !((pre_use_ch[ui_ref] != ch_i && ref_changed) || pre_use_ch[ui_member] != ch_i) {
+                continue;
+            }
+            let Some(obsf) = inp.bias_obs.get(f) else {
+                continue;
+            };
+            let layout = eng.layout.clone();
+            let nx = layout.nx();
+            let mut locks: Vec<i32> = eng
+                .ssat
+                .iter()
+                .map(|ss| ss.lock.get(f).copied().unwrap_or(0))
+                .collect();
+            let mut pbreset: Vec<bool> = eng
+                .ssat
+                .iter()
+                .map(|ss| ss.pbreset.get(f).copied().unwrap_or(false))
+                .collect();
+            set_init_pb(
+                &mut eng.x,
+                &mut eng.p,
+                &layout,
+                nx,
+                obsf,
+                satj,
+                f,
+                inp.udbias_params.std0,
+                inp.udbias_params.minlock,
+                &mut locks,
+                &mut pbreset,
+            );
+            for (ss, (&lock, &reset)) in eng.ssat.iter_mut().zip(locks.iter().zip(pbreset.iter())) {
+                if f < ss.lock.len() {
+                    ss.lock[f] = lock;
+                }
+                if f < ss.pbreset.len() {
+                    ss.pbreset[f] = reset;
+                }
+            }
+        }
+    }
+
+    update_merge_channel_bookkeeping(eng, &out.use_ch, &out.refs);
+}
+
+fn update_merge_channel_bookkeeping(
+    eng: &mut PppRtkEngine,
+    use_ch: &[(usize, i32, usize)],
+    refs: &[(usize, usize, i32)],
+) {
+    eng.use_ch.fill(-1);
+    for &(f, sat, ch) in use_ch {
+        if let Some(i) = merge_use_ch_index(f, sat) {
+            eng.use_ch[i] = ch as i32;
+        }
+    }
+    for &(m, f, sat) in refs {
+        if let Some(i) = merge_refsat_index(m, f) {
+            eng.refsat2[i] = sat;
+        }
+    }
+}
+
 fn ppp_rtk_epoch_impl(
     eng: &mut PppRtkEngine,
     inp: &EpochInput,
@@ -776,8 +934,6 @@ fn ppp_rtk_epoch_impl(
         pre_x: Vec<f64>,
     }
 
-    let base_x = eng.x.clone();
-    let base_p = eng.p.clone();
     // upstream reruns prefit zdres for every MAXREF attempt with cpc/pt0
     // reloaded from the persistent pre-epoch state. The repair is therefore
     // redetected and *added* on each attempt; ddres zeroes only the entries
@@ -819,6 +975,17 @@ fn ppp_rtk_epoch_impl(
             },
             merge.map(|m| m.same_facility).unwrap_or(false),
         );
+        if merge_active {
+            merge_use_ch_lifecycle(
+                eng,
+                inp,
+                &out,
+                merge.map(|m| m.same_facility).unwrap_or(false),
+                true,
+            );
+        }
+        let prefilter_x = eng.x.clone();
+        let prefilter_p = eng.p.clone();
         if out.v.is_empty() {
             break;
         }
@@ -894,11 +1061,11 @@ fn ppp_rtk_epoch_impl(
                     ref_exclude.push(rf);
                 }
             }
-            eng.x.clone_from(&base_x);
-            eng.p.clone_from(&base_p);
+            eng.x.clone_from(&prefilter_x);
+            eng.p.clone_from(&prefilter_p);
             continue;
         };
-        latest_correction = Some((0..nx).map(|i| xp[i] - base_x[i]).collect());
+        latest_correction = Some((0..nx).map(|i| xp[i] - prefilter_x[i]).collect());
         eng.x = xp;
         eng.p = pp;
 
@@ -974,6 +1141,13 @@ fn ppp_rtk_epoch_impl(
                         merge.map(|m| m.mode).unwrap_or(0),
                         merge.map(|m| m.same_facility).unwrap_or(false),
                     );
+                    merge_use_ch_lifecycle(
+                        eng,
+                        inp,
+                        &out2,
+                        merge.map(|m| m.same_facility).unwrap_or(false),
+                        false,
+                    );
                     if let Some(chi) = validate_out2!(out2) {
                         validated = chi < 100.0;
                     }
@@ -1010,7 +1184,7 @@ fn ppp_rtk_epoch_impl(
                 v_acc,
                 h_acc,
                 r_acc,
-                pre_x: base_x.clone(),
+                pre_x: prefilter_x.clone(),
             });
             break;
         }
@@ -1019,8 +1193,8 @@ fn ppp_rtk_epoch_impl(
                 ref_exclude.push(rf);
             }
         }
-        eng.x.clone_from(&base_x);
-        eng.p.clone_from(&base_p);
+        eng.x.clone_from(&prefilter_x);
+        eng.p.clone_from(&prefilter_p);
     }
 
     // fidelity: adaptive ionosphere process noise uses the final stage-0
@@ -1807,25 +1981,37 @@ fn ppp_rtk_epoch_impl(
                             )
                         })
                     };
-                    if let Some((chi, rejected, formed)) = exact {
-                        postfix_chi = chi;
-                        // fidelity: the fixed-state zdres/ddres recompute marks
-                        // every formed residual valid again before residual_test
-                        // applies its own rejections.
-                        for (sat, fr) in formed {
-                            let si = (sat - 1) as usize;
-                            if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
-                                eng.ssat[si].vsat[fr] = true;
+                    let mut exact_postfix = false;
+                    if let Some(pfc) = exact {
+                        /* upstream ddres mutates use_ch even when the Rust
+                         * dynamic-shape compatibility check later rejects this
+                         * fixed-state validation pass. */
+                        if merge_active {
+                            update_merge_channel_bookkeeping(eng, &pfc.use_ch, &pfc.refs);
+                        }
+                        if pfc.dimension_match {
+                            postfix_chi = pfc.chi;
+                            exact_postfix = true;
+                            // fidelity: the fixed-state zdres/ddres recompute marks
+                            // every formed residual valid again before residual_test
+                            // applies its own rejections.
+                            for (sat, fr) in pfc.formed_vsat {
+                                let si = (sat - 1) as usize;
+                                if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+                                    eng.ssat[si].vsat[fr] = true;
+                                }
+                            }
+                            for (si, fr) in pfc.rejected_phase {
+                                if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+                                    eng.ssat[si].vsat[fr] = false;
+                                }
                             }
                         }
-                        for (si, fr) in rejected {
-                            if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
-                                eng.ssat[si].vsat[fr] = false;
-                            }
-                        }
-                    } else {
+                    }
+                    if !exact_postfix {
                         // fallback for harnesses that explicitly disable nonlinear
-                        // reassembly; realtime production passes a reassembler.
+                        // reassembly or whose fixed-state pass changes shape;
+                        // realtime production passes a reassembler.
                         postfix_chi = postfix_chi_sq(
                             &v_acc,
                             &h_acc,
@@ -2160,6 +2346,145 @@ mod tests {
         assert_ne!(
             eng.sol.stat, SOLQ_NONE,
             "second reference attempt validates"
+        );
+    }
+
+    #[test]
+    fn merge_channel_switch_reinitializes_phase_bias() {
+        fn lane(sats: &[i32], lam: f64) -> Vec<DdresObs> {
+            sats.iter()
+                .map(|&sat| DdresObs {
+                    sat,
+                    sys: 1,
+                    y: vec![lam, 1000.0],
+                    e: match sat {
+                        1 => [0.0, 0.0, 1.0],
+                        2 => [1.0, 0.0, 0.0],
+                        3 => [0.0, 1.0, 0.0],
+                        4 => [-1.0, 0.0, 0.2],
+                        5 => [0.0, -1.0, 0.2],
+                        _ => [0.5, 0.5, 0.7],
+                    },
+                    azel: [0.0, 1.0 - sat as f64 * 0.05],
+                    lam: vec![lam],
+                    lock: vec![10],
+                    slip: vec![0],
+                    pbias_slip: vec![0.0],
+                    corr_clock_age: 0.0,
+                })
+                .collect()
+        }
+
+        let nf = 1;
+        let lam = 0.19;
+        let all = [1, 2, 3, 4, 5, 6];
+        let common = [1, 2, 3, 4, 5];
+        let varerr = |_sys: i32, _el: f64, _ty: i32, _f: i32| 1.0;
+        let mut eng = PppRtkEngine::new(nf, false, 0);
+        let run_epoch =
+            |eng: &mut PppRtkEngine, time: f64, obs0: Vec<DdresObs>, obs1: Vec<DdresObs>| {
+                let union = lane(&all, lam);
+                let bias_obs = vec![union
+                    .iter()
+                    .map(|o| (o.sat, (lam + 1.0) / lam, 1.0, lam))
+                    .collect::<Vec<_>>()];
+                let inp = EpochInput {
+                    adaptive_iono: false,
+                    forgetion: 0.0,
+                    afgainion: 0.0,
+                    elmaskhold: 0.0,
+                    varholdamb: 0.0,
+                    partial_ar: false,
+                    dynamics: false,
+                    time_gps_s: time,
+                    sol_rr: [6_378_137.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                    obs: union.clone(),
+                    bias_obs,
+                    slip_obs: vec![],
+                    tropmapf_base: vec![0.0; union.len()],
+                    posopt: [0; 13],
+                    ddopt: DdresOpt {
+                        nf,
+                        iono_est: false,
+                        trop_est: false,
+                        trop_estg: false,
+                        glomodear: 1,
+                        qzsmodear: 1,
+                        lam_carr0: lam,
+                        elmaskar: 0.0,
+                    },
+                    varerr: &varerr,
+                    udion_params: UdionParams {
+                        std1: 0.0,
+                        prn1: 0.0,
+                        prnionomax: 0.0,
+                        adaptive: false,
+                        maxout: 5,
+                    },
+                    udbias_params: UdbiasParams {
+                        maxout: 5,
+                        minlock: 0,
+                        prn0: 0.0,
+                        std0: 1.0,
+                        modear_inst: false,
+                        ionoopt_iflc: false,
+                    },
+                    std2_trop: 0.0,
+                    prn2_trop: 0.0,
+                    trop_estg: false,
+                    stats_tconstiono: 0.0,
+                    thresslip: 0.05,
+                    elmaskar: 0.0,
+                    glomodear: 1,
+                    qzsmodear: 1,
+                    thresar: 3.0,
+                    alphaar: 4,
+                    thres_fix: 5.0,
+                    posvar_ar_gate: 0.0,
+                    maxinno: 1e9,
+                    maxinno_ext: [1e9; 5],
+                    minamb: 7,
+                    corrmat_t: 0.0,
+                    floatcnt: 0,
+                    reassemble: None,
+                };
+                let merge = MergeEpochInput {
+                    obs_ch: vec![obs0, obs1],
+                    tropmapf_base_ch: vec![vec![0.0; union.len()], vec![0.0; union.len()]],
+                    mode: 1,
+                    same_facility: false,
+                    reassemble: None,
+                };
+                ppp_rtk_time_update(eng, &inp);
+                ppp_rtk_epoch_multi_after_time_update(eng, &inp, &merge);
+            };
+
+        // upstream's static use_ch starts zeroed. On the first pass a channel-0
+        // member therefore does not satisfy pre_use_ch != ch, even though -1 is
+        // the unused marker for every later pass. Pre-seeded nonzero bias states
+        // keep udbias from masking that distinction with its own initialization.
+        for &sat in &all {
+            let ib = eng.layout.ib(sat as usize, 0);
+            eng.x[ib] = 1.0;
+            eng.ssat[(sat - 1) as usize].lock[0] = 10;
+        }
+        run_epoch(&mut eng, 1.0, lane(&all, lam), lane(&common, lam));
+        assert_eq!(
+            eng.ssat[1].lock[0], 11,
+            "first-pass channel-0 assignment keeps the pre-existing lock"
+        );
+        assert!(
+            !eng.ssat[1].pbreset[0],
+            "first-pass channel-0 assignment must not reinitialize the phase bias"
+        );
+        run_epoch(&mut eng, 2.0, lane(&common, lam), lane(&all, lam));
+        assert_eq!(
+            eng.ssat[1].lock[0], 1,
+            "priority-channel switch resets lock before the epoch-end increment"
+        );
+        assert!(
+            eng.ssat[1].pbreset[0],
+            "priority-channel switch 0→1 must reinitialize the member phase bias"
         );
     }
 }

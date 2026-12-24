@@ -126,16 +126,24 @@
 - 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
 
 
+**realtime 2ch use_ch phase-bias lifecycle（12-24——task71 第四刀落地）**：
+- `pch` 误判平反：upstream `clas_osr_zdres` 对每个进入 assembly 的卫星无论单行频率是否有效都分别给 phase/code 增加 `nf`，因此 `nvtmp=2*nf*assembled_satellites`；两通道 `nf` 相同，Rust 比较 assembled satellite counts 就是 exact upstream priority comparison，不再是 approximation
+- `use_ch/refsat2` 已升为 engine persistent state，并随 upstream 在每次 merge-mode ddres（含 SND validation、TRD fixed validation、失败的 MAXREF attempt）改写；`use_ch` 每轮重置为 -1，`refsat2` 未找到新 reference 时保留旧值。upstream static context 的首轮 zero-initialized `pre_use_ch` quirk 也逐位保留：第一轮 channel0 member 不触发 reset
+- different-facility FST pass 的 channel switch/new-reference rule 已接 upstream `set_init_pb`：member channel 改变或 reference change 后新 reference 的上一轮 channel 与当前 row channel 不一致时，用 raw rover phase-code 重新初始化 phase bias，写回 covariance isolation、`-minlock` 与 `pbreset`；实现保留 upstream 的 `xp` residual copy vs `rtk->x/P` persistent state ownership split，reset 不回头污染本轮已形成的 residual，但会成为 filter2 初始状态并在 MAXREF failure 后继续存活
+- rtksvr 不再用 correction-assembled/ISB-adjusted rows 覆写 `EpochInput.bias_obs`；`udbias/udion/set_init_pb` 共享 upstream raw rover measurements 语义
+- red-green：`merge_channel_switch_reinitializes_phase_bias` 先证 priority channel 0→1 后 `pbreset` 仍 false，落地后通过；真实 120s merge oracle x2 守恒（该 fixture same-facility，因此它是 conservation evidence，不是 different-facility reset 的 real-data oracle）
+- boundary：`check_same_fac/clas_lastfac` gap semantics、multi-channel phase-discontinuity reset、reset 后 `pbreset` 对 nonlinear reassembly compensation 的消费、per-channel `pbslip` correction-age/persistent lifecycle、union row ordering 与 full-hour official 2ch matrix 仍未完成；本刀没有不同 facility 的 real-data oracle
+
 **realtime 2ch measurement-merge epoch wiring（12-24——task71 第三刀落地）**：
 - `MergeEpochInput`/multi-channel engine lane 已接入 rtksvr：两路 correction-owned zdres observations、per-channel trop map、same-facility flag、multi-channel nonlinear reassembly、MAXREF retry、postfit/fixed-state validation 与 formed-`vsat` restoration 贯通；merge active 时 rover union observations 只用于 upstream solution satellite scan
 - 真实 120s oracle 已收口：80/80 fixed epochs 的 refid 全为 upstream merge `0243`，fixed-nsat sequence 与入库 upstream merge oracle完全一致；clean upstream x2 control 与入库 x10 oracle 的 114-row GGA/fixed-nsat sequence 完全一致，因此 Rust regression 改走 x2 pacing，避免 debug-build 下 x10 wall-clock throughput artifact
 - 决定性根因链已定罪并落地：BINEX decoder 不再错误 suppress QZSS L5；`clas_osr_selfreqpair` 按 raw slot/posopt 动态选择 frequency pair；CLAS bias/trop freshness 对齐 upstream 120s；ddres phase-row validity/formed-residual `vsat` 语义修正；`adjust_r_dts` 改用 plain `ephpos/eph2pos` 的 analytic relativistic broadcast clock，而非 SSR finite-difference clock（最后的 ns16-vs-ns15 根因）
 - 数值基元随本刀固化：PPP-RTK dense filter/`matinv` 与 fixed covariance transform 可走 upstream 相同 LP64 LAPACK/BLAS ordering，holdamb constraint ordering 对齐 upstream system-outer/frequency-inner；这些是 upstream numerical-layout fidelity substrate，不单独宣称解释 merge 改善
-- boundary：`pch` 仍按 assembled satellite-count approximation 而非 upstream per-zdres `nvtmp` exact counts；`check_same_fac/clas_lastfac`、`use_ch` switch 的 `set_init_pb` reset、multi-channel phase-discontinuity/backup age lifecycle 仍未完整；本刀证明 clipped real-data merge discriminator，未完成 upstream full-hour 2ch/merge_abs/nsat official matrix
+- 当时 boundary：`pch` exact-count 与 `use_ch` switch reset 已由第四刀收口/平反；`check_same_fac/clas_lastfac`、multi-channel phase-discontinuity/backup age lifecycle 仍未完整；第三刀证明 clipped real-data merge discriminator，未完成 upstream full-hour 2ch/merge_abs/nsat official matrix
 
 **realtime 2ch ddres merge primitive（12-24——task71 第二刀落地）**：
 - `ddres_multi_channel` primitive 已落地并以五个 synthetic oracle 固定 upstream 语义：priority fallback、single-channel reference restriction、shared later-channel geometry overwrite、balanced alternation、common-reference 双通道 freshness
-- 当时边界：尚未接入 engine/rtksvr epoch flow；multi-channel `EpochInput`/same-facility/reassembly 与 120s fixed-nsat oracle 已由第三刀收口，`pch` exact counts/`use_ch` phase-bias reset 仍在案
+- 当时边界：尚未接入 engine/rtksvr epoch flow；multi-channel `EpochInput`/same-facility/reassembly 与 120s fixed-nsat oracle 已由第三刀收口，`pch` exact counts/`use_ch` phase-bias reset 已由第四刀收口
 
 **realtime 2ch correction-channel substrate（12-24——task71 第一刀落地）**：
 - upstream 前120s 2ch fixture/oracle 入库：merge/single 均 114 rows/80 fixed，merge fixed refid 全 `0243`、single 全 `0203`，mean fixed nsat `14.6125` vs `13.725`

@@ -3,8 +3,9 @@
 //! fidelity: mrtk_ppp_rtk.c ddres — per-system reference-satellite selection
 //! (highest elevation passing the validity gates), single-difference residuals
 //! against the reference with iono/trop/ambiguity model subtraction, design
-//! matrix population, variance assembly. the l6mrg multi-channel branches are
-//! structural ports; the primary validated lane is single-channel.
+//! matrix population, variance assembly. The l6mrg multi-channel branches mirror
+//! upstream correction-channel ownership, reference selection, fallback and
+//! load balancing; the single-channel lane is the degenerate nch=1 case.
 
 use crate::state::StateLayout;
 use crate::udstate::prectrop2;
@@ -74,6 +75,10 @@ pub struct DdresOut {
     /// selected correction channel per phase slot/satellite in merge mode:
     /// (frequency slot, satellite, channel). Empty in the single-channel lane.
     pub use_ch: Vec<(usize, i32, usize)>,
+    /// merge-mode phase DD rows in formation order:
+    /// (system group, frequency, reference satellite, member satellite, channel).
+    /// The engine needs this ordering for upstream use_ch/set_init_pb lifecycle.
+    pub merge_rows: Vec<(usize, usize, i32, i32, usize)>,
 }
 
 // fidelity: test_sys — system selector bitmask mapping of the m loop index
@@ -143,6 +148,7 @@ pub fn ddres_single_channel(
         refs: Vec::new(),
         pbias_applied: Vec::new(),
         use_ch: Vec::new(),
+        merge_rows: Vec::new(),
     };
     let mut pbias_work: Vec<(i32, usize, f64)> = obs
         .iter()
@@ -434,6 +440,7 @@ pub fn ddres_multi_channel(
         refs: Vec::new(),
         pbias_applied: Vec::new(),
         use_ch: Vec::new(),
+        merge_rows: Vec::new(),
     };
     if nch == 0 {
         return out;
@@ -746,6 +753,7 @@ pub fn ddres_multi_channel(
                     if !out.use_ch.iter().any(|&(f2, s2, _)| f2 == f && s2 == satj) {
                         out.use_ch.push((f, satj, ch));
                     }
+                    out.merge_rows.push((m, f, sati, satj, ch));
                 } else {
                     out.resp.push((satj, f - nf, v));
                     out.ri
