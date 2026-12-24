@@ -20,7 +20,7 @@
 
 ## 我方现状（12-24 校正）
 - mrtk-rtksvr 已非骨架：time-tag file replay、多流同步、server-thread 输入 decode、SBF/BINEX/RTCM 导航与观测消费、realtime SPP/PPP/PPP-RTK persistent shell、CLAS/MADOCA correction ingress 与 NMEA RMC/GGA primary output 已落地
-- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS
+- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（同 lane correction age/RMC speed 3595/3595 exact）
 - 主要缺口转为输出管理（`.stat`/extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
 
 ## 分期实施

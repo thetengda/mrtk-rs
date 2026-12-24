@@ -134,6 +134,36 @@ fn spp_solver_options(prcopt: &PrcOpt) -> SppOptions {
     opt
 }
 
+/// fidelity: upstream PPP-RTK writes only rr[0..3] from xa/x into sol->rr.
+/// rr[3..6] keeps the SPP/TDCP velocity used by outnmea_rmc.
+fn ppprtk_solution_rr_with_position(seed_rr: [f64; 6], pos: &[f64]) -> [f64; 6] {
+    let mut rr = seed_rr;
+    rr[..3].copy_from_slice(&pos[..3]);
+    rr
+}
+
+/// fidelity: upstream PPP-RTK epilogue correction age — the freshest SSR clock
+/// timestamp over every observation and every active correction channel.
+fn ppprtk_correction_age(obs: &Obs, nav_ssr_ch: &[mrtk_nav::has::Ssr], nch: usize) -> f64 {
+    let mut age = 1e4f64;
+    for ch in 0..nch {
+        for d in obs.data.iter().take(obs.n.min(MAXOBS_POS)) {
+            if !(1..=crate::svr::MAXSAT as i32).contains(&d.sat) {
+                continue;
+            }
+            let si = (d.sat - 1) as usize;
+            let idx = ch * crate::svr::MAXSAT + si;
+            if let Some(ssr) = nav_ssr_ch.get(idx) {
+                let sat_age = d.time.timediff(&ssr.t0[1]) as f32 as f64;
+                if age > sat_age {
+                    age = sat_age;
+                }
+            }
+        }
+    }
+    age
+}
+
 /// fidelity: upstream restore_outc — a short correction outage is not a
 /// carrier outage. When the gap bridge applies, undo the unconditional
 /// udbias outage increment for carriers present in the raw rover epoch.
@@ -993,6 +1023,12 @@ impl RtkSvr {
             if let Some(engine) = self.ppprtk_engine.as_mut() {
                 restore_gap_outc(engine);
             }
+            /* fidelity: once correction retrieval succeeds, upstream still reaches
+            the PPP-RTK epilogue even when zdres forms no measurement rows; the
+            SSR age is written there although the solution remains single. */
+            if corrections_ready {
+                self.sol.age = ppprtk_correction_age(obs, &self.nav_ssr_ch, nch);
+            }
             self.sol.stat = single_stat;
             return true;
         }
@@ -1108,7 +1144,11 @@ impl RtkSvr {
             }
         }
         let engine = self.ppprtk_engine.as_ref().unwrap();
+        let correction_age = ppprtk_correction_age(obs, &self.nav_ssr_ch, nch);
         if engine.sol.stat == mrtk_ppprtk::engine::SOLQ_NONE {
+            /* fidelity: upstream writes the SSR age in the PPP-RTK epilogue even
+            when the measurement update fails; only the status/refid fall back. */
+            self.sol.age = correction_age;
             self.sol.stat = single_stat;
             return true;
         }
@@ -1138,32 +1178,14 @@ impl RtkSvr {
             ];
         }
         let rr_state = if fixed { &engine.xa } else { &engine.x };
-        let nch = if self.prcopt.l6mrg != 0 { 2 } else { 1 };
         let refid = self.current_clas_refid(nch);
         self.sol = Sol {
             time: sol_time,
-            rr: [rr_state[0], rr_state[1], rr_state[2], 0.0, 0.0, 0.0],
+            rr: ppprtk_solution_rr_with_position(self.sol.rr, rr_state),
             qr,
             stat: engine.sol.stat,
             ns: engine.sol.ns as i32,
-            age: {
-                let mut age = 1e4f64;
-                for d in obs.data.iter().take(obs.n).filter(|d| d.rcv == 1) {
-                    let si = (d.sat - 1) as usize;
-                    if si < crate::svr::MAXSAT {
-                        let ssr = &self.nav_ssr_ch[si];
-                        let ssr_t = ssr.t0[1].sec as f64 + ssr.t0[1].frac;
-                        if ssr_t > 0.0 {
-                            age = age.min(t - ssr_t);
-                        }
-                    }
-                }
-                if age == 1e4 {
-                    0.0
-                } else {
-                    age
-                }
-            },
+            age: correction_age,
             ratio: engine.sol.ratio,
             refid,
         };
@@ -1358,6 +1380,39 @@ mod tests {
             "clock and inter-system states restart at zero: {:?}",
             &svr.spp_x[..10]
         );
+    }
+
+    #[test]
+    fn ppprtk_solution_position_copy_preserves_seed_velocity() {
+        /* fidelity: upstream PPP-RTK copies only rr[0..3] from xa/x into
+        sol->rr. The SPP/TDCP velocity in rr[3..6] survives for NMEA RMC. */
+        let seed = [1.0, 2.0, 3.0, 0.12, -0.34, 0.56];
+        let out = ppprtk_solution_rr_with_position(seed, &[9.0, 8.0, 7.0]);
+        assert_eq!(out, [9.0, 8.0, 7.0, 0.12, -0.34, 0.56]);
+    }
+
+    #[test]
+    fn ppprtk_correction_age_uses_freshest_clock_across_channels() {
+        /* fidelity: upstream scans obs times against ssr_ch[ch][sat].t0[1]
+        for every active channel and keeps the minimum age. */
+        let mut obs = mrtk_rtcm::msm::Obs::default();
+        obs.n = 2;
+        obs.data[0].time = mrtk_core::time::Gtime {
+            sec: 1000,
+            frac: 0.0,
+        };
+        obs.data[0].sat = 1;
+        obs.data[1].time = mrtk_core::time::Gtime {
+            sec: 1001,
+            frac: 0.0,
+        };
+        obs.data[1].sat = 2;
+        let mut ssr = vec![mrtk_nav::has::Ssr::default(); 2 * crate::svr::MAXSAT];
+        ssr[0].t0[1].sec = 995;
+        ssr[crate::svr::MAXSAT].t0[1].sec = 997;
+        ssr[1].t0[1].sec = 990;
+        assert_eq!(ppprtk_correction_age(&obs, &ssr, 1), 5.0);
+        assert_eq!(ppprtk_correction_age(&obs, &ssr, 2), 3.0);
     }
 
     #[test]

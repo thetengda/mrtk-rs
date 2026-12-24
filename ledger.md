@@ -1,5 +1,11 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime NMEA correction-age/RMC-speed fidelity（12-24——task81落地）
+
+- 红绿证据：先在 `position.rs` 新增两个 seam 测试，`cargo test -p mrtk-rtksvr ppprtk_solution_position_copy_preserves_seed_velocity --lib` compile-red（E0425：`ppprtk_solution_rr_with_position`/`ppprtk_correction_age` 不存在）；实现后两个 unit tests 均绿。upstream 语义：`ppp_rtk_pos` 只覆写 `sol.rr[0..3]`，SPP/TDCP velocity 留在 `rr[3..6]` 供 RMC；SSR age 在 correction retrieval 成功后的 epilogue 扫描每个观测时刻与所有 active channel 的 `ssr_ch[ch][sat].t0[1]`，即使 measurement update 失败或 zdres 未形成行也写出。
+- full-hour direct oracle：`golden_rtksvr_clas239_full_utest` release x10 PASS in 374.91s，official gates 不变（3595 rows、abs p68 3.130cm/p95 4.660cm、fix 98.83%、max 1.924m）。与 captured upstream live output keyed comparison：GGA correction age **3595/3595 exact**、RMC speed **3595/3595 exact**、quality 3595/3595 exact；ordered exact lines GGA 3278/3595、RMC 3466/3595（task80 baseline 分别为 3223/3595、24/3595）。证据入库 `crates/mrtk-rtksvr/tests/data/clas239_full/nmea_fidelity_execution_2026-12-24.txt`
+- 残余不归入本 task：nsat 仍为 3400/3595 exact（195-row windows），early float transient 与 scheduler/engine 差异转 task82；GSA/GSV 仍未实现，不能声称 full-file NMEA parity
+
 ## full-hour official rtkrcv_rt_clas matrix（12-24——task80落地）
 
 - upstream baseline：按 upstream commit `62f07aa00a3023f91c3a0268ce3be593752fab34` 跑 `claslib_setup`+`rtkrcv_rt_clas`+`rtkrcv_rt_clas_abs_check`；4/4 PASS（含 fixture cleanup），总 wall time 372.46s、realtime replay 370.95s。2019/239 BINEX/L6 input、synchronized tags、GSI-F5 `960627.19.pos`、archived reference metrics/hash、captured live x10 gzip output 与 gate 细节入库在 `crates/mrtk-rtksvr/tests/data/clas239_full/upstream_matrix_oracle.txt`

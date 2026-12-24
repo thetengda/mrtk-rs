@@ -1,0 +1,24 @@
+realtime NMEA correction-age/RMC-speed fidelity execution
+captured: 2026-12-24T22:20Z
+tree: mrtk-rs master 4546411 plus task81 position-output wiring under test
+command: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas239_full_utest -- --ignored --nocapture
+result: PASS in 374.91 s; official matrix gates unchanged (3595 rows, evaluated 3595, abs p68 0.03130 m, p95 0.04660 m, fix 98.83%, max 1.924 m)
+
+direct comparison against captured upstream live x10 output (upstream_live_x10.nmea.gz):
+primary keyed rows: 7190 upstream, 7190 rust, 7190 common
+GGA correction age exact: 3595/3595
+RMC speed exact: 3595/3595
+GGA quality exact: 3595/3595
+GGA nsat exact: 3400/3595 (unchanged residual realtime window gap, task82)
+ordered GGA exact lines: 3278/3595 (was 3223/3595 in the task80 baseline)
+ordered RMC exact lines: 3466/3595 (was 24/3595 in the task80 baseline)
+keyed RMC+GGA exact rows: 6744/7190
+
+rust output artifact from this run (not committed; reproducible by the ignored harness):
+path during run: /tmp/mrtk-rs-clas239-full-1098590-1798150319069279609.nmea
+lines=7190 bytes=607569 sha256=b3a4c7dbffbb9d41b94a1101f1d7955e2b3660cd1ad9b7a8a359ad1a54f28f37
+
+implementation evidence:
+red compile probe before implementation: cargo test -p mrtk-rtksvr ppprtk_solution_position_copy_preserves_seed_velocity --lib failed with E0425 for ppprtk_solution_rr_with_position and ppprtk_correction_age.
+unit green after implementation: both position::tests::ppprtk_solution_position_copy_preserves_seed_velocity and position::tests::ppprtk_correction_age_uses_freshest_clock_across_channels pass.
+interpretation: upstream PPP-RTK copies only rr[0..3] into sol->rr, leaving SPP/TDCP velocity in rr[3..6] for RMC. Upstream writes SSR age in the PPP-RTK epilogue once correction retrieval succeeds, including measurement-update failure or zero-formed-measurement epochs; the scan uses each observation time and every active correction channel.
