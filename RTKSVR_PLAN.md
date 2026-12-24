@@ -136,6 +136,11 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第五十九刀状态（12-24 realtime PPP SPP valid-single/udclk ownership fidelity 落地）**：
+- `SppSolution` 公开 input-order `vsat`，RAIM retry solution-level azel/vsat 映射回原始行；realtime/post/pppseries drivers 按 upstream `pntpos` 每历元清空并重写 `ssat.vs/azel`，`ppp_res` 在 residual formation 前排除 `vs=0` satellite
+- prefit-rejected carrier 不再标记 `ssat.vsat`；`udclk` 恢复 upstream second-scale `sol.dtr` conversion roundtrip，保留 oracle ulp arithmetic
+- upstream x2 原输出被证非 canonical：fresh upstream x2 repeat 前 284 行与 upstream x1 逐 token exact。Rust x2 validation 285/285 rows `(Q,ns)` exact、mean3d `0.0011285m`、max3d `0.0039151m`，但与落地前输出 0 行差异；本刀为结构 fidelity，mm 级 residual 继续 task68
+
 **P2 第五十四刀状态（12-24 realtime PPP udbias frequency-ratio arithmetic fidelity 落地）**：
 - upstream 未缩放实际频率比与 `SQR` multiplication grouping 已落地；BDS direct C oracle f0/f1 bias bit pattern exact
 - negative evidence：epoch33 matrix prefit `v` maxdiff 仍 `5.48e-7m`，说明该 ulp 源必要非充分；下一刀定罪 SPP seed measurement-chain bit parity（satposs/prange/varerr/H-v 输入）

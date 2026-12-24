@@ -141,6 +141,11 @@ impl Default for PppOptions {
 
 #[derive(Clone, Copy, Default)]
 pub struct PppSsat {
+    /// valid single flag from the epoch's SPP seed (fidelity: ssat.vs). The
+    /// standalone PPP constructor initializes this true because direct PPP
+    /// callers have no separate ssat owner; realtime/post drivers overwrite it
+    /// from pntpos every epoch.
+    pub vs: bool,
     pub slip: [u8; NFREQ],
     pub lock: [i32; NFREQ],
     pub outc: [u32; NFREQ],
@@ -230,7 +235,13 @@ impl Ppp {
             prev_time: None,
             osb_code: Vec::new(),
             osb_phase: Vec::new(),
-            ssat: vec![PppSsat::default(); MAXSAT],
+            ssat: {
+                let mut ssat = vec![PppSsat::default(); MAXSAT];
+                for ss in &mut ssat {
+                    ss.vs = true;
+                }
+                ssat
+            },
             prev_qr: [0.0; 6],
             ratio: 0.0,
             age: 0.0,
@@ -313,8 +324,13 @@ fn udclk(ppp: &mut Ppp, dtr: &[f64; NC]) {
     // hold the receiver inter-system bias (#521: without them the prefit gate rejects
     // every satellite of the system). mrtk-spp yields clocks already in metres.
     for i in 0..NC {
-        let d = if i == 0 { dtr[0] } else { dtr[0] + dtr[i] };
-        initx(&mut ppp.x, &mut ppp.p, d, VAR_CLK, ic(i));
+        /* fidelity: upstream sol.dtr stores seconds. udclk_ppp adds those
+        second-scale values and then multiplies by CLIGHT; although this API
+        receives the solver's metre-scale states, the conversion round trip is
+        part of the oracle arithmetic and must not be algebraically flattened. */
+        let d0 = dtr[0] / CLIGHT;
+        let d = if i == 0 { d0 } else { d0 + dtr[i] / CLIGHT };
+        initx(&mut ppp.x, &mut ppp.p, CLIGHT * d, VAR_CLK, ic(i));
     }
 }
 
@@ -1666,6 +1682,13 @@ fn ppp_res(
             exc[i] = true;
             continue;
         }
+        /* fidelity: upstream ppp_res accepts only satellites marked valid by
+        the epoch's SPP seed (`ssat.vs`). A usable SSR geometry or carrier row
+        does not resurrect a satellite rejected/missing in pntpos. */
+        if !ppp.ssat[(sat - 1) as usize].vs {
+            exc[i] = true;
+            continue;
+        }
         // fidelity: trop_model_prec — hydrostatic zenith from model, wet residual from state:
         // dtrp = m_h*zhd + m_w*(ztd_state - zhd); H partial dtdx[0] = m_w (wet mapping)
         let mapel = [0.0, el];
@@ -1804,11 +1827,6 @@ fn ppp_res(
                     yv
                 );
             }
-            // fidelity: mrtk_ppp.c:1812 — phase rows surviving rejection mark the
-            // satellite/frequency valid for AR (vsat), gate of gen_sat_sd
-            if is_phase {
-                ppp.ssat[(sat - 1) as usize].vsat[f] = 1;
-            }
             if std::env::var("PPP_TAGDBG").is_ok() && prefit {
                 eprintln!(
                     "tag ep{} sat{} j{} {} yv {:.10e}",
@@ -1859,6 +1877,11 @@ fn ppp_res(
                 msat.pop();
                 rvec.pop();
                 continue;
+            }
+            // fidelity: mrtk_ppp.c:1812 — only phase rows surviving rejection
+            // mark the satellite/frequency valid for AR and update_stat.
+            if is_phase {
+                ppp.ssat[(sat - 1) as usize].vsat[f] = 1;
             }
             nv += 1;
         }
@@ -2241,6 +2264,141 @@ mod tests {
     }
 
     #[test]
+    fn prefit_rejected_phase_row_does_not_mark_vsat() {
+        /* fidelity: upstream marks ssat.vsat only after a row survives the
+        prefit innovation gate. A rejected carrier row must not reset the bias
+        outage counter or count as a used satellite in update_stat. */
+        let time = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        let rr = [-3_950_159.0, 3_354_560.0, 3_700_470.0];
+        let range = 23_254_000.0;
+        let e = test_los_ecef(&rr, 20.0, 30.0);
+        let rs = [[
+            rr[0] + range * e[0],
+            rr[1] + range * e[1],
+            rr[2] + range * e[2],
+        ]];
+        let mut o = Obs::default();
+        o.time = time;
+        o.sat = 39;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2C");
+        o.p[0] = range;
+        o.p[1] = range;
+        o.l[0] = 120_000_000.0;
+        o.l[1] = 94_000_000.0;
+        let obs = [&o];
+        let mut opt = PppOptions {
+            elmin: 10.0f64.to_radians(),
+            maxinno: 1.0,
+            ..PppOptions::default()
+        };
+        opt.uraratio = 0.1;
+        let mut ppp = Ppp::new(opt);
+        ppp.glo_fcn[38] = 13;
+        ppp.x[0] = rr[0];
+        ppp.x[1] = rr[1];
+        ppp.x[2] = rr[2];
+        ppp.x[ic(clk_index(39))] = 18.0;
+        ppp.x[it()] = 2.3;
+        ppp.x[ii(39)] = -4.0;
+        ppp.x[ib(39, 0)] = -2.0;
+        ppp.x[ib(39, 1)] = -9.0;
+        let dts = [0.0];
+        let var_rs = [0.0];
+        let mut exc = [false];
+        let x = ppp.x.clone();
+        let (nv, _v, _h, _rmat, _rr) = ppp_res(
+            &mut ppp,
+            true,
+            &obs,
+            &rs,
+            &[],
+            &dts,
+            &var_rs,
+            &x,
+            &[0.0; 3],
+            &mut exc,
+            None,
+            None,
+        );
+        assert!(exc[0], "the large carrier innovation must be rejected");
+        assert_eq!(nv, 0);
+        assert_eq!(
+            ppp.ssat[(o.sat - 1) as usize].vsat[0],
+            0,
+            "rejected L1 must not be marked as a valid carrier row"
+        );
+    }
+
+    #[test]
+    fn spp_invalid_satellite_is_excluded_before_residual_rows() {
+        /* fidelity: ppp_res rejects a satellite when rtk->ssat.vs is zero even
+        if its geometry, SSR position, carrier and pseudorange are otherwise
+        usable. vs is owned by the SPP seed, not by the PPP measurement row. */
+        let rr = [-3_950_159.0, 3_354_560.0, 3_700_470.0];
+        let range = 23_254_000.0;
+        let e = test_los_ecef(&rr, 20.0, 30.0);
+        let rs = [[
+            rr[0] + range * e[0],
+            rr[1] + range * e[1],
+            rr[2] + range * e[2],
+        ]];
+        let mut o = Obs::default();
+        o.time = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        o.sat = 39;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2C");
+        o.p[0] = range;
+        o.p[1] = range;
+        o.l[0] = 120_000_000.0;
+        o.l[1] = 94_000_000.0;
+        let obs = [&o];
+        let mut opt = PppOptions {
+            elmin: 10.0f64.to_radians(),
+            maxinno: 0.0,
+            ..PppOptions::default()
+        };
+        opt.uraratio = 0.1;
+        let mut ppp = Ppp::new(opt);
+        ppp.glo_fcn[38] = 13;
+        ppp.ssat[38].vs = false;
+        ppp.x[0] = rr[0];
+        ppp.x[1] = rr[1];
+        ppp.x[2] = rr[2];
+        ppp.x[ic(clk_index(39))] = 18.0;
+        ppp.x[it()] = 2.3;
+        ppp.x[ii(39)] = -4.0;
+        ppp.x[ib(39, 0)] = -2.0;
+        ppp.x[ib(39, 1)] = -9.0;
+        let dts = [0.0];
+        let var_rs = [0.0];
+        let mut exc = [false];
+        let x = ppp.x.clone();
+        let (nv, _v, _h, _rmat, _rr) = ppp_res(
+            &mut ppp,
+            true,
+            &obs,
+            &rs,
+            &[],
+            &dts,
+            &var_rs,
+            &x,
+            &[0.0; 3],
+            &mut exc,
+            None,
+            None,
+        );
+        assert!(exc[0], "SPP-invalid satellite must be marked excluded");
+        assert_eq!(nv, 0, "no residual row may be built for vs=0");
+    }
+
+    #[test]
     fn clk_index_uses_configured_bds_generation() {
         /* upstream 2026 PRN-reassignment semantics: PRN<=18 is not implicitly
         BDS-2. The LG290P oracle explicitly marks only C09/C10 as BDS-2, so
@@ -2426,6 +2584,24 @@ mod tests {
             &mut ppp, true, &obs, &rs, &vel, &dts, &var_rs, &x, &[0.0; 3], &mut exc, None, None,
         );
         assert!(exc[0], "below-mask satellite must be marked excluded");
+    }
+
+    #[test]
+    fn udclk_roundtrips_metre_seed_through_upstream_solution_seconds() {
+        /* fidelity: estpos writes sol.dtr=x/CLIGHT in seconds and udclk_ppp
+        seeds CLIGHT*(dtr[0]+dtr[i]). Flattening that to a metre-space sum or
+        dropping the inverse round trip changes the seed by ulps. */
+        let mut ppp = Ppp::new(PppOptions::default());
+        let mut dtr = [0.0; NC];
+        dtr[0] = f64::from_bits(0xc04a633da39e124c);
+        dtr[1] = f64::from_bits(0xc0330bb17a1dcc66);
+        udclk(&mut ppp, &dtr);
+        let expected0 = CLIGHT * (dtr[0] / CLIGHT);
+        let expected1 = CLIGHT * ((dtr[0] / CLIGHT) + (dtr[1] / CLIGHT));
+        assert_eq!(ppp.x[ic(0)].to_bits(), expected0.to_bits());
+        assert_eq!(ppp.x[ic(1)].to_bits(), expected1.to_bits());
+        assert_ne!(ppp.x[ic(0)].to_bits(), dtr[0].to_bits());
+        assert_ne!(ppp.x[ic(1)].to_bits(), (dtr[0] + dtr[1]).to_bits());
     }
 
     #[test]

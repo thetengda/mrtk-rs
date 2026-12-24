@@ -366,7 +366,22 @@ fn main() {
         // diagnostic: PPP_TRUTHSEED pins the position seed at the truth coordinate every
         // epoch — if output noise vanishes the noise enters via seeds, else filter-internal
         let (mut rr0, dtr) = match pspp {
-            Some(s) => (s.rr, s.dtr),
+            Some(s) => {
+                // fidelity: pntpos clears/rewrites ssat vs/azel before pppos.
+                for ss in &mut ppp.ssat {
+                    ss.vs = false;
+                    ss.azel_el = 0.0;
+                }
+                for (row, o) in spobs.iter().enumerate() {
+                    if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
+                        continue;
+                    }
+                    let ss = &mut ppp.ssat[(o.sat - 1) as usize];
+                    ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
+                    ss.vs = s.vsat.get(row).copied().unwrap_or(false);
+                }
+                (s.rr, s.dtr)
+            }
             None => match prev_sol {
                 Some((pr, _pd)) => (pr, spp.dtr),
                 None => (spp.rr, spp.dtr),

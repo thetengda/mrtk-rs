@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP SPP valid-single ownership/udclk rounding fidelity（12-24——task68/第五十九刀落地）
+
+- upstream `pntpos` ssat handoff 补齐：`SppSolution` 现在公开 input-order `vsat`；realtime/post/pppseries drivers 每历元先清空 `ssat.vs/azel`，为所有输入行复制 azel，但只有被 estpos/RAIM 接受的行设置 `vs`。`ppp_res` 按 upstream 在 residual-row formation 前排除 `vs=0` satellite；RAIM retry 的 solution-level azel/vsat 也映射回原始行而不是保留 reduced-row 长度
+- upstream prefit/`vsat` ordering 修复：carrier row 只有在通过 prefit innovation gate 后才标记 `ssat.vsat`；被 rejecting 的 carrier 不再错误清零 bias outage 或进入 `update_stat` 使用计数。`udclk` 同时恢复 upstream second-scale `sol.dtr` roundtrip：`CLIGHT*((x0/CLIGHT)+(xi/CLIGHT))`，不再把 metre-space 加法代数压平而丢掉 oracle ulp
+- red-green：`solution_exposes_upstream_vsat_bits` 先 compile-red、随后暴露 RAIM reduced-row 映射缺陷并 green；`spp_invalid_satellite_is_excluded_before_residual_rows` 在 gate 落地前失败、落地后 `exc=true/nv=0`；`prefit_rejected_phase_row_does_not_mark_vsat` 与 bit-level `udclk` roundtrip 均通过
+- oracle 判据修正：原 upstream x2 输出不是稳定 numeric oracle；fresh upstream x2 repeat 的前 284 行与 upstream x1 逐 token 完全一致，因此 x1 是 canonical numeric oracle，早前把 localized x2 transient 当 correction-timing root cause 的假设撤销
+- LG290P x2 validation（Rust 285 rows，对 canonical x1 全重叠）：`(Q,ns)` mismatch 0，mean3d `0.0011285m`、max3d `0.0039151m`、tail10 mean3d `0.0014120m`；与落地前 Rust 输出 **0 行差异**。因此本刀是必要 ownership/rounding fidelity，不是当前 mm 级 residual 的充分根因；结构性 residual 仍指向 SPP/PPP temporal-state propagation 的 nanometer/ulp 输入链
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 434 passed, 0 failed）；unttracked probe examples 未提交
+
 ## realtime PPP postfit worst-residual selection fidelity（12-24——task68/第五十八刀落地）
 
 - 修复 upstream `ppp_res` postfit rejection 排序：超过 4sigma collection gate 后，按 upstream 选择最大的 raw `fabs(v)`，不再错误改选最大的 normalized `v/sigma`

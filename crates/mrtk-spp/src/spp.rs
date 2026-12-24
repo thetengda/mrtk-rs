@@ -104,6 +104,9 @@ pub struct SppSolution {
     /// fidelity: upstream estpos copies these into rtk->ssat before the
     /// positioning engine's temporal updates.
     pub azels: Vec<[f64; 2]>,
+    /// final accepted-input flags in input observation order.
+    /// fidelity: upstream pntpos copies estpos vsat into rtk->ssat.vs.
+    pub vsat: Vec<bool>,
 }
 
 /// observation input item: one satellite at one epoch
@@ -1245,6 +1248,7 @@ fn estpos_core(
                     converged: true,
                     rejected: false,
                     azels: azels.clone(),
+                    vsat: vsat.clone(),
                 },
                 azels,
                 vsat,
@@ -1324,9 +1328,12 @@ fn raim_fde(
             resp[j] = out.resp[k];
             k += 1;
         }
+        let mut solution = out.solution;
+        solution.azels = azels.clone();
+        solution.vsat = vsat.clone();
         best = Some((
             CoreOut {
-                solution: out.solution,
+                solution,
                 azels,
                 vsat,
                 resp,
@@ -1563,6 +1570,23 @@ mod tests {
             + (sol.rr[2] - truth[2]).powi(2))
         .sqrt();
         (sol, err)
+    }
+
+    #[test]
+    fn solution_exposes_upstream_vsat_bits() {
+        /* fidelity: pntpos copies estpos vsat into rtk->ssat.vs. realtime PPP
+        consumes that ownership bit to distinguish satellites merely present in
+        the observation batch from satellites accepted by the SPP seed. */
+        let (sol, _) = solve_synthetic(100.0, 0, true);
+        assert_eq!(sol.vsat.len(), 10);
+        assert!(
+            !sol.vsat[2],
+            "the RAIM-excluded outlier row must be invalid"
+        );
+        assert!(
+            sol.vsat.iter().filter(|v| **v).count() == 9,
+            "the recovered nine-satellite solution must expose nine valid rows"
+        );
     }
 
     #[test]

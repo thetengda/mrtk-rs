@@ -14,7 +14,7 @@ use mrtk_post::sol::{outsol, solhead, Sol};
 use mrtk_rtcm::msm::{Obs, SNR_UNIT};
 use mrtk_spp::spp::{
     pntpos_ext, pntpos_with_init, pntpos_with_init_tdcp, SatData, SppObs, SppOptions,
-    SppPrevSolution, NX,
+    SppPrevSolution, SppSolution, NX,
 };
 use mrtk_stream::stream::{strwrite, tickget};
 
@@ -32,6 +32,26 @@ const IONOOPT_BRDC: i32 = 1;
 const IONOOPT_IFLC: i32 = 3;
 const TROPOPT_SAAS: i32 = 1;
 const DTTOL: f64 = 0.025;
+
+/// fidelity: the ssat handoff at the end of pntpos. Azimuth/elevation rows
+/// are copied for every input observation, while `vs` is set only for rows
+/// accepted by estpos/RAIM; all other satellites restart invalid each epoch.
+fn propagate_spp_ssat(ppp: &mut mrtk_ppp::ppp::Ppp, spobs: &[SppObs], solution: &SppSolution) {
+    for ssat in &mut ppp.ssat {
+        ssat.azel_el = 0.0;
+        ssat.vs = false;
+    }
+    for (row, o) in spobs.iter().enumerate() {
+        if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
+            continue;
+        }
+        let ssat = &mut ppp.ssat[(o.sat - 1) as usize];
+        if let Some(azel) = solution.azels.get(row) {
+            ssat.azel_el = azel[1];
+        }
+        ssat.vs = solution.vsat.get(row).copied().unwrap_or(false);
+    }
+}
 
 fn seed_uses_iflc(prcopt: &PrcOpt) -> bool {
     if prcopt.mode == PMODE_SINGLE {
@@ -319,16 +339,7 @@ impl RtkSvr {
             PMODE_PPP_KINEMA | PMODE_PPP_STATIC | PMODE_PPP_FIXED
         ) {
             if let Some(ppp) = self.ppp_engine.as_mut() {
-                for ssat in &mut ppp.ssat {
-                    ssat.azel_el = 0.0;
-                }
-                for (row, o) in spobs.iter().enumerate() {
-                    if (1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
-                        if let Some(azel) = solution.azels.get(row) {
-                            ppp.ssat[(o.sat - 1) as usize].azel_el = azel[1];
-                        }
-                    }
-                }
+                propagate_spp_ssat(ppp, &spobs, &solution);
             }
         }
         self.sol = Sol {
@@ -975,6 +986,48 @@ pub const SPP_NX: usize = NX;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn propagate_spp_ssat_copies_geometry_and_valid_single_bits() {
+        /* fidelity: pntpos clears every ssat vs/azel, copies azel for every
+        input row, but sets vs only for rows accepted by estpos/RAIM. */
+        let mut ppp = mrtk_ppp::ppp::Ppp::new(mrtk_ppp::ppp::PppOptions::default());
+        for ss in &mut ppp.ssat {
+            ss.azel_el = 1.0;
+            ss.vs = true;
+        }
+        let obs = [
+            mrtk_spp::spp::SppObs {
+                sat: 1,
+                ..Default::default()
+            },
+            mrtk_spp::spp::SppObs {
+                sat: 2,
+                ..Default::default()
+            },
+        ];
+        let solution = mrtk_spp::spp::SppSolution {
+            azels: vec![[0.1, 0.2], [0.3, 0.4]],
+            vsat: vec![true, false],
+            time: mrtk_core::time::Gtime::default(),
+            rr: [0.0; 3],
+            dtr: [0.0; mrtk_spp::spp::NT],
+            qr: [0.0; 6],
+            ns: 1,
+            dops: [0.0; 4],
+            vel: [0.0; 3],
+            qv: [0.0; 6],
+            converged: true,
+            rejected: false,
+        };
+        propagate_spp_ssat(&mut ppp, &obs, &solution);
+        assert!(ppp.ssat[0].vs);
+        assert_eq!(ppp.ssat[0].azel_el, 0.2);
+        assert!(!ppp.ssat[1].vs);
+        assert_eq!(ppp.ssat[1].azel_el, 0.4);
+        assert!(!ppp.ssat[2].vs);
+        assert_eq!(ppp.ssat[2].azel_el, 0.0);
+    }
 
     #[test]
     fn correction_gap_restores_outc_only_for_present_carriers() {
