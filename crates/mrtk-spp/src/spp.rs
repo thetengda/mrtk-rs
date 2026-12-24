@@ -679,32 +679,25 @@ fn median_abs(x: &[f64]) -> f64 {
     }
 }
 
-/// weighted least squares solve. fidelity: estpos core — normal equations H'WH dx = H'Wv
-#[allow(clippy::needless_range_loop)]
-fn lsq(h: &[f64], v: &[f64], var: &[f64], nx: usize) -> Option<(Vec<f64>, Mat)> {
-    let nv = v.len();
-    // build H as column-major nv x nx
-    let mut hc = vec![0.0; nv * nx];
-    for (r, row) in h.chunks(nx).enumerate() {
-        for c in 0..nx {
-            hc[r + c * nv] = row[c];
-        }
-    }
-    // W diag(1/var): scale rows of H and v by 1/sqrt(var)? upstream uses HtWH with w=1/var
-    // normal equations: A = H' W H, b = H' W v
+#[cfg(feature = "lapack-ffi")]
+fn solve_weighted(hc: &[f64], v: &[f64], nx: usize, nv: usize) -> Option<(Vec<f64>, Mat)> {
+    // fidelity: upstream lsq — BLAS normal-equation formation and LAPACK inverse.
+    let (dx, q) = mrtk_core::lapack::lsq(hc, v, nx, nv)?;
+    Some((dx, Mat::from_col_major(nx, nx, q)))
+}
+
+#[cfg(not(feature = "lapack-ffi"))]
+fn solve_weighted(hc: &[f64], v: &[f64], nx: usize, nv: usize) -> Option<(Vec<f64>, Mat)> {
+    // fallback for minimal builds: same normal equations, upstream embedded-matrix arithmetic
     let mut a = Mat::zeros(nx, nx);
     let mut b = vec![0.0; nx];
-    // fidelity: estpos first standardizes each row by its sigma and then
-    // solves an unweighted least-squares system; this is algebraically the
-    // same as H'WH but intentionally preserves upstream rounding order
     for i in 0..nv {
-        let sig = var[i].sqrt();
-        let vi = v[i] / sig;
+        let vi = v[i];
         for c in 0..nx {
-            let hci = hc[i + c * nv] / sig;
+            let hci = hc[c + i * nx];
             b[c] += hci * vi;
             for d in 0..nx {
-                let cur = a.get(c, d) + hci * (hc[i + d * nv] / sig);
+                let cur = a.get(c, d) + hci * hc[d + i * nx];
                 a.set(c, d, cur);
             }
         }
@@ -712,16 +705,34 @@ fn lsq(h: &[f64], v: &[f64], var: &[f64], nx: usize) -> Option<(Vec<f64>, Mat)> 
     if mrtk_core::linalg::matinv(&mut a).is_err() {
         return None;
     }
-    // dx = A^-1 b
     let mut dx = vec![0.0; nx];
     for c in 0..nx {
-        let mut s = 0.0;
+        let mut acc = 0.0;
         for d in 0..nx {
-            s += a.get(c, d) * b[d];
+            acc += a.get(c, d) * b[d];
         }
-        dx[c] = s;
+        dx[c] = acc;
     }
     Some((dx, a))
+}
+
+/// weighted least squares solve. fidelity: estpos core — rows are sigma-standardized,
+/// then upstream lsq solves the unweighted weighted-row system
+#[allow(clippy::needless_range_loop)]
+fn lsq(h: &[f64], v: &[f64], var: &[f64], nx: usize) -> Option<(Vec<f64>, Mat)> {
+    let nv = v.len();
+    // fidelity: rescode already stores H in upstream layout — the transpose of
+    // the design matrix, column-major nx x nv (parameter index first in each row)
+    let mut hc = h.to_vec();
+    let mut vw = v.to_vec();
+    for i in 0..nv {
+        let sig = var[i].sqrt();
+        vw[i] /= sig;
+        for c in 0..nx {
+            hc[c + i * nx] /= sig;
+        }
+    }
+    solve_weighted(&hc, &vw, nx, nv)
 }
 
 /// loss-of-lock / Doppler-consistent phase-rate slip detection for the

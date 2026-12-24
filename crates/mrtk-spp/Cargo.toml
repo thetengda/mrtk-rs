@@ -15,3 +15,7 @@ mrtk-io = { path = "../mrtk-io" }
 
 [dev-dependencies]
 mrtk-io = { path = "../mrtk-io" }
+
+[features]
+default = ["lapack-ffi"]
+lapack-ffi = ["mrtk-core/lapack-ffi"]

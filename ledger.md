@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime SPP upstream LAPACK lsq fidelity（12-24——task68/第五十三刀落地）
+
+- `mrtk-core::lapack` 集中移植 upstream LAPACK/BLAS `matmul/matinv/lsq`；direct upstream C probe（NX=4/nv=7 weighted normal system）下 Rust `x` 与 inverse-normal matrix `Q` 全元素 **bitwise exact**。操作序列固定为 `dgemm NN Ay=A*y`、`dgemm NT Q=A*A'`、`dgetrf/dgetri`、`dgemm NN x=Q^-1*Ay`
+- 定罪布局缺陷：Rust `rescode` 本来就按 upstream 转置设计矩阵布局写 `H[k+j*NX]`；旧手工 solver 把它重解释成 `nv x nx` column-major。SPP 现在按 upstream 先逐行 sigma-standardize，再把原布局直接交给 LAPACK；non-default-features fallback 也改用同一布局
+- live matrix evidence（`06:20:33`/internal ep28，nx674/nv120）：SPP-seeded prior position 与 upstream 仅差 `0.5–1.4e-9m`；H maxdiff `2.7e-15`、R maxdiff `2.1e-14`。算法性 LSQ divergence 已消除；剩余 prefit `v` 差为 state/frequency-correlated `1e-8–5.4e-7m`，下一定罪方向转向 phase-bias/iono temporal-state initialization arithmetic 与 rounding order，不再改 covariance 凑 display
+- x1 partial replay（前27共同历元，非完整 oracle）：首11行完整 display 逐位一致，mean3d `0.000282→0.000223m`、max3d `0.000911→0.000822m`；该 lane 仍受 realtime pacing/state transient 影响，只作方向证据
+- red-green/full verification：`lapack::tests::lsq_matches_upstream_lapack_bitwise` 先 compile-red 后 bitwise green；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 423 passed, 0 failed）。temporary high-precision dump/epoch instrumentation 未提交，unttracked probe examples 未提交
+
 ## realtime PPP bias lifecycle/update_stat/LAPACK filtering fidelity（12-24——task68/第五十二刀落地）
 
 - upstream `udbias_ppp` 生命周期补齐：`maxout=5` 的独立 per-frequency/MAXSAT outage-expiry prepass、observation-code-change slip、Melbourne-Wubbena jump 同时标记双频、process noise 对每个扫描 row 无条件累加，以及 slip 后不先清零、只有存在 valid corrected bias 才 rewrite/reinitialize 的语义。`detslp_dop` 仍因 oracle `thresdop=0` 未激活而登记在案

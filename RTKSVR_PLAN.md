@@ -136,6 +136,11 @@
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 
+**P2 第五十三刀状态（12-24 realtime SPP upstream LAPACK lsq fidelity 落地）**：
+- `mrtk-core::lapack` 集中移植 upstream `matmul/matinv/lsq`；direct upstream C oracle 的 x/Q bitwise exact。SPP seed 现在保留 upstream `H[k+j*NX]` 转置布局、逐行 sigma-standardize 后走同一 LAPACK sequence
+- epoch33/internal ep28 matrix evidence：prior position 差 `0.5–1.4e-9m`、H maxdiff `2.7e-15`、R maxdiff `2.1e-14`；prefit v 残余 `1e-8–5.4e-7m` 呈 satellite/state 相关，下一刀定罪 bias/iono temporal initialization arithmetic/rounding order
+- x1 partial replay 首27共同历元 mean3d `0.000223m`（此前同窗 `0.000282m`），首11行完整 display exact；不作为完整 parity oracle
+
 **P2 第五十二刀状态（12-24 realtime PPP bias lifecycle/update_stat/LAPACK filtering fidelity 落地）**：
 - `maxout=5` outage-expiry prepass、observation-code/MW slip、slip 后 valid-bias rewrite、per-pass `vsat` 清空+成功历元 `update_stat`、zero-ssat-elevation 5° clamp 均按 upstream 落地
 - upstream exact-input matrix replay 证明 Rust LAPACK FFI posterior bitwise exact、native filter 在半毫米级分歧；`lapack-ffi` 已默认启用并无条件使用，CI 安装 LAPACK/BLAS。epoch33 live H/R/prior-P 已 bitwise exact

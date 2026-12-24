@@ -6,6 +6,8 @@
 
 pub mod coord;
 pub mod error;
+#[cfg(feature = "lapack-ffi")]
+pub mod lapack;
 pub mod linalg;
 pub mod misc;
 pub mod time;
