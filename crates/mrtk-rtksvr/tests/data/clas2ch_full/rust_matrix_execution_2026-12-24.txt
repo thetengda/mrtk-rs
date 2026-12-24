@@ -1,0 +1,30 @@
+mrtk-rs full-hour rtkrcv_rt_clas_2ch official matrix execution
+captured: 2026-12-24T21:20Z
+command: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas2ch_full_utest -- --ignored --nocapture
+result: PASS in 375.12 s (two x10 lanes in parallel as separate child processes; child lane times 375.03/375.11 s)
+
+Rust outputs:
+single_gga_epochs=3594
+merge_gga_epochs=3594
+single_fixed_epochs=3547
+merge_fixed_epochs=3547
+single_fixed_mean_nsat=14.621934028756696
+merge_fixed_mean_nsat=15.56752184945024
+merge_minus_single_mean_nsat=0.9455878206935431
+merge_fix_rate_percent=98.69226488592098
+
+official merge absolute gates:
+epochs=3594 PASS (>=3240)
+fix_rate=98.69% PASS (>=90%)
+p68_2d=0.06332m PASS (<0.120m)
+p95_2d=0.07174m PASS (<0.120m)
+max_2d=5.183m PASS (<=30m)
+
+direct comparison with the captured upstream baseline:
+merge: 3594/3594 (quality,nsat) pairs identical; fixed-nsat mean identical
+single: 3594/3594 quality values identical; 3 nsat differences in early float epochs; fixed-nsat mean identical
+exact GGA lines: single 3543/3594, merge 3129/3594
+position residuals vs upstream outputs: single max about 1.1 mm horizontal / 4 mm vertical; merge max about 14.4 mm horizontal / 9 mm vertical. These are within the realtime run-to-run scatter documented by upstream and are not an official exactness gate.
+merge absolute 2D metrics versus upstream capture: p68 6.332 vs 6.329 cm, p95 7.174 vs 7.173 cm, max 5.183 m in both; 3D percentiles differ by at most 0.005 cm.
+
+note: the upstream CTest documents real-time replay scatter, so exact NMEA line equality is evidence but not the official pass gate. The Rust matrix deliberately reproduces the official aggregate gates. The harness uses separate child processes because upstream timeget/timeset is process-global and non-reentrant.

@@ -1,0 +1,45 @@
+Reference : /home/ubuntu/repos/MRTKLIB/tests/data/claslib/960627.25.pos
+Eval date : 2025/06/06  (±7-day median, 15 days)
+Ref coord : 36.10363327°N  140.08631951°E  69.8228 m
+Ref prec  : 7.12 mm (68th-pctile of F5 daily scatter)
+Test      : /home/ubuntu/repos/MRTKLIB/build/out_rtkrcv_rt_clas_2ch_merge.nmea
+Tolerance : 12.0 cm  (evaluated on 2D horizontal error)
+
+True pos  : 36.10363327°N  140.08631951°E  69.8228 m (ellipsoidal)
+Epochs    : 3594
+
+  ENU RMS:
+    East   :    8.359 cm
+    North  :    9.106 cm
+    Up     :   20.898 cm
+
+  2D horizontal error distribution:
+    Bias   :    6.452 cm  (mean)
+    RMS    :   12.361 cm
+    1σ     :    6.329 cm  (68th percentile)
+    95%    :    7.173 cm  (95th percentile)
+    Max    :  518.326 cm
+
+  3D error distribution:
+    RMS    :   24.280 cm
+    1σ     :    6.799 cm
+    95%    :    8.331 cm
+    Max    : 1266.225 cm
+
+  Fix rate : 98.69%  (GGA quality = 4: RTK fixed)
+  Ref prec : 0.712 cm  (GSI-F5/2025/06/06)
+
+  Satellites over Fix/Float/PPP epochs  (3582 epochs):
+    Mean   :    15.49
+    Min    :        7
+    Max    :       18
+
+  TTFF     : 48.0 s  (epoch 48/3594; fix & 2D<=30cm & Up<=50cm, held 5 min)
+
+PASS [1σ  (2D)]: 6.329 cm  (< tol 12.0 cm)
+PASS [95% (2D)]: 7.173 cm  (< tol 12.0 cm)
+PASS [fix-rate]: 98.69% >= min 90.00%
+PASS [max-error]: 5.183 m <= max 30.000 m
+PASS [epochs]: 3594 >= min 3240
+
+RESULT: PASS
