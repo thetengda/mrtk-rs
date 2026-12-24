@@ -132,7 +132,7 @@
 
 **P2 第四十二刀状态（12-24 realtime PPP usable-satellite/slip fidelity 落地）**：
 - `rtksvrinit` empty ephemeris sentinel 对齐 upstream：`eph iode/iodc=-1`、`geph iode=-1`；`update_ssr` 不再让 empty previous slot 错误验证 zero-IODE MADOCA orbit。真实 LG290P 定罪链：sat80 在 broadcast iode122 到达前先收 zero-IODE orbit，Rust 原先进 copy 后丢失 sat80 30s；upstream 保留 iode121 correction/previous ephemeris 桥接
-- `thresslip` realtime mapping 修复（LG290P 配置 0.15m，替代原 hard-coded 0.05m）、LLI `&3` upstream semantics、MADOCA/HAS SSR phase-bias discontinuity detector（限 SSR APC/COM ephemeris mode）与 persistent `ssat.discont` 落地
+- `thresslip` realtime mapping 修复（LG290P 配置 0.15m，替代原 hard-coded 0.05m）、LLI `&3` upstream semantics、MADOCA/HAS SSR phase-bias discontinuity detector（限 SSR APC/COM ephemeris mode）与 persistent `ssat.discont` 落地；追加刀已删除非 upstream GF rate-learning，恢复 fixed per-frequency threshold semantics
 - oracle 改善：LG290P common 584/584；`(Q,ns)` mismatch 31→1，sat80 `06:21:33-06:22:03` dropout 消除；max3d 0.640200m/mean3d 0.164318m。剩余 `06:23:34` 一历元差为 G07 elevation≈10° mask boundary 的数值 parity 问题，转入 convergence/covariance 收口
 - 剩余：`detslp_dop/detslp_code`/`pt-ph` state、收敛路径 covariance display parity、official IFLC lane、`udbiass` hookup、static/fixed dynamics modes
 

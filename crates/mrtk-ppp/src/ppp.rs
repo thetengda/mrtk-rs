@@ -141,17 +141,13 @@ pub struct PppSsat {
     pub phw: f64,
     /// phase-derived iono delay memory for steering update (fidelity: ssat.ionc)
     pub ionc: f64,
-    /// geometry-free phase memory for slip detection (fidelity: ssat.gf)
-    pub gf: f64,
+    /// geometry-free phase memory per frequency pair (fidelity: ssat.gf)
+    pub gf: [f64; NFREQ],
     /// Melbourne-Wubbena combination memory (fidelity: ssat.mw)
     pub mw: f64,
     /// last elevation used in residual generation (fidelity: ssat.azel[1]) — upstream
     /// process noise reads the PREVIOUS epoch's elevation, not the current one
     pub azel_el: f64,
-    /// epoch of the last gf value (fidelity: ssat.gft)
-    pub gft: Gtime,
-    /// learned gf rate m/s (fidelity: ssat.gfr)
-    pub gfr: f64,
     /// AR fix status per frequency, 0=float 1=WL-fixed 2=NL-fixed (fidelity: ssat.fix)
     pub fix: [u8; NFREQ],
     /// last SSR phase-bias discontinuity indicator per frequency (fidelity: ssat.discont)
@@ -459,31 +455,13 @@ fn udiono(
     }
 }
 
-/// geometry-free slip detection with rate learning.
-/// fidelity: mrtk_ppp.c ppp_gfslip — a steady gf rate over a long interval is learned and
-/// extrapolated; short intervals never inherit a rate (GF_RATE_MINDT=30.5s). signed dt so
-/// backward passes see the same intervals.
-pub fn ppp_gfslip(ssat: &mut PppSsat, time: Gtime, g1: f64, thres: f64) -> bool {
-    const GF_RATE_MINDT: f64 = 30.5;
-    let g0 = ssat.gf;
-    let dg = g1 - g0;
-    let rate = ssat.gfr;
-    let dt = if g0 != 0.0 {
-        time.timediff(&ssat.gft)
-    } else {
-        0.0
-    };
-    ssat.gf = g1;
-    ssat.gft = time;
-    ssat.gfr = if dt.abs() > GF_RATE_MINDT {
-        dg / dt
-    } else {
-        0.0
-    };
-    if g0 == 0.0 || dg.abs() <= thres {
-        return false;
-    }
-    dt.abs() <= GF_RATE_MINDT || (dg - rate * dt).abs() > thres
+/// fixed-threshold geometry-free slip primitive.
+/// fidelity: mrtk_ppp.c detslp_gf — upstream stores one gf value per frequency
+/// pair and applies the same per-epoch threshold regardless of the time gap.
+pub fn ppp_gfslip(ssat: &mut PppSsat, f: usize, g1: f64, thres: f64) -> bool {
+    let g0 = ssat.gf[f];
+    ssat.gf[f] = g1;
+    g0 != 0.0 && (g1 - g0).abs() > thres
 }
 
 /// fidelity: detslp_ssr — phase-bias discontinuity indicator per observation frequency.
@@ -567,16 +545,11 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
                     sat,
                     432000.0 + (EPOCH_NO.with(|e| e.get()) as f64 - 1.0) * 30.0,
                     g1,
-                    ss.gf,
+                    ss.gf[1],
                 );
             }
             if ppp.opt.thresslip != 0.0 {
-                gf_slip = ppp_gfslip(
-                    &mut ppp.ssat[(sat - 1) as usize],
-                    o.time,
-                    g1,
-                    ppp.opt.thresslip,
-                );
+                gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], 1, g1, ppp.opt.thresslip);
             }
             if gf_slip {
                 ppp.ssat[(sat - 1) as usize].slip[0] |= 1;

@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP upstream fixed-threshold GF slip fidelity（12-24——task67 追加刀落地）
+
+- 定罪并删除一个伪 upstream oracle：原 `golden_ppp_gfslip_utest` 宣称 rate-learning GF detector 来自 `t_ppp_gfslip.c`，但当前 MRTKLIB 树不存在该测试或 `ppp_gfslip` 函数；upstream `detslp_gf` 实际是每个 frequency pair 存 `ssat.gf[f]`，仅用 `fabs(g1-g0)>thresslip` 的固定逐历元门限，不按时间间隔学习/外推速率
+- Rust `PppSsat` 删除非 upstream `gft/gfr` state，`gf` 改为 upstream-shaped per-frequency array；`ppp_gfslip` public seam 现在是 fixed-threshold primitive。red-green 证据：先把长间隔重复 0.10m jump 的期望改为 upstream fixed-slip，旧 rate-learning implementation 明确失败；落地后 strict `>` threshold、首值不 slip、重复同 slope 仍 slip 全绿
+- LG290P oracle 影响如实登记：`(Q,ns)` mismatch 仍 1/584，max3d 仍 `0.640200m`，mean3d 从 `0.164318m` 变为 `0.171214m`。正常 1Hz 历元下旧 implementation 与 upstream fixed gate 基本等价，差异主要来自长观测 gap；该 fidelity 修正不为了优化指标而保留非 upstream rate learning
+- conservation/final local verification：aligned raw rover+CLAS realtime replay regression 在 workspace suite 内守恒；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 401 passed, 0 failed）
+
 ## realtime PPP usable-satellite/slip fidelity（12-24——task67/第四十二刀落地）
 
 - upstream `rtksvrinit` ephemeris sentinel fidelity 修复：server `nav.eph` empty slots 现在按 upstream `eph0={0,-1,-1}` 初始化 `iode/iodc=-1`，GLONASS `geph0={0,-1}` 初始化 `iode=-1`。这不是 cosmetic default：`update_ssr` 只比较 IODE，Rust 原 zero default 会让 empty previous ephemeris slot 错误验证 `iode=0` 的 MADOCA orbit correction
