@@ -12,9 +12,9 @@ fn phase_windup_uses_ecef_sun_position_oracle() {
     let rs = [10477000.0, 19113000.0, 15373000.0, -1780.0, 980.0, -1720.0];
     let mut phw = 0.0;
     let got = phase_windup(time, &rs, &rr, &mut phw);
-    let want = -0.078605147970965; /* direct upstream C model_phw probe */
-    assert!(
-        (got - want).abs() < 1e-12,
-        "phase windup got {got:.15}, upstream oracle {want:.15}"
+    let want = -7.86051479709653778e-2; /* direct upstream C model_phw probe */
+    assert_eq!(
+        got, want,
+        "phase windup must match the upstream oracle bitwise"
     );
 }
