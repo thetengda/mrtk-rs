@@ -20,6 +20,23 @@ fn sqr(x: f64) -> f64 {
     x * x
 }
 
+#[cfg(target_os = "linux")]
+fn upstream_sin_cos(x: f64) -> (f64, f64) {
+    #[link(name = "m")]
+    unsafe extern "C" {
+        fn sincos(x: f64, sin_x: *mut f64, cos_x: *mut f64);
+    }
+    let mut sin_x = 0.0;
+    let mut cos_x = 0.0;
+    unsafe { sincos(x, &mut sin_x, &mut cos_x) };
+    (sin_x, cos_x)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn upstream_sin_cos(x: f64) -> (f64, f64) {
+    x.sin_cos()
+}
+
 /// constellation of a satellite number (simplified upstream satsys bands;
 /// exact numbering lands with the io layer).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -104,43 +121,43 @@ pub fn satpos_eph(time: Gtime, eph: &Eph) -> SatPos {
     let mut n = 0;
     while (e - ek).abs() > RTOL_KEPLER && n < MAX_ITER_KEPLER {
         ek = e;
-        e -= (e - eph.e * e.sin() - m) / (1.0 - eph.e * e.cos());
+        let (sin_e_iter, cos_e_iter) = upstream_sin_cos(e);
+        e -= (e - eph.e * sin_e_iter - m) / (1.0 - eph.e * cos_e_iter);
         n += 1;
     }
     if n >= MAX_ITER_KEPLER {
         return out; // kepler iteration overflow: zeroed like upstream
     }
-    let sin_e = e.sin();
-    let cos_e = e.cos();
+    let (sin_e, cos_e) = upstream_sin_cos(e);
 
     let mut u = ((1.0 - eph.e * eph.e).sqrt() * sin_e).atan2(cos_e - eph.e) + eph.omg;
     let mut r = ak * (1.0 - eph.e * cos_e);
     let mut i = eph.i0 + eph.idot * tk;
-    let sin2u = (2.0 * u).sin();
-    let cos2u = (2.0 * u).cos();
+    let (sin2u, cos2u) = upstream_sin_cos(2.0 * u);
     u += eph.cus * sin2u + eph.cuc * cos2u;
     r += eph.crs * sin2u + eph.crc * cos2u;
     i += eph.cis * sin2u + eph.cic * cos2u;
-    let x = r * u.cos();
-    let y = r * u.sin();
-    // fidelity: upstream GCC merges cos(i) and sin(i) into one glibc sincos
-    // call at -O3; sincos can differ by one ulp from separate sin/cos calls.
-    let (sin_i, cosi) = i.sin_cos();
+    let (sin_u, cos_u) = upstream_sin_cos(u);
+    let x = r * cos_u;
+    let y = r * sin_u;
+    // fidelity: upstream GCC merges paired sin/cos evaluations into glibc
+    // sincos calls at -O3; sincos can differ by one ulp from separate calls.
+    let (sin_i, cosi) = upstream_sin_cos(i);
 
     if sys == NavSys::Cmp && (prn <= 5 || prn >= 59) {
         // BeiDou GEO: ref [9] table 4-1
         let o = eph.omg0 + eph.omgd * tk - omge * eph.toes;
-        let (sin_o, cos_o) = o.sin_cos();
+        let (sin_o, cos_o) = upstream_sin_cos(o);
         let xg = x * cos_o - y * cosi * sin_o;
         let yg = x * sin_o + y * cosi * cos_o;
         let zg = y * sin_i;
-        let (sino, coso) = (omge * tk).sin_cos();
+        let (sino, coso) = upstream_sin_cos(omge * tk);
         out.rs[0] = xg * coso + yg * sino * COS_5 + zg * sino * SIN_5;
         out.rs[1] = -xg * sino + yg * coso * COS_5 + zg * coso * SIN_5;
         out.rs[2] = -yg * SIN_5 + zg * COS_5;
     } else {
         let o = eph.omg0 + (eph.omgd - omge) * tk - omge * eph.toes;
-        let (sin_o, cos_o) = o.sin_cos();
+        let (sin_o, cos_o) = upstream_sin_cos(o);
         out.rs[0] = x * cos_o - y * cosi * sin_o;
         out.rs[1] = x * sin_o + y * cosi * cos_o;
         out.rs[2] = y * sin_i;
