@@ -261,6 +261,11 @@
 - red-green：NAV-TIME + RTCM3 prefix production `decoderaw` 实现前 rover buffer 无观测；落地后 rover ring/rover clock/server nav table 贯通
 - 剩余：完整 2ch measurement merge/pbslip[ch]、MADOCA/L6E ret16 redirection、HAS/B2B、station antenna mirror、UBX observation lanes、console/NMEA/stat
 
+**P2 realtime PPP numeric-parity 刀状态（12-24 nutation arithmetic 落地）**：
+- upstream `eci2ecef` nutation series 是 forward accumulation，且最终 scale grouping 是 `dpsi*(1E-4*AS2R)`；Rust reverse accumulation 与 `(dpsi*AS2R)*1e-4` 都是 bitwise-visible。row-by-row probe 证明未缩放 series/bit inputs 一致后，残差定罪在 scaling grouping
+- direct scanner red-green：修前 realtime LG290P 时间窗 row458/89/829 的 matrix entries 各差 1 bit；落地后前 1200 秒 `eci2ecef` full matrix+gmst 与 upstream 0 bit mismatch，同窗口 `sunmoonpos` sun/moon+gmst 0 bit mismatch。`eci2ecef_nutation_arithmetic_is_bitwise` regression 落地；scanner 未提交
+- BLAS FFI 替换 3x3 `mm` 的实验对这些残余 rows 无影响，未采纳；realtime replay impact 待本轮 x2 rerun
+
 **P2 realtime PPP numeric-parity 刀状态（12-24 broadcast-eph sincos 落地）**：
 - upstream `eph2pos` 的 paired trig 在 GCC `-O3` object 中确实走 glibc `sincos`；realtime G08 fixture 证明 `sin(i)` 单调用与 `sincos` 可差 1 ulp。首轮 CI 证明 Rust `f64::sin_cos` lowering 不稳定，因此 broadcast path 现在对 upstream 合并的全部 paired trig 显式走 glibc `sincos` FFI；canonical host direct oracle position bitwise exact，38,400 个 GPS evaluations release 临时扫描无 `rs/dts` bit mismatch。ubuntu-26.04 CI glibc 的 sincos bit 不同已登记为 host-libm exception，regression 对 z 使用 host-generated oracle
 - x2 oracle rerun：584/584 `(Q,ns)` exact；mean3d `0.0014805m`、max3d `0.0055357m`、tail10 `0.0028391m`；covariance mean/max max-field diff `0.0001012/0.0007m`。display closure 未结案，下一刀继续用 high-precision input boundary 分离 SSR correction/trop/iono/covariance propagation，而不是按 x2 单次 replay 噪声调参

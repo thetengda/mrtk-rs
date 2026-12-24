@@ -182,12 +182,16 @@ const NUT: [[f64; 10]; 106] = [
 fn nut_iau1980(_t: f64, f: &[f64; 5]) -> (f64, f64) {
     let mut dpsi = 0.0;
     let mut deps = 0.0;
-    for row in NUT.iter().rev() {
+    // fidelity: upstream accumulates the nutation table in forward row order;
+    // reversing the series is bitwise-visible in eci2ecef.
+    for row in NUT.iter() {
         let arg = row[0] * f[0] + row[1] * f[1] + row[2] * f[2] + row[3] * f[3] + row[4] * f[4];
         dpsi += (row[6] + row[7] * _t) * arg.sin();
         deps += (row[8] + row[9] * _t) * arg.cos();
     }
-    (dpsi * AS2R * 1e-4, deps * AS2R * 1e-4)
+    // fidelity: upstream scales by the precomputed product 1E-4*AS2R rather
+    // than multiplying by AS2R first; the grouping is bitwise-visible.
+    (dpsi * (1e-4 * AS2R), deps * (1e-4 * AS2R))
 }
 
 /// fidelity: eci2ecef — transformation matrix U (column-major) + gmst.

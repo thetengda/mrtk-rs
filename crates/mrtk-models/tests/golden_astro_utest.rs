@@ -41,6 +41,37 @@ fn utest2_sunmoonpos() {
 }
 
 #[test]
+fn eci2ecef_nutation_arithmetic_is_bitwise() {
+    /* Direct upstream oracle rows from the realtime LG290P scan, erpv=0. Row
+    458 exposes the upstream forward nutation accumulation order; rows 89 and
+    829 expose the upstream scaling grouping dpsi*(1E-4*AS2R). */
+    let t = mrtk_core::time::Gtime {
+        sec: 1796365646,
+        frac: 0.0,
+    };
+    let (u, gmst) = eci2ecef(t, &[0.0; 3]);
+    assert_eq!(u[3].to_bits(), 0x3fc719cecef56d83);
+    assert_eq!(gmst.to_bits(), 0x4007baa9d2d8bad4);
+
+    let (u89, _) = eci2ecef(
+        mrtk_core::time::Gtime {
+            sec: 1796365277,
+            frac: 0.0,
+        },
+        &[0.0; 3],
+    );
+    assert_eq!(u89[3].to_bits(), 0x3fca7acd6d058156);
+    let (u829, _) = eci2ecef(
+        mrtk_core::time::Gtime {
+            sec: 1796366017,
+            frac: 0.0,
+        },
+        &[0.0; 3],
+    );
+    assert_eq!(u829[6].to_bits(), 0x3f6548779d5ba99b);
+}
+
+#[test]
 fn utest3_tidedisp() {
     // fidelity: upstream tidedisp solid-only vector at TSKB, 1 mm tolerance
     let t = epoch2time(&[2010.0, 6.0, 7.0, 1.0, 2.0, 3.0]);

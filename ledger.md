@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP nutation arithmetic fidelity（12-24——task68/第六十四刀落地）
+
+- root cause 定罪：`eci2ecef` high-precision scan 在 realtime LG290P 时间窗内先暴露 3 类 bitwise divergence：row458 `U[3]` 差 1 bit 来自 Rust 将 upstream 106-row nutation series 反向累加；row89/829 残余 `U[3]/U[6]` 差 1 bit 来自 Rust 将 scaling 写成 `(dpsi*AS2R)*1e-4`，而 upstream 是 `dpsi*(1E-4*AS2R)`。row-by-row nutation probe 证明 `ang/sin/cos` 与未缩放累加序列已逐值一致，首差只发生在最终 scaling grouping
+- red-green：`eci2ecef_nutation_arithmetic_is_bitwise` 固定 row458/89/829 三个 direct upstream oracle bits；临时 scanner 修前在上述 rows 复现 one-bit mismatch，落地后 `1796365206+i` 前 1200 秒的 `eci2ecef` full matrix+`gmst` 与 upstream **0 bit mismatch**，同一窗口 `sunmoonpos` sun/moon+`gmst` 也 **0 bit mismatch**；scanner 未提交
+- impact boundary：这修复的是 PPP phase-windup/sun frame 与 tide 天体位置的 bit-input arithmetic，不是矩阵乘法改造；实验中把 3x3 `mm` 换成 BLAS FFI 对残余 rows 无影响，因此未采纳。realtime x2 display/covariance impact 以 replay rerun 另行登记
+- upstream working tree 的临时 nutation instrumentation 已恢复并重建，clean diff 为零；untracked Rust probe examples 未提交
+- full verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（153 suites, 445 passed, 0 failed）
+
 ## realtime PPP broadcast-eph sincos fidelity（12-24——task68/第六十三刀落地）
 
 - root cause 定罪：upstream `eph2pos` 源内 `cosi=cos(i)` 与后续 `sin(i)` 在 GCC `-O3` 下被合并为一次 glibc `sincos`；clean object disassembly 中 `eph2pos` 有 8 处 `R_X86_64_PLT32 sincos`。对 realtime G08 关键输入，`sincos` 的 sine 比单独 `sin()` 高 1 ulp，broadcast z/velocity-z 进而改变 SSR clock/position seed
