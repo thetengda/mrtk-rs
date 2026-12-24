@@ -216,10 +216,6 @@ pub fn ddres_single_channel(
                 {
                     continue;
                 }
-                // upstream zdres-level vsat: valid corrected measurement present
-                if f < nf && !out.vsat.iter().any(|&(s2, f2)| s2 == o.sat && f2 == f) {
-                    out.vsat.push((o.sat, f));
-                }
                 // upstream ddmat reference gates — positive lock, no slip
                 // bit2, above the AR elevation mask. GATED experiment (12-22):
                 // upstream lock semantics require the full correction-valid
@@ -325,18 +321,18 @@ pub fn ddres_single_channel(
                         eprintln!("vdbg2 sat{} f{} sys{} v={:.3}", satj, f, obs[ii].sys, v);
                     }
                     out.resc.push((satj, f, v));
+                    // fidelity: upstream marks both the reference and member
+                    // satellite valid only when a phase DD residual forms.
+                    for sat in [sati, satj] {
+                        if !out.vsat.iter().any(|&(s2, f2)| s2 == sat && f2 == f) {
+                            out.vsat.push((sat, f));
+                        }
+                    }
                     out.ri
                         .push(varerr_fn(obs[ii].sys, obs[ii].azel[1], 0, f as i32));
                     out.rj.push(varerr_fn(o.sys, o.azel[1], 0, f as i32));
                 } else {
                     out.resp.push((satj, f - nf, v));
-                    // fidelity: upstream ssat.vsat is a boolean set, not a
-                    // per-residual count. Duplicate pushes here made the
-                    // once-per-epoch lock increment run several times and
-                    // opened AR two to three epochs early.
-                    if !out.vsat.iter().any(|&(s2, f2)| s2 == satj && f2 == f - nf) {
-                        out.vsat.push((satj, f - nf));
-                    }
                     out.ri.push(varerr_fn(
                         obs[ii].sys,
                         obs[ii].azel[1],
@@ -861,6 +857,54 @@ mod tests {
             ddres_single_channel(&layout, &x, &obs, &opt, nx, &[0.0; 3], &[(0, 0, 1)], varerr);
         assert!(second.refs.contains(&(0, 0, 2)));
         assert!(!second.refs.contains(&(0, 0, 1)));
+    }
+
+    #[test]
+    fn reference_without_member_rows_is_not_vsat() {
+        /* fidelity: upstream sets vsat only inside phase DD residual formation.
+        A valid reference candidate with no member rows is not a valid satellite. */
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let obs = vec![DdresObs {
+            sat: 1,
+            sys: 1,
+            y: vec![100.0, 20_000_000.0],
+            e: [0.6, 0.6, 0.4],
+            azel: [0.0, 0.8],
+            lam: vec![0.19],
+            lock: vec![10],
+            slip: vec![0],
+            pbias_slip: vec![0.0],
+            corr_clock_age: 0.0,
+        }];
+        let opt = DdresOpt {
+            nf: 1,
+            iono_est: false,
+            trop_est: false,
+            trop_estg: false,
+            glomodear: 1,
+            qzsmodear: 1,
+            lam_carr0: 0.19,
+            elmaskar: 0.0,
+        };
+        let out = ddres_single_channel(
+            &layout,
+            &x,
+            &obs,
+            &opt,
+            nx,
+            &[0.0],
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert!(out.v.is_empty());
+        assert!(
+            out.vsat.is_empty(),
+            "reference candidate without members must not be marked valid: {:?}",
+            out.vsat
+        );
     }
 
     #[test]

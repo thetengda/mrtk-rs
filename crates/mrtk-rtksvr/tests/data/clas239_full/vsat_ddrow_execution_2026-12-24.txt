@@ -1,0 +1,34 @@
+realtime rt_clas DD-row vsat execution
+captured: 2026-12-24T22:52Z
+tree: mrtk-rs master ce27224 plus task82 ddres/vsat wiring under test
+command: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas239_full_utest -- --ignored --nocapture
+result: PASS in 375.01 s; official matrix gates unchanged (3595 rows, evaluated 3595, abs p68 0.03130 m, p95 0.04666 m, fix 98.83%, max 1.924 m)
+
+red-green evidence:
+red before implementation: cargo test -p mrtk-ppprtk reference_without_member_rows_is_not_vsat --lib failed because ddres emitted vsat [(1, 0)] for a valid reference candidate even though no member satellite existed and no DD residual row formed.
+green after implementation: the same test passes; mrtk-ppprtk lib tests pass 42/42; aligned raw rover+CLAS replay conservation passes 122/122 epochs with max3d 0.000111 m.
+
+upstream semantic:
+mrtk_ppp_rtk.c sets ssat[sati].vsat[f] and ssat[satj].vsat[f] only inside phase DD residual formation (the "set valid data flags" block). It does not mark a reference valid during reference-candidate scanning, and it does not use code rows to set vsat. Rust now mirrors that row-formed bookkeeping in single-channel ddres; merge mode already used the same phase-row semantics.
+
+direct comparison against captured upstream live x10 output (upstream_live_x10.nmea.gz):
+primary keyed rows: 7190 upstream, 7190 rust, 7190 common
+GGA correction age exact: 3595/3595
+RMC speed exact: 3595/3595
+GGA quality exact: 3595/3595
+GGA nsat exact: 3595/3595 (was 3413/3595 after the measurement-epilogue first slice)
+all four remaining fixed-mode nsat windows are closed:
+  160313-160329: exact
+  160530-160559: exact
+  165116-165259: exact
+  165930-170000: exact
+ordered exact lines: GGA 3517/3595, RMC 3517/3595
+both-fixed upstream-Rust position residual: mean horizontal 0.0233 mm, max horizontal 7.6765 mm, max3d 7.7414 mm
+early transient 160030-160137 remains positional, not status/count, divergence: quality/nsat exact but mean horizontal 168.881 mm, max horizontal 1300.513 mm, max3d 1300.699 mm
+
+rust output artifact from this run (not committed; reproducible by the ignored harness):
+path during run: /tmp/mrtk-rs-clas239-full-1109212-1798152351309942063.nmea
+lines=7190 bytes=607569 sha256=78ca37e63db266bed3ff15f8a5ea473ebe49d1f4dc881b64ecd188815bfe4803
+
+interpretation:
+The visible extra satellite in the four fixed-mode windows was caused by Rust treating a valid reference candidate as valid even when no member pair existed and therefore no phase DD residual row formed. Restricting vsat to formed phase DD rows closes every keyed upstream nsat mismatch. This does not prove realtime correction-input scheduling or correction-bank membership parity: if a lone corrected satellite forms no DD row, inclusion differences can be invisible in output. The remaining early float-transient position divergence is a separate open boundary.

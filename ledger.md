@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime rt_clas DD-row vsat（12-24——task82第二刀）
+
+- upstream 语义定罪：`ddres` 只在 phase DD residual row 真正形成时同时标记 reference/member `ssat.vsat`；reference-candidate scanning 与 code rows 都不设置 `vsat`。Rust 原单通道实现把“有效 reference candidate”提前计入 valid satellite，导致该卫星即使没有任何 member pair/DD row 也被 epilogue 计入 `sol.ns`
+- 红绿证据：`reference_without_member_rows_is_not_vsat` 先红（无 member 的 lone reference 仍产出 `vsat [(1,0)]`）；移除 reference-scan/code-row 标记、只在 phase row formation 标记 reference+member 后转绿，`mrtk-ppprtk` lib 42/42 绿，aligned replay 守恒 122/122/max3d 0.000111m
+- full-hour direct oracle：`golden_rtksvr_clas239_full_utest` release x10 PASS in 375.01s，official gates 不变（3595 rows、abs p68 3.130cm/p95 4.666cm、fix 98.83%、max 1.924m）。与 captured upstream keyed comparison：correction age/RMC speed/quality/nsat 全部 **3595/3595 exact**；此前四个 fixed-mode windows（160313-160329、160530-160559、165116-165259、165930-170000）全部关闭。证据入库 `crates/mrtk-rtksvr/tests/data/clas239_full/vsat_ddrow_execution_2026-12-24.txt`
+- 边界必须保留：这只是 output-visible nsat parity，不证明 realtime correction-input scheduling 或 correction-bank membership parity；lone corrected satellite 不形成 DD row 时，输入 inclusion 差异可能对输出不可见。early float transient 仍有 position divergence（160030-160137 quality/nsat exact 但 max horizontal 1.3005m），转入后续诊断，不能声称 full position parity
+
 ## realtime rt_clas failed-solution ns epilogue（12-24——task82第一刀）
 
 - upstream 语义定罪：`ppp_rtk_pos` 在 measurement-update epilogue 先按当前 rover observations 的 L1 `vsat[0]` 重写 `rtk->sol.ns`，随后才执行 `ns<4` lack-of-valid-satellites rejection；因此 rejection 后输出仍暴露 reduced ns。若 zdres/filter 更早失败、未到达 epilogue，则 SPP seed ns 保留。Rust 原实现一概丢弃 engine reduced ns，导致 early transient 低 ns 行不一致
