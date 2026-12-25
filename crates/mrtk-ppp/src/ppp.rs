@@ -1294,15 +1294,15 @@ pub fn ppp_epoch(
     }
     // fidelity: mrtk_ppp.c pppos tail — ambiguity resolution on xp/Pp, validated by a
     // postfit ppp_res pass (iter=9); fixed states land in xa/Pa, quality 6 when NL-fixed
-    // fidelity: upstream stat=SOLQ_PPP(6) for every successful PPP solution —
-    // the AR outcome never changes the printed quality (SOLQ_FIX_WL is rebranded
-    // SOLQ_PPP at output, mrtk_ppp.c:1985). quality 5 here was a labeling divergence.
-    let quality = 6u8;
+    // fidelity: upstream stat selection — narrow-lane fixed (ppp_ar ret>1)
+    // yields SOLQ_FIX(1); WL-only (ret==1, SOLQ_FIX_WL=99) is rebranded
+    // SOLQ_PPP(6) at output (mrtk_ppp.c:1985), as is a failed AR.
     let ret = if std::env::var("PPP_NOAR").is_ok() {
         0
     } else {
         crate::ar::ppp_ar(ppp, obs, &exc, &azels, &mut xp, &mut pp)
     };
+    let mut quality = 6u8;
     let mut ar_valid = false;
     if ret > 0 {
         let (nv9, _v9, _h9, _r9, _) = ppp_res(
@@ -1323,6 +1323,11 @@ pub fn ppp_epoch(
             ppp.xa.copy_from_slice(&xp);
             ppp.pa.copy_from_slice(&pp);
             ar_valid = true;
+            /* fidelity: stat=SOLQ_FIX only inside the validated-AR branch —
+            narrow-lane fixed (ret>1); WL-only rebrands to SOLQ_PPP at output */
+            if ret > 1 {
+                quality = 1;
+            }
         }
     }
     // fidelity: update_stat runs only after a successful pppos epoch and
