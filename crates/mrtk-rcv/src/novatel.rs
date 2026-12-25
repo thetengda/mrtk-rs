@@ -1,9 +1,11 @@
-//! fidelity: mrtk_rcv_novatel.c — frame machines + crc + dispatch skeleton.
-//! IN PROGRESS port: sync/len/crc gates are complete (the negative-test
-//! robustness surface); message decode lanes land corpus-driven — rangecmpb
-//! and its track-stat chain first (ledger-tracked)
+//! fidelity: mrtk_rcv_novatel.c — OEM3/OEM4 frame machines and checksum gates,
+//! OEM4 RANGECMPB and OEM3 RGEB measurement lanes, canonical obs-code indices,
+//! signal-plan slot arbitration, and receiver lock-state handling. Remaining
+//! OEM3/OEM4 ephemeris, raw-navigation, iono/UTC, and compressed measurement
+//! message families are explicit coverage gaps.
 
-use crate::sbf::Raw;
+use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
+use mrtk_rtcm::msm::{code2freq_idx_plan, code2freq_plan, NEXOBS, NFREQ};
 
 pub const OEM4HLEN: usize = 28;
 pub const MAXRAWLEN: usize = 8192;
@@ -50,9 +52,16 @@ pub fn decode_oem4(raw: &mut Raw) -> i32 {
     if crc32(&raw.buff[..len]) != crcgot {
         return -1;
     }
+    let msg = (raw.buff[6] >> 4) & 0x3;
     let stat = raw.buff[13];
     let week = u16::from_le_bytes([raw.buff[14], raw.buff[15]]);
     if stat == 20 || week == 0 {
+        return 0;
+    }
+    let week = mrtk_rtcm::ephdec::adjgpsweek(week as i32, mrtk_rtcm::ephdec::timeget());
+    let tow = u32::from_le_bytes(raw.buff[16..20].try_into().unwrap()) as f64 * 0.001;
+    raw.time = mrtk_core::time::Gtime::gpst(week, tow);
+    if msg != 0 {
         return 0;
     }
     let type_ = u16::from_le_bytes([raw.buff[4], raw.buff[5]]);
@@ -106,14 +115,14 @@ pub fn input_oem3(raw: &mut Raw, data: u8) -> i32 {
         raw.buff[raw.nbyte] = data;
     }
     raw.nbyte += 1;
-    if raw.nbyte == 8 {
-        raw.len = u32::from_le_bytes(raw.buff[4..8].try_into().unwrap()) as usize + 12;
-        if raw.len > MAXRAWLEN - 4 {
+    if raw.nbyte == 12 {
+        raw.len = u32::from_le_bytes(raw.buff[8..12].try_into().unwrap()) as usize;
+        if raw.len > MAXRAWLEN {
             raw.nbyte = 0;
             return -1;
         }
     }
-    if raw.nbyte < 8 || raw.nbyte < raw.len {
+    if raw.nbyte < 12 || raw.nbyte < raw.len {
         return 0;
     }
     raw.nbyte = 0;
@@ -138,7 +147,7 @@ pub const CODE_L1L: u8 = 8;
 pub const CODE_L1B: u8 = 11;
 pub const CODE_L1Z: u8 = 13;
 pub const CODE_L2C: u8 = 14;
-pub const CODE_L2S: u8 = 17;
+pub const CODE_L2S: u8 = 16;
 pub const CODE_L2X: u8 = 18;
 pub const CODE_L2P: u8 = 19;
 pub const CODE_L2W: u8 = 20;
@@ -146,16 +155,16 @@ pub const CODE_L2I: u8 = 40;
 pub const CODE_L5I: u8 = 24;
 pub const CODE_L5Q: u8 = 25;
 pub const CODE_L5A: u8 = 49;
-pub const CODE_L5P: u8 = 50;
-pub const CODE_L3Q: u8 = 0xFE; /* upstream table has no L3Q — placeholder lane */
-pub const CODE_L6B: u8 = 33;
-pub const CODE_L6C: u8 = 34;
+pub const CODE_L5P: u8 = 58;
+pub const CODE_L3Q: u8 = 45;
+pub const CODE_L6B: u8 = 31;
+pub const CODE_L6C: u8 = 32;
 pub const CODE_L6I: u8 = 42;
-pub const CODE_L6L: u8 = 38;
+pub const CODE_L6L: u8 = 36;
 pub const CODE_L7I: u8 = 27;
 pub const CODE_L7Q: u8 = 28;
 pub const CODE_L7D: u8 = 61;
-pub const CODE_L8Q: u8 = 41;
+pub const CODE_L8Q: u8 = 38;
 pub const CODE_NONE: u8 = 0;
 
 fn exsign(v: u32, bits: u32) -> i32 {
@@ -243,7 +252,7 @@ pub struct TrackStat {
     pub idx: i32,
 }
 
-pub fn decode_track_stat(stat: u32) -> Option<TrackStat> {
+pub fn decode_track_stat(stat: u32, plan: &mrtk_rtcm::msm::SigPlan) -> Option<TrackStat> {
     let plock = (stat >> 10) & 1 != 0;
     let parity = (stat >> 11) & 1 != 0;
     let clock = (stat >> 12) & 1 != 0;
@@ -264,6 +273,10 @@ pub fn decode_track_stat(stat: u32) -> Option<TrackStat> {
     if code == 0 {
         return None;
     }
+    let idx = code2freq_idx_plan(sys, code, plan);
+    if idx < 0 {
+        return None;
+    }
     Some(TrackStat {
         sys,
         code,
@@ -271,45 +284,105 @@ pub fn decode_track_stat(stat: u32) -> Option<TrackStat> {
         clock,
         parity,
         halfc,
-        idx: 0,
+        idx,
     })
 }
 
-/// fidelity: code2freq for the novatel lane — canonical frequency plan with
-/// the GLONASS FDMA channel (documented simplification: the signal-plan
-/// adjustment lane of upstream is a no-op for the default plan)
-pub fn code2freq_nov(sys: i32, code: u8, fcn: i32) -> f64 {
-    const FREQ1: f64 = 1.57542e9;
-    const FREQ2: f64 = 1.22760e9;
-    const FREQ5: f64 = 1.17645e9;
-    const FREQ6: f64 = 1.27875e9;
-    const FREQ7: f64 = 1.20714e9;
-    const FREQ8: f64 = 1.191795e9;
-    const F1G: f64 = 1.60200e9;
-    const DF1G: f64 = 0.56250e6;
-    const F2G: f64 = 1.24600e9;
-    const DF2G: f64 = 0.43750e6;
-    const F3G: f64 = 1.202025e9;
-    const F1C: f64 = 1.561098e9;
+/// fidelity: checkpri — primary/extended slot arbitration for multiple codes
+/// of one band. The option arms intentionally mirror upstream's exact spelling
+/// and comparisons, including its unusual -GL2S/CODE_L2X arm.
+fn checkpri(raw: &Raw, sys: i32, code: u8, idx: i32) -> i32 {
+    let nex = NEXOBS as i32;
+    let nfreq = NFREQ as i32;
+    if sys == SYS_GPS {
+        if raw.opt.contains("-GL1L") && idx == 0 {
+            return if code == CODE_L1L { 0 } else { -1 };
+        }
+        if raw.opt.contains("-GL2S") && idx == 1 {
+            return if code == CODE_L2X { 1 } else { -1 };
+        }
+        if raw.opt.contains("-GL2P") && idx == 1 {
+            return if code == CODE_L2P { 1 } else { -1 };
+        }
+        if code == CODE_L1L {
+            return if nex < 1 { -1 } else { nfreq };
+        }
+        if code == CODE_L2S {
+            return if nex < 2 { -1 } else { nfreq + 1 };
+        }
+        if code == CODE_L2P {
+            return if nex < 3 { -1 } else { nfreq + 2 };
+        }
+    } else if sys == SYS_GLO {
+        if raw.opt.contains("-RL2C") && idx == 1 && raw_glol2code(raw) == 0 {
+            return if code == CODE_L2C { 1 } else { -1 };
+        }
+        if code == CODE_L2C {
+            return if nex < 1 { -1 } else { nfreq };
+        }
+    } else if sys == SYS_GAL {
+        if raw.opt.contains("-EL6B") && idx == 3 {
+            return if code == CODE_L6B { 3 } else { -1 };
+        }
+        if code == CODE_L6B {
+            return if nex < 2 { -1 } else { nfreq };
+        }
+    } else if sys == SYS_QZS {
+        if raw.opt.contains("-JL1L") && idx == 0 {
+            return if code == CODE_L1L { 0 } else { -1 };
+        }
+        if raw.opt.contains("-JL1Z") && idx == 0 {
+            return if code == CODE_L1Z { 0 } else { -1 };
+        }
+        if code == CODE_L1L {
+            return if nex < 1 { -1 } else { nfreq };
+        }
+        if code == CODE_L1Z {
+            return if nex < 2 { -1 } else { nfreq + 1 };
+        }
+    } else if sys == SYS_CMP {
+        if raw.opt.contains("-CL1P") && idx == 0 {
+            return if code == CODE_L1P { 0 } else { -1 };
+        }
+        if raw.opt.contains("-CL7D") && idx == 0 {
+            return if code == CODE_L7D { 0 } else { -1 };
+        }
+        if code == CODE_L1P {
+            return if nex < 1 { -1 } else { nfreq };
+        }
+        if code == CODE_L7D {
+            return if nex < 2 { -1 } else { nfreq + 1 };
+        }
+    }
+    if idx < nfreq {
+        idx
+    } else {
+        -1
+    }
+}
+
+/// fidelity: sat2freq for the receiver raw lane — GLONASS uses the ephemeris
+/// frequency channel first, then raw->nav.glo_fcn; without either there is no
+/// carrier frequency and the phase is the upstream 1e-9 sentinel.
+fn sat2freq_nov(raw: &Raw, sys: i32, code: u8, prn: i32, sat: i32) -> f64 {
+    let mut fcn = 0;
     if sys == SYS_GLO {
-        return match code {
-            CODE_L1C => F1G + DF1G * fcn as f64,
-            CODE_L2C | CODE_L2P => F2G + DF2G * fcn as f64,
-            CODE_L3Q => F3G,
-            _ => 0.0,
-        };
+        let mut found = None;
+        for g in &raw.nav_geph {
+            if g.sat == sat {
+                found = Some(g.frq);
+                break;
+            }
+        }
+        if let Some(frq) = found {
+            fcn = frq;
+        } else if (1..=27).contains(&prn) && raw.glo_fcn[(prn - 1) as usize] > 0 {
+            fcn = raw.glo_fcn[(prn - 1) as usize] as i32 - 8;
+        } else {
+            return 0.0;
+        }
     }
-    match code {
-        CODE_L1C | CODE_L1L | CODE_L1P | CODE_L1B | CODE_L1Z | CODE_L2I if sys == SYS_CMP => 0.0,
-        CODE_L1C | CODE_L1L | CODE_L1P | CODE_L1B | CODE_L1Z => FREQ1,
-        CODE_L2C | CODE_L2P | CODE_L2W | CODE_L2S | CODE_L2X => FREQ2,
-        CODE_L5I | CODE_L5Q | CODE_L5A | CODE_L5P => FREQ5,
-        CODE_L6B | CODE_L6C | CODE_L6L => FREQ6,
-        CODE_L7I | CODE_L7Q | CODE_L7D => FREQ7,
-        CODE_L8Q => FREQ8,
-        CODE_L2I => F1C,
-        _ => 0.0,
-    }
+    code2freq_plan(sys, code, fcn, &raw.sigplan)
 }
 
 fn u4l(p: &[u8]) -> u32 {
@@ -339,6 +412,17 @@ fn satno_nov(sys: i32, prn: i32) -> i32 {
 /// fidelity: decode_rangecmpb — compressed range block (id 140)
 pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
     let base = OEM4HLEN;
+    let glo_bias = raw
+        .opt
+        .find("-GLOBIAS=")
+        .and_then(|p| {
+            raw.opt[p + 9..]
+                .split_whitespace()
+                .next()?
+                .parse::<f64>()
+                .ok()
+        })
+        .unwrap_or(0.0);
     if raw.len < base + 4 {
         return -1;
     }
@@ -353,7 +437,7 @@ pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
         }
         let b = raw.buff[p..p + 24].to_vec();
         let stat = u4l(&b);
-        let ts = match decode_track_stat(stat) {
+        let ts = match decode_track_stat(stat, &raw.sigplan) {
             Some(t) => t,
             None => continue,
         };
@@ -376,37 +460,50 @@ pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
         if sys == SYS_GLO && !ts.parity {
             continue;
         }
-        let idx = 0usize; /* fidelity lane: default plan slot resolution lands
-                          with code2freq_idx wiring — the L1 slot is correct
-                          for the corpus seeds (single-band tracking) */
-        let dop = exsign(u4l(&b[4..]) & 0xFFFFFFF, 28) as f64 / 256.0;
+        let idx = checkpri(raw, sys, code, ts.idx);
+        if idx < 0 {
+            continue;
+        }
+        let idx = idx as usize;
+        let mut dop = exsign(u4l(&b[4..]) & 0xFFFFFFF, 28) as f64 / 256.0;
         let mut psr = (u4l(&b[7..]) >> 4) as f64 / 128.0 + b[11] as f64 * 2097152.0;
-        /* GLONASS frequency channel unknown without ephemeris — fcn 0 lane */
-        let freq = code2freq_nov(sys, code, 0);
+        let freq = sat2freq_nov(raw, sys, code, prn, sat);
         let mut adr;
         if freq != 0.0 {
             adr = i4l(&b[12..]) as f64 / 256.0;
             let adr_rolls = (psr * freq / CLIGHT + adr) / MAXVAL;
             adr = -adr + MAXVAL * (adr_rolls + if adr_rolls <= 0.0 { -0.5 } else { 0.5 }).floor();
+            if sys == SYS_GLO {
+                adr += glo_bias * freq / CLIGHT;
+            }
         } else {
             adr = 1e-9;
         }
         let lockt = (u4l(&b[18..]) & 0x1FFFFF) as f64 / 32.0;
+        let si = (sat - 1) as usize;
         let mut lli = 0u8;
+        if raw.tobs[si][idx].sec != 0 {
+            let tt = raw.time.timediff(&raw.tobs[si][idx]);
+            if lockt < 65535.968 && lockt - raw.lockt_sec[si][idx] + 0.05 <= tt {
+                lli |= 1; /* LLI_SLIP */
+            }
+        }
         if !ts.parity {
-            lli |= 2;
+            lli |= 2; /* LLI_HALFC */
         }
         if ts.halfc {
-            lli |= 4;
+            lli |= 0x40; /* LLI_HALFA */
         }
-        let si = (sat - 1) as usize;
-        raw.lockt[si][idx] = (lockt * 32.0) as u16;
+        raw.tobs[si][idx] = raw.time;
+        raw.lockt_sec[si][idx] = lockt;
+        raw.halfc[si][idx] = ts.halfc as u8;
         let snr = (((u2l(&b[20..]) & 0x3FF) >> 5) as f64) + 20.0;
         if !ts.clock {
             psr = 0.0;
         }
         if !ts.plock {
             adr = 0.0;
+            dop = 0.0;
         }
         if raw.obs.data[0].time.sec != 0 && raw.obs.data[0].time.timediff(&raw.time).abs() > 1e-9 {
             raw.obs.n = 0;
@@ -425,11 +522,12 @@ pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
             e.l[idx] = adr;
             e.p[idx] = psr;
             e.d[idx] = dop;
-            e.snr[idx] = (snr / SNR_UNIT / 1000.0 + 0.5) as u16;
+            e.snr[idx] = (snr / SNR_UNIT + 0.5) as u16;
             e.lli[idx] = lli;
             e.code[idx] = code;
         }
     }
+    raw_selglol2(raw); /* GLONASS L2C/A, else L2P (#665) */
     1
 }
 
@@ -457,7 +555,8 @@ pub fn decode_rgeb(raw: &mut Raw) -> i32 {
     if raw.len < base + 20 {
         return -1;
     }
-    let week = u4l(&raw.buff[base..]) as i32;
+    let week =
+        mrtk_rtcm::ephdec::adjgpsweek(u4l(&raw.buff[base..]) as i32, mrtk_rtcm::ephdec::timeget());
     let tow = r8l(&raw.buff[base + 4..]);
     let nobs = u4l(&raw.buff[base + 12..]) as usize;
     raw.time = mrtk_core::time::Gtime::gpst(week, tow);
@@ -491,14 +590,25 @@ pub fn decode_rgeb(raw: &mut Raw) -> i32 {
         if sat == 0 {
             continue;
         }
+        let si = (sat - 1) as usize;
         let mut lli = 0u8;
+        if raw.tobs[si][freq].sec != 0 {
+            let tt = raw.time.timediff(&raw.tobs[si][freq]);
+            if lockt - raw.lockt_sec[si][freq] + 0.05 < tt || parity as u8 != raw.halfc[si][freq] {
+                lli |= 1;
+            }
+        }
         if parity == 0 {
             lli |= 2;
         }
+        raw.tobs[si][freq] = raw.time;
+        raw.lockt_sec[si][freq] = lockt;
+        raw.halfc[si][freq] = parity as u8;
         if raw.obs.data[0].time.sec != 0 && raw.obs.data[0].time.timediff(&raw.time).abs() > 1e-9 {
             raw.obs.n = 0;
         }
         let code = if freq == 0 { CODE_L1C } else { CODE_L2P };
+        let f = code2freq_idx_plan(sys, code, &raw.sigplan);
         let mut index = raw.obs.data[..raw.obs.n].iter().position(|e| e.sat == sat);
         if index.is_none() && raw.obs.n < raw.obs.data.len() {
             let e = &mut raw.obs.data[raw.obs.n];
@@ -507,19 +617,19 @@ pub fn decode_rgeb(raw: &mut Raw) -> i32 {
             index = Some(raw.obs.n);
             raw.obs.n += 1;
         }
-        if let Some(ix) = index {
+        if let (Some(ix), true) = (index, f >= 0) {
+            let slot = f as usize;
             let e = &mut raw.obs.data[ix];
-            e.l[freq] = -adr;
-            e.p[freq] = psr;
-            e.d[freq] = dop;
-            e.snr[freq] = if (0.0..255.0).contains(&snr) {
-                (snr / SNR_UNIT / 1000.0 + 0.5) as u16
+            e.l[slot] = -adr;
+            e.p[slot] = psr;
+            e.d[slot] = dop;
+            e.snr[slot] = if (0.0..255.0).contains(&snr) {
+                (snr / SNR_UNIT + 0.5) as u16
             } else {
                 0
             };
-            e.lli[freq] = lli;
-            e.code[freq] = code;
-            let _ = lockt;
+            e.lli[slot] = lli;
+            e.code[slot] = code;
         }
     }
     1

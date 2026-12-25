@@ -29,7 +29,7 @@
 | `igs_*` + `igsrts_*` | 36 | 🟡 | SP3/CLK/OSB 与 PPP/PPP-AR 主干有实质验证；ERP/DCB/FCB/SAP、peph degraded/gap status、IFLC/antenna-missing variants 未完整。 |
 | `madocalib_*` | 26 | 🟡 | L6E/L6D decode、rtksvr ingress、post SSR chain 已有实质进展，LG290P canonical lane 有 byte-level 记录；upstream 26-test harness/持久 oracle 未一一复现，local combined/station correction链缺。 |
 | `post_*` | 25 | 🟡 | forward single/relative/PPP/MADOCA SSR drivers 存在；backward/combined smoothing、static aggregation、完整 correction-update loop、mode 9/12 真 PPP-RTK/VRS dispatch 未对齐。 |
-| `fuzz_replay_*` | 23 | 🟡 | 有 deterministic decode-negative corpus regression；不是 upstream sanitizer/fuzz matrix 的同构复现。 |
+| `fuzz_replay_*` | 23 | 🟡 | deterministic decode-negative corpus regression 已覆盖 ss2/cres/sbf/oem3/oem4 framed lanes；不是 upstream sanitizer/fuzz matrix 的同构复现。 |
 | `has_*` + `has296_*` | 11 | 🟡 | extract/convert/keys 与部分 sat_usage lane 有 PASS 记录；position parity 仍有 correction-vintage 残余，HAS-BNC 是 post-anchor roll-forward 新增。 |
 | `b2b_*` | 5 | 🟡/🔴 | extract/convert/staging 有进展；positioning consumption 仍有 C33/count 缺口，behavioral gate ignored。 |
 | `pvs_*` | 10 | 🟡 | SBF GEORawL5/PVS realtime lane 和 sat_usage 有 PASS 记录；position parity 与完整 SBAS/PVS post consumption 未闭合。 |
@@ -50,6 +50,12 @@
 - `rtkrcv_clas_l6gap`：first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838；83s 主体已消解，残余不独立列大深水。
 
 默认 ignored 的 14 个显式重车道：`rt`、`empty_epoch`、`dgs_clas`、`l6gap` 双变体、`has296`、`pvs296`、`b2b296`、`lg290p` 双车道、`clas239`、`clas2ch`、`clas_rtcm3`、`sf1gap`；另有 6 个 macro handover lanes。它们需要显式 release 运行，不能用普通 `cargo test` 结果背书。
+
+## raw receiver 当前证据边界
+
+- NovAtel OEM4 RANGECMPB corpus frame `140` 与 OEM3 RGEB corpus frame `32` 已按 upstream `develop @ b9bf8206` C harness（`NFREQ=5/NEXOBS=5` ABI）采收 oracle；Rust 输出在 code/slot、P/L/D 六位小数、SNR、LLI、epoch time 上全文 exact match。
+- 该证据只覆盖两条 measurement lane、canonical obs-code indices、signal-plan/extended-slot arbitration、frame/checksum gates 与 lock/slip state。OEM3 REPB/FRMB/IONB/UTCB/RGED 以及 OEM4 ephemeris/raw-navigation/iono/UTC 等 message families 仍缺失，不能声称完整 NovAtel receiver parity。
+- `checkpri` 的两个 upstream 可疑分支（GPS `-GL2S`/`CODE_L2X`、BDS `-CL7D`/`idx==0`）按原文镜像并在 ledger task103 立案，未擅自修正。
 
 ## PPP-RTK/VRS variant 摘要
 

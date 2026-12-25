@@ -46,6 +46,24 @@ const FMTS: &[Fmt] = &[
         sync: &[0x24, 0x40],
         javad_lenfill: false,
     },
+    Fmt {
+        name: "oem3",
+        seed: "32",
+        lenoff: 8,
+        lensize: 4,
+        cksum: true,
+        sync: &[0xAA, 0x44, 0x11],
+        javad_lenfill: false,
+    },
+    Fmt {
+        name: "oem4",
+        seed: "140",
+        lenoff: 8,
+        lensize: 2,
+        cksum: true,
+        sync: &[0xAA, 0x44, 0x12],
+        javad_lenfill: false,
+    },
 ];
 
 fn lcg(state: &mut u32) -> u8 {

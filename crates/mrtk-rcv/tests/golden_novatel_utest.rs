@@ -1,0 +1,191 @@
+//! Source-derived NovAtel OEM4 behavioral lane for upstream `develop @ b9bf8206`
+//! `src/data/rcv/mrtk_rcv_novatel.c`: canonical obs-code indices, signal-plan
+//! slot placement, extended-slot arbitration, and OEM4 header time extraction.
+//! There is no separate upstream utest binary for this decoder slice.
+
+use mrtk_core::time::Gtime;
+use mrtk_rcv::novatel::*;
+use mrtk_rcv::sbf::Raw;
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0u32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB88320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    crc
+}
+
+fn track_stat(satsys: u32, sigtype: u32) -> u32 {
+    (1 << 10) | (1 << 11) | (1 << 12) | ((satsys & 7) << 16) | ((sigtype & 0x1F) << 21)
+}
+
+fn range_record(prn: u8, satsys: u32, sigtype: u32) -> [u8; 24] {
+    let mut r = [0u8; 24];
+    r[..4].copy_from_slice(&track_stat(satsys, sigtype).to_le_bytes());
+    let psr_field = (1_000_000.0f64 * 2048.0) as u32;
+    r[7..11].copy_from_slice(&psr_field.to_le_bytes());
+    r[17] = prn;
+    r
+}
+
+fn rangecmp_frame(week: u16, tow_ms: u32, records: &[[u8; 24]]) -> Vec<u8> {
+    let payload_len = 4 + records.len() * 24;
+    let len = OEM4HLEN + payload_len;
+    let mut frame = vec![0u8; len + 4];
+    frame[0] = 0xAA;
+    frame[1] = 0x44;
+    frame[2] = 0x12;
+    frame[4..6].copy_from_slice(&140u16.to_le_bytes());
+    frame[8..10].copy_from_slice(&(payload_len as u16).to_le_bytes());
+    frame[13] = 0;
+    frame[14..16].copy_from_slice(&week.to_le_bytes());
+    frame[16..20].copy_from_slice(&tow_ms.to_le_bytes());
+    frame[OEM4HLEN..OEM4HLEN + 4].copy_from_slice(&(records.len() as u32).to_le_bytes());
+    for (i, rec) in records.iter().enumerate() {
+        let p = OEM4HLEN + 4 + i * 24;
+        frame[p..p + 24].copy_from_slice(rec);
+    }
+    let crc = crc32(&frame[..len]);
+    frame[len..len + 4].copy_from_slice(&crc.to_le_bytes());
+    frame
+}
+
+fn feed_oem4(raw: &mut Raw, frame: &[u8]) -> i32 {
+    let mut ret = 0;
+    for &b in frame {
+        ret = input_oem4(raw, b);
+    }
+    ret
+}
+
+fn format_raw_obs(ret: i32, raw: &Raw) -> String {
+    let mut out = format!(
+        "ret={} n={} time={} {:.12}\n",
+        ret, raw.obs.n, raw.time.sec, raw.time.frac
+    );
+    for obs in &raw.obs.data[..raw.obs.n] {
+        out.push_str(&format!("sat={}", obs.sat));
+        for slot in 0..mrtk_rtcm::msm::NFREQ + mrtk_rtcm::msm::NEXOBS {
+            if obs.code[slot] != 0 || obs.p[slot] != 0.0 || obs.l[slot] != 0.0 {
+                out.push_str(&format!(
+                    " j{slot}:c{}:P{:.6}:L{:.6}:D{:.6}:S{}:I{}",
+                    obs.code[slot],
+                    obs.p[slot],
+                    obs.l[slot],
+                    obs.d[slot],
+                    obs.snr[slot],
+                    obs.lli[slot]
+                ));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn canonical_obs_code_indices_match_upstream_foundation_table() {
+    assert_eq!(CODE_L1C, 1);
+    assert_eq!(CODE_L1P, 2);
+    assert_eq!(CODE_L1L, 8);
+    assert_eq!(CODE_L1B, 11);
+    assert_eq!(CODE_L1Z, 13);
+    assert_eq!(CODE_L2C, 14);
+    assert_eq!(CODE_L2S, 16);
+    assert_eq!(CODE_L2X, 18);
+    assert_eq!(CODE_L2P, 19);
+    assert_eq!(CODE_L2W, 20);
+    assert_eq!(CODE_L5I, 24);
+    assert_eq!(CODE_L5Q, 25);
+    assert_eq!(CODE_L7I, 27);
+    assert_eq!(CODE_L7Q, 28);
+    assert_eq!(CODE_L6B, 31);
+    assert_eq!(CODE_L6C, 32);
+    assert_eq!(CODE_L6L, 36);
+    assert_eq!(CODE_L8Q, 38);
+    assert_eq!(CODE_L2I, 40);
+    assert_eq!(CODE_L6I, 42);
+    assert_eq!(CODE_L3Q, 45);
+    assert_eq!(CODE_L5A, 49);
+    assert_eq!(CODE_L5P, 58);
+    assert_eq!(CODE_L7D, 61);
+}
+
+#[test]
+fn rangecmp_uses_signal_plan_slots_extended_slots_and_header_time() {
+    let (week, _) = mrtk_rtcm::ephdec::timeget().utc2gpst().time2gpst();
+    let week = week as u16;
+    let tow_ms = 345_000_000u32;
+    let specs = [
+        (1u8, 0u32, 17u32, 6usize, 16u8, 1i32), // GPS L2C(M): extended slot
+        (1, 5, 17, 2, 16, 96),                  // QZS L2C(M): QZS slot 2
+        (1, 3, 6, 5, 31, 60),                   // GAL E6B: extended slot
+        (1, 4, 0, 0, 40, 106),                  // BDS B1I: slot 0
+    ];
+    let records: Vec<_> = specs
+        .iter()
+        .map(|&(prn, satsys, sigtype, _, _, _)| range_record(prn, satsys, sigtype))
+        .collect();
+    let frame = rangecmp_frame(week, tow_ms, &records);
+    let mut raw = Raw::default();
+
+    assert_eq!(feed_oem4(&mut raw, &frame), 1);
+    assert_eq!(raw.obs.n, specs.len());
+    let expected_time = Gtime::gpst(week as i32, tow_ms as f64 * 0.001);
+    assert!(raw.time.timediff(&expected_time).abs() < 1e-9);
+
+    for &(_, _, _, slot, code, sat) in &specs {
+        let obs = raw.obs.data[..raw.obs.n]
+            .iter()
+            .find(|e| e.sat == sat)
+            .unwrap_or_else(|| panic!("missing sat {sat}"));
+        assert_eq!(obs.code[slot], code, "sat {sat} slot {slot}");
+        assert!(obs.p[slot] > 0.0, "sat {sat} pseudorange missing");
+        assert_eq!(obs.snr[slot], 20000, "sat {sat} SNR unit scaling");
+    }
+}
+
+#[test]
+fn corpus_rangecmpb_matches_b9bf_oracle_at_display_precision() {
+    let frame = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/corpus/oem4/140"
+    ))
+    .unwrap();
+    let mut raw = Raw::default();
+    let mut ret = 0;
+    for b in frame {
+        ret = input_oem4(&mut raw, b);
+    }
+
+    assert_eq!(
+        format_raw_obs(ret, &raw),
+        include_str!("data/novatel_oem4_140_b9bf_oracle.txt")
+    );
+}
+
+#[test]
+fn corpus_rgeb_matches_b9bf_oracle_at_display_precision() {
+    let frame = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/corpus/oem3/32"
+    ))
+    .unwrap();
+    let mut raw = Raw::default();
+    let mut ret = 0;
+    for b in frame {
+        ret = input_oem3(&mut raw, b);
+    }
+
+    assert_eq!(
+        format_raw_obs(ret, &raw),
+        include_str!("data/novatel_oem3_rgeb_32_b9bf_oracle.txt")
+    );
+}

@@ -15,7 +15,7 @@ pub const SYS_GLO: i32 = 4;
 pub const SYS_CMP: i32 = 32;
 pub const SYS_QZS: i32 = 16;
 pub const SYS_GAL: i32 = 8;
-pub const SYS_SBS: i32 = 8;
+pub const SYS_SBS: i32 = 2;
 pub const SYS_IRN: i32 = 64;
 
 /* obs codes shared with the rtcm layer numbering */
@@ -23,7 +23,7 @@ pub const CODE_L1C: u8 = 1;
 pub const CODE_L1W: u8 = 3;
 pub const CODE_L1P: u8 = 2;
 pub const CODE_L1L: u8 = 8;
-pub const CODE_L1Z: u8 = 13 - 4; /* CODE_L1Z upstream 13? placeholder resolved below */
+pub const CODE_L1Z: u8 = 13;
 pub const CODE_L2W: u8 = 20;
 pub const CODE_L2L: u8 = 17;
 pub const CODE_L2C: u8 = 14;
@@ -113,6 +113,11 @@ pub struct Raw {
     pub time: Gtime,
     pub obs: Obs,
     pub lockt: [[u16; NFREQ + NEXOBS]; 256],
+    /// fidelity: raw->tobs/lockt/halfc for protocols whose receiver status is
+    /// time-based rather than a small cyclic counter (NovAtel OEM in particular)
+    pub tobs: [[Gtime; NFREQ + NEXOBS]; 256],
+    pub lockt_sec: [[f64; NFREQ + NEXOBS]; 256],
+    pub halfc: [[u8; NFREQ + NEXOBS]; 256],
     pub selcode: [[u8; NFREQ + NEXOBS]; 256],
     /// fidelity: sigcfg[SYS row] minimal lane — GLONASS preferred codes by band
     pub sigcfg_glo_g2_pref: u8,
@@ -186,6 +191,9 @@ impl Default for Raw {
             time: Gtime::default(),
             obs: Obs::default(),
             lockt: [[0; NFREQ + NEXOBS]; 256],
+            tobs: [[Gtime::default(); NFREQ + NEXOBS]; 256],
+            lockt_sec: [[0.0; NFREQ + NEXOBS]; 256],
+            halfc: [[0; NFREQ + NEXOBS]; 256],
             selcode: [[0; NFREQ + NEXOBS]; 256],
             sigcfg_glo_g2_pref: 0,
             sigcfg: [mrtk_io::sigplan::SigCfg::default(); mrtk_io::sigplan::MRTK_NSYS],

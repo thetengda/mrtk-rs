@@ -1,6 +1,7 @@
-//! fidelity: mrtk_rcv_binex.c — BINEX stream lane. corpus-driven port: frame
-//! machine (sync/variable length/xor-or-crc16 parity) + record 0x01 subrecord
-//! 0x01 GPS ephemeris; further records land corpus-driven (ledger-tracked)
+//! fidelity: mrtk_rcv_binex.c — BINEX frame machine (sync/variable length/
+//! xor-or-crc16 parity), record 0x01 ephemeris subrecords 01/04/06/14, and
+//! record 0x7f-05 observation decode with signal-plan slot arbitration. Other
+//! BINEX record families remain unimplemented coverage gaps.
 
 use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
@@ -587,14 +588,6 @@ pub fn input_bnx(raw: &mut Raw, data: u8) -> i32 {
  * 0x7f-05 obs subrecord — fidelity: decode_bnx_7f_05/_obs
  * per-system binex code index tables (upstream verbatim)
  * -------------------------------------------------------------------------*/
-pub const CODES_GPS: [u8; 32] = [
-    1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 10, 17, 18, 19, 0, 0, 22, 23, 24, 25,
-    0, 0, 0, 0, 0,
-];
-// NOTE: values above are placeholder slots rewritten below — upstream CODE_L*
-// enum is not 1:1 with our packed u16 representation; tables use dedicated
-// binex-index → (band, rinex-code) mapping instead (see BnxCode::decode).
-
 /// decoded single channel of one satellite (pre slot-resolution)
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BnxChan {

@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## NovAtel OEM3/OEM4 raw receiver fidelity slice（12-25——task103落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` + `mrtk_foundation.h`。upstream CMake 以 `NFREQ=5/NEXOBS=5` 编译；直接链接 upstream 静态库时 harness 也必须带同样宏，否则 `raw_t` ABI/struct layout 不一致（本刀用该口径采收 oracle）。
+- 修复内容：NovAtel canonical `CODE_L*` 全部按 upstream OBSCODES 表校正；`decode_track_stat` 改为 signal-plan slot resolution；移植 `checkpri` primary/extended-slot arbitration、`sat2freq` GLONASS FDMA channel lookup、OEM4 header time extraction、RANGECMPB `-GLOBIAS`、SNR 0.001 dB-Hz scaling、phase-unlock ADR/Doppler 清零、half-cycle `LLI_HALFA`、time-based lock/slip state（新增 `Raw::tobs/lockt_sec/halfc`）与 `raw_selglol2`；OEM3 frame length semantics改为 upstream length-field-total-length，并为 RGEB 恢复 `adjgpsweek` 与 lock/slip state。附带修正 `sbf.rs` public `SYS_SBS` 8→2、`CODE_L1Z` placeholder→13，删除 `binex.rs` 未使用且错误的 `CODES_GPS` placeholder 表并改正 crate header。
+- 证据：`crates/mrtk-rcv/tests/data/corpus/oem4/140`（RANGECMPB）与 `corpus/oem3/32`（RGEB）分别经 upstream C harness 在 b9bf、`NFREQ=5/NEXOBS=5` ABI 下采收为 `tests/data/novatel_oem4_140_b9bf_oracle.txt` / `novatel_oem3_rgeb_32_b9bf_oracle.txt`；Rust byte-feed 输出在 pseudorange/phase/Doppler 6 位小数、SNR integer、LLI、code/slot、epoch time 上与 oracle **全文 exact match**。合成 signal-plan 测试覆盖 GPS L2C(M) extended slot、QZS L2 slot、GAL E6B extended slot、BDS B1I primary slot；canonical constants 测试覆盖本 lane 使用的全部代码索引。
+- negative matrix 扩展：`golden_decode_negative_utest` 的 framed-format lane 从 ss2/cres/sbf 扩到 OEM3 seed `32` 与 OEM4 seed `140`；valid positive、truncation、payload bit-flip、length-maximum、garbage-sync、cut-at-every-offset、damaged-frame-resync 全部通过。
+- upstream 例外/疑点登记：`checkpri` 按 upstream 原文保留两个可疑分支，未擅自“修正”：GPS `-GL2S` arm 接受的是 `CODE_L2X` 而非 `CODE_L2S`；BDS `-CL7D` arm 检查 `idx==0`，但 B7 频率数字在默认 signal plan 中不是 slot 0。当前无法证明是 upstream bug 还是 option 语义有意如此；为维护 parity 先逐字镜像并在此立案。
+- 剩余缺口：OEM3 REPB/FRMB/IONB/UTCB/RGED 与 OEM4 ephemeris/raw-navigation/iono/UTC 等 message families 仍未移植；RANGECMPB/RGEB 两条 measurement lane 的 oracle parity 不能外推为完整 NovAtel receiver parity。`Raw::lockt` 仍是其他 receiver 协议使用的 packed/counter lane，未全局改成 upstream float seconds；本刀只为 time-based protocols 增加并行状态。
+- 验证：`cargo test -p mrtk-rcv -- --test-threads=4` PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **172 suites/549 passed/0 failed/20 ignored**。
+
 ## 文档/注释基线治理（12-25——task102落地）
 - 基线校正：2026-12-24 版 COVERAGE 误把 `main @ 62f07aa` 的 391/79 矩阵当项目锚并反称 448/114 过时；经 upstream `ctest -N` 实测复核，`develop @ b9bf8206` 是 **448 ctest/114 utest**，current `origin/develop @ 3178e55d` 是 **679/122**（b9bf 后新增 231、删除 0）。README/design/TASKS/COVERAGE 已统一为 b9bf 锚；`3178e55d` 增量单列为 roll-forward，不回溯混入锚。
 - oracle 纪律补强：多个 rtksvr/post/stat oracle 的 provenance 仍是 `main @ 62f07aa`。在按 b9bf 重采或证明输出一致前，COVERAGE/RTKSVR_PLAN 明确将其降为 **provisional oracle**，不得再作为 b9bf 锚的最终证据。
