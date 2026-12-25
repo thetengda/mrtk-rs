@@ -1,6 +1,6 @@
 //! fidelity: tests/utest/t_ionex.c utest1 parse-count slice. `iontec`
-//! interpolation/error-path coverage lives in golden_iontec_utest.rs; DCB aux
-//! data and wildcard input expansion remain unported.
+//! interpolation/error-path coverage lives in golden_iontec_utest.rs;
+//! wildcard/DCB coverage lives in golden_ionex_nav_utest.rs.
 use mrtk_io::ionex::read_ionex;
 use std::path::Path;
 

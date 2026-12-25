@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## IONEX wildcard/DCB lane（12-25——task138落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_ionex.c` + `src/core/mrtk_sys.c:expath`；输入仍为两份真实 IGS IONEX files。
+- 实现内容：新增 `IonexData`（tec + cbias + dcb_rms）、case-insensitive ordered-substring `*` filename expansion（hidden files skipped、alphabetical order）、multi-file append+`combtec`、IONEX `DIFFERENTIAL CODE BIASES` aux parsing、P1-P2 ns到meters conversion；`getindex`修正为 upstream floor/out-of-range semantics。
+- oracle/证据：upstream C oracle53行 exact-match：`nt=25` + 52个非零 `nav.cbias[sat][0]`值（含 GPS/GLONASS canonical sat numbering）。TDD红证据为 `read_ionex_wildcard` unresolved import。
+- 边界：`expand_path`覆盖 upstream实际使用的 `*` filename wildcard语义，但不是通用 shell glob库；`?`/`[]` upstream也不支持。DCB aux只保留 upstream `nav.cbias`需要的 P1-P2 slot0及 rms辅助数组；尚未接入 unified `nav_t`/PPP iono correction consumer。readtec per-file open failure按 upstream跳过，invalid IONEX type仍沿用现有 parser permissive behavior，错误路径矩阵未单独 oracle化。
+- 验证：`golden_ionex_nav_utest` 1/1 PASS、`golden_iontec_utest`保持 PASS、`cargo test -p mrtk-io` 20 suites / 40 passed / 0 failed、`cargo clippy -p mrtk-io --lib -- -D warnings` PASS、`cargo fmt --all --check` PASS；最终完整workspace `cargo test --workspace -- --test-threads=4` 190 suites / 622 passed / 0 failed / 20 ignored。
+
 ## IONEX iontec interpolation lane（12-25——task137落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_ionex.c` + `tests/utest/t_ionex.c`；输入为 upstream两份真实 IGS IONEX files `igrg3380.10i`/`igrg3390.10i`，合并后25个 TEC maps。
 - 实现内容：新增 `iontec` bracketing temporal interpolation/extrapolation、per-layer `iondelay`、bilinear/nearest/mean-grid `interptec`、sun-fixed earth-rotation correction bit0、M-SLM mapping bit1、low-elevation/low-height valid zero-delay `VAR_NOTEC=900`；新增 dependency-free `core::coord::ionppp`，以及 multi-file `combine_tec` ascending/duplicate-replacement semantics。

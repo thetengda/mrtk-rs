@@ -1,5 +1,6 @@
 //! IONEX TEC grid parser. fidelity: mrtk_ionex.c readtec/readionexh/readionexb —
-//! lat/lon/hgt grid maps with exponent scaling, 9999 sentinel, rms maps matched by epoch.
+//! lat/lon/hgt grid maps with exponent scaling, 9999 sentinel, rms maps matched by epoch,
+//! wildcard expansion/combtec/DCB aux data, and iontec interpolation.
 use mrtk_core::time::{epoch2time, Gtime};
 use mrtk_core::MrtkError;
 use std::path::Path;
@@ -20,17 +21,15 @@ pub struct Tec {
 
 fn getindex(value: f64, range: &[f64; 3]) -> i32 {
     if range[2] == 0.0 {
-        return if (value - range[0]).abs() < 1e-6 {
-            0
-        } else {
-            -1
-        };
+        return 0;
     }
-    let i = ((value - range[0]) / range[2] + 0.5) as i32;
-    if i < 0 || (range[1] - range[0]) / range[2] < i as f64 {
+    if range[1] > 0.0 && (value < range[0] || range[1] < value) {
         return -1;
     }
-    i
+    if range[1] < 0.0 && (value < range[1] || range[0] < value) {
+        return -1;
+    }
+    ((value - range[0]) / range[2] + 0.5).floor() as i32
 }
 
 fn nitem(range: &[f64; 3]) -> usize {
@@ -65,6 +64,9 @@ struct Hdr {
     rb: f64,
     nexp: f64,
     ver: f64,
+    dcb: [f64; crate::bias_sinex::MAXSAT],
+    dcb_rms: [f64; crate::bias_sinex::MAXSAT],
+    has_dcb: bool,
 }
 
 fn read_header(lines: &[&str], pos: &mut usize) -> Hdr {
@@ -75,6 +77,9 @@ fn read_header(lines: &[&str], pos: &mut usize) -> Hdr {
         rb: 0.0,
         nexp: -1.0,
         ver: 0.0,
+        dcb: [0.0; crate::bias_sinex::MAXSAT],
+        dcb_rms: [0.0; crate::bias_sinex::MAXSAT],
+        has_dcb: false,
     };
     while *pos < lines.len() {
         let buff = lines[*pos];
@@ -109,6 +114,30 @@ fn read_header(lines: &[&str], pos: &mut usize) -> Hdr {
             ];
         } else if label.starts_with("EXPONENT") {
             h.nexp = str2num(buff, 0, 6);
+        } else if label.starts_with("START OF AUX DATA")
+            && buff.contains("DIFFERENTIAL CODE BIASES")
+        {
+            h.dcb.fill(0.0);
+            h.dcb_rms.fill(0.0);
+            h.has_dcb = true;
+            while *pos < lines.len() {
+                let aux = lines[*pos];
+                *pos += 1;
+                if aux.len() < 60 {
+                    continue;
+                }
+                let aux_label = &aux[60..];
+                if aux_label.starts_with("PRN / BIAS / RMS") {
+                    let sat = crate::bias_sinex::satid2no(aux.get(3..6).unwrap_or(""));
+                    if sat > 0 && (sat as usize) <= crate::bias_sinex::MAXSAT {
+                        let idx = (sat - 1) as usize;
+                        h.dcb[idx] = str2num(aux, 6, 10);
+                        h.dcb_rms[idx] = str2num(aux, 16, 10);
+                    }
+                } else if aux_label.starts_with("END OF AUX DATA") {
+                    break;
+                }
+            }
         } else if label.starts_with("END OF HEADER") {
             return h;
         }
@@ -127,9 +156,7 @@ fn parse_epoch(buff: &str) -> Option<Gtime> {
     Some(epoch2time(&[f[0], f[1], f[2], f[3], f[4], f[5]]))
 }
 
-/// fidelity: readtec — parse one ionex file appending all tec maps
-pub fn read_ionex(path: &Path) -> Result<Vec<Tec>, MrtkError> {
-    let text = std::fs::read_to_string(path)?;
+fn parse_ionex_text(text: &str) -> (Vec<Tec>, Hdr) {
     let lines: Vec<&str> = text.lines().collect();
     let mut pos = 0usize;
     let h = read_header(&lines, &mut pos);
@@ -193,7 +220,7 @@ pub fn read_ionex(path: &Path) -> Result<Vec<Tec>, MrtkError> {
             };
             let i = getindex(lat, &lats);
             let k = getindex(hgt, &hgts);
-            let n = nitem(&lon) as usize;
+            let n = nitem(&lon);
             // fidelity: values are 5-char fields, 16 per line, continuing over
             // as many lines as needed — consume them here
             let mut values = Vec::new();
@@ -222,6 +249,119 @@ pub fn read_ionex(path: &Path) -> Result<Vec<Tec>, MrtkError> {
                     out[ci].rms[index] = (x * scale) as f32;
                 }
             }
+        }
+    }
+    (out, h)
+}
+
+/// IONEX navigation data carried outside individual TEC maps.
+/// fidelity: nav_t subset populated by readtec (cbias slot0 is P1-P2 in meters)
+pub struct IonexData {
+    pub tec: Vec<Tec>,
+    pub cbias: [[f64; 3]; crate::bias_sinex::MAXSAT],
+    pub dcb_rms: [f64; crate::bias_sinex::MAXSAT],
+}
+
+impl Default for IonexData {
+    fn default() -> Self {
+        Self {
+            tec: Vec::new(),
+            cbias: [[0.0; 3]; crate::bias_sinex::MAXSAT],
+            dcb_rms: [0.0; crate::bias_sinex::MAXSAT],
+        }
+    }
+}
+
+fn ionex_data_from_hdr(tec: Vec<Tec>, h: &Hdr) -> IonexData {
+    let mut out = IonexData {
+        tec,
+        ..Default::default()
+    };
+    if h.has_dcb {
+        out.dcb_rms = h.dcb_rms;
+        for i in 0..crate::bias_sinex::MAXSAT {
+            out.cbias[i][0] = mrtk_core::coord::CLIGHT * h.dcb[i] * 1e-9;
+        }
+    }
+    out
+}
+
+/// fidelity: readtec on one concrete file — parse TEC maps, discarding DCB metadata
+pub fn read_ionex(path: &Path) -> Result<Vec<Tec>, MrtkError> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(parse_ionex_text(&text).0)
+}
+
+/// fidelity: readtec on one concrete file, retaining the IONEX DCB aux-data subset
+pub fn read_ionex_data(path: &Path) -> Result<IonexData, MrtkError> {
+    let text = std::fs::read_to_string(path)?;
+    let (tec, h) = parse_ionex_text(&text);
+    Ok(ionex_data_from_hdr(tec, &h))
+}
+
+fn wildcard_match(name: &str, pattern: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let pattern = pattern.to_ascii_lowercase();
+    let mut rest = name.as_str();
+    for part in pattern.split('*').filter(|part| !part.is_empty()) {
+        let Some(pos) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[pos + part.len()..];
+    }
+    true
+}
+
+/// fidelity: expath for file-name `*` wildcards — case-insensitive ordered
+/// substring matching, hidden files skipped, concrete paths alphabetically sorted
+pub fn expand_path(pattern: &str) -> Vec<std::path::PathBuf> {
+    let (dir, file) = match pattern.rfind(['/', '\\']) {
+        Some(pos) => (&pattern[..pos + 1], &pattern[pos + 1..]),
+        None => ("", pattern),
+    };
+    let dir_path = if dir.is_empty() { "." } else { dir };
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir_path) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with('.') || !wildcard_match(name, file) {
+            continue;
+        }
+        out.push(if dir.is_empty() {
+            std::path::PathBuf::from(name)
+        } else {
+            std::path::PathBuf::from(format!("{dir}{name}"))
+        });
+    }
+    out.sort();
+    out
+}
+
+/// fidelity: readtec wildcard/multi-file lane — expand, append, combtec, and
+/// convert the last aux-data DCB set from nanoseconds to meters
+pub fn read_ionex_wildcard(pattern: &str) -> Result<IonexData, MrtkError> {
+    let mut out = IonexData::default();
+    let mut last_dcb = None;
+    let mut last_rms = None;
+    for path in expand_path(pattern) {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let (mut tec, h) = parse_ionex_text(&text);
+        out.tec.append(&mut tec);
+        if h.has_dcb {
+            last_dcb = Some(h.dcb);
+            last_rms = Some(h.dcb_rms);
+        }
+    }
+    combine_tec(&mut out.tec);
+    if let Some(dcb) = last_dcb {
+        out.dcb_rms = last_rms.unwrap_or([0.0; crate::bias_sinex::MAXSAT]);
+        for i in 0..crate::bias_sinex::MAXSAT {
+            out.cbias[i][0] = mrtk_core::coord::CLIGHT * dcb[i] * 1e-9;
         }
     }
     Ok(out)
