@@ -69,6 +69,40 @@ pub fn reppath(path: &str, time: Gtime, rov: &str, base: &str) -> Result<(String
     Ok((rpath, stat))
 }
 
+/// fidelity: reppaths — GPST-aligned periodic expansion at 15min/hour/day
+/// depending on the finest time token, suppressing consecutive duplicates.
+pub fn reppaths(
+    path: &str,
+    nmax: usize,
+    ts: Gtime,
+    te: Gtime,
+    rov: &str,
+    base: &str,
+) -> Vec<String> {
+    if ts.sec == 0 || te.sec == 0 || ts.timediff(&te) > 0.0 || nmax == 0 {
+        return Vec::new();
+    }
+    let tint = if path.contains("%S") || path.contains("%M") || path.contains("%t") {
+        900.0
+    } else if path.contains("%h") || path.contains("%H") {
+        3600.0
+    } else {
+        86400.0
+    };
+    let (week, tow) = ts.time2gpst();
+    let mut time = Gtime::gpst(week, (tow / tint).floor() * tint);
+    let mut out = Vec::new();
+    while time.timediff(&te) <= 0.0 && out.len() < nmax {
+        if let Ok((candidate, _)) = reppath(path, time, rov, base) {
+            if out.last() != Some(&candidate) {
+                out.push(candidate);
+            }
+        }
+        time = time.timeadd(tint);
+    }
+    out
+}
+
 /// snr mask with per-frequency 9-bin elevation profile. fidelity: snrmask_t
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SnrMask {

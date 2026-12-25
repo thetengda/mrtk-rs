@@ -1,5 +1,6 @@
 //! fidelity: tests/utest/t_misc.c utest2 — reppath template substitution exact strings.
-use mrtk_core::misc::reppath;
+use mrtk_core::bits::{getbits, getbitu, setbits, setbitu};
+use mrtk_core::misc::{reppath, reppaths};
 use mrtk_core::time::{epoch2time, Gtime};
 
 #[test]
@@ -25,4 +26,82 @@ fn reppath_vectors() {
     let (r, stat) = reppath("%a %b %c", t1, "RRRRRRRR", "").unwrap();
     assert!(!stat);
     assert_eq!(r, "%a %b %c");
+}
+
+#[test]
+fn reppaths_vectors() {
+    let t0 = Gtime::default();
+    let t1 = epoch2time(&[2010.0, 7.0, 31.0, 21.0, 36.0, 50.0]);
+    let t2 = epoch2time(&[2010.0, 8.0, 1.0, 4.0, 0.0, 0.0]);
+    let t3 = epoch2time(&[2010.0, 8.0, 31.0, 0.0, 0.0, 0.0]);
+    let t4 = epoch2time(&[2012.0, 1.0, 31.0, 0.0, 0.0, 0.0]);
+    let path1 = "abcde_%Y/%m/%d_%h:%M:%S_%Y%m%d%h%M%S";
+    assert!(reppaths(path1, 10, t0, t1, "ROV", "BASE").is_empty());
+    assert!(reppaths(path1, 10, t1, t0, "ROV", "BASE").is_empty());
+    assert!(reppaths(path1, 0, t1, t2, "ROV", "BASE").is_empty());
+    assert!(reppaths(path1, 10, t2, t1, "ROV", "BASE").is_empty());
+    assert_eq!(
+        reppaths("01234567890123456789", 10, t1, t2, "ROV", "BASE"),
+        ["01234567890123456789"]
+    );
+    let paths = reppaths(path1, 100, t1, t2, "ROV", "BASE");
+    assert_eq!(paths.len(), 27);
+    assert_eq!(paths[0], "abcde_2010/07/31_21:30:00_20100731213000");
+    assert_eq!(paths[26], "abcde_2010/08/01_04:00:00_20100801040000");
+    let paths = reppaths(
+        "%r_%b_%r_%b_%y%n_%W%D%H_%ha%hb%hc",
+        100,
+        t1,
+        t3,
+        "ROV",
+        "BASE",
+    );
+    assert_eq!(paths.len(), 100);
+    assert_eq!(paths[0], "ROV_BASE_ROV_BASE_10212_15946v_211812");
+    assert_eq!(paths[99], "ROV_BASE_ROV_BASE_10217_15954a_000000");
+    let paths = reppaths("YEAR=%Y GPSWEEK=%W", 100, t1, t4, "ROV", "BASE");
+    assert_eq!(paths.len(), 81);
+    assert_eq!(paths[0], "YEAR=2010 GPSWEEK=1594");
+    assert_eq!(paths[80], "YEAR=2012 GPSWEEK=1673");
+}
+
+#[test]
+fn bit_get_set_vectors() {
+    let mut buff = [0u8; 1024];
+    for (pos, len, val) in [
+        (0, 8, 1),
+        (4, 8, 255),
+        (13, 8, 1),
+        (29, 8, 255),
+        (99, 10, 1023),
+        (666, 31, 123456),
+        (777, 32, 789012),
+    ] {
+        setbitu(&mut buff, pos, len, val);
+        assert_eq!(getbitu(&buff, pos, len), val);
+    }
+    for (pos, len, val) in [
+        (100, 8, 1),
+        (104, 8, 127),
+        (113, 8, 1),
+        (129, 8, 127),
+        (199, 10, 511),
+        (766, 31, 123456),
+        (877, 32, 789012),
+    ] {
+        setbits(&mut buff, pos, len, val);
+        assert_eq!(getbitu(&buff, pos, len), val as u32);
+    }
+    for (pos, len, val) in [
+        (200, 8, -1),
+        (204, 8, -127),
+        (213, 8, -3),
+        (229, 8, -126),
+        (299, 24, -99999),
+        (866, 31, -12345),
+        (977, 32, -67890),
+    ] {
+        setbits(&mut buff, pos, len, val);
+        assert_eq!(getbits(&buff, pos, len), val);
+    }
 }

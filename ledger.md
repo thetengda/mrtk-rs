@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## core misc reppaths/bit lane（12-25——task146落地）
+- upstream 语义/基线：`develop @ b9bf8206` `tests/utest/t_misc.c` + `src/core/mrtk_sys.c`/`mrtk_bits.c`。
+- 实现内容：新增 `core::misc::reppaths`：GPST tow对齐、按 `%S/%M/%t`→900s、`%h/%H`→3600s、否则86400s、区间/nmax/逆序无效、连续重复路径去重。新增 `core::bits::{getbitu,getbits,setbitu,setbits}` MSB-first bit surface。
+- oracle/证据：upstream utest3全部门槛与首尾字符串 exact（27/100/81条）、utest4全部 signed/unsigned roundtrip exact。TDD红证据为 `core::bits`/`reppaths` unresolved imports。
+- 边界：utest1多数是打印型 wildcard exploratory cases；`expath`当前在 `mrtk-io::ionex`且未建模 upstream 1024-byte output truncation。CRC16/CRC32/CRC24Q与bit utilities尚未集中到 core，receiver局部helpers仍存在重复。reppaths返回 owned Vec而不是 caller-provided fixed 1024 buffers ABI。
+- 验证：`golden_misc_utest` 3/3 PASS、`cargo test -p mrtk-core` 8 suites / 50 passed / 0 failed、`cargo clippy -p mrtk-core --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## core smoother lane（12-25——task145落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/core/mrtk_mat.c:smoother`。
 - 实现内容：新增 `core::linalg::smoother` fixed-interval inverse-covariance combination，保留 upstream failure output-write ordering（第一逆失败不写输出；后续失败可留下已写Qs）。
