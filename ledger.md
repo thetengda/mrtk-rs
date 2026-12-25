@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## SP3 fixed-ns row consumption + velocity prediction filtering（12-25——task173落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readsp3b`每个epoch严格消费`ns`个物理行（type-V为`2*ns`），短行/非P/V行/甚至下一个epoch头都计入预算；超出预算的额外P/V行由outer scan忽略。type-V中velocity行沿用其前一个P行留下的`pred_o/pred_c`，因此prediction opt同时过滤velocity value。
+- 实现内容：Rust SP3 parser从自由扫描P/V行改为header `ns/type`驱动的fixed-row state machine； malformed physical rows只消费预算不产出记录，extra rows不再误入库，missing rows可按upstream吞掉下一个epoch头。velocity rows现在按前一个P行的prediction flags过滤。若干 synthetic fixtures补上upstream要求的`+ ns` header行。
+- oracle/证据：upstream C oracle三组fixed-ns corpus均匹配：extra rows corpus `ne2`且第二epoch只取首行；missing-row corpus `ne1`（下一epoch头被消费）；malformed-row corpus `ne1`。prediction velocity oracle：type-V/ns=2、predicted G04+observed G05在`opt=1`下仅G05有效，G04 position/velocity hole均为0。TDD红证据：修复前extra corpus Rust返回3 rows，而upstream为2。
+- 边界：这条闭合fixed-row预算与velocity prediction flags；不声称全部malformed header/record matrix闭合。velocity rows虽已按upstream解析，但upstream `peph2pos`本身不使用SP3 velocity rows，因此不存在独立的Rust velocity-consumer缺口。无header或非conforming synthetic input现在按upstream更接近地返回空，而不是被宽松解析。
+- 验证：`cargo test -p mrtk-io` 28 suites / 62 passed / 0 failed；`cargo test -p mrtk-post` 4/8/0；`cargo check --workspace` PASS；`cargo clippy -p mrtk-io --lib -- -D warnings` PASS；fmt PASS。
+
 ## configured BDS-2 system/frequency selection（12-25——task172落地）
 - upstream 语义/基线：`develop @ b9bf8206` `satsys_bd2`对`set_bds2prn`列出的BDS PRN返回`SYS_BD2(0x100)`，否则返回`SYS_CMP(0x20)`；`freq_num2freq`按BDS-2独立signal table查频，因此BDS-3独有band在BDS-2下无频率。
 - 实现内容：修正Rust `SYS_BD2`常量从错误的0x200到upstream 0x100；PPP `freq_of/freq_of_obs`、PPP measurement ANTEX-slot system bits、postpos satellite APC/PCO system bits改为sat-aware BDS-2/BDS-3动态选择。

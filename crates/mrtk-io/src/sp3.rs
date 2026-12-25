@@ -3,7 +3,7 @@
 
 use crate::sig::satno;
 use crate::NavSys;
-use mrtk_core::time::{epoch2time, Gtime};
+use mrtk_core::time::Gtime;
 use mrtk_core::MrtkError;
 use mrtk_nav::peph::Peph;
 use std::path::Path;
@@ -96,7 +96,99 @@ fn read_sp3_str_opt_state(
 ) -> Result<Vec<Peph>, MrtkError> {
     let mut out = Vec::new();
     let mut time = Gtime::default();
+    let mut first_line = true;
+    let mut sp3_type = 'P';
+    let mut ns = 0usize;
+    let mut rows_left = 0usize;
+    let mut pred_o = false;
+    let mut pred_c = false;
     for line in text.lines() {
+        if first_line {
+            sp3_type = line.chars().nth(2).unwrap_or('P');
+            first_line = false;
+        }
+        /* fidelity: readsp3b consumes exactly ns rows per epoch (2*ns in a
+        type-V file), regardless of whether a physical line is malformed or is
+        the next epoch header. Extra rows after that budget are ignored by the
+        outer scan until the next epoch header. */
+        if rows_left > 0 {
+            rows_left -= 1;
+            if line.len() < 4 || !(line.starts_with('P') || line.starts_with('V')) {
+                continue;
+            }
+            if line.starts_with('P') && line.len() >= 46 {
+                let sat = sp3_satno(line);
+                if sat == 0 {
+                    continue;
+                }
+                pred_c = line.len() >= 76 && line.as_bytes()[75] == b'P';
+                pred_o = line.len() >= 80 && line.as_bytes()[79] == b'P';
+                let use_pos = !((opt & 1 != 0 && pred_o) || (opt & 2 != 0 && !pred_o));
+                let use_clk = !((opt & 1 != 0 && pred_c) || (opt & 2 != 0 && !pred_c));
+                let parse_pos = |start: usize, end: usize| {
+                    if use_pos {
+                        line[start..end].trim().parse().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    }
+                };
+                let x: f64 = parse_pos(4, 18);
+                let y: f64 = parse_pos(18, 32);
+                let z: f64 = parse_pos(32, 46);
+                let clk: f64 = if use_clk && line.len() >= 60 {
+                    line[46..60].trim().parse().unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                let clock = if (clk - CLOCK_SENTINEL).abs() < 0.5 {
+                    None
+                } else {
+                    Some(clk * 1e-6)
+                };
+                let std = sp3_std(line, *bfact, 1e-3, 1e-12);
+                out.push(Peph {
+                    time,
+                    sat,
+                    pos: [x * 1000.0, y * 1000.0, z * 1000.0],
+                    clock,
+                    std,
+                    vel: [0.0; 4],
+                    vst: [0.0; 4],
+                });
+            } else if line.starts_with('V') && line.len() >= 46 {
+                let sat = sp3_satno(line);
+                if sat == 0 {
+                    continue;
+                }
+                /* upstream stores P/V in one epoch array. In the flat row model a
+                velocity row updates the matching position row; absent/invalid P is
+                skipped exactly like upstream's valid-epoch gate. */
+                let Some(row) = out.iter_mut().rev().find(|row: &&mut Peph| {
+                    row.sat == sat && row.time.sec == time.sec && row.time.frac == time.frac
+                }) else {
+                    continue;
+                };
+                let use_pos = !((opt & 1 != 0 && pred_o) || (opt & 2 != 0 && !pred_o));
+                let use_clk = !((opt & 1 != 0 && pred_c) || (opt & 2 != 0 && !pred_c));
+                for (j, outv) in row.vel.iter_mut().enumerate() {
+                    let use_value = if j < 3 { use_pos } else { use_clk };
+                    let val = if use_value {
+                        fixed_num(line, 4 + j * 14, 14)
+                    } else {
+                        0.0
+                    };
+                    if val != 0.0 && (val - CLOCK_SENTINEL).abs() >= 1e-6 {
+                        *outv = val * if j < 3 { 0.1 } else { 1e-10 };
+                    }
+                }
+                row.vst = sp3_std(line, *bfact, 1e-7, 1e-16);
+            }
+            continue;
+        }
+        if line.starts_with("+ ") && ns == 0 {
+            ns = fixed_num(line, 3, 3) as usize;
+            continue;
+        }
         if line.starts_with("%c") {
             *tsys = fixed_str(line, 9, 3).to_string();
             continue;
@@ -107,79 +199,16 @@ fn read_sp3_str_opt_state(
             continue;
         }
         if line.starts_with('*') {
-            // epoch line: "*  2026  5  1  0  0  0.00000000"
-            let p = format!("{:<46}", line);
-            let ep = [
-                p[3..7].trim().parse().unwrap_or(0.0),
-                p[8..10].trim().parse().unwrap_or(0.0),
-                p[11..13].trim().parse().unwrap_or(0.0),
-                p[14..16].trim().parse().unwrap_or(0.0),
-                p[17..19].trim().parse().unwrap_or(0.0),
-                p[20..31].trim().parse().unwrap_or(0.0),
-            ];
-            time = epoch2time(&ep);
+            let Some(mut epoch_time) = mrtk_core::time::str2time(line, 3, 28) else {
+                continue;
+            };
             if tsys == "UTC" {
-                time = time.utc2gpst();
+                epoch_time = epoch_time.utc2gpst();
             }
-        } else if line.starts_with('P') && line.len() >= 46 {
-            let sat = sp3_satno(line);
-            if sat == 0 {
-                continue;
-            }
-            let pred_c = line.len() >= 76 && line.as_bytes()[75] == b'P';
-            let pred_o = line.len() >= 80 && line.as_bytes()[79] == b'P';
-            let use_pos = !((opt & 1 != 0 && pred_o) || (opt & 2 != 0 && !pred_o));
-            let use_clk = !((opt & 1 != 0 && pred_c) || (opt & 2 != 0 && !pred_c));
-            let parse_pos = |start: usize, end: usize| {
-                if use_pos {
-                    line[start..end].trim().parse().unwrap_or(0.0)
-                } else {
-                    0.0
-                }
-            };
-            let x: f64 = parse_pos(4, 18);
-            let y: f64 = parse_pos(18, 32);
-            let z: f64 = parse_pos(32, 46);
-            let clk: f64 = if use_clk && line.len() >= 60 {
-                line[46..60].trim().parse().unwrap_or(0.0)
-            } else {
-                0.0
-            };
-            let clock = if (clk - CLOCK_SENTINEL).abs() < 0.5 {
-                None
-            } else {
-                Some(clk * 1e-6)
-            };
-            let std = sp3_std(line, *bfact, 1e-3, 1e-12);
-            out.push(Peph {
-                time,
-                sat,
-                pos: [x * 1000.0, y * 1000.0, z * 1000.0],
-                clock,
-                std,
-                vel: [0.0; 4],
-                vst: [0.0; 4],
-            });
-        } else if line.starts_with('V') && line.len() >= 46 {
-            let sat = sp3_satno(line);
-            if sat == 0 {
-                continue;
-            }
-            /* upstream stores P/V in one epoch array. In the flat row model a
-            velocity row updates the matching position row; absent/invalid P is
-            skipped exactly like upstream's valid-epoch gate. */
-            let Some(row) = out.iter_mut().rev().find(|row: &&mut Peph| {
-                row.sat == sat && row.time.sec == time.sec && row.time.frac == time.frac
-            }) else {
-                continue;
-            };
-            for (j, outv) in row.vel.iter_mut().enumerate() {
-                let val = fixed_num(line, 4 + j * 14, 14);
-                if val != 0.0 && (val - CLOCK_SENTINEL).abs() >= 1e-6 {
-                    *outv = val * if j < 3 { 0.1 } else { 1e-10 };
-                }
-            }
-            row.vst = sp3_std(line, *bfact, 1e-7, 1e-16);
+            time = epoch_time;
+            pred_o = false;
+            pred_c = false;
+            rows_left = ns * if sp3_type == 'P' { 1 } else { 2 };
         }
     }
     /* upstream adds an epoch only when at least one row has a nonzero,
@@ -295,6 +324,7 @@ mod tests {
     fn sp3_positions_match_literal() {
         let text = concat!(
             "#dP2026  5  1  0  0  0.00000000      32   d   15 IGS20\n",
+            "+    2   G01G02  0  0  0  0  0  0  0  0  0  0  0  0  0  0\n",
             "*  2026  5  1  0  0  0.00000000\n",
             "PG01 -15427.762682  20707.084245   6017.142669    285.708168\n",
             "PG02 -15427.000000  20707.000000   6017.000000 999999.999999\n"

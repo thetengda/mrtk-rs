@@ -14,7 +14,9 @@ fn prow(x: f64) -> String {
 
 fn file(base: f64, minute: i32, x: f64) -> String {
     format!(
-        "%f       {base:.1}         1.3\n*  2010  7  1  0 {minute:02}  0.00000000\n{}EOF\n",
+        "#cP2010  7  1  0  0  0.00000000       1 ORBIT IGS05 HLM  IGS\n\
++    1   G04  0  0  0  0  0  0  0  0  0  0  0  0  0  0  0  0\n\
+%f       {base:.1}         1.3\n*  2010  7  1  0 {minute:02}  0.00000000\n{}EOF\n",
         prow(x)
     )
 }
