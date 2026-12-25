@@ -215,6 +215,43 @@ pub fn read_fcb_str(text: &str) -> Vec<FcbEntry> {
     out
 }
 
+/// upstream osb_t satellite-phase-bias subset. fidelity: udfcb_sat storage
+/// shape; arrays use code-1 indexing exactly as upstream.
+pub struct FcbOsb {
+    pub spb: [[f64; 70]; crate::bias_sinex::MAXSAT],
+    pub vspb: [[i32; 70]; crate::bias_sinex::MAXSAT],
+    pub gt: Gtime,
+    pub ret: i32,
+}
+
+/// fidelity: udfcb_sat — clear all slots, then select every entry whose
+/// validity interval contains gt (or every entry in mode=1). Later rows
+/// overwrite earlier rows while every match increments ret.
+pub fn udfcb_sat(rows: &[FcbEntry], gt: Gtime, mode: i32) -> FcbOsb {
+    let mut out = FcbOsb {
+        spb: [[0.0; 70]; crate::bias_sinex::MAXSAT],
+        vspb: [[0; 70]; crate::bias_sinex::MAXSAT],
+        gt,
+        ret: 0,
+    };
+    for row in rows {
+        let code = row.bia.code[0] as usize;
+        if code == 0 || code > 70 || row.sat <= 0 {
+            continue;
+        }
+        if mode != 0 || (row.bia.t0.timediff(&gt) <= 0.0 && row.bia.t1.timediff(&gt) >= 0.0) {
+            let si = row.sat as usize - 1;
+            if si >= crate::bias_sinex::MAXSAT {
+                continue;
+            }
+            out.vspb[si][code - 1] = 1;
+            out.spb[si][code - 1] = row.bia.val;
+            out.ret += 1;
+        }
+    }
+    out
+}
+
 pub fn read_fcb(path: &Path) -> Result<Vec<FcbEntry>, MrtkError> {
     let bytes = std::fs::read(path)?;
     let text = String::from_utf8_lossy(&bytes);

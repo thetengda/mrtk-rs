@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## FCB time-window aggregation（12-25——task158落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_fcb.c udfcb_sat`。
+- 实现内容：`FcbOsb`复刻upstream satellite phase-bias子集形状，`udfcbf_sat`语义由纯函数`udfcb_sat(rows,gt,mode)`提供：先清空slot，`mode=0`只选`t0<=gt<=t1`，`mode=1`全选，重复匹配递增ret且后者覆写前者。
+- oracle/证据：synthetic FCB upstream C oracle确认当前窗45条、过期窗mode0为0、过期窗mode1为45，且当前窗G01/L1C值`1.902936727983649e-2`。TDD红证据为`udfcb_sat` unresolved import。
+- 边界：该函数仍只作用于reader返回的纯数据Vec，不接入nav/osb consumer或PPP/RTK correction chain；station/system code bias、UD bias slope等`osb_t`其他成员不在此子集。
+- 验证：`golden_fcb_utest` 4/4 PASS、`cargo test -p mrtk-io` 23 suites / 53 passed / 0 failed、io lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## FCB reader（12-25——task157落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_fcb.c readfcbf/readfcb`。
 - 实现内容：`mrtk-io::fcb`读取一行FCB后按GPS/GAL/QZS/CMP固定tracking-mode表展开到各obs code，按物理band频率把cycle转换为metre；`read_fcb_pattern`复用upstream `expath` wildcard顺序并跨文件append。

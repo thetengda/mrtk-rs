@@ -1,6 +1,6 @@
 //! fidelity: mrtk_fcb.c readfcbf — cycle biases expand over the fixed
 //! per-system tracking-mode table and convert to metres with band frequency.
-use mrtk_io::fcb::read_fcb_str;
+use mrtk_io::fcb::{read_fcb_str, udfcb_sat};
 
 const TEXT: &str = concat!(
     "# comment\n",
@@ -121,4 +121,17 @@ fn fcb_scanf_minimum_conversion_matches_b9bf_oracle() {
         g4l5.bia.val, 0.0,
         "unconverted L5 fields remain zero upstream"
     );
+}
+
+#[test]
+fn udfcb_sat_window_and_mode_match_b9bf_oracle() {
+    let rows = read_fcb_str(TEXT);
+    let noon = mrtk_core::time::epoch2time(&[2010.0, 7.0, 1.0, 12.0, 0.0, 0.0]);
+    let after = mrtk_core::time::epoch2time(&[2010.0, 7.0, 3.0, 0.0, 0.0, 0.0]);
+    let cur = mrtk_io::fcb::udfcb_sat(&rows, noon, 0);
+    assert_eq!(cur.ret, 45);
+    assert_eq!(cur.vspb[0][0], 1);
+    assert!((cur.spb[0][0] - 1.902936727983649e-2).abs() < 2e-12);
+    assert_eq!(udfcb_sat(&rows, after, 0).ret, 0);
+    assert_eq!(mrtk_io::fcb::udfcb_sat(&rows, after, 1).ret, 45);
 }
