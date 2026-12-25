@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## IGS ERP reader/geterp lane（12-25——task140落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_peph.c:readerp/geterp`；upstream tests/data没有独立 ERP fixture，因此使用手工 synthetic IGS ERP v2 3-row table。
+- 实现内容：新增 `mrtk-io::erp`：`Erp/Erpd`、units scaling（xp/yp/xpr/ypr µas→rad、ut1/lod 1e-7s→s）、header/non-numeric row skip、before/after table rate extrapolation、binary-search bracketing linear interpolation、duplicate-epoch a=0.5、empty-table error。
+- oracle/证据：upstream C oracle14行 exact-match：read/n、3个 scaled rows、8个 inside/outside/exact/after interpolation cases、empty ret0。TDD红证据为 `mrtk_io::erp` unresolved import。
+- 边界：whitespace parser覆盖 ordinary numeric fields；未专门模拟 sscanf numeric-prefix trailing-junk（如 `100abc`）或 locale/hexfloat边角。API返回 owned table/Result而不是 C realloc/status ABI；尚未接入 postpos/realtime Nav ERP consumer，因此现定位车道仍维持既有 zero-erpv behavior。真实 IGS ERP corpus、duplicate-MJD positive witness、缺列/ malformed negative matrix未 oracle化。
+- 验证：`golden_erp_utest` 1/1 PASS、`cargo test -p mrtk-io` 21 suites / 41 passed / 0 failed、`cargo clippy -p mrtk-io --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## core time string/API completion lane（12-25——task139落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/core/mrtk_time.c`、`src/core/mrtk_sys.c:str2num`、`tests/utest/t_time.c`。
 - 实现内容：补齐 `str2num`（D/d exponent、sscanf-style numeric prefix）、`str2time`（substring、two-digit-year pivot、invalid-width gates）、`time2str`（n clamp 0..12、fraction carry、fixed-width precision）、`time2doy`；既有 `timeget` monotone behavior纳入同一 upstream vector lane。
