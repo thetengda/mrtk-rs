@@ -37,6 +37,11 @@
 - 两变体（l6_merge 0/1）均 PASS 全部 official gates：epochs 1166 与 upstream 相同、fix_rate 0.9836、max_herr 0.124、misfix 0、max_gap 2.0
 - boundary：first_fix 83.0s vs upstream 5.0s convergence-timing divergence 已按证据收窄登记（ledger task97 条目）——前 5 历元数值一致、分歧精确在 epoch-6 AR 点、稳态连续 fix 结构一致；属 correction-availability timing 或 AR validation numerics deep-water 未定罪类
 
+**handover integration matrix 状态（12-25 落地）**：
+- upstream fixture/gate semantics 已移植：handover-v1 五窗口切片+manifest hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_handover/`，sha256 pinning 在 `.provenance`+fixture contract test）；`check_handover.py` 行为判据全套（pre-fix-rate/recovery/nonfix/nsat/max-gap/first/herr）在 `golden_rtksvr_handover_utest.rs` 复现；upstream oracle（informational non-bit-reproducible）入库
+- 六案例全部 PASS 且形状与 upstream exact：epochs 890/884/885/867/864/867、first 10/16/15/33/36/33、nsat 15/16/15/14/13/14 全 exact；mcla_a recovery 29s vs upstream 115s（均在门内，non-bit-reproducible 容差）
+- 红绿实证修复三个 decode fidelity 缺口：SBF 4022/4023 Galileo F/NAV+I/NAV raw-page decode 全新移植（`mrtk-nav/galinav.rs`+sbf wrappers）、gst2time 1024-week offset、MeasEpoch type-2 LLI/lockt+SNR 存储
+
 **dgs_clas integration matrix 状态（12-25 落地）**：
 - upstream fixture/gate semantics 已移植：dataset ma10p_dgs-v1 五分钟切片 `D203329g_5m.{rtcm3,dgs}` 与 upstream-generated replay time tags hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_dgs/`，tarball/payload sha256 在 `.provenance`）；`check_dgs_replay.py` 三门（min-epochs 270/first-fix 60/min-fix 200）在 `golden_rtksvr_dgs_clas_utest.rs` 复现，并加 captured upstream oracle（committed `upstream_oracle.pos`）epoch-set、`(Q,ns)` 序列与 quality histogram 钉扎
 - 前置 fidelity 缺口红绿修复：`outsol` 原是 hardcoded calendar 且不接收 opt——upstream `outpos` 的 timef/times/timeu 动态语义（TFTOPT `0:tow,1:hms`、timeu clamp、UTC/JST conversion、week+tow week-end carry）与 `opt2sep`（empty sep→space、`\t` literal→tab）已落地；缺的 separator 曾让 week/tow 粘连导致 checker 字段错位（0/0/0 红）——修复后 lane 即绿
@@ -537,7 +542,7 @@
 验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据
 
 ### P4——55-test integration matrix+判据对齐
-逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 及该 lane sat_usage、`rtkrcv_rt_clas_sf1gap`、`rtkrcv_rt_clas_rtcm3`、`rtkrcv_rt_empty_epoch`、`rtkrcv_rt_dgs_clas` 与 `rtkrcv_clas_l6gap` 已落地）→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再按各族 twin `.stat` 补剩余 sat_usage lanes
+逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 及该 lane sat_usage、`rtkrcv_rt_clas_sf1gap`、`rtkrcv_rt_clas_rtcm3`、`rtkrcv_rt_empty_epoch`、`rtkrcv_rt_dgs_clas`、`rtkrcv_clas_l6gap` 与 handover 六案例已落地）→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再按各族 twin `.stat` 补剩余 sat_usage lanes
 
 ## 风险与纪律
 - wall-clock pacing 测试对宿主负载敏感（upstream 自身 flaky——文档明判）——判据复现须容忍时序噪声

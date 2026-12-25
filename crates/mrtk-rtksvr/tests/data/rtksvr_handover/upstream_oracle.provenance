@@ -1,0 +1,18 @@
+# upstream oracle provenance (out_{d9c_m,d9c_s,mcla_a,mcla_e,mcla_o,mcla_e_merge}.nmea)
+#
+# Captured 2026-12-25 on this machine from upstream MRTKLIB build (commit
+# 62f07aa) running the official lanes in parallel:
+# tests/cmake/run_rtkrcv_test.sh with build/handover/rtkrcv_handover_<name>.toml,
+# reference 900, playback x10, ports 52011-52016, binary
+# /home/ubuntu/repos/MRTKLIB/build/mrtk, per-case l6_merge overrides.
+# All six runs passed check_handover.py with the official per-case gates:
+#   d9c_m:        epochs 890 first 10.0 recovery 0   nonfix 0 nsat 15 max_herr 0.859
+#   d9c_s:        epochs 884 first 16.0 recovery 0   nonfix 0 nsat 16 max_herr 1.623
+#   mcla_a:       epochs 885 first 15.0 recovery 115 nonfix 7 nsat 15 max_herr 0.766
+#   mcla_e:       epochs 867 first 33.0 recovery 0   nonfix 0 nsat 14 max_herr 0.112
+#   mcla_o:       epochs 864 first 36.0 recovery 0   nonfix 0 nsat 13 max_herr 0.118
+#   mcla_e_merge: epochs 867 first 33.0 recovery 0   nonfix 0 nsat 14 max_herr 0.112
+#
+# upstream notes in check_handover.py: RT replay is not bit-reproducible (a
+# few cm and occasional fix/float flips between runs), so the oracles are
+# informational references, not parity pins.

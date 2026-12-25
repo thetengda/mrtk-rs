@@ -626,6 +626,25 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
                             + u2(&buff, q + 10) as f64 * 0.0001;
                         obs.data[n].d[idx2] = d1 * freq2 / freq1 + d2;
                     }
+                    /* fidelity: upstream type-2 LLI/lockt + SNR storage
+                     * (decode_measepoch type-2 sub-block tail) */
+                    let lock2 = u1(&buff, q + 1) as u16;
+                    if lock2 != 255 {
+                        let mut lli2 = 0u8;
+                        if lock2 < raw.lockt[(sat - 1) as usize][idx2] {
+                            lli2 += 1;
+                        }
+                        if info2 & (1 << 2) != 0 {
+                            lli2 += 2;
+                        }
+                        obs.data[n].lli[idx2] = lli2;
+                        raw.lockt[(sat - 1) as usize][idx2] = lock2;
+                    }
+                    if u1(&buff, q + 2) != 255 {
+                        let s2 = u1(&buff, q + 2) as f64 * 0.25
+                            + if sig2 == 1 || sig2 == 2 { 0.0 } else { 10.0 };
+                        obs.data[n].snr[idx2] = (s2 / SNR_UNIT + 0.5) as u16;
+                    }
                     obs.data[n].code[idx2] = code2;
                 }
             }
@@ -643,7 +662,180 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
     1
 }
 
-/// fidelity: input_sbf — frame sync on 0x24 0x40, length check, crc16, dispatch
+/// fidelity: decode_galrawinav — SBF GALRAWINAV(4023) I/NAV page assembly.
+/// Pages are buffered per satellite in raw.subfrm; word types 1-5 complete
+/// the ephemeris decode through decode_gal_inav when a type-5 word arrives.
+fn decode_galrawinav(raw: &mut Raw) -> i32 {
+    if raw.opt.contains("-GALFNAV") {
+        return 0;
+    }
+    if raw.len < 52 {
+        return -1;
+    }
+    let b = raw.buff;
+    let p = 14usize;
+    let svid = u1(&b, p) as i32;
+    let src = (u1(&b, p + 3) & 0x1f) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 || sys_of_sat(sat) != SYS_GAL {
+        return -1;
+    }
+    if src != 17 && src != 21 && src != 22 {
+        /* E1, E5b or E5 AltBOC */
+        return -1;
+    }
+    let mut buff = [0u8; 32];
+    for i in 0..8 {
+        let v = u4(&b, p + 6 + i * 4);
+        setbitu32(&mut buff, 32 * i, 32, v); /* 114(even)+120(odd) bits */
+    }
+    if u1(&b, p + 1) == 0 {
+        return 0; /* parity/crc error */
+    }
+    let part1 = getbitu1(&buff, 0, 1);
+    let page1 = getbitu1(&buff, 1, 1);
+    let part2 = getbitu1(&buff, 114, 1);
+    let page2 = getbitu1(&buff, 115, 1);
+    if part1 != 0 || part2 != 1 {
+        return -1;
+    }
+    if page1 == 1 || page2 == 1 {
+        return 0; /* alert page */
+    }
+    let type_ = getbitu1(&buff, 2, 6) as usize; /* word type */
+    if type_ > 6 {
+        return 0;
+    }
+    /* save 128 (112:even+16:odd) bits word (16 bytes * 7 word) */
+    let idx = (sat - 1) as usize;
+    for i in 0..14 {
+        raw.subfrm[idx][type_ * 16 + i] = getbitu1(&buff, 2 + i * 8, 8) as u8;
+    }
+    for i in 14..16 {
+        raw.subfrm[idx][type_ * 16 + i] = getbitu1(&buff, 116 + (i - 14) * 8, 8) as u8;
+    }
+    if type_ != 5 {
+        return 0;
+    }
+    let (mut eph, _ion, _utc) = match mrtk_nav::galinav::decode_gal_inav(&raw.subfrm[idx]) {
+        Some(x) => x,
+        None => return 0,
+    };
+    if eph.sat != sat {
+        return -1;
+    }
+    eph.code |= if src == 17 { 1 << 0 } else { 1 << 2 }; /* data source: E1 or E5b */
+    let eidx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && eph.iode == raw.nav_eph[eidx].iode
+        && eph.toe.timediff(&raw.nav_eph[eidx].toe) == 0.0
+        && eph.toc.timediff(&raw.nav_eph[eidx].toc) == 0.0
+    {
+        return 0;
+    }
+    raw.nav_eph[eidx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0; /* 0:I/NAV */
+    2
+}
+
+/// fidelity: decode_galrawfnav — SBF GALRAWFNAV(4022) F/NAV page assembly.
+/// 31-byte pages 1-4 buffered at subfrm[128..]; decode on page type 4.
+fn decode_galrawfnav(raw: &mut Raw) -> i32 {
+    if raw.opt.contains("-GALINAV") {
+        return 0;
+    }
+    if raw.len < 52 {
+        return -1;
+    }
+    let b = raw.buff;
+    let p = 14usize;
+    let svid = u1(&b, p) as i32;
+    let src = (u1(&b, p + 3) & 0x1f) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 || sys_of_sat(sat) != SYS_GAL {
+        return -1;
+    }
+    if src != 20 && src != 22 {
+        /* E5a or E5 AltBOC */
+        return -1;
+    }
+    let mut buff = [0u8; 32];
+    for i in 0..8 {
+        let v = u4(&b, p + 6 + i * 4);
+        setbitu32(&mut buff, 32 * i, 32, v); /* 244 bits page */
+    }
+    if u1(&b, p + 1) == 0 {
+        return 0; /* parity/crc error */
+    }
+    let type_ = getbitu1(&buff, 0, 6) as usize; /* page type */
+    if type_ == 63 {
+        return 0; /* dummy page */
+    }
+    if !(1..=6).contains(&type_) {
+        return -1;
+    }
+    /* save 244 bits page (31 bytes * 6 page) */
+    let idx = (sat - 1) as usize;
+    raw.subfrm[idx][128 + (type_ - 1) * 31..128 + type_ * 31].copy_from_slice(&buff[..31]);
+    if type_ != 4 {
+        return 0;
+    }
+    let (mut eph, _ion, _utc) = match mrtk_nav::galinav::decode_gal_fnav(&raw.subfrm[idx][128..]) {
+        Some(x) => x,
+        None => return 0,
+    };
+    if eph.sat != sat {
+        return -1;
+    }
+    eph.code |= 1 << 1; /* data source: E5a */
+    let eidx = (sat - 1) as usize + 231; /* MAXSAT slot: F/NAV copy */
+    if !raw.opt.contains("-EPHALL")
+        && eph.iode == raw.nav_eph[eidx].iode
+        && eph.toe.timediff(&raw.nav_eph[eidx].toe) == 0.0
+        && eph.toc.timediff(&raw.nav_eph[eidx].toc) == 0.0
+    {
+        return 0;
+    }
+    raw.nav_eph[eidx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 1; /* 1:F/NAV */
+    2
+}
+
+/// msb-first bit extraction on a local buffer — fidelity: getbitu
+fn getbitu1(buff: &[u8], pos: usize, len: usize) -> u32 {
+    let mut bits = 0u32;
+    for i in pos..pos + len {
+        let b = if i / 8 < buff.len() {
+            (buff[i / 8] >> (7 - i % 8)) & 1
+        } else {
+            0
+        };
+        bits = (bits << 1) | (b as u32);
+    }
+    bits
+}
+
+/// msb-first bit write — fidelity: setbitu (len<=32)
+fn setbitu32(buff: &mut [u8], pos: usize, len: usize, data: u32) {
+    let mut d = data;
+    if len < 32 {
+        d &= (1u32 << len) - 1;
+    }
+    for i in pos..pos + len {
+        if i / 8 < buff.len() {
+            let bit = ((d >> (len - 1 - (i - pos))) & 1) as u8;
+            if bit != 0 {
+                buff[i / 8] |= 1 << (7 - i % 8);
+            } else {
+                buff[i / 8] &= !(1 << (7 - i % 8));
+            }
+        }
+    }
+}
+
+/// fidelity: decode_sbf — frame sync on 0x24 0x40, length check, crc16, dispatch
 pub fn input_sbf(raw: &mut Raw, data: u8) -> i32 {
     if raw.nbyte == 0 {
         if data == 0x40 && raw.buff[0] == 0x24 {
@@ -750,6 +942,8 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
         4066 => decode_rawca(raw, SYS_QZS),
         4081 => decode_bdsnav(raw),
         5891 => decode_gpsnav(raw),
+        4022 => decode_galrawfnav(raw),
+        4023 => decode_galrawinav(raw),
         4069 | 4270 | 4271 => decode_qzsrawl6(raw),
         4095 => decode_qzssnav(raw),
         _ => 0,

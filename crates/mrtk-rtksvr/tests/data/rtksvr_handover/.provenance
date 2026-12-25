@@ -1,0 +1,25 @@
+# rtksvr_handover fixture provenance
+#
+# Source: release asset handover-v1.tar.gz of h-shiono/mrtklib-data (#386),
+# five 15-min windows around CLAS L6 satellite handovers (DOY 2026-286):
+# NEO-D9C UBX L6 (2 ch) + mosaic-G5 SBF observations, and mosaic-CLAS SBF
+# (1 ch). Tarball sha256 pinned by upstream tests/data/handover/README.md:
+#   2690ac610a3696731dcfa629d2f98a9dfd54fef9126ae9b6de5c3349a3792fe9 (verified
+#   against the downloaded tarball before extraction)
+#
+# Payload sha256:
+#   G5P3286m_15m.sbf        dc13eec97ef75cbc72b9c6b059ea6db63fa1e02e8d5980cbc5c28aab39fc0031
+#   G5P3286m_15m.sbf.tag    1f2b0bade9a8fab7dc000892f6849fb101399f9d21d6d023ad73d4ebe20c4bab
+#   G5P3286s_15m.sbf        d1c3366521daa41843965c6ce6d2c2a4e9787baae72757e1ad19dd726a731811
+#   G5P3286s_15m.sbf.tag    eafac9e5630d8e441aaca252663e9dcbc0a5cdaaf5684231f9f9dca5da50a570
+#   MCLA286a_15m.sbf        e0528b76e9b2068b159a5a7e30ef6d8b29c870b18abaf575acfed24425834a39
+#   MCLA286a_15m.sbf.tag    28718f5e76ad1b661bd6bdc974a420a582df4561bc6f3fcc0a7a81b3fd255ed2
+#   MCLA286e_15m.sbf        95ffacd0ef0f8b634e04ed21419d4f9addbbaf0eada17dd6dbabcbc55e79c0eb
+#   MCLA286e_15m.sbf.tag    ca98617da2105acac67953adcb951a68f9db2fd59ed1fe25dc09fb0a36572f83
+#   MCLA286o_15m.sbf        58ced072752c332f6a2b1caa0e06f3ab642db5ea45fb16d75c56fc97e50ff7d0
+#   MCLA286o_15m.sbf.tag    b2a9303d12dbdfb26d5399d15d2d29defbe092c7eb0229bd094e90454e11ff46
+#   D9C1286m_15m.ubx        6e7b6cc7072b0861f95260c323764a5dee99e75eb314665e1926390722fe3cba
+#   D9C1286m_15m.ubx.tag    5da2b478842cc0dbe262b558c8ecd6b20ea632296216240252790bdd42870d44
+#   D9C1286s_15m.ubx        eb757e112b5da4ab4d988e6d2fa11beb7802c649ba99c89380634466d6886b70
+#   D9C1286s_15m.ubx.tag    cb7bb7c6bd72f6b2de8267b86eb84cad88c502fa44488b0913c81aeb17203c0d
+#   handover_manifest.json  21af1ce901795d9248922d8b0f7d1976c328d0a82ee0d8df541eace971030e3e

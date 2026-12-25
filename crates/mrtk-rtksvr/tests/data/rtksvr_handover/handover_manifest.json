@@ -1,0 +1,259 @@
+{
+ "dataset": "handover-v1",
+ "cases": [
+  {
+   "case": "d9c_m",
+   "description": "D9C ch1 199->195 (pattern 1), 2 ch",
+   "handover_tow": 218778.5,
+   "window_tow_ms": [
+    218178000,
+    219078000
+   ],
+   "files": {
+    "G5P3286m_15m.sbf": {
+     "source": "G5P3286m.sbf",
+     "bytes": 2532944,
+     "tag_start_tow_ms": 218178000,
+     "kept": {
+      "4002": 23,
+      "4007": 900,
+      "4017": 1380,
+      "4022": 680,
+      "4023": 6783,
+      "4027": 900,
+      "4066": 450,
+      "5891": 1
+     },
+     "l6": false
+    },
+    "D9C1286m_15m.ubx": {
+     "source": "D9C1286m.ubx",
+     "bytes": 669328,
+     "tag_start_tow_ms": 218178000,
+     "kept": {
+      "01-07": 1800,
+      "02-73": 1799
+     },
+     "l6": true
+    }
+   },
+   "l6_channels": {
+    "0": [
+     {
+      "prn": 194,
+      "first_tow_ms": 218178500,
+      "last_tow_ms": 219077500,
+      "frames": 900
+     }
+    ],
+    "1": [
+     {
+      "prn": 199,
+      "first_tow_ms": 218178500,
+      "last_tow_ms": 218776500,
+      "frames": 599
+     },
+     {
+      "prn": 195,
+      "first_tow_ms": 218778500,
+      "last_tow_ms": 219077500,
+      "frames": 300
+     }
+    ]
+   },
+   "measured_handover_tow_ms": 218778500
+  },
+  {
+   "case": "d9c_s",
+   "description": "D9C ch0 194->196 (pattern 2), 2 ch",
+   "handover_tow": 240903.5,
+   "window_tow_ms": [
+    240303000,
+    241203000
+   ],
+   "files": {
+    "G5P3286s_15m.sbf": {
+     "source": "G5P3286s.sbf",
+     "bytes": 3016196,
+     "tag_start_tow_ms": 240303000,
+     "kept": {
+      "4002": 18,
+      "4007": 900,
+      "4017": 1519,
+      "4022": 900,
+      "4023": 9000,
+      "4027": 900,
+      "4066": 450
+     },
+     "l6": false
+    },
+    "D9C1286s_15m.ubx": {
+     "source": "D9C1286s.ubx",
+     "bytes": 669056,
+     "tag_start_tow_ms": 240303000,
+     "kept": {
+      "01-07": 1800,
+      "02-73": 1798
+     },
+     "l6": true
+    }
+   },
+   "l6_channels": {
+    "0": [
+     {
+      "prn": 194,
+      "first_tow_ms": 240303500,
+      "last_tow_ms": 240900500,
+      "frames": 598
+     },
+     {
+      "prn": 196,
+      "first_tow_ms": 240903500,
+      "last_tow_ms": 241202500,
+      "frames": 300
+     }
+    ],
+    "1": [
+     {
+      "prn": 195,
+      "first_tow_ms": 240303500,
+      "last_tow_ms": 241202500,
+      "frames": 900
+     }
+    ]
+   },
+   "measured_handover_tow_ms": 240903500
+  },
+  {
+   "case": "mcla_a",
+   "description": "MCLA 195->199, 1 ch",
+   "handover_tow": 176074.0,
+   "window_tow_ms": [
+    175474000,
+    176374000
+   ],
+   "files": {
+    "MCLA286a_15m.sbf": {
+     "source": "MCLA286a.sbf",
+     "bytes": 2700876,
+     "tag_start_tow_ms": 175474000,
+     "kept": {
+      "4002": 6,
+      "4007": 900,
+      "4017": 1707,
+      "4023": 12502,
+      "4027": 900,
+      "4066": 450,
+      "4069": 897,
+      "5891": 1
+     },
+     "l6": true
+    }
+   },
+   "l6_channels": {
+    "0": [
+     {
+      "prn": 195,
+      "first_tow_ms": 175474000,
+      "last_tow_ms": 176070000,
+      "frames": 597
+     },
+     {
+      "prn": 199,
+      "first_tow_ms": 176074000,
+      "last_tow_ms": 176373000,
+      "frames": 300
+     }
+    ]
+   },
+   "measured_handover_tow_ms": 176074000
+  },
+  {
+   "case": "mcla_e",
+   "description": "MCLA 199->194, pattern 1->2, 1 ch",
+   "handover_tow": 190366.0,
+   "window_tow_ms": [
+    189766000,
+    190666000
+   ],
+   "files": {
+    "MCLA286e_15m.sbf": {
+     "source": "MCLA286e.sbf",
+     "bytes": 2293596,
+     "tag_start_tow_ms": 189766000,
+     "kept": {
+      "4002": 9,
+      "4007": 900,
+      "4017": 1585,
+      "4023": 7832,
+      "4027": 900,
+      "4066": 300,
+      "4069": 897
+     },
+     "l6": true
+    }
+   },
+   "l6_channels": {
+    "0": [
+     {
+      "prn": 199,
+      "first_tow_ms": 189766000,
+      "last_tow_ms": 190362000,
+      "frames": 597
+     },
+     {
+      "prn": 194,
+      "first_tow_ms": 190366000,
+      "last_tow_ms": 190665000,
+      "frames": 300
+     }
+    ]
+   },
+   "measured_handover_tow_ms": 190366000
+  },
+  {
+   "case": "mcla_o",
+   "description": "MCLA 194->195, pattern 2->1, 1 ch",
+   "handover_tow": 225943.0,
+   "window_tow_ms": [
+    225343000,
+    226243000
+   ],
+   "files": {
+    "MCLA286o_15m.sbf": {
+     "source": "MCLA286o.sbf",
+     "bytes": 2316500,
+     "tag_start_tow_ms": 225343000,
+     "kept": {
+      "4002": 5,
+      "4007": 900,
+      "4017": 1311,
+      "4023": 7200,
+      "4027": 900,
+      "4066": 450,
+      "4069": 897,
+      "5891": 2
+     },
+     "l6": true
+    }
+   },
+   "l6_channels": {
+    "0": [
+     {
+      "prn": 194,
+      "first_tow_ms": 225343000,
+      "last_tow_ms": 225939000,
+      "frames": 597
+     },
+     {
+      "prn": 195,
+      "first_tow_ms": 225943000,
+      "last_tow_ms": 226242000,
+      "frames": 300
+     }
+    ]
+   },
+   "measured_handover_tow_ms": 225943000
+  }
+ ]
+}
