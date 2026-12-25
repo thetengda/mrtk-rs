@@ -1,0 +1,5 @@
+upstream oracle: MRTKLIB 62f07aa `mrtk run -s` replay of G5P3296u.sbf at x20 with
+rtkrcv_b2b.template.toml (solution_status off), captured 2026-12-25.
+3451 solution epochs; mean dENU vs CR-G5 REF [+0.136 -0.043 +0.148] over the full hour,
+exactly reproducing the upstream CMakeLists documented replay values.
+Reference antenna ECEF: [-3961905.1685, 3348992.7560, 3698212.4291].

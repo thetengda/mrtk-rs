@@ -146,6 +146,11 @@ pub struct Raw {
     pub has_page: [u8; 56],
     pub has_prn: i32,
     pub has_time: Gtime,
+    /// fidelity: raw->b2b_msg/b2b_prn/b2b_time — staged 486-bit PPP-B2b
+    /// message of the last decoded BDSRAWB2B block (MSB-first)
+    pub b2b_msg: [u8; 61],
+    pub b2b_prn: i32,
+    pub b2b_time: Gtime,
     pub ephset: i32,
     /// crescent $BIN sync shift window (input_cres lane)
     pub cres_win: [u8; 4],
@@ -199,6 +204,9 @@ impl Default for Raw {
             has_page: [0; 56],
             has_prn: 0,
             has_time: Gtime::default(),
+            b2b_msg: [0; 61],
+            b2b_prn: 0,
+            b2b_time: Gtime::default(),
             ephset: 0,
             cres_win: [0; 4],
             icpc: 0.0,
@@ -890,6 +898,139 @@ fn decode_galrawcnav(raw: &mut Raw) -> i32 {
     13
 }
 
+/// fidelity: decode_bdsrawb2b — SBF BDSRAWB2B(4242) stages a 486-bit PPP-B2b
+/// message. The first 16 NAVBits words joined MSB-first hold PRN(6)+reserved(6)
+/// then the 486-bit message (MesType(6)+data(456)+CRC-24Q(24)), so the message
+/// starts at bit 12. Returns 14 with the staged message in
+/// raw->b2b_msg/b2b_prn/b2b_time; CRC failures and non-BDS SVIDs are skipped.
+fn decode_bdsrawb2b(raw: &mut Raw) -> i32 {
+    if raw.len < 84 {
+        return -1;
+    }
+    let b = raw.buff;
+    let svid = u1(&b, 14) as i32;
+    let crc_ok = u1(&b, 14 + 1) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 || mrtk_nav::satpos::satsys(sat).0 != mrtk_nav::satpos::NavSys::Cmp {
+        return 0;
+    }
+    let prn = mrtk_nav::satpos::satsys(sat).1;
+    if crc_ok == 0 {
+        return 0;
+    }
+    /* concatenate 16 NAVBits words MSB-first into a 512-bit buffer */
+    let mut bits = [0u8; 64];
+    for i in 0..16 {
+        let w = u4(&b, 20 + i * 4);
+        bits[i * 4] = (w >> 24) as u8;
+        bits[i * 4 + 1] = (w >> 16) as u8;
+        bits[i * 4 + 2] = (w >> 8) as u8;
+        bits[i * 4 + 3] = w as u8;
+    }
+    /* 486-bit PPP-B2b message = bits 12..497, MSB-first */
+    let mut msg = [0u8; 61];
+    for i in 0..486 {
+        let srcbit = 12 + i;
+        let bit = (bits[srcbit >> 3] >> (7 - (srcbit & 7))) & 1;
+        if bit != 0 {
+            msg[i >> 3] |= 1 << (7 - (i & 7));
+        }
+    }
+    raw.b2b_msg = msg;
+    raw.b2b_prn = prn;
+    raw.b2b_time = raw.time;
+    14
+}
+
+/// fidelity: decode_bdscnav1 — SBF BDSCNav1(4251) decoded B-CNAV1 ephemeris.
+/// PPP-B2b orbit corrections reference the B-CNAV1 IODC/IODE (IODN), which the
+/// D1/D2 ephemeris of BDSNav(4081) does not carry. The record goes to ephemeris
+/// set 1 as type 2 (CNAV-1, as RINEX 4 CNV1) so it does not replace the D1/D2
+/// record in set 0. Upstream gates the decode on the decoder's own seleph;
+/// Rust stores unconditionally into the set-1 slot and leaves the selection to
+/// the consuming nav (same architecture as the Galileo F/NAV second slot).
+/// Angles are in semi-circles; ISC/T_GD have no Do-Not-Use value.
+fn decode_bdscnav1(raw: &mut Raw) -> i32 {
+    use mrtk_nav::eph::Eph;
+    if raw.len < 160 {
+        return -1;
+    }
+    let b = raw.buff;
+    let prn = u1(&b, 14) as i32;
+    if !(1..=63).contains(&prn) {
+        return -1;
+    }
+    let sat = mrtk_rtcm::msm::satno_of(SYS_CMP, prn);
+    if sat == 0 {
+        return -1;
+    }
+    let mut eph = Eph {
+        toes: u4(&b, 16) as f64,
+        a: r8(&b, 20),
+        ..Default::default()
+    };
+    eph.adot = r8(&b, 28);
+    eph.deln = r4(&b, 36) as f64 * std::f64::consts::PI;
+    eph.ndot = r4(&b, 40) as f64 * std::f64::consts::PI;
+    eph.m0 = r8(&b, 44) * std::f64::consts::PI;
+    eph.e = r8(&b, 52);
+    eph.omg = r8(&b, 60) * std::f64::consts::PI;
+    eph.omg0 = r8(&b, 68) * std::f64::consts::PI;
+    eph.omgd = r4(&b, 76) as f64 * std::f64::consts::PI;
+    eph.i0 = r8(&b, 80) * std::f64::consts::PI;
+    eph.idot = r4(&b, 88) as f64 * std::f64::consts::PI;
+    eph.cis = r4(&b, 92) as f64;
+    eph.cic = r4(&b, 96) as f64;
+    eph.crs = r4(&b, 100) as f64;
+    eph.crc = r4(&b, 104) as f64;
+    eph.cus = r4(&b, 108) as f64;
+    eph.cuc = r4(&b, 112) as f64;
+    eph.f2 = r4(&b, 120) as f64;
+    eph.f1 = r4(&b, 124) as f64;
+    eph.f0 = r8(&b, 128);
+    eph.sva = u1(&b, 143) as i32; /* SISMAI */
+    eph.svh = u1(&b, 144) as i32;
+    eph.iode = u1(&b, 145) as i32;
+    eph.iodc = u2(&b, 146) as i32;
+    eph.tgd[4] = r4(&b, 148) as f64; /* ISC_B1Cd */
+    eph.tgd[2] = r4(&b, 152) as f64; /* T_GDB1Cp */
+    eph.tgd[3] = r4(&b, 156) as f64; /* T_GDB2ap */
+    eph.type_ = 2; /* CNAV-1 */
+
+    /* t_oe / t_oc are BDT seconds of week: take the week nearest the block time */
+    let (mut week, tt) = raw.time.gpst2bdt().time2bdt();
+    if eph.toes - tt > 302400.0 {
+        week -= 1;
+    }
+    if eph.toes - tt < -302400.0 {
+        week += 1;
+    }
+    eph.week = week;
+    eph.toe = Gtime::bdt(week, eph.toes).bdt2gpst();
+    let mut toc = Gtime::bdt(week, u4(&b, 116) as f64).bdt2gpst();
+    if toc.timediff(&eph.toe) > 302400.0 {
+        toc = toc.timeadd(-604800.0);
+    }
+    if toc.timediff(&eph.toe) < -302400.0 {
+        toc = toc.timeadd(604800.0);
+    }
+    eph.toc = toc;
+    eph.ttr = raw.time;
+
+    let idx = (sat - 1) as usize + 231;
+    {
+        let eph0 = &raw.nav_eph[idx];
+        if eph.iode == eph0.iode && eph.iodc == eph0.iodc && eph.toe.timediff(&eph0.toe) == 0.0 {
+            return 0;
+        }
+    }
+    eph.sat = sat;
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 1;
+    2
+}
+
 /// fidelity: decode_sbf — frame sync on 0x24 0x40, length check, crc16, dispatch
 pub fn input_sbf(raw: &mut Raw, data: u8) -> i32 {
     if raw.nbyte == 0 {
@@ -1000,6 +1141,8 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
         4022 => decode_galrawfnav(raw),
         4023 => decode_galrawinav(raw),
         4024 => decode_galrawcnav(raw),
+        4242 => decode_bdsrawb2b(raw),
+        4251 => decode_bdscnav1(raw),
         4069 | 4270 | 4271 => decode_qzsrawl6(raw),
         4095 => decode_qzssnav(raw),
         _ => 0,

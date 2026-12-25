@@ -215,7 +215,7 @@ impl Nav {
             if iode >= 0 && !iode_match(e) {
                 continue;
             }
-            if is_cmp && sel == 1 && iode >= 0 && !(e.type_ == 2 || e.type_ == 3) {
+            if is_cmp && sel == 1 && !(e.type_ == 2 || e.type_ == 3) {
                 continue;
             }
             if is_gal && !gal_ok(e, time) {

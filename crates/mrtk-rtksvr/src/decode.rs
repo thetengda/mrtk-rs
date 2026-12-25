@@ -904,6 +904,22 @@ impl RtkSvr {
         }
     }
 
+    /// fidelity: rtksvrthread PPP-B2b ret14 redirection for receiver raw
+    /// streams (SBF BDSRawB2b staging). On updated corrections (ret==10) the
+    /// SSR channel copy uses the same IOD/time gating as the QGC path.
+    fn redirect_sbf_b2b(&mut self, index: usize) {
+        if self.b2b.is_none() {
+            return;
+        }
+        let prn = self.raw[index].b2b_prn;
+        let time = self.raw[index].b2b_time;
+        let msg = self.raw[index].b2b_msg;
+        let b2b = self.b2b.as_mut().unwrap();
+        if mrtk_nav::b2b::b2b_input_msg(b2b, prn, &msg, time) == 10 {
+            Self::copy_service_ssr(&mut self.nav_ssr_ch, &mut b2b.ssr, time);
+        }
+    }
+
     /// fidelity: rtksvrthread HAS ret13 redirection. A staged GALRAWCNAV page
     /// enters the Reed-Solomon page collection; a completed MT1 copies
     /// corrections into the SSR channel with the same gating as ret18.
@@ -1144,6 +1160,9 @@ impl RtkSvr {
             }
             if ret == 14 && format == STRFMT_QGC {
                 self.redirect_qgc_b2b(index);
+            }
+            if ret == 14 && format != STRFMT_QGC {
+                self.redirect_sbf_b2b(index);
             }
             if ret == 13 {
                 self.redirect_sbf_has(index);

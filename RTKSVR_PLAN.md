@@ -49,6 +49,7 @@
 - upstream `rtkrcv_has`（#473）fixture/gate semantics 已移植：has-v2 一小时 SBF hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_has/`）；`check_has_ppp.py` 四门（availability/Q=6/h95-v95/mean-ns）在 `golden_rtksvr_has_utest.rs` 复现；upstream oracle（3538 epochs、h95 0.153、v95 0.273、mean_ns 11.85——精确复现 upstream CMakeLists 记载值）入库
 - 前置 decode 缺口已修：SBF GALRawCNAV(4024) HAS page staging（decode_galrawcnav 移植）+ rtksvr ret13 Reed-Solomon 页收集 wiring——mosaic raw SBF 流的 HAS 端到端贯通
 - lane 结果：official gates 全 PASS——epochs 3538/3538 exact、qbad 0、mean_ns 11.85 exact、h95 0.148 vs upstream 0.153、v95 0.407 vs 0.273（门内）；(Q,ns) mismatch 仅 8/3538 集中 20:52 小窗口（race 类）；位置 tail300 mean3d 0.137m 非逐位——wall-clock correction-vintage 类登记
+- rtkrcv_b2b 已落地 harness+oracle+fixture（12-25）：SBF BDSRawB2b(4242) staging/redirect、BDSCNav1(4251) B-CNAV1 decode、upstream fresh oracle（3451 epochs 精确复现 documented replay）入库；**lane RED 登记**：C33 categorical-exclusion deep-water——证据链见 ledger（输入/星历/改正流/改正应用全 bit-identical，分歧隔离于 PPP engine per-satellite bookkeeping）；seleph CMP sel==1 type-2/3 unconditional filter fidelity fix 随刀落地
 - rtkrcv_lg290p_has 已落地（12-25）：同一 lg290p fixture+run_gal_has.toml conf 变体（QGC receiver-recovered ret18 path）——official gates PASS：591 epochs ratio 0.985、qbad 0、h95 1.049、v95 0.495、mean_ns 11.7
 - remainder：B2B positioning consumption、PVS
 
