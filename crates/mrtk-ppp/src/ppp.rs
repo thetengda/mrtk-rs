@@ -895,6 +895,15 @@ fn sat_yaw(time: Gtime, rs6: &[f64; 6]) -> Option<([f64; 3], [f64; 3])> {
 
 /// phase windup in cycles. fidelity: model_phw mrtk_ppp.c — full geometry with
 /// satellite yaw attitude and receiver antenna enu frame; phw continuity in cycles
+/// debug-only short hms formatter for env-gated comparison dumps
+pub fn fmt_time_short(t: mrtk_core::time::Gtime) -> String {
+    let (_week, tow) = t.time2gpst();
+    let h = (tow / 3600.0) as u32 % 24;
+    let m = (tow / 60.0) as u32 % 60;
+    let s = tow % 60.0;
+    format!("{:02}:{:02}:{:05.2}", h, m, s)
+}
+
 pub fn phase_windup(time: Gtime, rs6: &[f64; 6], rr: &[f64; 3], phw: &mut f64) -> f64 {
     let Some((exs, eys)) = sat_yaw(time, rs6) else {
         return *phw;
@@ -1956,7 +1965,8 @@ fn ppp_res(
                 let geom = r0 + cdtr - CLIGHT * dts[i];
                 let yv0 = meas - (geom + dtrp + ccoef * dion + bias);
                 eprintln!(
-                    "cmp sat{:2} {}{} v={:+.3} meas={:.3} geom={:.3} r0={:.3} dtsm={:.3} cdtr={:.2} dion={:+.3} dtrp={:.3} bias={:+.3}",
+                    "cmp {} sat{:2} {}{} v={:+.3} meas={:.3} geom={:.3} r0={:.3} dtsm={:.3} cdtr={:.2} dion={:+.3} dtrp={:.3} bias={:+.3}",
+                    crate::ppp::fmt_time_short(o.time),
                     sat,
                     if is_phase { "L" } else { "P" },
                     f + 1,
