@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## UBX RXM/TRK-SFRBX GPS/QZSS/SBAS lanes（12-25——task117落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` ids 0213/030F + `decode_nav/decode_snav`。
+- 实现内容：RXM-SFRBX/TRK-SFRBX dispatch、GPS/QZSS LNAV 24bit×10 subframe assembly（SFRBX `U4>>6` padding semantics）、CNAV unsupported skip、subframe id validation、id3 ephemeris completion、id4/5 ion/UTC attempt plus upstream slot zeroing、SBAS 8×32bit message copy/mask；TRK-SFRBX metadata offsets preserved。Galileo/BDS/GLONASS cases currently return no event because their raw navigation assemblers are not yet ported；这是明确 partial-dispatch gap，不声称 multi-GNSS parity。QZSS L1S len52 reclassification已有 oracle。
+- oracle/证据：GPS fixture不是任意编造 bit content：从 upstream rcvraw corpus `ubx_20080526.ubx` 的真实 legacy RXM-SFRB navigation words重封装为 SFRBX transport；9 ephemeris ret2 events（bc/fields exact-match）。TRK-SFRBX同内容重封装，9 ret2 exact-match。QZSS用同一合法 LNAV bitstream按 QZSS svid1 lane封装，sat96 ephemeris exact-match。SBAS用 corpus第一条真实 decoded message重封装 + NAV-TIME priming，RXM output prn129 exact-match；QZSS L1S len52 frame按 upstream重分类为 SBAS lane后 output prn183 exact-match。TRK-SFRBX SBAS oracle显示 upstream upstream quirk：`decode_trksfrbx`传 `sat` 而非 `prn`，同一 PRN129 frame输出 prn192；Rust按 upstream镜像并 exact-match。红证据：实现前 GPS fixture无 ret2。
+- upstream quirk/边界：TRK-SFRBX SBAS `sat`/`prn`错误按上游保留并立案，不擅自修正；GNSS id/PRN非法返回-1，RXM GLO prn255 suppress语义保留。Rust malformed short frames defensive return可能不同于 C 固定 buffer读取；合法 oracle frames不受影响。Galileo/BDS/GLONASS no-event是尚未完成的 receiver gap，不是 upstream行为。
+- 验证：`golden_ubx_utest` 14/14 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4`：174 suites / 590 passed / 0 failed / 20 ignored。
+
 ## UBX NAV-TIME/NAV-SOL + TRK-MEAS/TRK-D5 lanes（12-25——task116落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` ids 0106/0120/0310/030A。
 - 实现内容：NAV-SOL/NAV-TIMEGPS receiver-time updates（valid flag gates、itow+ftow ns fractional time）；TRK-MEAS measurement lane（transmission-time reconstruction、week handover、GLO/BDS time offsets、lock/slip state、half-cycle flags、phase-lock gate）；TRK-D5 type3/6/default layout measurement lane（low-SNR slip state、phase-lock gate）。TRK lanes均经 rtksvr STRFMT_UBX ret1 mirror自动进入 observation path。

@@ -1,0 +1,1 @@
+ret=3 prn=129 week=1481 tow=107965 msg=53099ffdffdffdffc005ffdffdfffff5ffdffc005ffffbb9fbb9bb9b80

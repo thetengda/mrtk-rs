@@ -1,7 +1,7 @@
 //! fidelity: mrtk_rcv_ublox.c — UBX stream lane (minimal: frame sync, checksum,
-//! RXM-RAW/RAWX/TRK observations, RXM-SFRB GPS/SBAS navigation, NAV receiver
-//! time and RXM-QZSSL6 decode + L6 routing). RXM-SFRBX/TRK-SFRBX lanes remain
-//! explicit coverage gaps.
+//! RXM-RAW/RAWX/TRK observations, RXM-SFRB plus RXM/TRK-SFRBX GPS/QZSS/SBAS
+//! navigation, NAV receiver time and RXM-QZSSL6 decode + L6 routing).
+//! Galileo/BDS/GLONASS SFRBX navigation remains an explicit coverage gap.
 
 use crate::mcssr::{Mcssr, Ssr, MAXSAT};
 use crate::sbf::Raw;
@@ -17,10 +17,12 @@ pub const UBXSYNC2: u8 = 0x62;
 pub const ID_RXMRAW: u16 = 0x0210;
 pub const ID_RXMRAWX: u16 = 0x0215;
 pub const ID_RXMSFRB: u16 = 0x0211;
+pub const ID_RXMSFRBX: u16 = 0x0213;
 pub const ID_NAVSOL: u16 = 0x0106;
 pub const ID_NAVTIME: u16 = 0x0120;
 pub const ID_TRKMEAS: u16 = 0x0310;
 pub const ID_TRKD5: u16 = 0x030A;
+pub const ID_TRKSFRBX: u16 = 0x030F;
 pub const ID_RXMQZSSL6: u16 = 0x0273;
 pub const MAXRAWLEN: usize = 16384;
 const FREQ1: f64 = 1.57542e9;
@@ -751,6 +753,91 @@ pub fn decode_trkd5(inp: &mut UbxInput) -> i32 {
     1
 }
 
+/// fidelity: decode_nav — GPS/QZSS LNAV words in RXM/TRK-SFRBX payloads.
+/// Unlike legacy RXM-SFRB, each 24-bit navigation word is recovered by
+/// shifting the receiver's 32-bit lane right by six padding bits.
+fn decode_sfrbx_nav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
+    if inp.len < 48 + off {
+        return -1;
+    }
+    let base = 6 + off;
+    if u4l(&inp.buff[base..]) >> 24 == 0x8B {
+        return 0;
+    }
+    let mut buff = [0u8; 30];
+    for i in 0..10 {
+        setbitu(&mut buff, 24 * i, 24, u4l(&inp.buff[base + i * 4..]) >> 6);
+    }
+    let id = getbitu(&buff, 43, 3) as usize;
+    if !(1..=5).contains(&id) {
+        return -1;
+    }
+    let idx = (sat - 1) as usize;
+    inp.raw.subfrm[idx][(id - 1) * 30..id * 30].copy_from_slice(&buff);
+    if id == 3 {
+        return crate::sbf::decode_eph(&mut inp.raw, sat);
+    }
+    if id == 4 || id == 5 {
+        let sys = if (96..=105).contains(&sat) {
+            SYS_QZS
+        } else {
+            SYS_GPS
+        };
+        let ret = crate::sbf::decode_ionutc_lnav(&mut inp.raw, sat, sys);
+        inp.raw.subfrm[idx][(id - 1) * 30..id * 30].fill(0);
+        return ret;
+    }
+    0
+}
+
+/// fidelity: decode_snav — SBAS 8×32-bit message lane in RXM/TRK-SFRBX.
+fn decode_sfrbx_snav(inp: &mut UbxInput, prn: i32, off: usize) -> i32 {
+    if inp.len < 40 + off {
+        return -1;
+    }
+    let base = 6 + off;
+    let (week, towf) = inp.raw.time.timeadd(-1.0).time2gpst();
+    inp.raw.sbs_prn = prn;
+    inp.raw.sbs_tow = towf as i32;
+    inp.raw.sbs_week = week;
+    let mut buff = [0u8; 32];
+    for i in 0..8 {
+        setbitu(&mut buff, 32 * i, 32, u4l(&inp.buff[base + i * 4..]));
+    }
+    inp.raw.sbs_msg.copy_from_slice(&buff[..29]);
+    inp.raw.sbs_msg[28] &= 0xC0;
+    3
+}
+
+/// fidelity: decode_rxmsfrbx/decode_trksfrbx dispatch. GPS/QZSS/SBAS lanes are
+/// implemented; Galileo/BDS/GLONASS return no event until their multi-GNSS raw
+/// navigation assemblers are ported.
+fn decode_sfrbx(inp: &mut UbxInput, trk: bool) -> i32 {
+    let base = 6usize;
+    let (gnss_pos, sv_pos, off) = if trk { (1, 2, 13usize) } else { (0, 1, 8usize) };
+    let mut sys = ubx_sys(u1(&inp.buff[base + gnss_pos..]));
+    if sys == 0 {
+        return -1;
+    }
+    let mut prn = u1(&inp.buff[base + sv_pos..]) as i32 + if sys == SYS_QZS { 192 } else { 0 };
+    let sat = satno_of(sys, prn);
+    if sat == 0 {
+        if !trk && sys == SYS_GLO && prn == 255 {
+            return 0;
+        }
+        return -1;
+    }
+    if !trk && sys == SYS_QZS && inp.len == 52 {
+        sys = SYS_SBS;
+        prn -= 10;
+    }
+    match sys {
+        x if x == SYS_GPS || x == SYS_QZS => decode_sfrbx_nav(inp, sat, off),
+        x if x == SYS_SBS => decode_sfrbx_snav(inp, if trk { sat } else { prn }, off),
+        _ => 0,
+    }
+}
+
 /// fidelity: decode_rxmqzssl6 — err-free frames only (stat==1), routed by the
 /// L6 header service rather than the L6D/L6E message bit
 pub fn decode_rxmqzssl6(inp: &mut UbxInput) -> i32 {
@@ -795,10 +882,12 @@ fn decode_ubx(inp: &mut UbxInput) -> i32 {
         ID_RXMRAW => decode_rxmraw(inp),
         ID_RXMRAWX => decode_rxmrawx(inp),
         ID_RXMSFRB => decode_rxmsfrb(inp),
+        ID_RXMSFRBX => decode_sfrbx(inp, false),
         ID_NAVSOL => decode_navsol(inp),
         ID_NAVTIME => decode_navtime(inp),
         ID_TRKMEAS => decode_trkmeas(inp),
         ID_TRKD5 => decode_trkd5(inp),
+        ID_TRKSFRBX => decode_sfrbx(inp, true),
         ID_RXMQZSSL6 => decode_rxmqzssl6(inp),
         _ => 0,
     }
