@@ -82,6 +82,19 @@ fn apply_dcb_file(nav: &mut mrtk_nav::eph::Nav, pattern: &str) {
     the satellite cbias lane is transferred here. */
 }
 
+fn apply_bias_file_option(inp: &mut Inputs, fopt: &FilOpt, rov: &str, base: &str) {
+    // fidelity: setbiapath — an input .bia path takes precedence over
+    // file-biafile. Rust currently resolves the selected static product eagerly;
+    // upstream re-expands time keywords and rereads it in udbiass per epoch.
+    if inp.bia_input || fopt.bia.is_empty() {
+        return;
+    }
+    let path = reppath(&fopt.bia, rov, base);
+    if let Ok(mut rows) = mrtk_io::bias_sinex::read_bias_sinex(Path::new(&path)) {
+        inp.bia.append(&mut rows);
+    }
+}
+
 fn rinex_version(path: &Path) -> f64 {
     let Ok(bytes) = mrtk_io::read_file_maybe_gz(path) else {
         return 0.0;
@@ -154,6 +167,9 @@ pub struct Inputs {
     pub sp3: Vec<mrtk_nav::peph::Peph>,
     pub clk: Vec<mrtk_io::clk::Pclk>,
     pub bia: Vec<mrtk_io::bias_sinex::BiasOsb>,
+    /// an input-path .bia/.BIA product was present. fidelity: setbiapath input
+    /// precedence over file-biafile even when that product has no usable rows
+    pub bia_input: bool,
     /// first .l6e input — fidelity: qzssl6e_file (MADOCA-PPP L6E, first match
     /// only; CLAS-mode CMA reservation and .l6/.l6d probing are later lanes)
     pub l6e_file: Option<String>,
@@ -171,6 +187,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     let mut sp3: Vec<mrtk_nav::peph::Peph> = Vec::new();
     let mut clk: Vec<mrtk_io::clk::Pclk> = Vec::new();
     let mut bia = Vec::new();
+    let mut bia_input = false;
     let mut nobs_files = 0;
     let mut rcv = 1u8;
     let mut l6e_file: Option<String> = None;
@@ -203,6 +220,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
                 continue;
             }
             if lower.ends_with(".bia") {
+                bia_input = true;
                 /* fidelity: damaged-input diagnostics — the strict lane emits the
                 upstream "warning : bias sinex" skip/reject summary on stderr
                 while processing continues with the accepted records */
@@ -295,6 +313,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
         sp3,
         clk,
         bia,
+        bia_input,
         l6e_file,
         erp,
         satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
@@ -1299,6 +1318,7 @@ pub fn postpos(
             let path = reppath(&fopt.dcb, rov, base);
             apply_dcb_file(&mut inp.nav, &path);
         }
+        apply_bias_file_option(inp, fopt, rov, base);
         inp.erp = read_erp_file(fopt, rov, base);
         /* fidelity: execses calls setpcv at the first observation epoch,
         not the user-supplied session start time. */
@@ -1454,8 +1474,8 @@ mod tests {
 
     #[test]
     fn rinex_obs_input_wildcard_shares_receiver_like_b9bf() {
-        // upstream oracle: readrnxt wildcard over two copies of
-        // 07590920.05o returns n=1896, all rcv=1.
+        // upstream oracle: readrnxt wildcard over two copies first returns
+        // n=1896, all rcv=1; readobsnav sortobs then removes exact duplicates.
         let dir = std::env::temp_dir().join(format!("mrtk_post_rnxwild_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05o");
@@ -1481,6 +1501,67 @@ mod tests {
             162,
             "uniqnav after two expanded nav copies upstream"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn empty_inputs() -> Inputs {
+        Inputs {
+            obs: Vec::new(),
+            nav: mrtk_nav::eph::Nav::default(),
+            sp3: Vec::new(),
+            clk: Vec::new(),
+            bia: Vec::new(),
+            bia_input: false,
+            l6e_file: None,
+            erp: None,
+            satpcv: Vec::new(),
+            rcv_pcv: None,
+        }
+    }
+
+    #[test]
+    fn file_biafile_loads_when_no_input_bia_like_b9bf() {
+        let dir = std::env::temp_dir().join(format!("mrtk_post_biaopt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.bia");
+        std::fs::write(
+            &path,
+            " OSB  G080 G01           C1C       2026:121:00000 2026:122:00000 ns                 -6.1626      0.0
+",
+        )
+        .unwrap();
+        let mut inp = empty_inputs();
+        let fopt = FilOpt {
+            bia: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        apply_bias_file_option(&mut inp, &fopt, "", "");
+        assert_eq!(inp.bia.len(), 1);
+        assert!((inp.bia[0].bias - -6.1626).abs() < 1e-12);
+
+        let mut inp = empty_inputs();
+        inp.bia_input = true;
+        apply_bias_file_option(&mut inp, &fopt, "", "");
+        assert!(inp.bia.is_empty(), "input .bia takes precedence upstream");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn input_bia_marks_precedence_even_without_rows() {
+        let dir = std::env::temp_dir().join(format!("mrtk_post_biainp_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let obs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05o");
+        let bia = dir.join("empty.bia");
+        std::fs::write(
+            &bia,
+            "%=BIA 1.00
+%=ENDBIA
+",
+        )
+        .unwrap();
+        let inputs = read_inputs(&[obs.to_str().unwrap(), bia.to_str().unwrap()], "", "").unwrap();
+        assert!(inputs.bia_input);
+        assert!(inputs.bia.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

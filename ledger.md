@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos file-biafile precedence wiring（12-25——task180落地）
+- upstream 语义/基线：`develop @ b9bf8206` `setbiapath`扫描input paths：任一`.bia/.BIA`输入path优先；只有没有input BIA时才使用`file-biafile`。真正的bias product不随readobsnav eager-read，而是在`udbiass`中按epoch `reppath` expansion变化时reread。
+- 实现内容：postpos input scan现在记录`.bia` input presence（即使product没有usable rows也保持 precedence）；`file-biafile`只在无input BIA时加载到现有BiasOsb consumer。
+- oracle/证据：unit precedence lane直接锁upstream setbiapath规则：无input BIA时fixture OSB `-6.1626ns`加载1条；`bia_input=true`时同一路径不加载。input-scan lane锁empty `.bia`也设置precedence。TDD证据边界：本lane是behavioral wiring补丁，先补实现后补regression；不比作新C binary oracle，因为upstream路径选择逻辑为静态函数且行为直接由b9bf source锁定。
+- 边界/简化：Rust仍eager/static读取一次BiasSINEX，未实现upstream `udbiass` per-epoch time-keyword re-expansion/reread、`maxbiasdt`前后epoch selection、station OSB和FCB parallel path。Rust consumer仍是legacy satellite `BiasOsb` vector，不是full upstream `osb_t` state。这个wiring只闭合适用于静态daily/product文件的输入选择缺口。
+- 验证：`cargo test -p mrtk-post` 4 suites / 12 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-ppp` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## RINEX CLK mixed-wildcard early-abort quirk（12-25——task179落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readrnxc`逐expansion调用`readrnxfile(...,flag=1)`；遇到第一个非RINEX-clock/不可读文件时`stat=0`并立即停止，且不会执行`combpclk`。已经读入的epoch-major raw rows仍留在`nav->pclk`中，因此失败不是“清空输入”，而是“停止扫描+不跨文件合并”。RINEX 3.04 clock type使用特殊column21 `'C'`判断，旧版使用column20。
 - 实现内容：`read_clk_pattern`新增header type识别并镜像early-abort；失败路径返回已读raw flattened rows、不执行`combine_clk_rows`。非UTF字节也不再因Rust字符串column indexing panic。
