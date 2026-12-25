@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## SP3 velocity rows（12-25——task153落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readsp3b` type-V velocity lane。
+- 实现内容：`Peph`新增 `vel[4]/vst[4]`；`V`行不再被丢弃，匹配同epoch/sat的flat position row后按upstream scaling写入速度（dm/s→m/s）、clock rate与velocity std。CLK合成的Peph-like rows显式填零。
+- oracle/证据：合成`#cV`单星文件upstream C oracle exact：vel `1/2/3 m/s,4e-10 s/s`，vst `1.562499960527930e-7/1.953124950659912e-7/2.441406365960574e-7/1.210905913537894e-15`。TDD红证据为`Peph.vel`字段不存在。
+- 边界：upstream `V`行仅在当前epoch已有valid position时处理；flat model用“已有同epoch/sat row”近似该gate，零/sentinel-only异常行的细微差别未oracle化。interpolation consumer目前仍不使用velocity，covariance/vco/index/nav-level combpeph仍缺。
+- 验证：`golden_preceph_utest` 6/6 PASS、`cargo test -p mrtk-io` 22 suites / 46 passed / 0 failed、`cargo clippy -p mrtk-io --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## RINEX CLK parser fixed-column/satid fidelity（12-25——task152落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_rinex.c readrnxclk`。
 - 实现内容：`read_clk`现按RINEX version选择epoch/data固定列（<3.04 epoch col8/data col40；>=3.04 col13/col45），用`str2time`/`str2num`等价语义，并通过upstream `satid2no`处理卫星ID。修正QZSS `J01`此前解析为0的缺陷。

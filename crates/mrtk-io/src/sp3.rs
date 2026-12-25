@@ -45,6 +45,39 @@ fn fixed_str(line: &str, i: usize, n: usize) -> &str {
     &line[i..end]
 }
 
+fn sp3_satno(line: &str) -> i32 {
+    let c = line.chars().nth(1).unwrap_or(' ');
+    let Some(sys) = sys_from_char(c) else {
+        return 0;
+    };
+    let mut prn: i32 = line
+        .get(2..4)
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
+    /* fidelity: SP3-c extension numbering — upstream maps short SBS/QZS
+    file PRNs into the internal PRN ranges before satno(). The SBS arm is
+    unreachable because upstream code2sys has no 'S' case. */
+    if sys == NavSys::Sbs {
+        prn += 100;
+    } else if sys == NavSys::Qzs {
+        prn += 192;
+    }
+    satno(sys, prn)
+}
+
+fn sp3_std(line: &str, bfact: [f64; 2], pos_scale: f64, clk_scale: f64) -> [f32; 4] {
+    let mut std = [0.0f32; 4];
+    for (j, slot) in std.iter_mut().enumerate() {
+        let width = if j < 3 { 2 } else { 3 };
+        let exponent = fixed_num(line, 61 + j * 3, width);
+        let base = bfact[if j < 3 { 0 } else { 1 }];
+        if base > 0.0 && exponent > 0.0 {
+            *slot = (base.powf(exponent) * if j < 3 { pos_scale } else { clk_scale }) as f32;
+        }
+    }
+    std
+}
+
 pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
     let mut out = Vec::new();
     let mut time = Gtime::default();
@@ -76,19 +109,7 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
                 time = time.utc2gpst();
             }
         } else if line.starts_with('P') && line.len() >= 46 {
-            let c = line.chars().nth(1).unwrap_or(' ');
-            let Some(sys) = sys_from_char(c) else {
-                continue;
-            };
-            let mut prn: i32 = line[2..4].trim().parse().unwrap_or(0);
-            /* fidelity: SP3-c extension numbering — upstream maps short SBS/QZS
-            file PRNs into the internal PRN ranges before satno(). */
-            if sys == NavSys::Sbs {
-                prn += 100;
-            } else if sys == NavSys::Qzs {
-                prn += 192;
-            }
-            let sat = satno(sys, prn);
+            let sat = sp3_satno(line);
             if sat == 0 {
                 continue;
             }
@@ -105,22 +126,36 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
             } else {
                 Some(clk * 1e-6)
             };
-            let mut std = [0.0f32; 4];
-            for (j, slot) in std.iter_mut().enumerate() {
-                let width = if j < 3 { 2 } else { 3 };
-                let exponent = fixed_num(line, 61 + j * 3, width);
-                let base = bfact[if j < 3 { 0 } else { 1 }];
-                if base > 0.0 && exponent > 0.0 {
-                    *slot = (base.powf(exponent) * if j < 3 { 1e-3 } else { 1e-12 }) as f32;
-                }
-            }
+            let std = sp3_std(line, bfact, 1e-3, 1e-12);
             out.push(Peph {
                 time,
                 sat,
                 pos: [x * 1000.0, y * 1000.0, z * 1000.0],
                 clock,
                 std,
+                vel: [0.0; 4],
+                vst: [0.0; 4],
             });
+        } else if line.starts_with('V') && line.len() >= 46 {
+            let sat = sp3_satno(line);
+            if sat == 0 {
+                continue;
+            }
+            /* upstream stores P/V in one epoch array. In the flat row model a
+            velocity row updates the matching position row; absent/invalid P is
+            skipped exactly like upstream's valid-epoch gate. */
+            let Some(row) = out.iter_mut().rev().find(|row: &&mut Peph| {
+                row.sat == sat && row.time.sec == time.sec && row.time.frac == time.frac
+            }) else {
+                continue;
+            };
+            for (j, outv) in row.vel.iter_mut().enumerate() {
+                let val = fixed_num(line, 4 + j * 14, 14);
+                if val != 0.0 && (val - CLOCK_SENTINEL).abs() >= 1e-6 {
+                    *outv = val * if j < 3 { 0.1 } else { 1e-10 };
+                }
+            }
+            row.vst = sp3_std(line, bfact, 1e-7, 1e-16);
         }
     }
     Ok(out)

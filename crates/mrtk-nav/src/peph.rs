@@ -12,6 +12,11 @@ pub struct Peph {
     /// clock offset (s); None when the file carries the 999999.999999 sentinel
     pub clock: Option<f64>,
     pub std: [f32; 4],
+    /// velocity in m/s for components 0-2 and clock rate in s/s at index 3;
+    /// zero when the SP3 file has no velocity row
+    pub vel: [f64; 4],
+    /// velocity standard deviations in upstream SP3 units after conversion
+    pub vst: [f32; 4],
 }
 
 use mrtk_core::coord::CLIGHT;

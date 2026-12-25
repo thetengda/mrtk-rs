@@ -155,3 +155,48 @@ fn clk_fixed_columns_and_satid_match_b9bf() {
     assert!((v[0].clock - 1e-4).abs() < 1e-18);
     assert!((v[0].std - 2e-11).abs() < 1e-23);
 }
+
+#[test]
+fn sp3_velocity_rows_match_b9bf_oracle() {
+    let text = concat!(
+        "#cV2010  7  1  0  0  0.00000000       1 ORBIT IGS05 HLM  IGS
+",
+        "## 1590 345600.00000000   900.00000000 55378 0.0000000000000
+",
+        "+    1   G01  0  0  0  0  0  0  0  0  0  0  0  0  0  0  0
+",
+        "%c G  cc GPS ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc
+",
+        "%f  1.2500000  1.025000000  0.00000000000  0.000000000000000
+",
+        "*  2010  7  1  0  0  0.00000000
+",
+        "PG01  10000.000000   2000.000000   3000.000000      1.000000  1  2  3 100
+",
+        "VG01     10.000000     20.000000     30.000000      4.000000  2  3  4 101
+",
+    );
+    let v = mrtk_io::sp3::read_sp3_str(text).unwrap();
+    assert_eq!(v.len(), 1);
+    let ev = [1.0, 2.0, 3.0, 4.0e-10];
+    let es = [
+        1.562499960527930e-7f32,
+        1.953124950659912e-7,
+        2.441406365960574e-7,
+        1.210905913537894e-15,
+    ];
+    for i in 0..4 {
+        assert!(
+            (v[0].vel[i] - ev[i]).abs() < 1e-15,
+            "vel[{i}] {} vs {}",
+            v[0].vel[i],
+            ev[i]
+        );
+        assert!(
+            (v[0].vst[i] - es[i]).abs() < 1e-20,
+            "vst[{i}] {} vs {}",
+            v[0].vst[i],
+            es[i]
+        );
+    }
+}

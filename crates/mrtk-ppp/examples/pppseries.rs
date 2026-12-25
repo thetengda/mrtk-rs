@@ -120,6 +120,8 @@ fn main() {
             pos: [0.0; 3],
             clock: Some(c.clock),
             std: [0.0, 0.0, 0.0, (c.std / mrtk_core::coord::CLIGHT) as f32],
+            vel: [0.0; 4],
+            vst: [0.0; 4],
         });
     }
     // group obs by epoch
