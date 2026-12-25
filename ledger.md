@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## core time string/API completion lane（12-25——task139落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/core/mrtk_time.c`、`src/core/mrtk_sys.c:str2num`、`tests/utest/t_time.c`。
+- 实现内容：补齐 `str2num`（D/d exponent、sscanf-style numeric prefix）、`str2time`（substring、two-digit-year pivot、invalid-width gates）、`time2str`（n clamp 0..12、fraction carry、fixed-width precision）、`time2doy`；既有 `timeget` monotone behavior纳入同一 upstream vector lane。
+- oracle/证据：upstream `t_time.c` utest1/2/9/10/11 assertions逐条移植，连同既有 utest3-8形成完整 t_time surface；TDD红证据为四个 unresolved imports。实现后 `golden_time_utest` 10/10 PASS。`str2time`初次 mismatch来自 Rust `parse::<f64>`不接受 upstream sscanf可接受的 `9...` numeric prefix，已按 sscanf-prefix semantics修正。
+- 边界：`str2num` numeric-prefix parser覆盖 decimal/exponent ordinary lane，但未专门模拟 libc `nan`/`inf`、hexfloat或 locale-dependent sscanf行为；`time2str`返回 owned String而非 upstream static buffer `time_str`；wallclock只验证单调性语义，不模拟 upstream long busy-loop耗时。leaps table runtime replacement API仍缺。
+- 验证：`cargo test -p mrtk-core` 8 suites / 43 passed / 0 failed、`cargo clippy -p mrtk-core --lib -- -D warnings` PASS、`cargo fmt --all --check` PASS；最终完整workspace `cargo test --workspace -- --test-threads=4`：190 suites / 626 passed / 0 failed / 20 ignored。
+
 ## IONEX wildcard/DCB lane（12-25——task138落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_ionex.c` + `src/core/mrtk_sys.c:expath`；输入仍为两份真实 IGS IONEX files。
 - 实现内容：新增 `IonexData`（tec + cbias + dcb_rms）、case-insensitive ordered-substring `*` filename expansion（hidden files skipped、alphabetical order）、multi-file append+`combtec`、IONEX `DIFFERENTIAL CODE BIASES` aux parsing、P1-P2 ns到meters conversion；`getindex`修正为 upstream floor/out-of-range semantics。

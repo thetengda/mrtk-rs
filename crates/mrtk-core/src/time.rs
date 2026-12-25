@@ -140,6 +140,125 @@ pub fn time2epoch(t: Gtime) -> [f64; 6] {
     ]
 }
 
+fn parse_c_double_prefix(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let start = i;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let mut digits = 0usize;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+        digits += 1;
+    }
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    let mut end = i;
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
+            j += 1;
+        }
+        let exp_start = j;
+        while j < b.len() && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > exp_start {
+            end = j;
+        }
+    }
+    s[start..end].parse().ok()
+}
+
+/// fidelity: mrtk_sys.c str2num — substring conversion with D/d exponent
+/// normalization and sscanf-style numeric-prefix parsing
+pub fn str2num(s: &str, i: i32, n: i32) -> f64 {
+    if i < 0 || s.len() < i as usize || 255 < n {
+        return 0.0;
+    }
+    let start = i as usize;
+    let mut out = String::new();
+    for &b in s.as_bytes().iter().skip(start).take(n.max(0) as usize) {
+        if b == 0 {
+            break;
+        }
+        out.push(if b == b'd' || b == b'D' {
+            'E'
+        } else {
+            b as char
+        });
+    }
+    parse_c_double_prefix(&out).unwrap_or(0.0)
+}
+
+/// fidelity: mrtk_time.c str2time — parse six whitespace-separated fields,
+/// with upstream two-digit year pivot (<80 => 2000, otherwise 1900)
+pub fn str2time(s: &str, i: i32, n: i32) -> Option<Gtime> {
+    if i < 0 || s.len() < i as usize || 255 < i {
+        return None;
+    }
+    let mut out = String::new();
+    for &b in s.as_bytes().iter().skip(i as usize).take(n.max(0) as usize) {
+        if b == 0 {
+            break;
+        }
+        out.push(b as char);
+    }
+    let mut ep = [0.0; 6];
+    let mut tokens = out.split_whitespace();
+    for item in &mut ep {
+        let token = tokens.next()?;
+        let value = parse_c_double_prefix(token)?;
+        *item = value;
+    }
+    if ep[0] < 100.0 {
+        ep[0] += if ep[0] < 80.0 { 2000.0 } else { 1900.0 };
+    }
+    Some(epoch2time(&ep))
+}
+
+/// fidelity: mrtk_time.c time2str — n clamped to 0..12 with upstream
+/// fractional-second carry before fixed-width formatting
+pub fn time2str(mut t: Gtime, n: i32) -> String {
+    let n = n.clamp(0, 12) as usize;
+    if 1.0 - t.frac < 0.5 / 10.0f64.powi(n as i32) {
+        t.sec += 1;
+        t.frac = 0.0;
+    }
+    let ep = time2epoch(t);
+    let width = if n == 0 { 2 } else { n + 3 };
+    format!(
+        "{:04.0}/{:02.0}/{:02.0} {:02.0}:{:02.0}:{:0width$.prec$}",
+        ep[0],
+        ep[1],
+        ep[2],
+        ep[3],
+        ep[4],
+        ep[5],
+        width = width,
+        prec = n
+    )
+}
+
+/// fidelity: mrtk_time.c time2doy
+pub fn time2doy(t: Gtime) -> f64 {
+    let ep = time2epoch(t);
+    let t0 = epoch2time(&[ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]);
+    t.timediff(&t0) / 86400.0 + 1.0
+}
+
 impl Gtime {
     pub fn from_epoch(ep: &[f64; 6]) -> Result<Gtime, MrtkError> {
         let t = epoch2time(ep);

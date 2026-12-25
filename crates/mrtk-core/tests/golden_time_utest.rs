@@ -1,6 +1,7 @@
 //! fidelity: tests/utest/t_time.c — time system conversion test vectors, exact parity.
-//! utest1/2 (string parsing) and utest9/10 (formatting/wallclock) are omitted as non-algorithmic.
-use mrtk_core::time::{epoch2time, time2epoch, Gtime};
+use mrtk_core::time::{
+    epoch2time, str2num, str2time, time2doy, time2epoch, time2str, timeget, Gtime,
+};
 
 fn ep_of(t: Gtime) -> [f64; 6] {
     time2epoch(t)
@@ -125,4 +126,73 @@ fn utest8_utc_gpst_roundtrip() {
         assert!((t.frac - t3.frac).abs() < 1e-12);
         t = t.timeadd(86400.0 * 7.0);
     }
+}
+
+#[test]
+fn utest1_str2num() {
+    let s1 = "123456789012345678901234567890";
+    let s2 = "....3D45......................";
+    let s3 = "...  3456.789 ................";
+    assert_eq!(str2num(s1, 0, 0), 0.0);
+    assert_eq!(str2num(s1, 30, 10), 0.0);
+    assert_eq!(str2num(s1, 10, 0), 0.0);
+    assert_eq!(str2num(s1, -1, 10), 0.0);
+    assert!((str2num(s1, 0, 3) - 123.0).abs() < 1e-13);
+    assert!((str2num(s1, 10, 6) - 123456.0).abs() < 1e-10);
+    assert!((str2num(s1, 28, 10) - 90.0).abs() < 1e-14);
+    assert!((str2num(s2, 4, 4) - 3e45).abs() < 1e30);
+    assert!((str2num(s3, 4, 8) - 3456.78).abs() < 1e-12);
+}
+
+#[test]
+fn utest2_str2time() {
+    let s1 = "....2004 1 1 0 1 2.345........";
+    let s2 = "....  00 2 3 23 59 59.999.....";
+    let s3 = "....  80 10 30 6 58 9.........";
+    let s4 = "....  37 12 31 1 2 3 .........";
+    assert!(str2time(s1, 0, 0).is_none());
+    assert!(str2time(s1, 30, 10).is_none());
+    assert!(str2time(s1, 10, 0).is_none());
+    assert!(str2time(s1, -1, 10).is_none());
+    let ep = time2epoch(str2time(s1, 4, 17).unwrap());
+    assert_eq!(&ep[..5], &[2004.0, 1.0, 1.0, 0.0, 1.0]);
+    assert!((ep[5] - 2.34).abs() < 1e-15);
+    let ep = time2epoch(str2time(s2, 4, 21).unwrap());
+    assert_eq!(&ep[..5], &[2000.0, 2.0, 3.0, 23.0, 59.0]);
+    assert!((ep[5] - 59.999).abs() < 1e-14);
+    let ep = time2epoch(str2time(s3, 4, 20).unwrap());
+    assert_eq!(&ep[..6], &[1980.0, 10.0, 30.0, 6.0, 58.0, 9.0]);
+    let ep = time2epoch(str2time(s4, 4, 20).unwrap());
+    assert_eq!(&ep[..6], &[2037.0, 12.0, 31.0, 1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn utest9_time2str() {
+    let ep0 = [1970.0, 12.0, 31.0, 23.0, 59.0, 59.1234567890123456];
+    let ep1 = [2004.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+    let ep2 = [2006.0, 2.0, 28.0, 23.0, 59.0, 59.9999995];
+    assert_eq!(time2str(epoch2time(&ep0), 0), "1970/12/31 23:59:59");
+    assert_eq!(time2str(epoch2time(&ep0), -1), "1970/12/31 23:59:59");
+    assert_eq!(
+        time2str(epoch2time(&ep0), 10),
+        "1970/12/31 23:59:59.1234567890"
+    );
+    assert_eq!(time2str(epoch2time(&ep1), 0), "2004/01/01 00:00:00");
+    assert_eq!(
+        time2str(epoch2time(&ep1), 16),
+        "2004/01/01 00:00:00.000000000000"
+    );
+    assert_eq!(time2str(epoch2time(&ep2), 0), "2006/03/01 00:00:00");
+    assert_eq!(time2str(epoch2time(&ep2), 6), "2006/03/01 00:00:00.000000");
+    assert_eq!(time2str(epoch2time(&ep2), 7), "2006/02/28 23:59:59.9999995");
+}
+
+#[test]
+fn utest10_timeget_monotone_and_utest11_doy() {
+    let t1 = timeget();
+    let t2 = timeget();
+    assert!(t1.timediff(&t2) <= 0.0);
+    assert!((time2doy(epoch2time(&[2004.0, 1.0, 1.0, 0.0, 0.0, 0.0])) - 1.0).abs() < 1e-6);
+    assert!((time2doy(epoch2time(&[2004.0, 12.0, 31.0, 0.0, 0.0, 0.0])) - 366.0).abs() < 1e-6);
+    assert!((time2doy(epoch2time(&[2005.0, 12.0, 31.0, 12.0, 0.0, 0.0])) - 365.5).abs() < 1e-6);
 }
