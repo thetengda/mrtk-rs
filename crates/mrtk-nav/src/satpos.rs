@@ -93,7 +93,7 @@ pub fn var_uraeph(sys: NavSys, ura: i32) -> f64 {
         }
         return sqr(500.0); /* STD_GAL_NAPA */
     }
-    if !(0..=15).contains(&ura) {
+    if !(0..=14).contains(&ura) {
         return sqr(6144.0);
     }
     sqr(URA_VALUE[ura as usize])
@@ -319,6 +319,12 @@ mod tests {
         let a = Gtime::gpst(2309, 604000.0);
         let b = Gtime::gpst(2310, 100.0);
         assert!((b.timediff(&a) - 900.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn var_uraeph_out_of_range_matches_upstream_without_panic() {
+        assert_eq!(var_uraeph(NavSys::Gps, 15), 6144.0f64.powi(2));
+        assert_eq!(var_uraeph(NavSys::Gps, -1), 6144.0f64.powi(2));
     }
 
     #[test]

@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## GPS URA out-of-range fallback（12-25——task190落地）
+- upstream 语义/基线：`develop @ b9bf8206` `var_uraeph`对非Galileo仅在`0<=ura<=14`使用`ura_value[]`；`ura<0`或`ura>14`均回落`6144²`。
+- 缺陷：Rust边界写成`0..=15`，`ura=15`会越界panic，而不是按upstream fallback。
+- 实现内容：Rust上界改为14。
+- oracle/证据：TDD红证据`var_uraeph(Gps,15)`修复前panic`len is 15 but index is 15`；修复后`ura=15`与`-1`均返回`6144²`。
+- 验证：`cargo test -p mrtk-nav` PASS；`cargo check --workspace` PASS；nav lib clippy `-D warnings` PASS；fmt PASS。
+
 ## SPP receiver-clock solution time/dtr units与postpos header显示级闭合（12-25——task189落地）
 - upstream 语义/基线：`develop @ b9bf8206` `estpos`把`sol->time`写成`timeadd(obs[0].time,-x[3]/CLIGHT)`，`sol->dtr[]`为秒；但Gauss-Newton内部/PPP种子状态`x[]`中的receiver clock仍为米。`postpos::outheader`还输出program、原始input path、rover obs start/end week/tow行，然后再写`outsolheads`列头。
 - 缺陷：Rust`SppSolution::time`保留原始观测历元，`dtr`错误地沿用求解器米单位，PPP/rtksvr种子与public solution语义混用；postpos solution file完全缺少upstream preamble。
