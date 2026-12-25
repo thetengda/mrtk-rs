@@ -32,6 +32,9 @@ pub struct SsatAr {
     pub slipc: Vec<u8>,
     /// upstream ssat.rejc — dispersive/non-dispersive validation rejection count
     pub rejc: Vec<u32>,
+    /// upstream ssat.code — OBSCODES index of the raw receiver signal used
+    /// in each frequency slot, recorded by zdres measurement assembly
+    pub code: Vec<u8>,
 }
 
 // fidelity: mrtk_ppp_rtk.c qf[6][60] — F-distribution ratio-test thresholds by significance level (rows: 0.1%/0.5%/1%/5%/10%/20% — upstream alpha index 0..5) and dof nb-1
@@ -117,7 +120,7 @@ pub fn ddmat(
             for (si, ss) in ssat.iter_mut().enumerate() {
                 let i = layout.ib(si + 1, f);
                 if x.get(i).copied().unwrap_or(0.0) == 0.0
-                    || !ssys_match(ss.sys, m)
+                    || !test_sys(ss.sys, m, qzsmodear, ssat_code(ss, f))
                     || !ss.vsat.get(f).copied().unwrap_or(false)
                 {
                     continue;
@@ -139,7 +142,7 @@ pub fn ddmat(
                 }
                 let j = layout.ib(sj + 1, f);
                 if x.get(j).copied().unwrap_or(0.0) == 0.0
-                    || !ssys_match(ss.sys, m)
+                    || !test_sys(ss.sys, m, qzsmodear, ssat_code(ss, f))
                     || !ss.vsat.get(f).copied().unwrap_or(false)
                 {
                     continue;
@@ -167,19 +170,23 @@ pub fn ddmat(
     }
 }
 
-fn ssys_match(sys: i32, m: usize) -> bool {
-    // bitmask encoding aligned with test_sys/navsys_code (12-23 fix)
-    match m {
-        0 => sys == 1 || sys == 0x40,
-        1 => sys == 4,
-        2 => sys == 8,
-        3 => sys == 0x20,
-        4 => sys == 0x10,
-        // m=5 GPS-L2C group requires per-signal code discrimination upstream
-        // (test_sys checks the L2C code) — not separable in the simplified port
-        5 => false,
+fn test_sys(sys: i32, m: usize, qzsmodear: i32, code: i32) -> bool {
+    // fidelity: upstream mrtk_ppp_rtk.c test_sys. sys uses the same bitmask
+    // encoding as navsys_code; code is the zdres-recorded OBSCODES index.
+    const CODE_L2X: i32 = 18;
+    match sys {
+        0x01 => m == if code == CODE_L2X { 5 } else { 0 },
+        0x10 => m == if qzsmodear == 2 { 0 } else { 4 },
+        0x40 => m == 0,
+        0x04 => m == 1,
+        0x08 => m == 2,
+        0x20 => m == 3,
         _ => false,
     }
+}
+
+fn ssat_code(ss: &SsatAr, f: usize) -> i32 {
+    ss.code.get(f).copied().unwrap_or(0) as i32
 }
 
 /// fidelity: resamb_LAMBDA covariance assembly — build y/Qb for the DD
@@ -494,6 +501,7 @@ mod tests {
                 snr: vec![0, 0],
                 slipc: vec![0, 0],
                 rejc: vec![0, 0],
+                code: vec![0, 0],
                 outc: vec![0, 0, 0],
             });
         }
@@ -512,6 +520,48 @@ mod tests {
         assert_eq!(ssat[1].fix[0], 2, "pair member is a fix candidate");
         assert_eq!(ssat[2].fix[0], 2, "stale hold flag is rewritten");
         assert_eq!(ssat[3].fix[0], 0, "non-candidate stale flag is cleared");
+    }
+
+    #[test]
+    fn ddmat_separates_gps_l2x_group_like_upstream() {
+        let layout = StateLayout::new(2, false, true, 1);
+        let nx = layout.nx();
+        let mut x = vec![0.0f64; nx];
+        for s in 1..=3usize {
+            x[layout.ib(s, 0)] = 1.0;
+        }
+        let mut ssat = Vec::new();
+        for _ in 0..300 {
+            ssat.push(SsatAr {
+                vs: false,
+                az: 0.0,
+                sys: 1,
+                lock: vec![100, 100],
+                slip: vec![0, 0],
+                pbreset: vec![false, false],
+                vsat: vec![true, true],
+                el: 0.5,
+                fix: vec![0, 0],
+                resp: vec![0.0, 0.0],
+                resc: vec![0.0, 0.0],
+                snr: vec![0, 0],
+                slipc: vec![0, 0],
+                rejc: vec![0, 0],
+                code: vec![0, 0],
+                outc: vec![0, 0, 0],
+            });
+        }
+        ssat[0].code[0] = 20; // L2W: group 0, no same-group member here
+        ssat[1].code[0] = 18; // L2X: group 5 reference
+        ssat[2].code[0] = 18; // L2X: group 5 member
+        let pairs = ddmat(&x, &layout, &mut ssat, 1, 0.1, 1, 1);
+        assert_eq!(pairs.nb, 1, "only the two L2X satellites pair");
+        assert_eq!(
+            ssat[0].fix[0], 2,
+            "upstream marks even a memberless reference as fix candidate"
+        );
+        assert_eq!(ssat[1].fix[0], 2);
+        assert_eq!(ssat[2].fix[0], 2);
     }
 }
 
@@ -549,17 +599,6 @@ pub fn holdamb(
     // drift when pinned. canonical sat bands: GPS 1-32/SBS 183+/GLO 33-59/
     // GAL 60-95/QZS 96-105/CMP 106-168 (QZS shares the GPS group when
     // qzsmodear=2 — not the claslib lane)
-    fn sys_group(sat1: usize) -> usize {
-        match sat1 + 1 {
-            1..=32 => 0,
-            33..=59 => 1,
-            60..=95 => 2,
-            96..=105 => 4,
-            106..=168 => 3,
-            183..=221 => 0,
-            _ => 0,
-        }
-    }
     // fidelity: upstream loops system outer, frequency inner. Constraint row
     // order is part of the numerical baseline of the stiff hold update.
     for m in 0..6usize {
@@ -572,7 +611,11 @@ pub fn holdamb(
         for f in 0..nf {
             let mut group: Vec<(usize, usize)> = Vec::new();
             for (i, s) in ssat.iter().enumerate().take(maxsat) {
-                if sys_group(i) == m && s.fix[f] == 2 && s.vsat[f] && s.el >= elmaskhold {
+                if test_sys(s.sys, m, qzsmodear, ssat_code(s, f))
+                    && s.fix[f] == 2
+                    && s.vsat[f]
+                    && s.el >= elmaskhold
+                {
                     group.push((i, layout.ib(i + 1, f)));
                 }
             }

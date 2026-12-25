@@ -236,6 +236,23 @@ fn first_valid_epoch_assembles_upstream_shaped_residuals() {
         11,
         "elevation/correction-valid satellite set"
     );
+    for row in &epoch.obs {
+        let raw = ep.iter().find(|o| o.sat == row.sat).unwrap();
+        for f in 0..3 {
+            let want = if raw.l[f] != 0.0 && raw.p[f] != 0.0 {
+                raw.code[f]
+            } else {
+                0
+            };
+            assert_eq!(
+                row.code.get(f).copied().unwrap_or(0),
+                want,
+                "zdres must record the raw receiver observation code sat={} f={}",
+                row.sat,
+                f + 1
+            );
+        }
+    }
     assert!(epoch.bias_obs.iter().all(|v| !v.is_empty()));
     assert_eq!(epoch.bias_obs.len(), 3, "frequency-major bias rows");
 

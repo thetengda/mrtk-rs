@@ -135,6 +135,7 @@ impl PppRtkEngine {
                     snr: vec![0; nf.max(3)],
                     slipc: vec![0; nf.max(3)],
                     rejc: vec![0; nf.max(3)],
+                    code: vec![0; nf.max(3)],
                     outc: vec![0u32; nf.max(3)],
                 })
                 .collect(),
@@ -1010,6 +1011,20 @@ fn ppp_rtk_epoch_impl(
             if si < eng.ssat.len() {
                 o.lock = eng.ssat[si].lock.clone();
                 o.slip = eng.ssat[si].slip.clone();
+                /* fidelity: clas_osr_zdres writes newly measured raw obscodes
+                 * into shared rtk->ssat before ddres. Missing slots are not
+                 * cleared, so merge current nonzero records into the persistent
+                 * array and expose the resulting shared value to this pass. */
+                if eng.ssat[si].code.len() < o.code.len() {
+                    eng.ssat[si].code.resize(o.code.len(), 0);
+                }
+                for f in 0..o.code.len().min(eng.ssat[si].code.len()) {
+                    if o.code[f] != 0 {
+                        eng.ssat[si].code[f] = o.code[f];
+                    } else {
+                        o.code[f] = eng.ssat[si].code[f];
+                    }
+                }
             }
         }
     }
@@ -2349,6 +2364,7 @@ mod tests {
             slip: vec![0],
             pbias_slip: vec![slipcorr],
             corr_clock_age: 0.0,
+            code: Vec::new(),
         };
         let detected = vec![vec![-100.0]];
         let mut obs = vec![mk(0.0)];
@@ -2384,6 +2400,7 @@ mod tests {
                 slip: vec![0],
                 pbias_slip: vec![0.0],
                 corr_clock_age: 0.0,
+                code: Vec::new(),
             })
             .collect();
         let varerr = |_sys: i32, _el: f64, _ty: i32, _f: i32| 1.0;
@@ -2497,6 +2514,7 @@ mod tests {
                 slip: vec![0],
                 pbias_slip: vec![0.0],
                 corr_clock_age: 0.0,
+                code: Vec::new(),
             })
             .collect();
         let mut bad_obs = good_obs.clone();
@@ -2632,6 +2650,7 @@ mod tests {
                     slip: vec![0],
                     pbias_slip: vec![0.0],
                     corr_clock_age: 0.0,
+                    code: Vec::new(),
                 })
                 .collect()
         }

@@ -55,6 +55,7 @@ struct ReasmSat {
     cpc: [f64; 3],
     cp_pr: [(f64, f64); 3],
     lam: Vec<f64>,
+    code: Vec<u8>,
 }
 
 static T0_ANCHOR: std::sync::OnceLock<Mutex<f64>> = std::sync::OnceLock::new();
@@ -1952,6 +1953,12 @@ fn main() {
                 ],
                 lam: lams.clone(),
             });
+            let mut zdres_code = vec![0u8; 3];
+            for f in 0..3usize {
+                if lams[f] != 0.0 && cp_pr[f].0 != 0.0 && cp_pr[f].1 != 0.0 {
+                    zdres_code[f] = codes[f].max(0) as u8;
+                }
+            }
             ddobs.push(DdresObs {
                 sat: o.sat,
                 sys: sysc,
@@ -1963,6 +1970,7 @@ fn main() {
                 slip: vec![0; 3],
                 pbias_slip: vec![0.0; 3],
                 corr_clock_age: 0.0,
+                code: zdres_code.clone(),
             });
             // reassembly capture: per-satellite geometric inputs for the
             // upstream SND-pass re-linearization (reassemble with updated rr)
@@ -1982,6 +1990,7 @@ fn main() {
                 cpc: cm_cpc,
                 cp_pr,
                 lam: ddobs.last().unwrap().lam.clone(),
+                code: zdres_code,
             });
         }
         if ddobs.len() < 5 {
@@ -2141,6 +2150,7 @@ fn main() {
                     slip: vec![0; 3],
                     pbias_slip: vec![0.0; 3],
                     corr_clock_age: 0.0,
+                    code: rsat.code.clone(),
                 });
             }
             out

@@ -8,6 +8,7 @@ use crate::engine::{PppRtkEngine, SOLQ_FIX, SOLQ_NONE};
 use mrtk_core::coord::{ecef2enu, ecef2pos};
 use mrtk_core::time::Gtime;
 use mrtk_io::sig::satno2sysprn;
+use mrtk_io::sigplan::code2obs;
 use mrtk_nav::satpos::NavSys;
 
 fn sqrt_up(v: f64) -> f64 {
@@ -148,8 +149,8 @@ pub fn ppprtk_outstat(
 }
 
 /// fidelity: the statlevel>1 `$SAT` portion of upstream outsolstat for the
-/// PPP-RTK lane. CLAS PPP-RTK does not record ssat.code in zdres, so the
-/// trailing observation-code field is empty exactly as upstream real output.
+/// PPP-RTK lane. The trailing field is the zdres-recorded receiver
+/// observation code; it is empty only when no code was recorded.
 pub fn ppprtk_satstat(engine: &PppRtkEngine, time: Gtime, nfreq: usize) -> String {
     const SNR_UNIT: f64 = 0.001;
     let (week, tow) = time.time2gpst();
@@ -173,8 +174,9 @@ pub fn ppprtk_satstat(engine: &PppRtkEngine, time: Gtime, nfreq: usize) -> Strin
             let outc = ssat.outc.get(j).copied().unwrap_or(0);
             let slipc = ssat.slipc.get(j).copied().unwrap_or(0);
             let rejc = ssat.rejc.get(j).copied().unwrap_or(0);
+            let code = code2obs(ssat.code.get(j).copied().unwrap_or(0));
             out.push_str(&format!(
-                "$SAT,{},{:.3},{},{},{:.1},{:.1},{:.4},{:.4},{},{:.1},{},{},{},{},{},{},\n",
+                "$SAT,{},{:.3},{},{},{:.1},{:.1},{:.4},{:.4},{},{:.1},{},{},{},{},{},{},{}\n",
                 week,
                 tow,
                 id,
@@ -190,7 +192,8 @@ pub fn ppprtk_satstat(engine: &PppRtkEngine, time: Gtime, nfreq: usize) -> Strin
                 lock,
                 outc,
                 slipc,
-                rejc
+                rejc,
+                code
             ));
         }
     }

@@ -34,6 +34,9 @@ pub struct DdresObs {
     /// Multi-channel ddres uses the upstream 5 s freshness gate; single-channel
     /// callers leave this at zero and are unaffected.
     pub corr_clock_age: f64,
+    /// upstream zdres-recorded raw receiver observation code per frequency slot
+    /// (OBSCODES index; zero where no valid raw phase/code pair exists)
+    pub code: Vec<u8>,
 }
 
 pub struct DdresOpt {
@@ -81,29 +84,22 @@ pub struct DdresOut {
     pub merge_rows: Vec<(usize, usize, i32, i32, usize)>,
 }
 
-// fidelity: test_sys — system selector bitmask mapping of the m loop index
+// fidelity: upstream test_sys — system selector bitmask mapping of the m loop index
 fn test_sys(sys: i32, m: usize, qzsmodear: i32, code: i32) -> bool {
-    // fidelity: upstream groups 0:GPS/SBS 1:GLO 2:GAL 3:BDS 4:QZS 5:GPS(L2X) —
-    // L2X-using GPS satellites form their own subgroup so their ambiguities
-    // never pair against L2W/L2C receivers (12-22: group indices had been
-    // swapped 3/4 with group 5 missing — inert on L2X-free data, live otherwise)
-    const CODE_L2X: i32 = 15; // packed-index of L2X in the internal table
-    let base = match m {
-        // sys values follow the pipeline bitmask encoding (navsys_code):
-        // GPS=0x01 GLO=0x04 GAL=0x08 QZS=0x10 CMP=0x20 SBS=0x40 — 12-23: the
-        // table had been written against a shifted small-int encoding while the
-        // harness emits bitmasks, permuting GAL into the QZS group and QZS into
-        // the BDS group — pairing still self-grouped consistently, but the
-        // qzsmodear gate and group-4 skip logic hit the wrong constellation
-        0 => (sys == 1 && code != CODE_L2X) || sys == 0x40, // GPS without L2X + SBS
-        1 => sys == 4,                                      // GLO
-        2 => sys == 8,                                      // GAL
-        3 => sys == 0x20,                                   // BDS/CMP
-        4 => sys == 0x10,                                   // QZS
-        5 => sys == 1 && code == CODE_L2X,                  // GPS L2X subgroup
+    const CODE_L2X: i32 = 18; // upstream OBSCODES index of L2X
+    match sys {
+        0x01 => m == if code == CODE_L2X { 5 } else { 0 }, // GPS
+        0x10 => m == if qzsmodear == 2 { 0 } else { 4 },   // QZS
+        0x40 => m == 0,                                    // SBS
+        0x04 => m == 1,                                    // GLO
+        0x08 => m == 2,                                    // GAL
+        0x20 => m == 3,                                    // BDS/CMP
         _ => false,
-    };
-    base || (m == 4 && qzsmodear == 2 && sys == 1) || (m == 0 && qzsmodear == 2 && sys == 0x10)
+    }
+}
+
+fn obs_code(o: &DdresObs, f: usize, nf: usize) -> i32 {
+    o.code.get(f % nf).copied().unwrap_or(0) as i32
 }
 
 // fidelity: validobs — a phase row must be nonzero; a code row additionally requires its matching phase row
@@ -204,7 +200,7 @@ pub fn ddres_single_channel(
             // reference selection — highest elevation valid satellite
             let mut iref: Option<usize> = None;
             for (j, o) in obs.iter().enumerate() {
-                if !test_sys(o.sys, m, opt.qzsmodear, 0) {
+                if !test_sys(o.sys, m, opt.qzsmodear, obs_code(o, f, nf)) {
                     continue;
                 }
                 if !validobs(&o.y, nf, f) {
@@ -257,7 +253,10 @@ pub fn ddres_single_channel(
             let lami = obs[ii].lam.get(f % nf).copied().unwrap_or(0.0);
             // single differences against the reference
             for (j, o) in obs.iter().enumerate() {
-                if j == ii || !test_sys(o.sys, m, opt.qzsmodear, 0) || !validobs(&o.y, nf, f) {
+                if j == ii
+                    || !test_sys(o.sys, m, opt.qzsmodear, obs_code(o, f, nf))
+                    || !validobs(&o.y, nf, f)
+                {
                     continue;
                 }
                 let satj = o.sat;
@@ -484,6 +483,35 @@ pub fn ddres_multi_channel(
         }
     }
 
+    /* Shared zdres observation-code arrays: channel order overwrite reproduces
+     * upstream clas_osr_zdres writing the same rtk->ssat.code array once per
+     * channel before merge-mode ddres starts. A zero entry means that channel
+     * did not newly record the slot, so the prior shared value persists. */
+    let mut shared_code: Vec<Vec<u8>> = vec![Vec::new(); 512];
+    for obs in input.obs.iter().take(nch) {
+        for o in obs {
+            let idx = o.sat as usize;
+            if idx >= shared_code.len() {
+                continue;
+            }
+            if shared_code[idx].len() < o.code.len() {
+                shared_code[idx].resize(o.code.len(), 0);
+            }
+            for (f, &code) in o.code.iter().enumerate() {
+                if code != 0 {
+                    shared_code[idx][f] = code;
+                }
+            }
+        }
+    }
+    let shared_obs_code = |sat: i32, f: usize, nf: usize| -> i32 {
+        shared_code
+            .get(sat as usize)
+            .and_then(|codes| codes.get(f % nf))
+            .copied()
+            .unwrap_or(0) as i32
+    };
+
     /* Shared geometry arrays: channel order overwrite reproduces upstream
      * clas_osr_zdres writing the same e/azel arrays once per channel. */
     let mut geom: Vec<Option<([f64; 3], [f64; 2])>> = vec![None; 512];
@@ -526,7 +554,7 @@ pub fn ddres_multi_channel(
          * facility accepts either channel; different facilities require both. */
         let mut l = 0usize;
         for &(sat, sys) in &union {
-            if !test_sys(sys, m, opt.qzsmodear, 0) {
+            if !test_sys(sys, m, opt.qzsmodear, shared_obs_code(sat, 1, nf)) {
                 continue;
             }
             let fresh0 = clock_age(input, 0, sat) < 5.0;
@@ -551,7 +579,7 @@ pub fn ddres_multi_channel(
 
             for h in 0..hmax {
                 for &(sat, sys) in &union {
-                    if !test_sys(sys, m, opt.qzsmodear, 0) {
+                    if !test_sys(sys, m, opt.qzsmodear, shared_obs_code(sat, f, nf)) {
                         continue;
                     }
                     if ref_exclude
@@ -653,7 +681,7 @@ pub fn ddres_multi_channel(
                 };
 
                 let valid_pair = |ch: usize| -> bool {
-                    if !test_sys(sysj, m, opt.qzsmodear, 0)
+                    if !test_sys(sysj, m, opt.qzsmodear, shared_obs_code(satj, f, nf))
                         || !channel_valid(input, ch, satj, f, opt.nf)
                     {
                         return false;
@@ -838,6 +866,7 @@ mod tests {
             slip: vec![0],
             pbias_slip: vec![0.0],
             corr_clock_age: 0.0,
+            code: Vec::new(),
         };
         let obs = vec![mk(1, 0.8), mk(2, 0.6), mk(3, 0.4)];
         let opt = DdresOpt {
@@ -878,6 +907,7 @@ mod tests {
             slip: vec![0],
             pbias_slip: vec![0.0],
             corr_clock_age: 0.0,
+            code: Vec::new(),
         }];
         let opt = DdresOpt {
             nf: 1,
@@ -924,6 +954,7 @@ mod tests {
             slip: vec![0],
             pbias_slip: vec![slipcorr],
             corr_clock_age: 0.0,
+            code: Vec::new(),
         };
         let mut obs = vec![mk(1, 0.8, 0.0), mk(2, 0.6, 100.0)];
         let opt = DdresOpt {
@@ -962,6 +993,66 @@ mod tests {
         );
     }
 
+    #[test]
+    fn gps_l2x_forms_its_own_upstream_dd_group() {
+        /* fidelity: upstream test_sys puts GPS L2X (OBSCODES 18) in group 5,
+         * not the L2W/L2C group 0. With one L2W satellite and two L2X satellites,
+         * the only phase DD row is therefore inside group 5. */
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let mkcoded = |sat: i32, el: f64, phase: f64, code: u8| DdresObs {
+            sat,
+            sys: 1,
+            y: vec![phase, 20_000_000.0],
+            e,
+            azel: [0.0, el],
+            lam: vec![0.19],
+            lock: vec![10],
+            slip: vec![0],
+            pbias_slip: vec![0.0],
+            corr_clock_age: 0.0,
+            code: vec![code],
+        };
+        let obs = vec![
+            mkcoded(1, 0.9, 100.0, 20),
+            mkcoded(2, 0.8, 200.0, 18),
+            mkcoded(3, 0.7, 300.0, 18),
+        ];
+        let opt = DdresOpt {
+            nf: 1,
+            iono_est: false,
+            trop_est: false,
+            trop_estg: false,
+            glomodear: 1,
+            qzsmodear: 1,
+            lam_carr0: 0.19,
+            elmaskar: 0.0,
+        };
+        let out = ddres_single_channel(
+            &layout,
+            &x,
+            &obs,
+            &opt,
+            nx,
+            &[0.0; 3],
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert!(out.refs.contains(&(5, 0, 2)), "refs={:?}", out.refs);
+        assert_eq!(out.vflg.len(), 2, "vflg={:x?}", out.vflg);
+        assert!(
+            out.vflg
+                .iter()
+                .all(|fl| ((fl >> 16) & 0xff) == 2 && ((fl >> 8) & 0xff) == 3),
+            "the only reference-member rows are inside the L2X group: {:x?}",
+            out.vflg
+        );
+        assert_eq!(out.vsat, vec![(2, 0), (3, 0)]);
+    }
+
     fn multi_mk(sat: i32, el: f64, phase_y: f64, e: [f64; 3]) -> DdresObs {
         DdresObs {
             sat,
@@ -974,6 +1065,7 @@ mod tests {
             slip: vec![0],
             pbias_slip: vec![0.0],
             corr_clock_age: 0.0,
+            code: Vec::new(),
         }
     }
 
@@ -988,6 +1080,52 @@ mod tests {
             lam_carr0: 0.19,
             elmaskar: 0.0,
         }
+    }
+
+    #[test]
+    fn merge_gps_l2x_uses_shared_zdres_code_grouping() {
+        let layout = StateLayout::new(1, false, false, 0);
+        let nx = layout.nx();
+        let mut x = vec![0.0; nx];
+        x[0] = 6_000_000.0;
+        let e = [0.6, 0.6, 0.4];
+        let mkcoded = |sat: i32, el: f64, phase: f64, code: u8| {
+            let mut o = multi_mk(sat, el, phase, e);
+            o.code = vec![code];
+            o
+        };
+        let ch0 = vec![
+            mkcoded(1, 0.9, 100.0, 20),
+            mkcoded(2, 0.8, 200.0, 18),
+            mkcoded(3, 0.7, 300.0, 18),
+        ];
+        let ch1 = ch0.clone();
+        let rover_order = [1, 2, 3];
+        let input = MultiChannelInput {
+            obs: &[ch0, ch1],
+            tropmapf_base: &[vec![0.0; 3], vec![0.0; 3]],
+            rover_order: &rover_order,
+            merge_mode: 1,
+            same_facility: true,
+            priority_ch: 0,
+        };
+        let out = ddres_multi_channel(
+            &layout,
+            &x,
+            &input,
+            &multi_opt(),
+            nx,
+            &[],
+            |_sys, _el, _ty, _f| 1e-4,
+        );
+        assert_eq!(out.vflg.len(), 2, "vflg={:x?}", out.vflg);
+        assert!(
+            out.vflg
+                .iter()
+                .all(|fl| ((fl >> 16) & 0xff) == 2 && ((fl >> 8) & 0xff) == 3),
+            "the only reference-member rows are inside the L2X group: {:x?}",
+            out.vflg
+        );
     }
 
     #[test]

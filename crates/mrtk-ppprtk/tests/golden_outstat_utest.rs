@@ -140,6 +140,7 @@ fn ppprtk_satstat_matches_upstream_residual_status_records() {
     ss.vs = true;
     ss.az = 0.5;
     ss.el = 0.6;
+    ss.code[0] = 1;
     ss.resp[0] = 1.2345;
     ss.resc[0] = -0.0567;
     ss.vsat[0] = true;
@@ -150,6 +151,7 @@ fn ppprtk_satstat_matches_upstream_residual_status_records() {
     ss.outc[0] = 4;
     ss.slipc[0] = 1;
     ss.rejc[0] = 2;
+    ss.code[1] = 20;
     ss.resp[1] = 2.3456;
     ss.resc[1] = -0.0678;
     ss.vsat[1] = false;
@@ -163,8 +165,8 @@ fn ppprtk_satstat_matches_upstream_residual_status_records() {
     assert_eq!(
         ppprtk_satstat(&eng, time, 2),
         concat!(
-            "$SAT,2068,230523.250,G07,1,28.6,34.4,1.2345,-0.0567,1,0.5,2,3,123,4,1,2,\n",
-            "$SAT,2068,230523.250,G07,2,28.6,34.4,2.3456,-0.0678,0,0.3,1,1,23,5,0,1,\n"
+            "$SAT,2068,230523.250,G07,1,28.6,34.4,1.2345,-0.0567,1,0.5,2,3,123,4,1,2,1C\n",
+            "$SAT,2068,230523.250,G07,2,28.6,34.4,2.3456,-0.0678,0,0.3,1,1,23,5,0,1,2W\n"
         )
     );
 }

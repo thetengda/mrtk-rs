@@ -183,6 +183,13 @@ fn rover_epoch_ppprtk_filter_starts_and_persists() {
         }),
         "latest ddres pass writes real resp/resc residuals: {sat_rows:?}"
     );
+    assert!(
+        sat_rows.iter().any(|line| {
+            let fields = line.split(',').collect::<Vec<_>>();
+            fields.len() > 17 && fields[9] == "1" && !fields[17].is_empty()
+        }),
+        "zdres-recorded receiver observation code reaches valid $SAT rows: {sat_rows:?}"
+    );
     let _ = std::fs::remove_file(&stat_path);
     let solved = svr.sol.stat == mrtk_ppprtk::engine::SOLQ_FLOAT;
     assert!(

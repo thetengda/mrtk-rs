@@ -167,6 +167,8 @@ pub struct ReasmSat {
     pub pbias_valid: [bool; NF],
     /// upstream nav.filreset suppression active for this epoch
     pub pbias_suppress: bool,
+    /// zdres-recorded raw receiver observation code per frequency slot
+    pub code: Vec<u8>,
 }
 
 /// upstream tidal-correction inputs for one epoch. `mode` keeps the CLAS
@@ -626,6 +628,7 @@ impl MeasAssembler {
                 slip: vec![0; NF],
                 pbias_slip: vec![0.0; NF],
                 corr_clock_age: 0.0,
+                code: o.code[..NF].to_vec(),
             });
         }
         (bias, slips, sats)
@@ -1119,6 +1122,16 @@ impl MeasAssembler {
             }
             cont.pt0[isat] = pbias_abs;
             drop(cont);
+            /* fidelity: zdres records the raw receiver observation code for
+             * every frequency with a valid raw phase/code pair before residual
+             * validity or frequency-pair gates. The shared ssat consumer also
+             * uses this field for the upstream L2X/QZSS grouping rules. */
+            let mut zdres_code = vec![0; NF];
+            for f in 0..nf {
+                if lam_full[f] != 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 {
+                    zdres_code[f] = o.code[f];
+                }
+            }
             ddobs.push(DdresObs {
                 sat,
                 sys: sysc,
@@ -1130,6 +1143,7 @@ impl MeasAssembler {
                 slip: vec![0; NF],
                 pbias_slip: pbias_slip.to_vec(),
                 corr_clock_age: t - corr.time[isat][1],
+                code: zdres_code.clone(),
             });
             slip_obs.push(SlipObs {
                 sat,
@@ -1175,6 +1189,7 @@ impl MeasAssembler {
                 pbias_orb_clk: (orb_det, clk_det),
                 pbias_valid,
                 pbias_suppress: suppress_pbias,
+                code: zdres_code,
             });
         }
         if ddobs.is_empty() {
@@ -1310,6 +1325,7 @@ impl MeasAssembler {
                 slip: vec![0; NF],
                 pbias_slip: pbias_repair.to_vec(),
                 corr_clock_age: 0.0,
+                code: sat.code.clone(),
             });
             mapfs.push(
                 mrtk_models::atmos::nmf(time, &[posll[0], posll[1], posll[2]], &[azel[0], azel[1]])
@@ -1367,6 +1383,7 @@ mod tests {
             pbias_orb_clk: (0.0, 0.0),
             pbias_valid: [false; NF],
             pbias_suppress: false,
+            code: vec![0; NF],
         };
         let make_ssat = |reset: bool| {
             vec![SsatAr {
@@ -1385,6 +1402,7 @@ mod tests {
                 snr: vec![0; NF],
                 slipc: vec![0; NF],
                 rejc: vec![0; NF],
+                code: vec![0; NF],
             }]
         };
         let rr = [6_378_137.0, 0.0, 0.0];
@@ -1462,6 +1480,7 @@ mod tests {
             pbias_orb_clk: (0.0, 0.0),
             pbias_valid: [true, false, false],
             pbias_suppress: false,
+            code: vec![0; NF],
         };
         let ssat = vec![SsatAr {
             vs: false,
@@ -1479,6 +1498,7 @@ mod tests {
             snr: vec![0; NF],
             slipc: vec![0; NF],
             rejc: vec![0; NF],
+            code: vec![0; NF],
         }];
         let (out, _, _) = MeasAssembler::reassemble(
             std::slice::from_ref(&sat),
@@ -1540,6 +1560,7 @@ mod tests {
             pbias_orb_clk: (0.0, 0.0),
             pbias_valid: [false; NF],
             pbias_suppress: false,
+            code: vec![0; NF],
         };
         let make_ssat = |reset: bool| {
             vec![SsatAr {
@@ -1558,6 +1579,7 @@ mod tests {
                 snr: vec![0; NF],
                 slipc: vec![0; NF],
                 rejc: vec![0; NF],
+                code: vec![0; NF],
             }]
         };
         let rr = [6_378_137.0, 0.0, 0.0];
