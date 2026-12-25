@@ -1,0 +1,15 @@
+header junk
+DIFFERENTIAL (P1-P2) CODE BIASES
+G01                           1.250
+G02                          -2.500
+R03                           3.750
+G04                           0.000
+X99                           9.990
+G TOKYO                       4.000
+R OSAKA                      -5.000
+DIFFERENTIAL (P1-C1) CODE BIASES
+G01                           0.500
+E05                          -1.500
+DIFFERENTIAL (P2-C2) CODE BIASES
+C06                           2.250
+G KYOTO                       6.500

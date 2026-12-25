@@ -272,21 +272,38 @@ fn obs2code_local(obs: &str) -> u8 {
     crate::sigplan::obs2code(obs)
 }
 
-/// fidelity: satid2no — 3-char id (G01/R05/E12/J195/C30/I05/S122) to satno
+/// fidelity: mrtk_nav.c satid2no — bare numbers select GPS/SBAS/QZSS by
+/// range; two-digit letters are PRN suffixes, so J07 means QZSS PRN 199 and
+/// S20 means SBAS PRN 120. LEO is disabled in the active NFREQ build.
 pub fn satid2no(id: &str) -> i32 {
+    if let Ok(prn) = id.parse::<i32>() {
+        let sys = if (crate::sig::MINPRNGPS..=crate::sig::MAXPRNGPS).contains(&prn) {
+            NavSys::Gps
+        } else if (crate::sig::MINPRNSBS..=crate::sig::MAXPRNSBS).contains(&prn) {
+            NavSys::Sbs
+        } else if (crate::sig::MINPRNQZS..=crate::sig::MAXPRNQZS).contains(&prn) {
+            NavSys::Qzs
+        } else {
+            return 0;
+        };
+        return crate::sig::satno(sys, prn);
+    }
     let b = id.as_bytes();
-    if b.len() < 3 || !b[1].is_ascii_digit() || !b[2].is_ascii_digit() {
+    if b.len() < 3 {
         return 0;
     }
-    let prn: i32 = id[1..3].parse().unwrap_or(0);
-    let sys = match b[0] {
-        b'G' => NavSys::Gps,
-        b'R' => NavSys::Glo,
-        b'E' => NavSys::Gal,
-        b'J' => NavSys::Qzs,
-        b'C' => NavSys::Cmp,
-        b'I' => NavSys::Irn,
-        b'S' => NavSys::Sbs,
+    let suffix: i32 = match id[1..].parse() {
+        Ok(v) => v,
+        Err(_) => return 0,
+    };
+    let (sys, prn) = match b[0] {
+        b'G' => (NavSys::Gps, suffix + crate::sig::MINPRNGPS - 1),
+        b'R' => (NavSys::Glo, suffix + crate::sig::MINPRNGLO - 1),
+        b'E' => (NavSys::Gal, suffix + crate::sig::MINPRNGAL - 1),
+        b'J' => (NavSys::Qzs, suffix + crate::sig::MINPRNQZS - 1),
+        b'C' => (NavSys::Cmp, suffix + crate::sig::MINPRNCMP - 1),
+        b'I' => (NavSys::Irn, suffix + crate::sig::MINPRNIRN - 1),
+        b'S' => (NavSys::Sbs, suffix + 100),
         _ => return 0,
     };
     crate::sig::satno(sys, prn)

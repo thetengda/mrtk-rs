@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## CODE DCB reader lane（12-25——task141落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_peph.c:readdcb/readdcbf`；upstream tests/data没有独立 DCB fixture，因此使用手工 synthetic P1-P2/P1-C1/P2-C2 两文件 wildcard table。
+- 实现内容：新增 `mrtk-io::dcb`：satellite `cbias[MAXSAT][3]`、receiver `rbias[64][2][3]`、type header state、fixed-column `str2num(26,9)`、zero-value skip、station-name receiver lane、ns→m scaling、wildcard expansion顺序、missing-file success behavior、later-file overwrite。
+- 附带修正：`bias_sinex::satid2no` 先前把字母后两位直接当完整 PRN，J07/S20错误；已改为 upstream 语义（J suffix加192、S suffix加100，并支持 bare numeric GPS/SBAS/QZSS）。这是一处反向 fidelity defect，不影响G/R/E/C/I常用两位PRN映射。
+- upstream quirks/边界：receiver `str2`在 upstream sscanf少字段时保留上一行值；已镜像该 stale-token behavior。`readdcb` missing/no-match仍返回1。owned Rust result每次新建，因此无法观察 upstream“只清cbias、不清rbias”的跨调用累积；该 ABI差异明确记录。station表用 slice而不是固定64个C空槽；LEO禁用。真实CODE DCB product corpus与 malformed/trailing-junk矩阵未 oracle化；DCB尚未接入 postpos/PPP consumer。
+- oracle/证据：upstream C oracle15行 exact-match：G/R/E/C/J/S satellite numbering、three DCB slots、TOKYO/OSAKA/KYOTO receiver matrix、missing wildcard success。TDD红证据为 `mrtk_io::dcb` unresolved import。
+- 验证：`golden_dcb_utest` 1/1 PASS、`cargo test -p mrtk-io` 22 suites / 42 passed / 0 failed、`cargo clippy -p mrtk-io --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## IGS ERP reader/geterp lane（12-25——task140落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_peph.c:readerp/geterp`；upstream tests/data没有独立 ERP fixture，因此使用手工 synthetic IGS ERP v2 3-row table。
 - 实现内容：新增 `mrtk-io::erp`：`Erp/Erpd`、units scaling（xp/yp/xpr/ypr µas→rad、ut1/lod 1e-7s→s）、header/non-numeric row skip、before/after table rate extrapolation、binary-search bracketing linear interpolation、duplicate-epoch a=0.5、empty-table error。
