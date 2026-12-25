@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## FCB reader（12-25——task157落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_fcb.c readfcbf/readfcb`。
+- 实现内容：`mrtk-io::fcb`读取一行FCB后按GPS/GAL/QZS/CMP固定tracking-mode表展开到各obs code，按物理band频率把cycle转换为metre；`read_fcb_pattern`复用upstream `expath` wildcard顺序并跨文件append。
+- oracle/证据：synthetic FCB upstream C oracle确认总数45（GPS17+GAL6+QZS10+CMP12）、GLO跳过、L1/L2/L5 metre values逐位容差内一致；另一oracle确认`sscanf`最低17 conversions语义：G02缺L5字段仍接受且L5为0、G03仅16 conversions跳过、G04第17 conversion后遇到`bad`仍接受且L5为0。TDD红证据先为`mrtk_io::fcb` unresolved import，后为先实现版本在9-token truncated row上index-out-of-bounds。
+- 边界：reader输出是纯数据Vec而非upstream进程静态`biass_t`；`udfcb_sat`时间窗查询/模式聚合、nav osb consumer、PPP/RTK bias correction wiring仍缺。文件读取错误在pattern lane中按upstream aggregate语义跳过；单文件API仍返回Rust `Result`。
+- 验证：`golden_fcb_utest` 3/3 PASS、`cargo test -p mrtk-io` 23 suites / 52 passed / 0 failed、io lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## precise APC helper（12-25——task156落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c peph2pos` opt=1 lane。
 - 实现内容：`nav::peph2pos_dant`允许调用方注入base-time satellite antenna correction，并确保APC后的`rs`参与relativistic clock term；`models::satant::peph2pos_apc`用CoM `pephpos`计算`satantoff`后调用该helper，完成跨crate opt=1数值链。
