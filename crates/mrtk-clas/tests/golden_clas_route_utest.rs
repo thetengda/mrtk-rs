@@ -118,6 +118,7 @@ fn every3(t: i64) -> bool {
 }
 
 /// fidelity: the upstream feed() — prn a with pattern 1 masked, prn b pattern 0 every tick
+#[allow(clippy::too_many_arguments)]
 fn feed(
     ctx: &mut ClasRouter,
     a: i32,

@@ -38,8 +38,8 @@ fn checksum(f: &mut [u8]) {
     let n = f.len();
     let mut c1 = 0u8;
     let mut c2 = 0u8;
-    for i in 2..n - 2 {
-        c1 = c1.wrapping_add(f[i]);
+    for byte in &f[2..n - 2] {
+        c1 = c1.wrapping_add(*byte);
         c2 = c2.wrapping_add(c1);
     }
     f[n - 2] = c1;
@@ -155,8 +155,10 @@ fn golden_rtksvr_correction_context_allocation_contract() {
                 [(4, true, false), (5, false, true), (0, false, false)]
             {
                 let mut svr = RtkSvr::new();
-                let mut prcopt = mrtk_opt::types::PrcOpt::default();
-                prcopt.correction = correction;
+                let prcopt = mrtk_opt::types::PrcOpt {
+                    correction,
+                    ..Default::default()
+                };
                 svr.start(
                     10, 4096, &strs, &paths, &formats, 0, 0, 0, &[0.0; 3], &prcopt,
                 )
@@ -173,8 +175,10 @@ fn golden_rtksvr_correction_context_allocation_contract() {
             }
 
             let mut svr = RtkSvr::new();
-            let mut prcopt = mrtk_opt::types::PrcOpt::default();
-            prcopt.correction = 5;
+            let mut prcopt = mrtk_opt::types::PrcOpt {
+                correction: 5,
+                ..Default::default()
+            };
             svr.start(
                 10, 4096, &strs, &paths, &formats, 0, 0, 0, &[0.0; 3], &prcopt,
             )

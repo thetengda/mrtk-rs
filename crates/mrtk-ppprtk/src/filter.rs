@@ -711,10 +711,6 @@ mod matrix_golden_tests {
                 exp_diag[i]
             );
         }
-        assert!(
-            (out.pp[0 + 1 * 3] - (-1.047989)).abs() < 1e-4,
-            "pp01={}",
-            out.pp[0 + 1 * 3]
-        );
+        assert!((out.pp[3] - (-1.047989)).abs() < 1e-4, "pp01={}", out.pp[3]);
     }
 }
