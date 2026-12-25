@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos SPP navsys canonical mask（12-25——task184落地）
+- upstream 语义/基线：`develop @ b9bf8206` `inputobs/procpos`按`(satsys(sat)&navsys)`过滤；canonical bits为GPS0x01/SBS0x02/GLO0x04/GAL0x08/QZS0x10/CMP0x20/IRN0x40，MRTKLIB动态BDS generation可让BDS-2报`SYS_BD2=0x100`。
+- 实现内容：`procpos_single`不再使用手写错误bit表（GLO误写0x02且完全没有IRN bit），改复用`navsys_bits(sys,sat)`。同时移除IRN/SBS blanket exclusion，过滤语义回到upstream mask；SBAS仍可能因Rust缺少`seph`容器而在后续星历阶段无解，但不再被input filter伪造排除。
+- oracle/证据：TDD红证据：`SYS_GLO` mask下sat33（R01）upstream应通过filter，旧实现返回false。修复后regression锁GLO0x04、IRN0x40、SBS mask语义和upstream默认BDS表（C01-C18默认BDS-3）。BDS-2 dynamic case已由既有`bds2prn`/frequency lanes覆盖，不在此测试重置global table以避免并行污染。
+- 影响：GLONASS/NavIC在postpos PMODE_SINGLE中不再被错误mask吞掉；这是否改变既有golden取决于用户配置的`navsys`，本仓现有post/cli golden全 PASS，说明没有破坏当前oracle输入组合。
+- 验证：`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-spp` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## broadcast eph_for uses full seleph/Galileo selection（12-25——task183落地）
 - upstream 语义/基线：`develop @ b9bf8206` broadcast positioning调用`seleph(time,sat,-1)`；即使无SSR iode约束，也执行Galileo I/NAV/F/NAV `eph_sel`、AOD>0和BDS B-CNAV selection规则。
 - 实现内容：删除`eph_for`里的简化独立扫描，改为`seleph(time,sat,-1)` wrapper，消除两套tolerance/message-selection逻辑漂移。
