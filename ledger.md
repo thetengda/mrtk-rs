@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## SP3 cross-file bfact/tsys state（12-25——task166落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readsp3`把`bfact`/`tsys`声明在expanded-file loop之外；`readsp3h`只在`bfact[0]==0`时接受`%f`，因此第一个非零`%f`对同一`readsp3`调用内的全部后续文件生效，缺`%c`文件继承前一时间系统。
+- 实现内容：`read_sp3_pattern`在expanded-file loop外维护parser state，单文件`read_sp3*`仍使用fresh state。
+- oracle/证据：upstream C two-file synthetic（first `%f 1.2`、second `%f 2.0`）中second file overriding row的position std为`1.2^9*1e-3=0.00515978038311`而不是`2^9*1e-3=0.512`；Rust wildcard golden同值。测试先因second-file值0.512红，接入state后绿。
+- 边界：这是调用级state；调用者手工分别`read_sp3`再`combine_sp3_rows`仍不会继承bfact，需走`read_sp3_pattern`才等同upstream `readsp3(pattern)`。fixed-ns malformed-row、velocity consumer仍未实现。
+- 验证：red-first value mismatch→green；`golden_sp3bfact_utest` 1/1 PASS；`cargo test -p mrtk-io` 27 suites / 59 passed / 0 failed；`cargo test -p mrtk-post` PASS；io lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## SP3 prediction-bit filtering（12-25——task165落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readsp3b`：P-record columns 76/80的`P`分别是clock/orbit prediction flag；`opt&1`只保留非predicted字段、`opt&2`只保留predicted字段，被排除字段保留数值0；epoch在所有satellite position/clock值都无效时不加入nav。V-record沿用前一个P-record flags。
 - 实现内容：新增`read_sp3_str_opt`；`read_sp3`保持opt=0兼容，`read_sp3_pattern`把opt传入parser。新增epoch-validity grouping：无效epoch整组剔除，但valid epoch内zero rows仍保留。

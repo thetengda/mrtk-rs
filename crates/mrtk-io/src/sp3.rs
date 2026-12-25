@@ -83,13 +83,22 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
 }
 
 pub fn read_sp3_str_opt(text: &str, opt: i32) -> Result<Vec<Peph>, MrtkError> {
-    let mut out = Vec::new();
-    let mut time = Gtime::default();
     let mut bfact = [0.0; 2];
     let mut tsys = String::new();
+    read_sp3_str_opt_state(text, opt, &mut bfact, &mut tsys)
+}
+
+fn read_sp3_str_opt_state(
+    text: &str,
+    opt: i32,
+    bfact: &mut [f64; 2],
+    tsys: &mut String,
+) -> Result<Vec<Peph>, MrtkError> {
+    let mut out = Vec::new();
+    let mut time = Gtime::default();
     for line in text.lines() {
         if line.starts_with("%c") {
-            tsys = fixed_str(line, 9, 3).to_string();
+            *tsys = fixed_str(line, 9, 3).to_string();
             continue;
         }
         if line.starts_with("%f") && bfact[0] == 0.0 {
@@ -141,7 +150,7 @@ pub fn read_sp3_str_opt(text: &str, opt: i32) -> Result<Vec<Peph>, MrtkError> {
             } else {
                 Some(clk * 1e-6)
             };
-            let std = sp3_std(line, bfact, 1e-3, 1e-12);
+            let std = sp3_std(line, *bfact, 1e-3, 1e-12);
             out.push(Peph {
                 time,
                 sat,
@@ -170,7 +179,7 @@ pub fn read_sp3_str_opt(text: &str, opt: i32) -> Result<Vec<Peph>, MrtkError> {
                     *outv = val * if j < 3 { 0.1 } else { 1e-10 };
                 }
             }
-            row.vst = sp3_std(line, bfact, 1e-7, 1e-16);
+            row.vst = sp3_std(line, *bfact, 1e-7, 1e-16);
         }
     }
     /* upstream adds an epoch only when at least one row has a nonzero,
@@ -237,6 +246,8 @@ pub fn combine_sp3_rows(rows: &[Peph], opt: i32) -> Vec<Peph> {
 /// this lane.
 pub fn read_sp3_pattern(pattern: &str, opt: i32) -> Vec<Peph> {
     let mut rows = Vec::new();
+    let mut bfact = [0.0; 2];
+    let mut tsys = String::new();
     for path in crate::ionex::expand_path(pattern) {
         let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
             continue;
@@ -256,7 +267,10 @@ pub fn read_sp3_pattern(pattern: &str, opt: i32) -> Vec<Peph> {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        let Ok(mut file_rows) = read_sp3_str_opt(&text, opt) else {
+        /* fidelity: upstream readsp3 keeps bfact/tsys as function-call state
+        across every expanded file. The first nonzero `%f` therefore wins for
+        all later files, and a file without `%c` inherits the prior time system. */
+        let Ok(mut file_rows) = read_sp3_str_opt_state(&text, opt, &mut bfact, &mut tsys) else {
             continue;
         };
         rows.append(&mut file_rows);
