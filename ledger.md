@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## RINEX CLK parser fixed-column/satid fidelity（12-25——task152落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_rinex.c readrnxclk`。
+- 实现内容：`read_clk`现按RINEX version选择epoch/data固定列（<3.04 epoch col8/data col40；>=3.04 col13/col45），用`str2time`/`str2num`等价语义，并通过upstream `satid2no`处理卫星ID。修正QZSS `J01`此前解析为0的缺陷。
+- oracle/证据：`igs15904.clk`首历元G02 clock/std与文件/upstream字段 exact；合成v3.00 `J01` witness确认映射到QZSS首个内部slot sat96。TDD红证据为合成`J01` len=0。原内部unit fixture使用非upstream固定列布局，已改成合法fixed-column witness而不是放宽实现。
+- 边界：仍返回flat per-satellite rows，未实现nav-level wildcard append/index/combpclk/system mask opt；重复epoch合并语义和pclk allocation ABI不适用。`satid2no` trailing blank通过trim模拟C atoi numeric-prefix，尚未覆盖全部怪异空白输入。
+- 验证：`golden_preceph_utest` 5/5 PASS、`cargo test -p mrtk-io` 22 suites / 45 passed / 0 failed、`cargo clippy -p mrtk-io --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## SP3 parser precision/system fidelity（12-25——task151落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_peph.c readsp3h/readsp3b`。
 - 实现内容：`read_sp3`现解析首个`%f` orbit/clock base并按SP3 exponent生成position std(mm→m)与clock std(1e-12s)；`%c` time-system为UTC时epoch转GPST；body blank system按GPS、QZSS `Jxx`按upstream +192映射。

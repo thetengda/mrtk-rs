@@ -1,5 +1,5 @@
 //! fidelity: tests/utest/t_preceph.c — sp3/clk parse parity (epoch counts over upstream data).
-use mrtk_io::clk::read_clk;
+use mrtk_io::clk::{read_clk, read_clk_str};
 use mrtk_io::sp3::read_sp3;
 use std::path::Path;
 
@@ -120,4 +120,38 @@ fn sp3_system_id_contract_matches_b9bf() {
     assert_eq!(v.len(), 2);
     assert_eq!(v[0].sat, 1, "blank system is GPS");
     assert_eq!(v[1].sat, 2);
+}
+
+#[test]
+fn clk_fixed_columns_and_satid_match_b9bf() {
+    let pclk = read_clk(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.clk")
+            .as_path(),
+    )
+    .unwrap();
+    let first_time = pclk[0].time;
+    let row = |sat: i32| {
+        pclk.iter()
+            .find(|p| {
+                p.time.sec == first_time.sec && p.time.frac == first_time.frac && p.sat == sat
+            })
+            .unwrap()
+    };
+    let g02 = row(2);
+    assert!((g02.clock - 2.691084288582e-4).abs() < 1e-18);
+    assert!((g02.std - 1.507490528240e-11).abs() < 1e-23);
+    let text = concat!(
+        "     3.00           C                                       RINEX VERSION / TYPE
+",
+        "END OF HEADER
+",
+        "AS J01  2010 07 01 00 00  0.000000  2    1.000000000000e-04  2.000000000000e-11
+",
+    );
+    let v = read_clk_str(text).unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].sat, 96, "J01 uses upstream satid2no QZSS +192 mapping");
+    assert!((v[0].clock - 1e-4).abs() < 1e-18);
+    assert!((v[0].std - 2e-11).abs() < 1e-23);
 }
