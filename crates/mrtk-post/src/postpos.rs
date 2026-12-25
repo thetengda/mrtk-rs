@@ -803,6 +803,7 @@ fn update_qzssl6e(
 /// above remains the sp3/clk lane.
 fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> {
     use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
+    use mrtk_spp::{pntpos_ext, SatData};
     let obs = &inputs.obs;
     let nav = &inputs.nav;
     let bounded = ts.sec != 0 && te.sec != 0;
@@ -886,7 +887,17 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
             ppp.osb_phase.push((b.sat, b.code1, bm));
         }
     }
-    let opt = SppOptions::default();
+    /* fidelity: pntpos precise-mode override — PPP seeds use IFLC ionosphere
+    (nf>1) plus Saastamoinen tropopause regardless of engine options, with the
+    engine error model and elevation mask. */
+    let opt = SppOptions {
+        elmin: pop.elmin,
+        iono_brdc: !(pop.nf > 1),
+        use_iflc: pop.nf > 1,
+        trop_saas: true,
+        err: pop.err,
+        ..SppOptions::default()
+    };
     let mut out = Vec::new();
     let mut first = true;
     for ep in epochs.values() {
@@ -931,10 +942,13 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
                 var_rs.push(pos.var);
             }
         }
-        /* SPP seed: plain broadcast pntpos. upstream seeds through the
-        SSR-informed chain — first-slice gap registered in ledger; the seed
-        only shifts convergence, not steady state */
+        /* fidelity: upstream seeds PPP through pntpos with opt.sateph
+        (brdc+ssrapc) — satposs inside the seed consumes the same SSR-informed
+        satellite positions/clock as the measurement chain. Mirrored exactly as
+        the precise-orbit lane: broadcast pntpos initializes the state, then
+        pntpos_ext re-solves with externally supplied SSR geometry. */
         let mut spobs: Vec<SppObs> = Vec::new();
+        let mut sd: Vec<SatData> = Vec::new();
         for (i, o) in ppp_obs.iter().enumerate() {
             if o.p[0] == 0.0 || rs[i] == [0.0; 3] {
                 continue;
@@ -955,6 +969,14 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
                 d: o.d[0],
                 lli: o.lli[0],
             });
+            sd.push(SatData {
+                rs: rs[i],
+                rsv: [0.0; 3],
+                dts: dts[i],
+                ddts: 0.0,
+                var: 0.0,
+                ok: true,
+            });
         }
         let dbg = std::env::var("POSTDBG").is_ok();
         let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
@@ -971,8 +993,33 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
                 nav_ssr[0].update
             );
         }
-        let rr0 = spp.rr;
-        let dtr = spp.dtr;
+        let mut xseed = [
+            spp.rr[0], spp.rr[1], spp.rr[2], spp.dtr[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
+        let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
+        let (rr0, dtr) = match pspp {
+            Some(s) => {
+                /* fidelity: pntpos clears and rewrites ssat vs/azel before the
+                positioning engine continues. Isolation evidence: with the
+                correct IFLC seed options this handoff is conservation-neutral
+                on the MADOCA twin; dropping it cost nothing either way, but
+                upstream semantics include it. */
+                for ss in &mut ppp.ssat {
+                    ss.vs = false;
+                    ss.azel_el = 0.0;
+                }
+                for (row, o) in spobs.iter().enumerate() {
+                    if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
+                        continue;
+                    }
+                    let ss = &mut ppp.ssat[(o.sat - 1) as usize];
+                    ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
+                    ss.vs = s.vsat.get(row).copied().unwrap_or(false);
+                }
+                (s.rr, s.dtr)
+            }
+            None => (spp.rr, spp.dtr),
+        };
         for g in &nav.geph {
             if g.sat > 0 && (g.sat as usize) <= mrtk_ppp::ppp::MAXSAT {
                 ppp.glo_fcn[(g.sat - 1) as usize] = g.frq + 8;
