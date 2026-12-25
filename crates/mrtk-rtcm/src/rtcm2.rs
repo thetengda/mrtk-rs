@@ -2,54 +2,10 @@
 //! RTCM ver.2: 6-of-8 encoded bytes, 30-bit parity words, preamble 0x66
 
 use crate::rtcm::Rtcm;
+use mrtk_core::bits::{decode_word, getbits, getbitu};
 use mrtk_core::time::Gtime;
 
 pub const RTCM2PREAMB: u8 = 0x66;
-
-/// fidelity: decode_word — hamming parity over the 30-bit word; a word with
-/// bit30 set is inverted first (the polarity chaining of the 6-of-8 stream)
-pub fn decode_word(word: u32, data: &mut [u8]) -> bool {
-    const HAMMING: [u32; 6] = [
-        0xBB1F3480, 0x5D8F9A40, 0xAEC7CD00, 0x5763E680, 0x6BB1F340, 0x8B7A89C0,
-    ];
-    let mut word = word;
-    if word & 0x40000000 != 0 {
-        word ^= 0x3FFFFFC0;
-    }
-    let mut parity = 0u32;
-    for h in HAMMING {
-        parity <<= 1;
-        let mut w = (word & h) >> 6;
-        while w != 0 {
-            parity ^= w & 1;
-            w >>= 1;
-        }
-    }
-    if parity != word & 0x3F {
-        return false;
-    }
-    for i in 0..3 {
-        data[i] = (word >> (22 - i * 8)) as u8;
-    }
-    true
-}
-
-pub fn getbitu(buff: &[u8], pos: usize, len: usize) -> u32 {
-    let mut v = 0u32;
-    for i in pos..pos + len {
-        v = (v << 1) | ((buff[i / 8] >> (7 - i % 8)) & 1) as u32;
-    }
-    v
-}
-
-pub fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
-    let v = getbitu(buff, pos, len) as i32;
-    if len < 32 && (v >> (len - 1)) & 1 != 0 {
-        v - (1i32 << len)
-    } else {
-        v
-    }
-}
 
 /// fidelity: adjhour — zcnt within the hour against the current time
 fn adjhour(rtcm: &mut Rtcm, zcnt: f64) {

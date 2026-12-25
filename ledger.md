@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## core decode_word centralization（12-25——task149落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/core/mrtk_bits.c:decode_word`。
+- 实现内容：在 `core::bits` 新增 `decode_word` 30-bit hamming parity API，并把 `mrtk-rtcm::rtcm2` 的局部同文实现与 `getbitu/getbits` 局部实现切到core primitives。
+- oracle/证据：upstream C harness用 deterministic xorshift stream采收6个valid words/data bytes和4个invalid words；Rust valid输出、invalid status全部 exact。TDD红证据为 `core::bits::decode_word` unresolved import。切换后 `mrtk-rtcm` 7 suites / 13 passed / 0 failed，说明既有RTCM2 regression未移动。
+- 边界：`decode_word` 的失败路径不承诺data保持原值（upstream同样不写data）；当前仅RTCM2调用面去重，GPS LNAV receiver内部word decoding尚未统一。bitwise CRC/decode API仍不覆盖bit-length CRC变体。
+- 验证：`golden_misc_utest` 5/5 PASS、`cargo test -p mrtk-core` 8 suites / 52 passed / 0 failed、`cargo clippy -p mrtk-core --lib -- -D warnings` PASS、`cargo clippy -p mrtk-rtcm --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## core CRC lane（12-25——task148落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/core/mrtk_bits.c` `rtk_crc32/rtk_crc24q/rtk_crc16`。
 - 实现内容：在 `core::bits` 新增三个byte-wise CRC API。crc32按upstream逐位循环；crc24q/crc16用bitwise等价实现代替upstream查表，初态均为0。

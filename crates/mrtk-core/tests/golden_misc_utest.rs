@@ -1,5 +1,5 @@
 //! fidelity: tests/utest/t_misc.c utest2 — reppath template substitution exact strings.
-use mrtk_core::bits::{crc16, crc24q, crc32, getbits, getbitu, setbits, setbitu};
+use mrtk_core::bits::{crc16, crc24q, crc32, decode_word, getbits, getbitu, setbits, setbitu};
 use mrtk_core::misc::{reppath, reppaths};
 use mrtk_core::time::{epoch2time, Gtime};
 
@@ -124,4 +124,25 @@ fn crc_matches_b9bf_oracle_vectors() {
         (0x0b71cab7, 0x8e3d34, 0x1e96)
     );
     assert_eq!((crc32(&[]), crc24q(&[]), crc16(&[])), (0, 0, 0));
+}
+
+#[test]
+fn decode_word_matches_b9bf_oracle_vectors() {
+    let valid = [
+        (0x34733ac5, [0xd1, 0xcc, 0xeb]),
+        (0x11a22a59, [0x46, 0x88, 0xa9]),
+        (0x1794d35c, [0x5e, 0x53, 0x4d]),
+        (0x33790e50, [0xcd, 0xe4, 0x39]),
+        (0x0dc6597f, [0x37, 0x19, 0x65]),
+        (0x2a68ca48, [0xa9, 0xa3, 0x29]),
+    ];
+    for (word, expected) in valid {
+        let mut data = [0; 3];
+        assert!(decode_word(word, &mut data));
+        assert_eq!(data, expected);
+    }
+    for word in [0x3c88596c, 0x1e8885db, 0x0116017e, 0x0cf06d60] {
+        let mut data = [0xaa; 3];
+        assert!(!decode_word(word, &mut data));
+    }
 }

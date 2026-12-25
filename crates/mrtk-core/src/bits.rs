@@ -93,3 +93,31 @@ pub fn crc16(buff: &[u8]) -> u16 {
     }
     crc
 }
+
+/// fidelity: decode_word — GPS navigation/RTCM2 30-bit hamming parity word.
+/// bit30 polarity inversion is part of the upstream word-chaining contract.
+pub fn decode_word(word: u32, data: &mut [u8]) -> bool {
+    const HAMMING: [u32; 6] = [
+        0xBB1F3480, 0x5D8F9A40, 0xAEC7CD00, 0x5763E680, 0x6BB1F340, 0x8B7A89C0,
+    ];
+    let mut word = word;
+    if word & 0x40000000 != 0 {
+        word ^= 0x3FFFFFC0;
+    }
+    let mut parity = 0u32;
+    for h in HAMMING {
+        parity <<= 1;
+        let mut w = (word & h) >> 6;
+        while w != 0 {
+            parity ^= w & 1;
+            w >>= 1;
+        }
+    }
+    if parity != word & 0x3F {
+        return false;
+    }
+    for (i, out) in data.iter_mut().take(3).enumerate() {
+        *out = (word >> (22 - i * 8)) as u8;
+    }
+    true
+}
