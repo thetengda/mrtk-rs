@@ -873,6 +873,7 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
         thresdop: pop.thresdop,
         correction: pop.correction,
         semicodeless_fact: pop.semicodeless_fact,
+        tidecorr: pop.tidecorr != 0,
         ..PppOptions::default()
     });
     for b in &inputs.bia {
