@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## NovAtel OEM4 navigation/iono/UTC message slice（12-25——task105落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` OEM4 ids 7/8/41/287/723/973。OEM4 `len` 仍为 header+body、CRC32 tail 在 `len` 外；synthetic frame 均按该 wire format 构造并由 upstream C harness 先行验证。
+- 实现内容：RAWEPHEM GPS LNAV subframe decode、GPSEPHEM decoded GPS ephemeris、GLOEPHEMERIS decoded GLONASS ephemeris、IONUTC GPS ionosphere/UTC、RAWWAASFRAME/RAWSBASFRAME SBAS/QZSS L1S raw frame 全部接入 OEM4 dispatch。GLO flags 按 upstream unsigned arithmetic 先组合再转 signed，避免 damaged-message 高位 flags 在 Rust debug overflow。
+- oracle/证据：corpus `oem4/41/287/723` 分别覆盖 RAWEPHEM/RAWWAASFRAME/GLOEPHEMERIS 字段级 upstream oracle；synthetic `oem4/7` 与 `oem4/8` 覆盖 GPSEPHEM/IONUTC，数值由 upstream C harness 采收后写入字段断言。`crash_gloeph_flags_a/b` 现有 fuzz crash corpus 新增 no-panic regression。
+- 边界：OEM4 RANGE、Galileo/QZSS/BDS/NavIC ephemeris/raw-navigation families 仍未移植；RAWSBASFRAME id973 与 RAWWAASFRAME 共用同一 upstream wrapper，无独立正样本。GPSEPHEM/IONUTC 使用 synthetic frame 是因为公开 corpus 缺少 id7/id8，oracle 均由 b9bf C harness 采收，不是 Rust 自证。
+- 验证：`golden_novatel_utest` 14/14 PASS、`golden_decode_negative_utest` 5/5 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **172 suites/560 passed/0 failed/20 ignored**。
+
 ## NovAtel OEM3 dispatch completion + ion/UTC realtime wiring（12-25——task104落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` OEM3 ids 14/16/17/54/65 与 `src/stream/mrtk_rtksvr.c` `update_ionutc`。upstream OEM3 checksum/length 语义延续 task103：`len` 是包含 XOR tail 的完整 frame length，固定长度 payload 的最后 byte 可由 checksum 占用且不参与有效字段。
 - 实现内容：OEM3 REPB GPS LNAV ephemeris、FRMB SBAS raw frame、IONB/UTCB ionosphere/UTC tables、RGED compressed measurement lane 全部按 upstream 移植并接入 dispatch；`Raw`/`Nav` 增加 upstream `ion_*`/`utc_*` 表；rtksvr decoderaw ret=9 按 `update_ionutc` 的 `navsel` 门复制全部 ion/UTC arrays，并递增 `nmsg[index][2]`。

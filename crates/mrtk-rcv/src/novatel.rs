@@ -1,8 +1,9 @@
 //! fidelity: mrtk_rcv_novatel.c — OEM3/OEM4 frame machines and checksum gates,
-//! OEM4 RANGECMPB plus the full OEM3 dispatch surface (RGEB/RGED/REPB/FRMB/
-//! IONB/UTCB), canonical obs-code indices, signal-plan slot arbitration, and
-//! receiver lock-state handling. OEM4 ephemeris, raw-navigation, iono/UTC, and
-//! uncompressed RANGE message families remain explicit coverage gaps.
+//! OEM4 RANGECMPB/RAWEPHEM/GPSEPHEM/GLOEPHEMERIS/IONUTC/SBAS-frame lanes plus
+//! the full OEM3 dispatch surface (RGEB/RGED/REPB/FRMB/IONB/UTCB), canonical
+//! obs-code indices, signal-plan slot arbitration, and receiver lock-state
+//! handling. OEM4 RANGE and Galileo/QZSS/BDS/NavIC navigation families remain
+//! explicit coverage gaps.
 
 use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_rtcm::msm::{code2freq_idx_plan, code2freq_plan, NEXOBS, NFREQ};
@@ -66,7 +67,12 @@ pub fn decode_oem4(raw: &mut Raw) -> i32 {
     }
     let type_ = u16::from_le_bytes([raw.buff[4], raw.buff[5]]);
     match type_ {
+        7 => decode_gpsephemb(raw),
+        8 => decode_ionutcb(raw),
+        41 => decode_rawephemb(raw),
         140 => decode_rangecmpb(raw),
+        287 | 973 => decode_rawwaasframeb(raw),
+        723 => decode_gloephemerisb(raw),
         _ => 0,
     }
 }
@@ -807,6 +813,206 @@ pub fn decode_utcb(raw: &mut Raw) -> i32 {
     ) as f64;
     raw.utc_gps[4] = i4l(&raw.buff[base + 28..]) as f64;
     9
+}
+
+/// fidelity: decode_rawephemb — OEM4 GPS raw LNAV ephemeris (id 41)
+pub fn decode_rawephemb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 102 {
+        return -1;
+    }
+    let prn = u4l(&raw.buff[base..]) as i32;
+    let sat = satno_nov(SYS_GPS, prn);
+    if sat == 0 {
+        return -1;
+    }
+    let Some(mut eph) =
+        mrtk_nav::lnav::decode_frame_eph(&raw.buff[base + 12..base + 102], |week| {
+            mrtk_rtcm::ephdec::adjgpsweek(week, mrtk_rtcm::ephdec::timeget())
+        })
+    else {
+        return -1;
+    };
+    let idx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && eph.iode == raw.nav_eph[idx].iode
+        && eph.iodc == raw.nav_eph[idx].iodc
+    {
+        return 0;
+    }
+    eph.sat = sat;
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_ionutcb — OEM4 GPS ionosphere and UTC parameters (id 8)
+pub fn decode_ionutcb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 108 {
+        return -1;
+    }
+    for i in 0..8 {
+        raw.ion_gps[i] = r8l(&raw.buff[base + i * 8..]);
+    }
+    raw.utc_gps[0] = r8l(&raw.buff[base + 72..]);
+    raw.utc_gps[1] = r8l(&raw.buff[base + 80..]);
+    raw.utc_gps[2] = u4l(&raw.buff[base + 68..]) as f64;
+    raw.utc_gps[3] = u4l(&raw.buff[base + 64..]) as f64;
+    raw.utc_gps[4] = i4l(&raw.buff[base + 96..]) as f64;
+    raw.utc_gps[5] = u4l(&raw.buff[base + 88..]) as f64;
+    raw.utc_gps[6] = u4l(&raw.buff[base + 92..]) as f64;
+    raw.utc_gps[7] = i4l(&raw.buff[base + 100..]) as f64;
+    9
+}
+
+/// fidelity: decode_rawwaasframeb — OEM4 raw SBAS/QZSS L1S frame (ids 287/973)
+pub fn decode_rawwaasframeb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 48 {
+        return -1;
+    }
+    let prn = u4l(&raw.buff[base + 4..]) as i32;
+    if !(120..=158).contains(&prn) && !(183..=191).contains(&prn) {
+        return 0;
+    }
+    let (week, tow) = raw.time.time2gpst();
+    raw.sbs_week = week;
+    raw.sbs_tow = tow as i32;
+    raw.sbs_prn = prn;
+    raw.sbs_band = 0;
+    raw.sbs_msg[..29].copy_from_slice(&raw.buff[base + 12..base + 41]);
+    raw.sbs_msg[28] &= 0xC0;
+    3
+}
+
+/// fidelity: decode_gpsephemb — OEM4 decoded GPS LNAV ephemeris (id 7)
+pub fn decode_gpsephemb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 224 {
+        return -1;
+    }
+    let b = &raw.buff[base..];
+    let prn = u4l(b) as i32;
+    let mut eph = mrtk_nav::eph::Eph {
+        svh: u4l(&b[12..]) as i32,
+        iode: u4l(&b[16..]) as i32,
+        week: u4l(&b[24..]) as i32,
+        ..Default::default()
+    };
+    let iode2 = u4l(&b[20..]) as i32;
+    eph.toes = r8l(&b[32..]);
+    eph.a = r8l(&b[40..]);
+    eph.deln = r8l(&b[48..]);
+    eph.m0 = r8l(&b[56..]);
+    eph.e = r8l(&b[64..]);
+    eph.omg = r8l(&b[72..]);
+    eph.cuc = r8l(&b[80..]);
+    eph.cus = r8l(&b[88..]);
+    eph.crc = r8l(&b[96..]);
+    eph.crs = r8l(&b[104..]);
+    eph.cic = r8l(&b[112..]);
+    eph.cis = r8l(&b[120..]);
+    eph.i0 = r8l(&b[128..]);
+    eph.idot = r8l(&b[136..]);
+    eph.omg0 = r8l(&b[144..]);
+    eph.omgd = r8l(&b[152..]);
+    eph.iodc = u4l(&b[160..]) as i32;
+    let toc = r8l(&b[164..]);
+    eph.tgd[0] = r8l(&b[172..]);
+    eph.f0 = r8l(&b[180..]);
+    eph.f1 = r8l(&b[188..]);
+    eph.f2 = r8l(&b[196..]);
+    eph.code = u4l(&b[204..]) as i32;
+    let ura = r8l(&b[216..]);
+
+    if toc != eph.toes || iode2 != eph.iode {
+        return -1;
+    }
+    let sat = satno_nov(SYS_GPS, prn);
+    if sat == 0 {
+        return 0;
+    }
+    eph.sat = sat;
+    eph.type_ = 0;
+    eph.sva = mrtk_io::rinex_nav::uraindex_pub(if ura <= 0.0 { 6144.0 } else { ura.sqrt() });
+    eph.toe = mrtk_core::time::Gtime::gpst(eph.week, eph.toes);
+    eph.toc = mrtk_core::time::Gtime::gpst(eph.week, toc);
+    eph.ttr = raw.time;
+
+    let idx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && raw.nav_eph[idx].toe.timediff(&eph.toe) == 0.0
+        && raw.nav_eph[idx].iode == eph.iode
+    {
+        return 0;
+    }
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_gloephemerisb — OEM4 decoded GLONASS ephemeris (id 723)
+pub fn decode_gloephemerisb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 144 {
+        return -1;
+    }
+    let b = &raw.buff[base..];
+    let prn = u2l(b) as i32 - 37;
+    let sat = satno_nov(SYS_GLO, prn);
+    if sat == 0 {
+        return -1;
+    }
+    let mut geph = mrtk_nav::eph::Geph {
+        frq: u2l(&b[2..]) as i32 - 7,
+        ..Default::default()
+    };
+    let type_ = b[4] as i32;
+    let week = u2l(&b[6..]) as i32;
+    let tow = (u4l(&b[8..]) as f64 / 1000.0 + 0.5).floor();
+    let toff = u4l(&b[12..]) as f64;
+    geph.iode = (u4l(&b[20..]) & 0x7F) as i32;
+    geph.svh = if u4l(&b[24..]) < 4 { 0 } else { 1 };
+    for i in 0..3 {
+        geph.pos[i] = r8l(&b[28 + i * 8..]);
+        geph.vel[i] = r8l(&b[52 + i * 8..]);
+        geph.acc[i] = r8l(&b[76 + i * 8..]);
+    }
+    geph.taun = r8l(&b[100..]);
+    geph.dtaun = r8l(&b[108..]);
+    geph.gamn = r8l(&b[116..]);
+    let mut tof = u4l(&b[124..]) as f64 - toff;
+    let p = u4l(&b[128..]) & 3;
+    geph.sva = u4l(&b[132..]) as i32;
+    geph.age = u4l(&b[136..]) as i32;
+    let flags = u4l(&b[140..]);
+    geph.flags = (((type_ >= 1) as u32) << 7)
+        .wrapping_add(flags << 2)
+        .wrapping_add(p) as i32;
+    geph.toe = mrtk_core::time::Gtime::gpst(week, tow);
+    tof += (tow / 86400.0).floor() * 86400.0;
+    if tof < tow - 43200.0 {
+        tof += 86400.0;
+    } else if tof > tow + 43200.0 {
+        tof -= 86400.0;
+    }
+    geph.tof = mrtk_core::time::Gtime::gpst(week, tof);
+
+    let idx = (prn - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && (geph.toe.timediff(&raw.nav_geph[idx].toe)).abs() < 1.0
+        && geph.svh == raw.nav_geph[idx].svh
+    {
+        return 0;
+    }
+    geph.sat = sat;
+    raw.nav_geph[idx] = geph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
 }
 
 /// fidelity: decode_oem3 — xor checksum gate then dispatch
