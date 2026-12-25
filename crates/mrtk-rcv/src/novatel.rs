@@ -1,9 +1,8 @@
 //! fidelity: mrtk_rcv_novatel.c — OEM3/OEM4 frame machines and checksum gates,
-//! OEM4 RANGECMPB/RANGE/RAWEPHEM/GPSEPHEM/GLOEPHEMERIS/QZSS-nav/IONUTC/SBAS-frame lanes plus
+//! OEM4 RANGECMPB/RANGE/RAWEPHEM/GPSEPHEM/GLOEPHEMERIS/Galileo-nav/QZSS-nav/IONUTC/SBAS-frame lanes plus
 //! the full OEM3 dispatch surface (RGEB/RGED/REPB/FRMB/IONB/UTCB), canonical
 //! obs-code indices, signal-plan slot arbitration, and receiver lock-state
-//! handling. OEM4 Galileo/BDS/NavIC navigation families remain explicit
-//! coverage gaps.
+//! handling. OEM4 BDS/NavIC navigation families remain explicit coverage gaps.
 
 use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_rtcm::msm::{code2freq_idx_plan, code2freq_plan, NEXOBS, NFREQ};
@@ -74,6 +73,10 @@ pub fn decode_oem4(raw: &mut Raw) -> i32 {
         140 => decode_rangecmpb(raw),
         287 | 973 => decode_rawwaasframeb(raw),
         723 => decode_gloephemerisb(raw),
+        1121 => decode_galclockb(raw),
+        1122 => decode_galephemerisb(raw),
+        1127 => decode_galionob(raw),
+        1309 => decode_galinavephemerisb(raw),
         1330 => decode_qzssrawsubframeb(raw),
         1331 => decode_qzssrawephemb(raw),
         1336 => decode_qzssephemerisb(raw),
@@ -1017,6 +1020,306 @@ pub fn decode_ionutcb(raw: &mut Raw) -> i32 {
     raw.utc_gps[5] = u4l(&raw.buff[base + 88..]) as f64;
     raw.utc_gps[6] = u4l(&raw.buff[base + 92..]) as f64;
     raw.utc_gps[7] = i4l(&raw.buff[base + 100..]) as f64;
+    9
+}
+
+/// fidelity: adjweek — nearest week for a time-of-week against receiver time
+fn adjweek(time: mrtk_core::time::Gtime, tow: f64) -> mrtk_core::time::Gtime {
+    let (week, tow_p) = time.time2gpst();
+    let mut tow = tow;
+    if tow < tow_p - 302400.0 {
+        tow += 604800.0;
+    } else if tow > tow_p + 302400.0 {
+        tow -= 604800.0;
+    }
+    mrtk_core::time::Gtime::gpst(week, tow)
+}
+
+fn take_u1(b: &[u8], p: &mut usize) -> u8 {
+    let v = b[*p];
+    *p += 1;
+    v
+}
+fn take_u2(b: &[u8], p: &mut usize) -> u16 {
+    let v = u2l(&b[*p..]);
+    *p += 2;
+    v
+}
+fn take_u4(b: &[u8], p: &mut usize) -> u32 {
+    let v = u4l(&b[*p..]);
+    *p += 4;
+    v
+}
+fn take_r8(b: &[u8], p: &mut usize) -> f64 {
+    let v = r8l(&b[*p..]);
+    *p += 8;
+    v
+}
+
+fn finish_gal_week(eph: &mut mrtk_nav::eph::Eph, time: mrtk_core::time::Gtime, toc_sec: f64) {
+    let (week, _) = time.time2gpst();
+    eph.week = week; /* gps-week = gal-week */
+    eph.toe = mrtk_core::time::Gtime::gpst(eph.week, eph.toes);
+    let tt = eph.toe.timediff(&time);
+    if tt < -302400.0 {
+        eph.week += 1;
+    } else if tt > 302400.0 {
+        eph.week -= 1;
+    }
+    eph.toe = mrtk_core::time::Gtime::gpst(eph.week, eph.toes);
+    eph.toc = adjweek(time, toc_sec);
+    eph.ttr = time;
+}
+
+/// fidelity: decode_galephemerisb — OEM4 combined Galileo ephemeris (id 1122)
+pub fn decode_galephemerisb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 220 {
+        return -1;
+    }
+    let mut sel_eph = 3; /* 1:I/NAV+2:F/NAV */
+    if raw.opt.contains("-GALINAV") {
+        sel_eph = 1;
+    }
+    if raw.opt.contains("-GALFNAV") {
+        sel_eph = 2;
+    }
+    let b = raw.buff[base..base + 220].to_vec();
+    let mut p = 0usize;
+    let prn = take_u4(&b, &mut p) as i32;
+    let rcv_fnav = take_u4(&b, &mut p) & 1;
+    let _rcv_inav = take_u4(&b, &mut p) & 1;
+    let svh_e1b = (take_u1(&b, &mut p) & 3) as i32;
+    let svh_e5a = (take_u1(&b, &mut p) & 3) as i32;
+    let svh_e5b = (take_u1(&b, &mut p) & 3) as i32;
+    let dvs_e1b = (take_u1(&b, &mut p) & 1) as i32;
+    let dvs_e5a = (take_u1(&b, &mut p) & 1) as i32;
+    let dvs_e5b = (take_u1(&b, &mut p) & 1) as i32;
+    let sva = take_u1(&b, &mut p) as i32;
+    p += 1;
+    let iode = take_u4(&b, &mut p) as i32;
+    let toes = take_u4(&b, &mut p) as f64;
+    let sqrt_a = take_r8(&b, &mut p);
+    let deln = take_r8(&b, &mut p);
+    let m0 = take_r8(&b, &mut p);
+    let ecc = take_r8(&b, &mut p);
+    let omg = take_r8(&b, &mut p);
+    let cuc = take_r8(&b, &mut p);
+    let cus = take_r8(&b, &mut p);
+    let crc = take_r8(&b, &mut p);
+    let crs = take_r8(&b, &mut p);
+    let cic = take_r8(&b, &mut p);
+    let cis = take_r8(&b, &mut p);
+    let i0 = take_r8(&b, &mut p);
+    let idot = take_r8(&b, &mut p);
+    let omg0 = take_r8(&b, &mut p);
+    let omgd = take_r8(&b, &mut p);
+    let toc_fnav = take_u4(&b, &mut p) as f64;
+    let af0_fnav = take_r8(&b, &mut p);
+    let af1_fnav = take_r8(&b, &mut p);
+    let af2_fnav = take_r8(&b, &mut p);
+    let toc_inav = take_u4(&b, &mut p) as f64;
+    let af0_inav = take_r8(&b, &mut p);
+    let af1_inav = take_r8(&b, &mut p);
+    let af2_inav = take_r8(&b, &mut p);
+    let tgd0 = take_r8(&b, &mut p);
+    let tgd1 = take_r8(&b, &mut p);
+
+    let sat = satno_nov(SYS_GAL, prn);
+    if sat == 0 {
+        return -1;
+    }
+    let set = if rcv_fnav != 0 { 1usize } else { 0usize };
+    if (sel_eph & 1) == 0 && set == 0 {
+        return 0;
+    }
+    if (sel_eph & 2) == 0 && set == 1 {
+        return 0;
+    }
+    let mut eph = mrtk_nav::eph::Eph {
+        sat,
+        type_: set as i32,
+        iode,
+        iodc: iode,
+        sva,
+        svh: (svh_e5b << 7)
+            | (dvs_e5b << 6)
+            | (svh_e5a << 4)
+            | (dvs_e5a << 3)
+            | (svh_e1b << 1)
+            | dvs_e1b,
+        code: if set != 0 {
+            (1 << 1) + (1 << 8)
+        } else {
+            (1 << 0) + (1 << 2) + (1 << 9)
+        },
+        a: sqrt_a * sqrt_a,
+        e: ecc,
+        i0,
+        omg0,
+        omg,
+        m0,
+        deln,
+        omgd,
+        idot,
+        crc,
+        crs,
+        cuc,
+        cus,
+        cic,
+        cis,
+        toes,
+        f0: if set != 0 { af0_fnav } else { af0_inav },
+        f1: if set != 0 { af1_fnav } else { af1_inav },
+        f2: if set != 0 { af2_fnav } else { af2_inav },
+        tgd: [tgd0, tgd1, 0.0, 0.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    finish_gal_week(
+        &mut eph,
+        raw.time,
+        if set != 0 { toc_fnav } else { toc_inav },
+    );
+    let idx = (sat - 1) as usize + 231 * set;
+    if !raw.opt.contains("-EPHALL")
+        && eph.iode == raw.nav_eph[idx].iode
+        && eph.toe.timediff(&raw.nav_eph[idx].toe) == 0.0
+        && eph.toc.timediff(&raw.nav_eph[idx].toc) == 0.0
+    {
+        return 0;
+    }
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = set as i32;
+    2
+}
+
+/// fidelity: decode_galinavephemerisb — OEM4 Galileo I/NAV ephemeris (id 1309)
+pub fn decode_galinavephemerisb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 184 {
+        return -1;
+    }
+    let b = raw.buff[base..base + 184].to_vec();
+    let mut p = 0usize;
+    let prn = take_u4(&b, &mut p) as i32;
+    let svh_e5b = (take_u1(&b, &mut p) & 3) as i32;
+    let dvs_e5b = (take_u1(&b, &mut p) & 1) as i32;
+    p += 2;
+    let svh_e1b = (take_u1(&b, &mut p) & 3) as i32;
+    let dvs_e1b = (take_u1(&b, &mut p) & 1) as i32;
+    p += 2;
+    let iode = take_u2(&b, &mut p) as i32;
+    let sva = take_u1(&b, &mut p) as i32;
+    let src_inav = take_u1(&b, &mut p) as i32;
+    let toes = take_u4(&b, &mut p) as f64;
+    let toc_inav = take_u4(&b, &mut p) as f64;
+    let m0 = take_r8(&b, &mut p);
+    let deln = take_r8(&b, &mut p);
+    let ecc = take_r8(&b, &mut p);
+    let sqrt_a = take_r8(&b, &mut p);
+    let i0 = take_r8(&b, &mut p);
+    let idot = take_r8(&b, &mut p);
+    let omg0 = take_r8(&b, &mut p);
+    let omg = take_r8(&b, &mut p);
+    let omgd = take_r8(&b, &mut p);
+    let cuc = take_r8(&b, &mut p);
+    let cus = take_r8(&b, &mut p);
+    let crc = take_r8(&b, &mut p);
+    let crs = take_r8(&b, &mut p);
+    let cic = take_r8(&b, &mut p);
+    let cis = take_r8(&b, &mut p);
+    let f0 = take_r8(&b, &mut p);
+    let f1 = take_r8(&b, &mut p);
+    let f2 = take_r8(&b, &mut p);
+    let tgd0 = take_r8(&b, &mut p);
+    let tgd1 = take_r8(&b, &mut p);
+
+    let sat = satno_nov(SYS_GAL, prn);
+    if sat == 0 {
+        return -1;
+    }
+    let mut eph = mrtk_nav::eph::Eph {
+        sat,
+        type_: 0,
+        iode,
+        iodc: iode,
+        sva,
+        svh: (svh_e5b << 4) | (dvs_e5b << 3) | (svh_e1b << 1) | dvs_e1b,
+        /* fidelity: upstream writes src_inav & 1<<0 + src_inav & 2<<2; C
+        precedence makes the second term src_inav & (2<<2), yielding 513 for
+        src=3. This is reproduced deliberately rather than parenthesized. */
+        code: (src_inav & (1 << 0)) + (src_inav & (2 << 2)) + (1 << 9),
+        a: sqrt_a * sqrt_a,
+        e: ecc,
+        i0,
+        omg0,
+        omg,
+        m0,
+        deln,
+        omgd,
+        idot,
+        crc,
+        crs,
+        cuc,
+        cus,
+        cic,
+        cis,
+        toes,
+        f0,
+        f1,
+        f2,
+        tgd: [tgd0, tgd1, 0.0, 0.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    finish_gal_week(&mut eph, raw.time, toc_inav);
+    /* fidelity: upstream compares the F/NAV bank but writes the I/NAV bank;
+    this asymmetry is preserved and recorded as an upstream defect */
+    let cmp_idx = (sat - 1) as usize + 231;
+    let idx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && eph.iode == raw.nav_eph[cmp_idx].iode
+        && eph.toe.timediff(&raw.nav_eph[cmp_idx].toe) == 0.0
+        && eph.toc.timediff(&raw.nav_eph[cmp_idx].toc) == 0.0
+    {
+        return 0;
+    }
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_galclockb — OEM4 Galileo UTC parameters (id 1121)
+pub fn decode_galclockb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 64 {
+        return -1;
+    }
+    let b = raw.buff[base..base + 64].to_vec();
+    let mut p = 0usize;
+    let a0 = take_r8(&b, &mut p);
+    let a1 = take_r8(&b, &mut p);
+    let dtls = i4l(&b[p..]) as f64;
+    p += 4;
+    let tot = take_u4(&b, &mut p) as f64;
+    let wnt = take_u4(&b, &mut p) as f64;
+    let wnlsf = take_u4(&b, &mut p) as f64;
+    let dn = take_u4(&b, &mut p) as f64;
+    let dtlsf = take_u4(&b, &mut p) as f64;
+    raw.utc_gal = [a0, a1, tot, wnt, dtls, wnlsf, dn, dtlsf];
+    9
+}
+
+/// fidelity: decode_galionob — OEM4 Galileo NeQuick ionosphere coefficients (id 1127)
+pub fn decode_galionob(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 29 {
+        return -1;
+    }
+    for i in 0..3 {
+        raw.ion_gal[i] = r8l(&raw.buff[base + i * 8..]);
+    }
     9
 }
 

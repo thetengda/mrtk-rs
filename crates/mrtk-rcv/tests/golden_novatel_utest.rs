@@ -542,3 +542,97 @@ fn synthetic_qzssrawsubframe_sequence_decodes_ephemeris_ionosphere_and_utc() {
     assert_eq!(raw.utc_qzs[6], 7.0);
     assert_eq!(raw.utc_qzs[7], 18.0);
 }
+
+fn assert_gal_core(eph: &mrtk_nav::eph::Eph) {
+    assert_eq!(eph.sat, 70);
+    assert_eq!(eph.week, 1562);
+    assert_eq!(eph.toes, 518400.0);
+    assert_eq!(eph.a, 26560623.689999997616);
+    assert_eq!(eph.e, 0.0123);
+    assert_eq!(eph.m0, -0.62);
+    assert_eq!(eph.deln, 4.5e-9);
+    assert_eq!(eph.omg0, 2.024);
+    assert_eq!(eph.i0, 0.888);
+    assert_eq!(eph.omg, 0.77);
+    assert_eq!(eph.omgd, -9.1e-9);
+    assert_eq!(eph.idot, 3e-8);
+    assert_eq!(eph.crc, 254.5);
+    assert_eq!(eph.crs, 2.5);
+    assert_eq!(eph.cuc, 2.8e-7);
+    assert_eq!(eph.cus, 4.4e-6);
+    assert_eq!(eph.cic, 7.6e-8);
+    assert_eq!(eph.cis, 1.65e-7);
+    assert_eq!(eph.tgd[0], 1.1e-9);
+    assert_eq!(eph.tgd[1], 2.2e-9);
+}
+
+#[test]
+fn synthetic_galephemerisb_decodes_fnav_ephemeris_bank() {
+    let frame = corpus("oem4/1122");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 2);
+    assert_eq!(raw.ephsat, 70);
+    assert_eq!(raw.ephset, 1);
+    let eph = raw.nav_eph[69 + 231];
+    assert_gal_core(&eph);
+    assert_eq!(eph.type_, 1);
+    assert_eq!(eph.iode, 77);
+    assert_eq!(eph.iodc, 77);
+    assert_eq!(eph.f0, -3.4e-5);
+    assert_eq!(eph.f1, -2e-12);
+    assert_eq!(eph.f2, 1e-15);
+    assert_eq!(eph.sva, 42);
+    assert_eq!(eph.svh, 483);
+    assert_eq!(eph.code, 258);
+}
+
+#[test]
+fn synthetic_galinavephemerisb_decodes_inav_ephemeris() {
+    let frame = corpus("oem4/1309");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 2);
+    assert_eq!(raw.ephsat, 70);
+    assert_eq!(raw.ephset, 0);
+    let eph = raw.nav_eph[69];
+    assert_gal_core(&eph);
+    assert_eq!(eph.type_, 0);
+    assert_eq!(eph.iode, 66);
+    assert_eq!(eph.iodc, 66);
+    assert_eq!(eph.f0, -4.4e-5);
+    assert_eq!(eph.f1, -3e-12);
+    assert_eq!(eph.f2, 2e-15);
+    assert_eq!(eph.sva, 43);
+    assert_eq!(eph.svh, 59);
+    /* fidelity: 513 is upstream's actual C-precedence result, not the
+    parenthesized data-source mask a reader might expect */
+    assert_eq!(eph.code, 513);
+}
+
+#[test]
+fn repeated_galinavephemerisb_keeps_upstream_bank_compare_asymmetry() {
+    let frame = corpus("oem4/1309");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 2);
+    /* upstream compares the empty F/NAV bank but writes I/NAV, so the repeated
+    unchanged message still returns 2; verified directly with the C harness */
+    assert_eq!(feed_oem4(&mut raw, &frame), 2);
+}
+
+#[test]
+fn synthetic_galclockb_decodes_galileo_utc() {
+    let frame = corpus("oem4/1121");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 9);
+    assert_eq!(
+        raw.utc_gal,
+        [1.25e-8, 2.5e-13, 589824.0, 2328.0, 18.0, 2209.0, 7.0, 19.0]
+    );
+}
+
+#[test]
+fn synthetic_galionob_decodes_galileo_ionosphere() {
+    let frame = corpus("oem4/1127");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 9);
+    assert_eq!(raw.ion_gal, [35.0, -10.0, 0.0, 0.0]);
+}

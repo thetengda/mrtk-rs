@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## NovAtel OEM4 Galileo decoded navigation family（12-25——task109落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` ids 1122/1309/1121/1127。
+- 实现内容：GALEPHEMERIS combined I/F-nav decode（含 `-GALINAV/-GALFNAV` selection、F/NAV 独立 bank、week rollover）、GALINAVEPHEMERIS、GALCLOCK UTC、GALIONO NeQuick coefficients。
+- oracle/证据：四个 synthetic scalar-vector corpus frames 均由 upstream C harness 先跑通；ephemeris orbit/clock/health/code fields、ret2 bank/set 与 ret9 ion/UTC tables bitwise matched。重复 GALINAVEPHEMERIS upstream C 输出连续两次 ret2，证明 unchanged suppression 检查的是 F/NAV bank 而写入的是 I/NAV bank；Rust 保留该 upstream defect asymmetry。
+- upstream defect 记录：GALINAVEPHEMERIS `eph.code` 表达式按 C precedence 实际为 `(src & 1) + (src & 8) + 512`，不是读者直觉的 `(src & 1) + ((src & 2) << 2) + 512`；synthetic src=3 upstream/Rust 均为 513。另一个 asymmetry 是 unchanged compare 使用 `sat-1+MAXSAT`，write 使用 `sat-1`。
+- 边界：这些都是 decoded receiver messages，不是 Galileo raw I/NAV/F/NAV bitstream assembly；synthetic scalar vectors不是 receiver capture。GALEPHEMERIS 上游在 `rcv_fnav=1` 时优先 F/NAV，即使 I/NAV 也同时收到。
+- 验证：`golden_novatel_utest` Galileo lanes 5/5 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **173 suites/572 passed/0 failed/20 ignored**。
+
 ## GPS/QZSS LNAV page-18 ion/UTC + OEM4 QZSSRAWSUBFRAME（12-25——task108落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_rcvraw.c` `decode_frame_ion/decode_frame_utc`、`src/data/rcv/mrtk_rcv_septentrio.c` `decode_ionutc/decode_rawca`、`src/data/rcv/mrtk_rcv_novatel.c` id1330。`adj_utcweek` 保留 upstream 的浮点 `utc[3]/256*256` 表达式，而不是“修正”为整数截断；source-derived oracle 证明该表达式影响 WN_LSF rollover 结果。
 - 实现内容：通用 LNAV page-18 ionosphere/UTC bit decode 与 UTC week rollover；SBF GPSRawCA/QZSRawL1CA id4/5 从显式 deferred ret0 升级为 ret9 并写 `ion_gps/utc_gps` 或 `ion_qzs/utc_qzs`；NovAtel QZSSRAWSUBFRAME id1-5 assembly、id3 ephemeris、id4/5 ion/UTC。
