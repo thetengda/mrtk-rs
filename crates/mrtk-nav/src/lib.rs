@@ -8,6 +8,7 @@ pub mod eph;
 pub mod ephclk;
 pub mod exclude;
 pub mod galinav;
+pub mod glostr;
 pub mod peph;
 pub mod pppiono;
 pub mod satpos;

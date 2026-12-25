@@ -1169,6 +1169,7 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
         subframes; upstream decodes them through the same rawca lane as QZS */
         4017 => decode_rawca(raw, SYS_GPS),
         4004 => decode_glonav(raw),
+        4026 => decode_glorawca(raw),
         4027 => decode_measepoch(raw),
         4066 => decode_rawca(raw, SYS_QZS),
         4081 => decode_bdsnav(raw),
@@ -1345,6 +1346,77 @@ fn decode_gpsnav(raw: &mut Raw) -> i32 {
     }
     eph.sat = sat;
     raw.nav_eph[(sat - 1) as usize] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_glorawca — SBF GLORAWCA(4026) GLONASS L1CA/L2CA raw
+/// navigation string. Assembles the 10-byte strings 1-15 per satellite in
+/// raw.subfrm and decodes ephemeris at string 4 through the shared GLONASS
+/// string decoder, whose tb-interval iode is what MADOCA SSR corrections
+/// reference (unlike the GLONav(4004) decoded-block wire field).
+fn decode_glorawca(raw: &mut Raw) -> i32 {
+    if raw.len < 32 {
+        return -1;
+    }
+    let b = raw.buff;
+    let p = 14usize;
+    let svid = u1(&b, p) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 || sys_of_sat(sat) != SYS_GLO {
+        return if svid == 62 { 0 } else { -1 }; /* svid=62: slot unknown */
+    }
+    let prn = sat - 32; /* canonical GLO band 33-59 */
+    if !(1..=24).contains(&prn) {
+        return -1;
+    }
+    if u1(&b, p + 1) == 0 {
+        return 0; /* parity/crc error */
+    }
+    let mut buff = [0u8; 12];
+    for i in 0..3 {
+        let v = u4(&b, p + 6 + 4 * i);
+        setbitu32(&mut buff, 32 * i, 32, v); /* 85 bits */
+    }
+    let m = getbitu1(&buff, 1, 4) as usize;
+    if !(1..=15).contains(&m) {
+        return -1;
+    }
+    /* the string time sits at an unaligned offset of the byte buffer;
+    rust layout: sec i64 LE at 150..158, frac f64 LE at 158..166 */
+    let idx = (sat - 1) as usize;
+    let sec = i64::from_le_bytes(raw.subfrm[idx][150..158].try_into().unwrap());
+    let frac = f64::from_le_bytes(raw.subfrm[idx][158..166].try_into().unwrap());
+    let time = Gtime { sec, frac };
+    if raw.time.timediff(&time).abs() > 30.0 {
+        for byte in raw.subfrm[idx][..40].iter_mut() {
+            *byte = 0;
+        }
+        raw.subfrm[idx][150..158].copy_from_slice(&raw.time.sec.to_le_bytes());
+        raw.subfrm[idx][158..166].copy_from_slice(&raw.time.frac.to_le_bytes());
+    }
+    raw.subfrm[idx][(m - 1) * 10..m * 10].copy_from_slice(&buff[..10]);
+    if m != 4 {
+        return 0;
+    }
+    let frame = raw.subfrm[idx];
+    let (mut geph, _utc) = match mrtk_nav::glostr::decode_glostr(&frame, raw.time) {
+        Some(x) => x,
+        None => return 0,
+    };
+    if geph.sat != sat {
+        return -1;
+    }
+    geph.frq = u1(&b, p + 4) as i32 - 8;
+    let gi = (prn - 1) as usize;
+    if !raw.opt.contains("-EPHALL") {
+        let prev = raw.nav_geph[gi];
+        if geph.iode == prev.iode && geph.svh == prev.svh && geph.toe.timediff(&prev.toe) == 0.0 {
+            return 0;
+        }
+    }
+    raw.nav_geph[gi] = geph;
     raw.ephsat = sat;
     raw.ephset = 0;
     2
