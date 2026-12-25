@@ -1,5 +1,5 @@
 //! fidelity: mrtk_rcv_binex.c — BINEX frame machine (sync/variable length/
-//! xor-or-crc16 parity), record 0x01 ephemeris subrecords 01/02/04/06/14, and
+//! xor-or-crc16 parity), record 0x01 ephemeris subrecords 01/02/03/04/05/06/07/14, and
 //! record 0x7f-05 observation decode with signal-plan slot arbitration. Other
 //! BINEX record families remain unimplemented coverage gaps.
 
@@ -10,6 +10,7 @@ use mrtk_io::NavSys;
 
 #[allow(clippy::approx_constant)]
 const SC2RAD: f64 = 3.1415926535898;
+const P2_31: f64 = 4.656612873077393E-10;
 
 fn u1(p: &[u8]) -> u32 {
     p[0] as u32
@@ -269,6 +270,56 @@ fn decode_bnx_01_02(raw: &mut Raw, buff: &[u8], len: usize) -> i32 {
     2
 }
 
+/// fidelity: decode_bnx_01_03 — SBAS ephemeris subrecord
+#[allow(clippy::field_reassign_with_default)]
+fn decode_bnx_01_03(raw: &mut Raw, buff: &[u8], len: usize) -> i32 {
+    if len < 98 {
+        return -1;
+    }
+    let mut p = 0usize;
+    let prn = u1(&buff[p..]) as i32;
+    p += 1;
+    let week = u2b(&buff[p..]) as i32;
+    p += 2;
+    let tow = u4b(&buff[p..]) as f64;
+    p += 4;
+    let mut seph = mrtk_nav::eph::Seph::default();
+    seph.af0 = r8b(&buff[p..]);
+    p += 8;
+    p += 4; /* tod */
+    let tof = u4b(&buff[p..]) as f64;
+    p += 4;
+    for i in 0..3 {
+        seph.pos[i] = r8b(&buff[p..]) * 1000.0;
+        p += 8;
+        seph.vel[i] = r8b(&buff[p..]) * 1000.0;
+        p += 8;
+        seph.acc[i] = r8b(&buff[p..]) * 1000.0;
+        p += 8;
+    }
+    seph.svh = u1(&buff[p..]) as i32;
+    seph.sva = u1(&buff[p + 1..]) as i32;
+    /* trailing iodn is consumed by upstream but unused in receiver state */
+    let sat = satno(NavSys::Sbs, prn);
+    if sat == 0 {
+        return -1;
+    }
+    seph.sat = sat;
+    seph.t0 = Gtime::gpst(week, tow);
+    seph.tof = adjweek(seph.t0, tof);
+    let idx = (prn - 120) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && raw.nav_seph[idx].t0.timediff(&seph.t0).abs() < 1.0
+        && raw.nav_seph[idx].sva == seph.sva
+    {
+        return 0;
+    }
+    raw.nav_seph[idx] = seph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
 /// fidelity: decode_bnx_01_04 — Galileo ephemeris subrecord
 #[allow(clippy::field_reassign_with_default)]
 fn decode_bnx_01_04(raw: &mut Raw, buff: &[u8], len: usize) -> i32 {
@@ -378,6 +429,92 @@ fn decode_bnx_01_04(raw: &mut Raw, buff: &[u8], len: usize) -> i32 {
     raw.nav_eph[idx] = eph;
     raw.ephsat = sat;
     raw.ephset = set as i32;
+    2
+}
+
+/// fidelity: decode_bnx_01_07 — NavIC/IRNSS ephemeris subrecord
+#[allow(clippy::field_reassign_with_default)]
+fn decode_bnx_01_07(raw: &mut Raw, buff: &[u8], len: usize) -> i32 {
+    if len < 114 {
+        return -1;
+    }
+    let mut p = 0usize;
+    let prn = u1(&buff[p..]) as i32;
+    p += 1;
+    let mut eph = mrtk_nav::eph::Eph::default();
+    eph.week = u2b(&buff[p..]) as i32 + 1024;
+    p += 2;
+    let tow = i4b(&buff[p..]) as f64;
+    p += 4;
+    let toc = i4b(&buff[p..]) as f64;
+    p += 4;
+    eph.toes = i4b(&buff[p..]) as f64;
+    p += 4;
+    eph.f2 = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.f1 = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.f0 = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.deln = r4b(&buff[p..]) as f64 * SC2RAD;
+    p += 4;
+    eph.m0 = r8b(&buff[p..]);
+    p += 8;
+    eph.e = r8b(&buff[p..]);
+    p += 8;
+    let sqrta = r8b(&buff[p..]);
+    p += 8;
+    eph.cic = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.crc = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.cis = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.crs = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.cuc = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.cus = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.omg0 = r8b(&buff[p..]);
+    p += 8;
+    eph.omg = r8b(&buff[p..]);
+    p += 8;
+    eph.i0 = r8b(&buff[p..]);
+    p += 8;
+    eph.omgd = r4b(&buff[p..]) as f64 * SC2RAD;
+    p += 4;
+    eph.idot = r4b(&buff[p..]) as f64 * SC2RAD;
+    p += 4;
+    let flag = u1(&buff[p..]);
+    p += 1;
+    let iodec = u2b(&buff[p..]) as u32;
+    let sat = satno(NavSys::Irn, prn);
+    if sat == 0 {
+        return 0;
+    }
+    eph.sat = sat;
+    eph.type_ = 0;
+    eph.a = sqrta * sqrta;
+    eph.toe = Gtime::gpst(eph.week, eph.toes);
+    eph.toc = adjweek(eph.toe, toc);
+    eph.ttr = adjweek(eph.toe, tow);
+    eph.sva = (flag & 0x0F) as i32;
+    eph.svh = (if flag & 0x10 != 0 { 2 } else { 0 }) + (if flag & 0x20 != 0 { 1 } else { 0 });
+    eph.iode = (iodec & 0xFF) as i32;
+    eph.iodc = eph.iode;
+    eph.tgd[0] = ((iodec >> 8) as u8 as i8) as f64 * P2_31;
+    let idx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && raw.nav_eph[idx].iode == eph.iode
+        && raw.nav_eph[idx].toe.timediff(&eph.toe).abs() < 1.0
+        && raw.nav_eph[idx].toc.timediff(&eph.toc).abs() < 1.0
+    {
+        return 0;
+    }
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
     2
 }
 
@@ -492,6 +629,101 @@ fn decode_bnx_01_14(raw: &mut Raw, buff: &[u8], len: usize) -> i32 {
     raw.nav_eph[idx] = eph;
     raw.ephsat = sat;
     raw.ephset = set as i32;
+    2
+}
+
+/// fidelity: bds_tgd — signed 10-bit TGD decode
+fn bds_tgd(tgd: u32) -> f64 {
+    let tgd = tgd & 0x3FF;
+    if tgd & 0x200 != 0 {
+        -1E-10 * ((!tgd) & 0x1FF) as f64
+    } else {
+        1E-10 * (tgd & 0x1FF) as f64
+    }
+}
+
+/// fidelity: decode_bnx_01_05 — BDS ephemeris subrecord
+#[allow(clippy::field_reassign_with_default)]
+fn decode_bnx_01_05(raw: &mut Raw, buff: &[u8], len: usize) -> i32 {
+    if len < 117 {
+        return -1;
+    }
+    let mut p = 0usize;
+    let prn = u1(&buff[p..]) as i32;
+    p += 1;
+    let mut eph = mrtk_nav::eph::Eph::default();
+    eph.week = u2b(&buff[p..]) as i32;
+    p += 2;
+    let tow = i4b(&buff[p..]) as f64;
+    p += 4;
+    let _toc = i4b(&buff[p..]) as f64;
+    p += 4;
+    eph.toes = i4b(&buff[p..]) as f64;
+    p += 4;
+    eph.f2 = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.f1 = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.f0 = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.deln = r4b(&buff[p..]) as f64 * SC2RAD;
+    p += 4;
+    eph.m0 = r8b(&buff[p..]);
+    p += 8;
+    eph.e = r8b(&buff[p..]);
+    p += 8;
+    let sqrta = r8b(&buff[p..]);
+    p += 8;
+    eph.cic = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.crc = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.cis = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.crs = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.cuc = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.cus = r4b(&buff[p..]) as f64;
+    p += 4;
+    eph.omg0 = r8b(&buff[p..]);
+    p += 8;
+    eph.omg = r8b(&buff[p..]);
+    p += 8;
+    eph.i0 = r8b(&buff[p..]);
+    p += 8;
+    eph.omgd = r4b(&buff[p..]) as f64 * SC2RAD;
+    p += 4;
+    eph.idot = r4b(&buff[p..]) as f64 * SC2RAD;
+    p += 4;
+    let flag1 = u2b(&buff[p..]) as u32;
+    p += 2;
+    let flag2 = u4b(&buff[p..]);
+    let sat = satno(NavSys::Cmp, prn);
+    if sat == 0 {
+        return 0;
+    }
+    eph.sat = sat;
+    eph.type_ = if (6..=58).contains(&prn) { 0 } else { 1 };
+    eph.a = sqrta * sqrta;
+    eph.toe = Gtime::gpst(eph.week + 1356, eph.toes + 14.0);
+    eph.toc = Gtime::gpst(eph.week + 1356, eph.toes + 14.0);
+    eph.ttr = adjweek(eph.toe, tow + 14.0);
+    eph.iodc = ((flag1 >> 1) & 0x1F) as i32;
+    eph.iode = ((flag1 >> 6) & 0x1F) as i32;
+    eph.svh = (flag1 & 1) as i32;
+    eph.sva = (flag2 & 0x0F) as i32;
+    eph.tgd[0] = bds_tgd(flag2 >> 4);
+    eph.tgd[1] = bds_tgd(flag2 >> 14);
+    eph.flag = ((flag1 >> 11) & 0x07) as i32;
+    eph.code = ((flag2 >> 25) & 0x7F) as i32;
+    let idx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL") && raw.nav_eph[idx].toe.timediff(&eph.toe).abs() < 1.0 {
+        return 0;
+    }
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
     2
 }
 
@@ -612,8 +844,11 @@ pub fn decode_bnx(raw: &mut Raw) -> i32 {
             match sub {
                 0x01 => decode_bnx_01_01(raw, &data, dlen),
                 0x02 => decode_bnx_01_02(raw, &data, dlen),
+                0x03 => decode_bnx_01_03(raw, &data, dlen),
                 0x04 => decode_bnx_01_04(raw, &data, dlen),
+                0x05 => decode_bnx_01_05(raw, &data, dlen),
                 0x06 => decode_bnx_01_06(raw, &data, dlen),
+                0x07 => decode_bnx_01_07(raw, &data, dlen),
                 0x14 => decode_bnx_01_14(raw, &data, dlen),
                 _ => 0,
             }

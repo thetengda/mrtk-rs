@@ -146,6 +146,8 @@ pub struct Raw {
     pub nav_eph: Vec<mrtk_nav::eph::Eph>,
     /// fidelity: raw->nav.geph — GLONASS ephemeris store indexed prn-1
     pub nav_geph: Vec<mrtk_nav::eph::Geph>,
+    /// fidelity: raw->nav.seph — SBAS ephemeris store indexed prn-120
+    pub nav_seph: Vec<mrtk_nav::eph::Seph>,
     /// fidelity: raw->nav.glo_fcn — GLONASS frequency channel+8 by PRN
     pub glo_fcn: [u8; 27],
     /// fidelity: raw->nav ionosphere/UTC parameter tables
@@ -225,6 +227,7 @@ impl Default for Raw {
             l6frame: [0; 250],
             nav_eph: vec![eph0; 231 * 4],
             nav_geph: vec![geph0; 27 * 2],
+            nav_seph: vec![mrtk_nav::eph::Seph::default(); 39 * 2],
             glo_fcn: [0; 27],
             ion_gps: [0.0; 8],
             ion_gal: [0.0; 4],

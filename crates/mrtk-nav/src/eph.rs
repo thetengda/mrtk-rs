@@ -72,6 +72,21 @@ pub struct Geph {
     pub dtaun: f64,
 }
 
+/// SBAS ephemeris. fidelity: seph_t
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Seph {
+    pub sat: i32,
+    pub t0: Gtime,
+    pub tof: Gtime,
+    pub sva: i32,
+    pub svh: i32,
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub acc: [f64; 3],
+    pub af0: f64,
+    pub af1: f64,
+}
+
 #[derive(Debug, Default)]
 pub struct Nav {
     pub ion_gps: [f64; 8],

@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## BINEX record0x01 decoded-navigation subrecord completion（12-25——task125落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_binex.c` record0x01 subrecord switch。上游 cases为00/01/02/03/04/05/06/07/14；00本身是 unsupported stub return0。
+- 实现内容：补齐 subrecord03 SBAS ephemeris、05 BDS ephemeris、07 NavIC/IRNSS ephemeris；`mrtk-nav::eph::Seph`按 upstream `seph_t` 1:1落地，`Raw.nav_seph`按 upstream `NSATSBS*2` storage ABI落地。BDS lane包含 signed10-bit TGD、BDT week+1356/toes+14 GPST conversion、D1/D2 type、URA/health/nav-type/message-source flags、toe-only dedupe；NavIC lane包含 IRNSS week+1024、health bit composition、iodec low8 IODE/IODC、high8 signed TGD×upstream decimal `P2_31`、iode+toe+toc dedupe。SBAS lane包含 per-axis pos/vel/acc interleaved km→m、t0/tof、URA/health、t0+sva dedupe。
+- oracle/证据：构造 upstream-valid BINEX transport frames（record0x01/subrecords03/05/07、xor checksum），用 upstream C harness在 b9bf/`NFREQ=5/NEXOBS=5` ABI采收 oracle。Rust byte-feed后 BDS sat111与 NavIC sat169 ephemeris全部打印字段 exact-match，含 SC2RAD angular fields、TGD quantization、week/time conversion、flags/type/code；SBAS sat183 ephemeris全部打印字段 exact-match，含 pos/vel/acc/af0/t0/tof。TDD红证据：05/07实现前事件输出为空；03实现前 Rust Raw ABI甚至没有 `nav_seph` 字段（compile-fail red）。
+- upstream quirk/边界：BDS upstream读取 `toc`但计算 `eph.toc`时仍用 `toes`而不是 `toc`，Rust镜像；SBAS upstream读取 `tod/iodn`但不用于 receiver state，Rust只消费 wire layout/明确记录；SBAS `af1`保持 zero-default。subrecord00 unsupported return0在 Rust现有 default no-event path语义一致，没有独立 decoder函数。该 entry闭合的是 record0x01 decoded-navigation switch surface，不代表 BINEX 0x02/0x7e/其他 record families或 malformed/negative paths已完整。
+- 验证：`golden_binex_stream_utest` 4/4 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 18 suites / 89 passed / 0 failed、`cargo test -p mrtk-nav -- --test-threads=4` 12 suites / 23 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 176 suites / 606 passed / 0 failed / 20 ignored。
+
 ## BINEX GLONASS 0x01-02 ephemeris lane（12-25——task124落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_binex.c` `decode_bnx_01_02`；真实 tracked replay stream `upstream_replay/work349/0627349AB.bnx`。
 - 实现内容：补齐 BINEX record0x01 subrecord02 GLONASS ephemeris：PRN/day/tod/taun/gamn/tof、km→m位置速度加速度、extended SVH low bits、frequency channel、age、leap/tau_gps wire consumption、GLONASS UTC day adjustment到GPST、`fmod(tod,86400)/900+0.5` IODE、toe+svh dedupe、ret2。关键 wire layout是每轴 `pos/vel/acc` interleaved，不是 pos数组、vel数组、acc数组三段；tod后先 taun/gamn 再有 tof。

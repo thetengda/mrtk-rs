@@ -161,3 +161,106 @@ fn binex_stream_decodes_all_epochs_and_nav_subrecords() {
     assert!(raw.nav_eph.iter().any(|e| e.sat == 96 && e.iode == 5));
     assert!(raw.nav_eph.iter().any(|e| e.sat == 30 && e.iode == 0));
 }
+
+#[test]
+fn binex_bds_irn_ephemeris_match_b9bf_oracle() {
+    let data = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/bnx0507.bin"
+    ))
+    .unwrap();
+    let mut raw = Raw::default();
+    let mut events = Vec::new();
+    let mut bc = 0usize;
+    for &b in &data {
+        bc += 1;
+        if input_raw(&mut raw, STRFMT_BINEX, b) == 2 {
+            events.push((bc, raw.ephset, raw.nav_eph[(raw.ephsat - 1) as usize]));
+        }
+    }
+    let mut lines = String::new();
+    for (bc, set, e) in events {
+        lines.push_str(&format!(
+            "bc={bc} sat={} set={set} iode={} iodc={} svh={} sva={} week={} toe={:.12} toc={:.12} ttr={:.12} A={:.12} e={} i0={} OMG0={} omg={} M0={} deln={} OMGd={} idot={} crc={} crs={} cuc={} cus={} cic={} cis={} af0={} af1={} af2={} tgd0={} tgd1={} flag={} code={} fit={:.1} type={}\n",
+            e.sat,
+            e.iode,
+            e.iodc,
+            e.svh,
+            e.sva,
+            e.week,
+            gpst(e.toe),
+            gpst(e.toc),
+            gpst(e.ttr),
+            e.a,
+            c_e15(e.e),
+            c_e15(e.i0),
+            c_e15(e.omg0),
+            c_e15(e.omg),
+            c_e15(e.m0),
+            c_e15(e.deln),
+            c_e15(e.omgd),
+            c_e15(e.idot),
+            c_e15(e.crc),
+            c_e15(e.crs),
+            c_e15(e.cuc),
+            c_e15(e.cus),
+            c_e15(e.cic),
+            c_e15(e.cis),
+            c_e15(e.f0),
+            c_e15(e.f1),
+            c_e15(e.f2),
+            c_e15(e.tgd[0]),
+            c_e15(e.tgd[1]),
+            e.flag,
+            e.code,
+            e.fit,
+            e.type_
+        ));
+    }
+    let oracle = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/bnx0507_b9bf_oracle.txt"
+    ))
+    .unwrap();
+    assert_eq!(lines, oracle);
+}
+
+#[test]
+fn binex_sbas_ephemeris_matches_b9bf_oracle() {
+    let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/bnx03.bin")).unwrap();
+    let mut raw = Raw::default();
+    let mut lines = String::new();
+    let mut bc = 0usize;
+    for &b in &data {
+        bc += 1;
+        if input_raw(&mut raw, STRFMT_BINEX, b) == 2 {
+            let e = raw.nav_seph[0];
+            lines.push_str(&format!(
+                "bc={bc} sat={} set={} svh={} sva={} t0={:.12} tof={:.12} pos0={:.12} pos1={:.12} pos2={:.12} vel0={} vel1={} vel2={} acc0={} acc1={} acc2={} af0={} af1={}\n",
+                e.sat,
+                raw.ephset,
+                e.svh,
+                e.sva,
+                gpst(e.t0),
+                gpst(e.tof),
+                e.pos[0],
+                e.pos[1],
+                e.pos[2],
+                c_e15(e.vel[0]),
+                c_e15(e.vel[1]),
+                c_e15(e.vel[2]),
+                c_e15(e.acc[0]),
+                c_e15(e.acc[1]),
+                c_e15(e.acc[2]),
+                c_e15(e.af0),
+                c_e15(e.af1)
+            ));
+        }
+    }
+    let oracle = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/bnx03_b9bf_oracle.txt"
+    ))
+    .unwrap();
+    assert_eq!(lines, oracle);
+}
