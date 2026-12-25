@@ -181,3 +181,91 @@ fn cres_bin94_ionutc_matches_b9bf_oracle() {
     .unwrap();
     assert_eq!(events, oracle);
 }
+
+#[test]
+fn cres_bin65_bin66_glonass_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/cres_glo.bin",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut raw = Raw::default();
+    raw.opt.push_str(" -ENAGLO ");
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &byte in &bytes {
+        bc += 1;
+        match input_cres(&mut raw, byte) {
+            1 => {
+                events.push_str(&format!(
+                    "bc={bc} ret=1 time={:.12} n={}\n",
+                    gpst(raw.time),
+                    raw.obs.n
+                ));
+                for d in raw.obs.data.iter().take(raw.obs.n) {
+                    events.push_str(&format!(" obs sat={} P=", d.sat));
+                    for v in d.p.iter().take(5).copied() {
+                        events.push_str(&format!(" {v:.6}"));
+                    }
+                    events.push_str(" L=");
+                    for v in d.l.iter().take(5).copied() {
+                        events.push_str(&format!(" {v:.6}"));
+                    }
+                    events.push_str(" D=");
+                    for v in d.d.iter().take(5).copied() {
+                        events.push_str(&format!(" {v:.6}"));
+                    }
+                    events.push_str(" SNR=");
+                    for v in d.snr.iter().take(5).copied() {
+                        events.push_str(&format!(" {v}"));
+                    }
+                    events.push_str(" LLI=");
+                    for v in d.lli.iter().take(5).copied() {
+                        events.push_str(&format!(" {v}"));
+                    }
+                    events.push_str(" code=");
+                    for v in d.code.iter().take(5).copied() {
+                        events.push_str(&format!(" {v}"));
+                    }
+                    events.push('\n');
+                }
+            }
+            2 => {
+                let prn = raw.ephsat - 32;
+                let e = &raw.nav_geph[(prn - 1) as usize];
+                events.push_str(&format!(
+                    "bc={bc} ret=2 glo sat={} set={} iode={} frq={} svh={} flags={} sva={} age={} toe={:.12} tof={:.12} pos0={:.12} pos1={:.12} pos2={:.12} vel0={} vel1={} vel2={} acc0={} acc1={} acc2={} taun={} gamn={} dtaun={}\n",
+                    e.sat,
+                    raw.ephset,
+                    e.iode,
+                    e.frq,
+                    e.svh,
+                    e.flags,
+                    e.sva,
+                    e.age,
+                    gpst(e.toe),
+                    gpst(e.tof),
+                    e.pos[0],
+                    e.pos[1],
+                    e.pos[2],
+                    c_e15(e.vel[0]),
+                    c_e15(e.vel[1]),
+                    c_e15(e.vel[2]),
+                    c_e15(e.acc[0]),
+                    c_e15(e.acc[1]),
+                    c_e15(e.acc[2]),
+                    c_e15(e.taun),
+                    c_e15(e.gamn),
+                    c_e15(e.dtaun)
+                ));
+            }
+            _ => {}
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/cres_glo_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}

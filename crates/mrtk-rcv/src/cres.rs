@@ -1,10 +1,12 @@
-//! fidelity: mrtk_rcv_crescent.c bin 76 lane — $BIN frame sync, checksum,
-//! decode_cresraw2 dual-frequency raw (L1C/A + L2P) with per-band signal-plan
-//! slot assignment. Other crescent message types land with the receiver lane
+//! fidelity: mrtk_rcv_crescent.c — $BIN frame sync/checksum plus bin1/65/66/
+//! 76/80/94/95/96 decode lanes. bin76 carries dual-frequency GPS raw with
+//! per-band signal-plan slot assignment; bin65/66 carry GLONASS ephemeris/raw.
 
 use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
-use mrtk_rtcm::msm::{code2freq_idx_plan, sigplan_default, SigPlan, CLIGHT, SNR_UNIT};
+use mrtk_rtcm::msm::{
+    code2freq_idx_plan, code2freq_plan, sigplan_default, SigPlan, CLIGHT, SNR_UNIT, SYS_GLO,
+};
 
 pub const FREQ1: f64 = 1.57542E9;
 pub const FREQ2: f64 = 1.22760E9;
@@ -117,8 +119,7 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
         };
         let sc = w1 >> 24;
         if raw.time.sec != 0 {
-            lli[0] =
-                ((sc as u8).wrapping_sub(raw.lockt[(sat - 1) as usize][0] as u8) as i32 > 0) as i32;
+            lli[0] = (sc as i32 - (raw.lockt[(sat - 1) as usize][0] as u8) as i32 > 0) as i32;
         }
         lli[0] |= if (w1 >> 12) & 7 != 0 { 2 } else { 0 };
         raw.lockt[(sat - 1) as usize][0] = sc as u8 as f64;
@@ -128,7 +129,7 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
         }
         pr[0] = pr1 + (w3 & 0xFFFF) as f64 / 256.0;
         cp[0] = (pr[0] * freq[0] / CLIGHT / 8192.0).floor() * 8192.0;
-        cp[0] += (((w2 & 0xFE000000) as u64) + (((w3 & 0xFFFF0000) >> 7) as u64)) as f64 / 524288.0;
+        cp[0] += (w2 & 0xFE000000).wrapping_add((w3 & 0xFFFF0000) >> 7) as f64 / 524288.0;
         if cp[0] - pr[0] * freq[0] / CLIGHT < -4096.0 {
             cp[0] += 8192.0;
         } else if cp[0] - pr[0] * freq[0] / CLIGHT > 4096.0 {
@@ -146,8 +147,7 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
             };
             let sc = w1 >> 24;
             if raw.time.sec == 0 {
-                lli[1] = ((sc as u8).wrapping_sub(raw.lockt[(sat - 1) as usize][1] as u8) as i32
-                    > 0) as i32;
+                lli[1] = (sc as i32 - (raw.lockt[(sat - 1) as usize][1] as u8) as i32 > 0) as i32;
             }
             lli[1] |= if (w1 >> 12) & 7 != 0 { 2 } else { 0 };
             raw.lockt[(sat - 1) as usize][1] = sc as u8 as f64;
@@ -164,8 +164,7 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
                     pr[1] -= 256.0;
                 }
                 cp[1] = (pr[1] * freq[1] / CLIGHT / 8192.0).floor() * 8192.0;
-                cp[1] += (((w2 & 0xFE000000) as u64) + (((w3 & 0xFFFF0000) >> 7) as u64)) as f64
-                    / 524288.0;
+                cp[1] += (w2 & 0xFE000000).wrapping_add((w3 & 0xFFFF0000) >> 7) as f64 / 524288.0;
                 if cp[1] - pr[1] * freq[1] / CLIGHT < -4096.0 {
                     cp[1] += 8192.0;
                 } else if cp[1] - pr[1] * freq[1] / CLIGHT > 4096.0 {
@@ -201,7 +200,7 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
             } else {
                 cp[j] - toff * freq[j] / CLIGHT
             };
-            d.d[f] = -dop[j];
+            d.d[f] = (-(dop[j] as f32)) as f64;
             d.snr[f] = (snr[j] / SNR_UNIT + 0.5) as u16;
             d.lli[f] = lli[j] as u8;
             d.code[f] = codes[j];
@@ -327,6 +326,206 @@ fn decode_creseph(raw: &mut Raw) -> i32 {
     2
 }
 
+/// fidelity: sat2freq for the GLONASS raw lane — ephemeris frequency channel
+/// first, then raw->nav.glo_fcn; no channel means the upstream zero-frequency
+/// sentinel path rather than inventing a default.
+fn sat2freq_cres(raw: &Raw, sat: i32, code: u8) -> f64 {
+    let prn = sat - 32;
+    let fcn = if let Some(geph) = raw.nav_geph.iter().find(|g| g.sat == sat) {
+        geph.frq
+    } else if (1..=27).contains(&prn) && raw.glo_fcn[(prn - 1) as usize] > 0 {
+        raw.glo_fcn[(prn - 1) as usize] as i32 - 8
+    } else {
+        return 0.0;
+    };
+    code2freq_plan(SYS_GLO, code, fcn, &raw.sigplan)
+}
+
+/// fidelity: decode_cresgloraw — bin 66 GLONASS raw phase and code. The L2
+/// LLI `!raw->time.sec` condition is an upstream inversion and is mirrored.
+fn decode_cresgloraw(raw: &mut Raw) -> i32 {
+    if !raw.opt.contains("-ENAGLO") {
+        return 0;
+    }
+    if raw.len != 364 {
+        return -1;
+    }
+    let buff = raw.buff[..raw.len].to_vec();
+    let tow = r8(&buff, 8);
+    let week = u2(&buff, 16) as i32;
+    let tows = (tow * 1000.0 + 0.5).floor() / 1000.0;
+    let time = Gtime::gpst(week, tows);
+    let mut toff = 0.0;
+    if raw.opt.contains("-TTCORR") {
+        toff = CLIGHT * (tows - tow);
+    }
+    let mut n = 0usize;
+    if time.timediff(&raw.time).abs() < 1e-9 {
+        n = raw.obs.n;
+    }
+    let mut obs = std::mem::take(&mut raw.obs);
+    for i in 0..12usize {
+        if n >= MAXOBS {
+            break;
+        }
+        let word1 = u4(&buff, 24 + 288 + 4 * i);
+        let prn = (word1 & 0xFF) as i32;
+        if prn == 0 {
+            continue;
+        }
+        let sat = mrtk_rtcm::msm::satno_of(SYS_GLO, prn);
+        if sat == 0 {
+            continue;
+        }
+        let pr1 = ((word1 >> 13) as f64) * 256.0;
+        let mut freq = [0.0; 2];
+        let mut pr = [0.0; 2];
+        let mut cp = [0.0; 2];
+        let mut dop = [0.0; 2];
+        let mut snr = [0.0; 2];
+        let mut lli = [0i32; 2];
+        freq[0] = sat2freq_cres(raw, sat, 1);
+        freq[1] = sat2freq_cres(raw, sat, CODE_L2P);
+        for j in 0..2usize {
+            let base = 24 + 144 * j + 12 * i;
+            let w1 = u4(&buff, base);
+            let w2 = u4(&buff, base + 4);
+            let w3 = u4(&buff, base + 8);
+            let sn = w1 & 0xFFF;
+            snr[j] = if sn == 0 {
+                0.0
+            } else {
+                let scale = if j == 0 { 0.1024 } else { 0.1164 };
+                10.0 * (scale * sn as f64).log10() + 30.0
+            };
+            let sc = w1 >> 24;
+            if j == 0 && raw.time.sec != 0 {
+                lli[j] = (sc as i32 - (raw.lockt[(sat - 1) as usize][j] as u8) as i32 > 0) as i32;
+            }
+            if j == 1 && raw.time.sec == 0 {
+                lli[j] = (sc as i32 - (raw.lockt[(sat - 1) as usize][j] as u8) as i32 > 0) as i32;
+            }
+            lli[j] |= if (w1 >> 12) & 7 != 0 { 2 } else { 0 };
+            raw.lockt[(sat - 1) as usize][j] = sc as f64;
+            dop[j] = ((w2 >> 1) & 0x7FFFFF) as f64 / 512.0;
+            if (w2 >> 24) & 1 != 0 {
+                dop[j] = -dop[j];
+            }
+            pr[j] = (w3 & 0xFFFF) as f64 / 256.0;
+            if j == 0 {
+                pr[j] += pr1;
+            } else if pr[j] != 0.0 {
+                pr[j] += pr1;
+                if pr[j] - pr[0] < -128.0 {
+                    pr[j] += 256.0;
+                } else if pr[j] - pr[0] > 128.0 {
+                    pr[j] -= 256.0;
+                }
+            } else {
+                cp[j] = 0.0;
+                continue;
+            }
+            cp[j] = (pr[j] * freq[j] / CLIGHT / 8192.0).floor() * 8192.0;
+            cp[j] += (w2 & 0xFE000000).wrapping_add((w3 & 0xFFFF0000) >> 7) as f64 / 524288.0;
+            if cp[j] - pr[j] * freq[j] / CLIGHT < -4096.0 {
+                cp[j] += 8192.0;
+            } else if cp[j] - pr[j] * freq[j] / CLIGHT > 4096.0 {
+                cp[j] -= 8192.0;
+            }
+        }
+        let d = &mut obs.data[n];
+        d.time = time;
+        d.sat = sat;
+        for j in 0..NFREQ {
+            d.l[j] = 0.0;
+            d.p[j] = 0.0;
+            d.d[j] = 0.0;
+            d.snr[j] = 0;
+            d.lli[j] = 0;
+            d.code[j] = CODE_NONE;
+        }
+        for j in 0..2usize {
+            let code = if j == 0 { 1 } else { CODE_L2P };
+            let f = code2freq_idx_plan(SYS_GLO, code, &raw.sigplan);
+            if f < 0 || f as usize >= NFREQ {
+                continue;
+            }
+            let f = f as usize;
+            d.p[f] = if pr[j] == 0.0 { 0.0 } else { pr[j] - toff };
+            d.l[f] = if cp[j] == 0.0 {
+                0.0
+            } else {
+                cp[j] - toff * freq[j] / CLIGHT
+            };
+            d.d[f] = (-(dop[j] as f32)) as f64;
+            d.snr[f] = (snr[j] / SNR_UNIT + 0.5) as u16;
+            d.lli[f] = lli[j] as u8;
+            d.code[f] = code;
+        }
+        n += 1;
+    }
+    obs.n = n;
+    raw.obs = obs;
+    raw.time = time;
+    1
+}
+
+/// fidelity: decode_cresgloeph — bin 65 five GLONASS strings, receiver
+/// 4-byte group byte reversal and IODE-only unchanged suppression.
+fn decode_cresgloeph(raw: &mut Raw) -> i32 {
+    if !raw.opt.contains("-ENAGLO") {
+        return 0;
+    }
+    let b = raw.buff;
+    let prn = b[8] as i32;
+    let frq = b[9] as i32 - 8;
+    if !(1..=24).contains(&prn) {
+        return -1;
+    }
+    let sat = 32 + prn;
+    let idx = (sat - 1) as usize;
+    let mut pos = 16usize;
+    for _i in 0..5usize {
+        let mut string = [0u8; 12];
+        for j in 0..3usize {
+            for k in 0..4usize {
+                string[j * 4 + (3 - k)] = b[pos];
+                pos += 1;
+            }
+        }
+        let no = crate::mcssr::getbitu(&string, 1, 4) as usize;
+        if !(1..=5).contains(&no) {
+            return -1;
+        }
+        raw.subfrm[idx][(no - 1) * 10..no * 10].copy_from_slice(&string[..10]);
+    }
+    let subframe = raw.subfrm[idx];
+    let Some(mut geph) = mrtk_nav::glostr::decode_glostr_eph(&subframe, raw.time) else {
+        return -1;
+    };
+    if geph.sat != sat {
+        return -1;
+    }
+    geph.frq = frq;
+    if !raw.opt.contains("-EPHALL") && geph.iode == raw.nav_geph[(prn - 1) as usize].iode {
+        return 0;
+    }
+    raw.nav_geph[(prn - 1) as usize] = geph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_crespos — bin 1 receiver position/velocity is trace-only
+/// upstream; it mutates no raw state and produces no event.
+fn decode_crespos(raw: &Raw) -> i32 {
+    if raw.len != 64 {
+        -1
+    } else {
+        0
+    }
+}
+
 /// fidelity: decode_cresionutc — bin 94 decoded GPS ionosphere/UTC scalars.
 fn decode_cresionutc(raw: &mut Raw) -> i32 {
     if raw.len != 108 {
@@ -386,6 +585,9 @@ fn decode_cres(raw: &mut Raw) -> i32 {
     }
     let type_ = u2(&raw.buff, 4);
     match type_ {
+        1 => decode_crespos(raw),
+        65 => decode_cresgloeph(raw),
+        66 => decode_cresgloraw(raw),
         76 => decode_cresraw2(raw),
         80 => decode_creswaas(raw),
         94 => decode_cresionutc(raw),
