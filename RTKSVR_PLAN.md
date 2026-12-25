@@ -161,8 +161,8 @@
 - upstream `outnmea_rmc/outnmea_gga` 移植到 `mrtk-post`：UTC rollover、deg2dms carry、RMC mode/velocity-direction memory、GGA quality inverse mapping、embedded geoid height、checksum/CRLF 与 `SOLQ_NONE` empty sentences 均按 upstream；direct C probe oracle 的 valid/empty 四句子字符串级一致
 - rtksvr `writesol` 现按 per-stream `SolOpt.posf` 分发：NMEA stream 输出 RMC+GGA 主句并 suppress header，LLH stream 守恒；`nmeaintv[0]`/`maxsolstd`/`clasrefid` 主路径接通；PPP-RTK successful solution 从 current correction channel(s) 编码 `sol.refid`
 - 验证：rtksvr seam red-green 证明实现前 NMEA stream 仍输出 LLH、落地后两主句与 upstream direct oracle byte-identical；aligned raw replay regression 守恒
-- boundary：extended `outsolexs` GSA/GSV、SOLF_STAT、monitor、XYZ/ENU、postprocessing NMEA writer 与 external geoid-file wiring 仍未落地；本刀只为 2ch upstream NMEA oracle 提供 primary sentence substrate
-- 剩余队列中的 “NMEA” 此后特指 extended GSA/GSV/stat/output management，不再包含 RMC/GGA primary lane
+- boundary：SOLF_STAT、monitor、XYZ/ENU、postprocessing NMEA writer 与 external geoid-file wiring 仍未落地；extended `outsolexs` GSA/GSV 已由 task93 收口（见 P3 第2项）；本刀只为 2ch upstream NMEA oracle 提供 primary sentence substrate
+- 剩余队列中的 “NMEA” 此后特指 stat/output management 面，不再包含 RMC/GGA primary 与 extended GSA/GSV lanes
 
 
 **full-hour official 2ch matrix（12-24——task78 落地）**：
@@ -176,7 +176,7 @@
 - upstream baseline 入库：commit `62f07aa` 5/5 PASS，rtkrcv lane 131.79s；输出 3594 GGA，`T=60300/60600/60900` 三事件均 0 single+missing 且 refix；压缩 oracle 与详细 hash 在 `crates/mrtk-rtksvr/tests/data/clas239_full/sf1gap_upstream_matrix_oracle.txt`
 - Rust execution PASS in 135.12s：生成 fixture hash 与 upstream-style artifact 完全一致，输出 3594 rows/quality-keyed epochs，official line gate 2700 与 recovery gate 全过；执行证据在 `crates/mrtk-rtksvr/tests/data/clas239_full/sf1gap_matrix_execution_2026-12-24.txt`
 - direct comparison：RMC+GGA keyed rows 7188/7188 全覆盖，RMC speed 3594/3594 exact；quality 3557/3594、nsat 3563/3594、correction age 3564/3594 exact；164205 后三项均 1076/1076 exact。残余集中在 `::+2400` catch-up transition（164130-164207），不是本矩阵定罪对象
-- boundary：本项是 integration-matrix 广度，不声称 correction-input scheduler parity；extended GSA/GSV 未落地，比较仅限 RMC/GGA primary output；release x10 成本下继续 `#[ignore]`
+- boundary：本项是 integration-matrix 广度，不声称 correction-input scheduler parity；official gates 比较仅限 RMC/GGA primary output（extended GSA/GSV 已由 task93 落地但未纳入 official gates）；release x10 成本下继续 `#[ignore]`
 
 **realtime 2ch union row ordering（12-24——task77 落地）**：
 - upstream merge-mode `ddres` 按 raw rover observation array 顺序扫描 reference/member；两个 channel 的 zdres residual 以同一 raw index 寻址，correction 缺失只是 invalid zero row。solution `ns` scan 只计数、顺序不影响数量，但 reference tie、member row permutation 与 filter arithmetic 都依赖 raw ordering
@@ -516,7 +516,7 @@
 
 ### P3——输出管理+console 功能面
 1. `.stat` 输出+upstream `INT_SWAP_STAT=86400s` 日切档：PPP-RTK lifecycle/state records/`$SAT` first slices 与 `rtkrcv_rt_clas` sat_usage official matrix 已落地；PPP/RTK-mode records 与 SOLF_STAT 仍缺（文件名虽含时分但轮转间隔是日）
-2. NMEA extended GSA/GSV 流
+2. ~~NMEA extended GSA/GSV 流~~ ✅ 落地（12-25 task93）：direct C oracle（`/tmp/nmeasatprobe.c` embed `mrtk_sol.c`，未入库）锚定多系统 GSA/GSV exact strings（含 dop/talker/remap/multi-message padding）；`outnmea_gsa/outnmea_gsv/outsolexs`（nmeaintv[1]/screent/maxsolstd gates）落地于 mrtk-post；rtksvr writesol 按 upstream 顺序 primary 后 extended per-stream 写出，ssat 取产出解的引擎（PPP/PPP-RTK）；SPP-only mode 无持久 ssat ownership，暂不发卫星（boundary 登记）
 3. TCP console server（`rtkrcv.c` 功能面；当前 upstream matrix 没有四个独立 console CTest，不能再拿虚构的 console 四测试当验收。既有 `rcvcmd.rs/rcvevent.rs` 是早期 speculative scaffold，当前 upstream 无 `rcvcmd.c/rcvevent.c/utest_rcvcmd_events.c` 对应物，实现 console 前必须重新以 `rtkrcv.c` 为准审理，不能把该 scaffold 当 upstream parity 资产）
 验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据
 

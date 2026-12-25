@@ -198,6 +198,177 @@ fn nmea_finish(body: String) -> String {
     format!("{}*{:02X}\r\n", body, sum)
 }
 
+/// satellite status input for NMEA extended sentences — the fields upstream
+/// outnmea_gsa/outnmea_gsv consume from ssat_t, indexed by sat-1. SNR is the
+/// semantic L1 signal strength in dB-Hz (upstream ssat.snr[0] * SNR_UNIT).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NmeaSsat {
+    pub vs: bool,
+    pub azel: [f64; 2],
+    pub snr: f64,
+}
+
+fn nmea_prn(sat: i32) -> i32 {
+    let (sys, mut prn) = mrtk_nav::satpos::satsys(sat);
+    match sys {
+        mrtk_nav::satpos::NavSys::Sbs => prn -= 87,
+        mrtk_nav::satpos::NavSys::Glo => prn += 64,
+        mrtk_nav::satpos::NavSys::Qzs => prn -= 192,
+        _ => {}
+    }
+    prn
+}
+
+/// NMEA system groups in upstream emission order: GPS+SBS, GLO, GAL, BDS, QZS, IRN
+fn nmea_group(sys: mrtk_nav::satpos::NavSys) -> usize {
+    use mrtk_nav::satpos::NavSys::*;
+    match sys {
+        Gps | Sbs => 0,
+        Glo => 1,
+        Gal => 2,
+        Cmp => 3,
+        Qzs => 4,
+        Irn => 5,
+    }
+}
+
+const NMEA_TID: [&str; 6] = ["GP", "GL", "GA", "GB", "GQ", "GI"];
+const NMEA_SID: [i32; 6] = [1, 2, 3, 4, 5, 6];
+
+/// output solution in the form of NMEA GSA sentences — fidelity: outnmea_gsa
+pub fn outnmea_gsa(sol: &Sol, ssat: &[NmeaSsat]) -> String {
+    // fidelity: nsys counts distinct systems among valid-single satellites;
+    // the dop geometry uses every valid-single satellite regardless of system
+    let mut mask = [false; 6];
+    let mut nsys = 0;
+    let mut azel = Vec::new();
+    for (sat0, s) in ssat.iter().enumerate() {
+        if !s.vs {
+            continue;
+        }
+        let (sys, _) = mrtk_nav::satpos::satsys(sat0 as i32 + 1);
+        let g = nmea_group(sys);
+        if !mask[g] {
+            nsys += 1;
+        }
+        mask[g] = true;
+        azel.push([s.azel[0], s.azel[1]]);
+    }
+    let dop = mrtk_core::coord::dops(&azel, 0.0);
+    let mut out = String::new();
+    for (g, (gtid, gsid)) in NMEA_TID.iter().zip(NMEA_SID.iter()).enumerate() {
+        let mut sats = Vec::new();
+        for (sat0, s) in ssat.iter().enumerate() {
+            if sats.len() >= 12 {
+                break;
+            }
+            let (sys, _) = mrtk_nav::satpos::satsys(sat0 as i32 + 1);
+            if nmea_group(sys) != g || !s.vs {
+                continue;
+            }
+            sats.push(sat0 as i32 + 1);
+        }
+        if sats.is_empty() {
+            continue;
+        }
+        let tid = if nsys > 1 { "GN" } else { gtid };
+        let mut body = format!("${}GSA,A,{}", tid, if sol.stat != 0 { 3 } else { 1 });
+        for j in 0..12 {
+            if j < sats.len() {
+                body.push_str(&format!(",{:02}", nmea_prn(sats[j])));
+            } else {
+                body.push(',');
+            }
+        }
+        body.push_str(&format!(
+            ",{:3.1},{:3.1},{:3.1},{}",
+            dop[1], dop[2], dop[3], gsid
+        ));
+        out.push_str(&nmea_finish(body));
+    }
+    out
+}
+
+/// output solution in the form of NMEA GSV sentences — fidelity: outnmea_gsv
+pub fn outnmea_gsv(_sol: &Sol, ssat: &[NmeaSsat]) -> String {
+    let mut out = String::new();
+    for (g, gtid) in NMEA_TID.iter().enumerate() {
+        let mut sats = Vec::new();
+        for (sat0, s) in ssat.iter().enumerate() {
+            if sats.len() >= 36 {
+                break;
+            }
+            let (sys, _) = mrtk_nav::satpos::satsys(sat0 as i32 + 1);
+            if nmea_group(sys) != g || s.azel[1] <= 0.0 {
+                continue;
+            }
+            sats.push(sat0 as i32 + 1);
+        }
+        let nsat = sats.len();
+        let nmsg = nsat.div_ceil(4);
+        for j in 0..nmsg {
+            let mut body = format!("${}GSV,{},{},{:02}", gtid, nmsg, j + 1, nsat);
+            for k in 0..4 {
+                let n = j * 4 + k;
+                if n < nsat {
+                    let s = &ssat[(sats[n] - 1) as usize];
+                    let mut az = s.azel[0].to_degrees();
+                    if az < 0.0 {
+                        az += 360.0;
+                    }
+                    let el = s.azel[1].to_degrees();
+                    body.push_str(&format!(
+                        ",{:02},{:02.0},{:03.0},{:02.0}",
+                        nmea_prn(sats[n]),
+                        el,
+                        az,
+                        s.snr
+                    ));
+                } else {
+                    body.push_str(",,,,");
+                }
+            }
+            // fidelity: trailing signal-id field is upstream's fixed ",0" (all signals)
+            body.push_str(",0");
+            out.push_str(&nmea_finish(body));
+        }
+    }
+    out
+}
+
+/// output extended solution — fidelity: outsolexs gates (NMEA-only lane).
+/// upstream emits GSA/GSV independent of sol.stat and never applies the
+/// primary writer's stat gate here.
+pub fn outsolexs(sol: &Sol, ssat: &[NmeaSsat], opt: &SolOpt) -> String {
+    if opt.maxsolstd > 0.0 {
+        let std = if sol.qr[0] > sol.qr[1] && sol.qr[0] > sol.qr[2] {
+            sqrtv(sol.qr[0])
+        } else if sol.qr[1] > sol.qr[2] {
+            sqrtv(sol.qr[1])
+        } else {
+            sqrtv(sol.qr[2])
+        };
+        if std > opt.maxsolstd {
+            return String::new();
+        }
+    }
+    if opt.posf == 3 {
+        if opt.nmeaintv[1] < 0.0 {
+            return String::new();
+        }
+        let (_, tow) = sol.time.time2gpst();
+        const DTTOL: f64 = 0.025;
+        // fidelity: screent with empty ts/te — interval grid alignment only
+        if opt.nmeaintv[1] > 0.0 && (tow + DTTOL) % opt.nmeaintv[1] > DTTOL * 2.0 {
+            return String::new();
+        }
+        let mut out = outnmea_gsa(sol, ssat);
+        out.push_str(&outnmea_gsv(sol, ssat));
+        return out;
+    }
+    String::new()
+}
+
 /// output solution in the form of NMEA RMC sentence — fidelity: outnmea_rmc
 pub fn outnmea_rmc(sol: &Sol) -> String {
     if sol.stat <= 0 {
@@ -324,6 +495,113 @@ mod tests {
         sol = Sol::default();
         assert_eq!(outnmea_rmc(&sol), "$GNRMC,,,,,,,,,,,,,*79\r\n");
         assert_eq!(outnmea_gga(&sol), "$GNGGA,,,,,,,,,,,,,,*48\r\n");
+    }
+
+    fn nmea_sat_fixture() -> Vec<NmeaSsat> {
+        // oracle: /tmp/nmeasatprobe.c embedding upstream mrtk_sol.c (probe not
+        // committed). Same sky: G03/07/15/20/25/30 spread, R05, E11 negative
+        // elevation, J195. Satellite numbers use upstream internal numbering.
+        let mut ssat = vec![NmeaSsat::default(); 231];
+        let mut put = |sat: usize, az: f64, el: f64, snr: f64| {
+            ssat[sat - 1] = NmeaSsat {
+                vs: true,
+                azel: [az.to_radians(), el.to_radians()],
+                snr,
+            };
+        };
+        put(3, 0.0, 60.0, 41.0);
+        put(7, 28.6, 34.4, 45.6);
+        put(15, 200.5, 55.2, 38.1);
+        put(20, 90.0, 45.0, 39.0);
+        put(25, 180.0, 50.0, 36.0);
+        put(30, 270.0, 40.0, 43.0);
+        put(32 + 5, 100.0, 20.0, 30.0); // R05
+        put(59 + 11, 250.0, -5.0, 25.0); // E11, el<0 -> GSA yes GSV no
+        put(95 + 3, 10.0, 70.0, 49.9); // J195
+        ssat
+    }
+
+    #[test]
+    fn nmea_gsa_matches_direct_upstream_oracle() {
+        let sol = Sol {
+            time: mrtk_core::time::Gtime {
+                sec: 1749240000,
+                frac: 0.0,
+            },
+            stat: 1,
+            ..Sol::default()
+        };
+        let ssat = nmea_sat_fixture();
+        assert_eq!(
+            outnmea_gsa(&sol, &ssat),
+            concat!(
+                "$GNGSA,A,3,03,07,15,20,25,30,,,,,,,2.6,1.2,2.3,1*31\r\n",
+                "$GNGSA,A,3,69,,,,,,,,,,,,2.6,1.2,2.3,2*3B\r\n",
+                "$GNGSA,A,3,11,,,,,,,,,,,,2.6,1.2,2.3,3*35\r\n",
+                "$GNGSA,A,3,03,,,,,,,,,,,,2.6,1.2,2.3,5*30\r\n"
+            )
+        );
+    }
+
+    #[test]
+    fn nmea_gsv_matches_direct_upstream_oracle() {
+        let sol = Sol {
+            time: mrtk_core::time::Gtime {
+                sec: 1749240000,
+                frac: 0.0,
+            },
+            stat: 1,
+            ..Sol::default()
+        };
+        let ssat = nmea_sat_fixture();
+        assert_eq!(
+            outnmea_gsv(&sol, &ssat),
+            concat!(
+                "$GPGSV,2,1,06,03,60,000,41,07,34,029,46,15,55,200,38,20,45,090,39,0*64\r\n",
+                "$GPGSV,2,2,06,25,50,180,36,30,40,270,43,,,,,,,,,0*68\r\n",
+                "$GLGSV,1,1,01,69,20,100,30,,,,,,,,,,,,,0*47\r\n",
+                "$GQGSV,1,1,01,03,70,010,50,,,,,,,,,,,,,0*55\r\n"
+            )
+        );
+    }
+
+    #[test]
+    fn outsolexs_gates_follow_upstream_interval_and_std_suppression() {
+        let sol = Sol {
+            time: mrtk_core::time::Gtime::gpst(2100, 100.0),
+            stat: 1,
+            qr: [4.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+            ..Sol::default()
+        };
+        let ssat = nmea_sat_fixture();
+        /* non-NMEA posf emits nothing */
+        let opt = SolOpt::default();
+        assert!(outsolexs(&sol, &ssat, &opt).is_empty());
+        /* NMEA with negative extended interval emits nothing */
+        let mut opt = SolOpt {
+            posf: 3,
+            ..SolOpt::default()
+        };
+        opt.nmeaintv[1] = -1.0;
+        assert!(outsolexs(&sol, &ssat, &opt).is_empty());
+        /* aligned zero interval emits GSA+GSV even though stat gating belongs
+        to the primary writer only */
+        opt.nmeaintv[1] = 0.0;
+        let out = outsolexs(&sol, &ssat, &opt);
+        assert!(out.starts_with("$GNGSA"));
+        assert!(out.contains("$GQGSV"));
+        /* 5s interval: tow=100.0 is aligned, tow=101.0 is not */
+        opt.nmeaintv[1] = 5.0;
+        assert!(!outsolexs(&sol, &ssat, &opt).is_empty());
+        let mut sol2 = sol;
+        sol2.time = mrtk_core::time::Gtime::gpst(2100, 101.0);
+        assert!(outsolexs(&sol2, &ssat, &opt).is_empty());
+        /* maxsolstd suppression consumes the largest axis std-dev */
+        opt.nmeaintv[1] = 0.0;
+        opt.maxsolstd = 1.5;
+        assert!(outsolexs(&sol, &ssat, &opt).is_empty());
+        opt.maxsolstd = 2.5;
+        assert!(!outsolexs(&sol, &ssat, &opt).is_empty());
     }
 
     #[test]

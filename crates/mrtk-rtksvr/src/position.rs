@@ -10,7 +10,7 @@ use mrtk_core::time::timeset;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_nav::satpos::NavSys;
 use mrtk_opt::types::PrcOpt;
-use mrtk_post::sol::{outsolheads, outsols, Sol};
+use mrtk_post::sol::{outsolexs, outsolheads, outsols, NmeaSsat, Sol};
 use mrtk_rtcm::msm::{Obs, SNR_UNIT};
 use mrtk_spp::spp::{
     pntpos_ext, pntpos_with_init, pntpos_with_init_tdcp, SatData, SppObs, SppOptions,
@@ -1381,12 +1381,50 @@ impl RtkSvr {
     /// fidelity: writesol LLH lane — write both solution streams, mirror into
     /// their peek buffers and append the solution ring. SOLF_STAT/outsolexs are
     /// later output-format lanes; default rtkrcv LLH output is complete here.
+    /// fidelity: upstream outsolexs consumes svr->rtk.ssat. Rust realtime owns
+    /// per-engine satellite status, so the extended sentences read the engine
+    /// that produces the current positioning mode's solution. Modes without a
+    /// persistent engine ssat (e.g. SPP-only) emit no satellites here yet.
+    fn nmea_ssat(&self) -> Vec<NmeaSsat> {
+        const SNR_UNIT: f64 = 0.001;
+        let mut out = vec![NmeaSsat::default(); crate::svr::MAXSAT];
+        if matches!(self.prcopt.mode, PMODE_PPP_RTK | PMODE_VRS_RTK) {
+            if let Some(engine) = self.ppprtk_engine.as_ref() {
+                for (i, s) in engine.ssat.iter().enumerate().take(out.len()) {
+                    out[i] = NmeaSsat {
+                        vs: s.vs,
+                        azel: [s.az, s.el],
+                        snr: s.snr.first().copied().unwrap_or(0) as f64 * SNR_UNIT,
+                    };
+                }
+            }
+        } else if self.prcopt.mode >= PMODE_PPP_KINEMA {
+            if let Some(ppp) = self.ppp_engine.as_ref() {
+                for (i, s) in ppp.ssat.iter().enumerate().take(out.len()) {
+                    out[i] = NmeaSsat {
+                        vs: s.vs,
+                        azel: s.azel,
+                        snr: s.snr[0] as f64 * SNR_UNIT,
+                    };
+                }
+            }
+        }
+        out
+    }
+
     pub fn writesol(&mut self) {
+        // fidelity: upstream writesol writes the primary solution body followed
+        // by the extended GSA/GSV block to each output stream. The extended
+        // sentences consume the ssat of the engine that produced the solution.
+        let ssat = self.nmea_ssat();
         for i in 0..2 {
             let text = outsols(&self.sol, &self.solopt[i]);
             let stream_index = i + 3;
             strwrite(&mut self.stream[stream_index], text.as_bytes());
             self.saveoutbuf(text.as_bytes(), i);
+            let ext = outsolexs(&self.sol, &ssat, &self.solopt[i]);
+            strwrite(&mut self.stream[stream_index], ext.as_bytes());
+            self.saveoutbuf(ext.as_bytes(), i);
         }
         if self.nsol < MAXSOLBUF as i32 {
             self.solbuf[self.nsol as usize] = self.sol;
@@ -1555,6 +1593,83 @@ mod tests {
                 "$GNGGA,200000.00,3539.9789092,N,13947.5319072,E,3,14,1.0,30.822,M,37.540,M,1.2,0452*6D\r\n"
             )
         );
+    }
+
+    #[test]
+    fn writesol_appends_extended_gsa_gsv_after_primary_nmea() {
+        let mut svr = RtkSvr::new();
+        svr.solopt[0].posf = 3;
+        svr.prcopt.mode = PMODE_PPP_KINEMA;
+        svr.sol = Sol {
+            time: mrtk_core::time::Gtime {
+                sec: 1749240018,
+                frac: 0.0,
+            },
+            rr: [
+                -3961911.0755610503,
+                3348999.2628501812,
+                3698215.0416781060,
+                0.12,
+                -0.34,
+                0.56,
+            ],
+            stat: 6,
+            ns: 14,
+            age: 1.2,
+            refid: 452,
+            ..Sol::default()
+        };
+        let mut ppp = mrtk_ppp::ppp::Ppp::new(mrtk_ppp::ppp::PppOptions::default());
+        for ssat in ppp.ssat.iter_mut() {
+            ssat.vs = false;
+        }
+        /* G07 az 28.6 el 34.4 snr 45.6 dB-Hz — single-system sky keeps the GP
+        talker and exercises the same field formatting as the direct oracle */
+        ppp.ssat[6].vs = true;
+        ppp.ssat[6].azel = [28.6f64.to_radians(), 34.4f64.to_radians()];
+        ppp.ssat[6].snr[0] = 45600;
+        svr.ppp_engine = Some(ppp);
+        svr.sbuf[0] = vec![0; 8192];
+        svr.writesol();
+        let n = svr.nsb[0] as usize;
+        let out = String::from_utf8(svr.sbuf[0][..n].to_vec()).unwrap();
+        let primary_len = concat!(
+            "$GNRMC,200000.00,A,3539.9789092,N,13947.5319072,E,1.29,0.00,060625,0.0,E,P,V*44\r\n",
+            "$GNGGA,200000.00,3539.9789092,N,13947.5319072,E,3,14,1.0,30.822,M,37.540,M,1.2,0452*6D\r\n"
+        )
+        .len();
+        assert!(out.starts_with(&out[..primary_len]));
+        let ext = &out[primary_len..];
+        assert!(
+            ext.starts_with("$GPGSA,A,3,07,"),
+            "single-system sky uses GP talker, got: {}",
+            ext.lines().next().unwrap_or("")
+        );
+        assert!(
+            ext.contains("$GPGSV,1,1,01,07,34,029,46"),
+            "GSV carries az/el/snr formatting, got: {}",
+            ext
+        );
+        /* negative extended interval suppresses the extended block entirely */
+        let mut svr2 = RtkSvr::new();
+        svr2.solopt[0].posf = 3;
+        svr2.solopt[0].nmeaintv[1] = -1.0;
+        svr2.prcopt.mode = PMODE_PPP_KINEMA;
+        svr2.sol = svr.sol;
+        let mut ppp2 = mrtk_ppp::ppp::Ppp::new(mrtk_ppp::ppp::PppOptions::default());
+        for ssat in ppp2.ssat.iter_mut() {
+            ssat.vs = false;
+        }
+        ppp2.ssat[6].vs = true;
+        ppp2.ssat[6].azel = [28.6f64.to_radians(), 34.4f64.to_radians()];
+        ppp2.ssat[6].snr[0] = 45600;
+        svr2.ppp_engine = Some(ppp2);
+        svr2.sbuf[0] = vec![0; 8192];
+        svr2.writesol();
+        let n2 = svr2.nsb[0] as usize;
+        let out2 = String::from_utf8(svr2.sbuf[0][..n2].to_vec()).unwrap();
+        assert!(!out2.contains("GSA"));
+        assert!(!out2.contains("GSV"));
     }
 
     #[test]
