@@ -59,7 +59,7 @@
 - Crescent bin96 single-frequency measurement lane已有 upstream corpus 前19932 bytes oracle exact-match（23 epochs）；bin95 GPS ephemeris、bin80 WAAS/SBAS、bin94 ion/UTC、bin65 GLONASS ephemeris、bin66 GLONASS raw均有 upstream corpus/synthetic oracle exact-match，bin1 dispatch/length negative path也已覆盖；Crescent upstream switch surface已完整。
 - Superstar II完整 upstream corpus `ss2_20080517.log`（262144 bytes）已有 b9bf C oracle全文 exact-match：694 observation events、11 ephemeris events及初始 malformed ret=-1；measurement、UTC/week priming、phase unwrap/lock state与 LNAV ephemeris lane已闭合，但 corpus无 SBAS ret3 witness。
 - BINEX真实 replay stream `upstream_replay/work349/0627349AB.bnx`已有 upstream decoded-navigation count parity：7200 observation events、163 navigation events exact；GLONASS 0x01-02 lane31条且前3条字段级 oracle exact-match。record0x01 subrecord03/05/07也已补齐，subrecord00为 upstream unsupported stub；record0x01 decoded-navigation switch surface已闭合。
-- SBF decoded-navigation真实五-block fixture（GPS/GLO/GAL/BDS/QZS）已有 b9bf C field-level oracle exact-match；angular conversions按 upstream exact PI而非 raw subframe lanes的 truncated SC2RAD。NavIC raw、PVTGeodetic、MeasExtra仍缺。
+- SBF decoded-navigation真实五-block fixture（GPS/GLO/GAL/BDS/QZS）已有 b9bf C field-level oracle exact-match；angular conversions按 upstream exact PI而非 raw subframe lanes的 truncated SC2RAD。BDSRAW真实 corpus D1 ephemeris+ion/UTC与D2 GEO ephemeris已有 upstream oracle exact-match；PVTGeodetic receiver-position已有真实 corpus oracle exact-match，MeasExtra upstream ret0 stub已显式映射；NavIC raw仍缺。
 - `checkpri` 的两个 upstream 可疑分支（GPS `-GL2S`/`CODE_L2X`、BDS `-CL7D`/`idx==0`）按原文镜像并在 ledger task103 立案，未擅自修正。
 
 ## PPP-RTK/VRS variant 摘要

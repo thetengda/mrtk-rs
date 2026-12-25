@@ -147,6 +147,8 @@ pub struct Raw {
     pub nav_geph: Vec<mrtk_nav::eph::Geph>,
     /// fidelity: raw->nav.seph — SBAS ephemeris store indexed prn-120
     pub nav_seph: Vec<mrtk_nav::eph::Seph>,
+    /// fidelity: raw->sta.pos positional subset — receiver position from PVTGeodetic
+    pub sta_pos: [f64; 3],
     /// fidelity: raw->nav.glo_fcn — GLONASS frequency channel+8 by PRN
     pub glo_fcn: [u8; 27],
     /// fidelity: raw->nav ionosphere/UTC parameter tables
@@ -227,6 +229,7 @@ impl Default for Raw {
             nav_eph: vec![eph0; 231 * 4],
             nav_geph: vec![geph0; 27 * 2],
             nav_seph: vec![mrtk_nav::eph::Seph::default(); 39 * 2],
+            sta_pos: [0.0; 3],
             glo_fcn: [0; 27],
             ion_gps: [0.0; 8],
             ion_gal: [0.0; 4],
@@ -970,6 +973,93 @@ fn decode_georaw(raw: &mut Raw, band: i32) -> i32 {
     3
 }
 
+/// fidelity: decode_bdsraw — SBF BDSRAW(4047) D1/D2 navigation page assembly.
+/// Ten little-endian receiver words are repacked MSB-first, then D1 uses
+/// subframes1-3/5 while GEO D2 uses pages1/3-10 as upstream.
+fn decode_bdsraw(raw: &mut Raw) -> i32 {
+    if raw.len < 52 {
+        return -1;
+    }
+    let b = raw.buff;
+    let svid = u1(&b, 14) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 || mrtk_nav::satpos::satsys(sat).0 != mrtk_nav::satpos::NavSys::Cmp {
+        return -1;
+    }
+    let prn = mrtk_nav::satpos::satsys(sat).1;
+    if u1(&b, 15) == 0 {
+        return 0; /* parity/crc error */
+    }
+    let mut buff = [0u8; 40];
+    for i in 0..10 {
+        let w = u4(&b, 20 + i * 4);
+        setbitu(&mut buff, 32 * i, 32, w);
+    }
+    let id = getbitu1(&buff, 15, 3) as usize;
+    if !(1..=5).contains(&id) {
+        return -1;
+    }
+    let idx = (sat - 1) as usize;
+    let mut eph = if (6..=58).contains(&prn) {
+        let start = (id - 1) * 38;
+        raw.subfrm[idx][start..start + 38].copy_from_slice(&buff[..38]);
+        if id == 3 {
+            let Some(eph) = mrtk_nav::bdsraw::decode_bds_d1_eph(&raw.subfrm[idx]) else {
+                return 0;
+            };
+            eph
+        } else if id == 5 {
+            let Some(ion) = mrtk_nav::bdsraw::decode_bds_d1_ion(&raw.subfrm[idx]) else {
+                return 0;
+            };
+            let Some(utc) = mrtk_nav::bdsraw::decode_bds_d1_utc(&raw.subfrm[idx]) else {
+                return 0;
+            };
+            raw.ion_cmp = ion;
+            raw.utc_cmp = utc;
+            return 9;
+        } else {
+            return 0;
+        }
+    } else {
+        let pgn = getbitu1(&buff, 42, 4) as usize;
+        if id == 1 && (1..=10).contains(&pgn) {
+            let start = (pgn - 1) * 38;
+            raw.subfrm[idx][start..start + 38].copy_from_slice(&buff[..38]);
+            if pgn != 10 {
+                return 0;
+            }
+            let Some(eph) = mrtk_nav::bdsraw::decode_bds_d2_eph(&raw.subfrm[idx]) else {
+                return 0;
+            };
+            eph
+        } else if id == 1 && pgn == 102 {
+            /* upstream keeps this dead branch: the 4-bit page field cannot
+            encode 102. Preserve the switch semantics without pretending it is
+            reachable through SBF. */
+            let start = 10 * 38;
+            if start + 38 <= raw.subfrm[idx].len() {
+                raw.subfrm[idx][start..start + 38].copy_from_slice(&buff[..38]);
+            }
+            let Some(utc) = mrtk_nav::bdsraw::decode_bds_d2_utc(&raw.subfrm[idx]) else {
+                return 0;
+            };
+            raw.utc_cmp = utc;
+            return 9;
+        } else {
+            return 0;
+        }
+    };
+    if !raw.opt.contains("-EPHALL") && raw.nav_eph[idx].toe.timediff(&eph.toe) == 0.0 {
+        return 0;
+    }
+    eph.sat = sat;
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
 /// fidelity: decode_bdsrawb2b — SBF BDSRAWB2B(4242) stages a 486-bit PPP-B2b
 /// message. The first 16 NAVBits words joined MSB-first hold PRN(6)+reserved(6)
 /// then the 486-bit message (MesType(6)+data(456)+CRC-24Q(24)), so the message
@@ -1103,6 +1193,32 @@ fn decode_bdscnav1(raw: &mut Raw) -> i32 {
     2
 }
 
+fn decode_measextra(_raw: &mut Raw) -> i32 {
+    /* fidelity: upstream stub — MeasExtra is parsed only for framing and
+    intentionally returns no event. */
+    0
+}
+
+fn decode_pvtgeodetic(raw: &mut Raw) -> i32 {
+    if raw.len < 44 {
+        return 0;
+    }
+    let p = &raw.buff[8..];
+    let mode = p[6];
+    let error = p[7];
+    if mode & 0x0f == 0 || error != 0 {
+        return 0;
+    }
+    let lat = r8(p, 8);
+    let lon = r8(p, 16);
+    let hgt = r8(p, 24);
+    if lat < -2.0e10 || lon < -2.0e10 || hgt < -2.0e10 {
+        return 0;
+    }
+    raw.sta_pos = mrtk_core::coord::pos2ecef(&[lat, lon, hgt]);
+    5
+}
+
 /// fidelity: decode_sbf — frame sync on 0x24 0x40, length check, crc16, dispatch
 pub fn input_sbf(raw: &mut Raw, data: u8) -> i32 {
     if raw.nbyte == 0 {
@@ -1216,6 +1332,9 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
         4022 => decode_galrawfnav(raw),
         4023 => decode_galrawinav(raw),
         4024 => decode_galrawcnav(raw),
+        4047 => decode_bdsraw(raw),
+        4000 => decode_measextra(raw),
+        4007 => decode_pvtgeodetic(raw),
         4242 => decode_bdsrawb2b(raw),
         4251 => decode_bdscnav1(raw),
         4069 | 4270 | 4271 => decode_qzsrawl6(raw),

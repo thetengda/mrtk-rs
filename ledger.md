@@ -1,5 +1,19 @@
 # mrtk-rs execution ledger
 
+## SBF PVTGeodetic receiver-position lane与MeasExtra explicit stub（12-25——task128落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_septentrio.c` `decode_pvtgeodetic`/`decode_measextra`；真实 corpus `MALIB_OSS_data_obsnav_240822-1100.sbf`。
+- 实现内容：补齐 PVTGeodetic(4007)：length/mode/error/Do-Not-Use gate、lat/lon/hgt(rad,m)→`pos2ecef`、ret5 receiver-position event；`Raw`新增 `sta_pos`，对应 upstream `raw->sta.pos` positional subset。MeasExtra(4000)增加 upstream-equivalent explicit stub ret0。
+- oracle/证据：真实 corpus第一个 valid 96-byte PVT block（mode6/error0）upstream C输出 receiver ECEF `-3961439.172879165,3308946.984269803,3734425.869369662`；Rust byte-feed ret5与三项 `%.15e` oracle exact-match。TDD红证据：实现前 `Raw`无 `sta_pos` ABI，测试编译失败。
+- upstream quirk/边界：这只闭合 receiver raw-state decode lane，不声称下游 rtksvr/base-station consumer已使用 `sta_pos`；MeasExtra upstream本身就是 ret0 stub，因此 explicit dispatch只消除 switch-surface缺口，不产生事件 oracle。coverage仍不含 NAVICRAW(4093)与 malformed/negative-path深度。
+- 验证：`golden_sbf_pvt_utest` 1/1 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 20 suites / 93 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 178 suites / 610 passed / 0 failed / 20 ignored。
+
+## SBF BDSRAW D1/D2 navigation lane（12-25——task127落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_septentrio.c` `decode_bdsraw` + shared `decode_bds_d1/decode_bds_d2`；真实 corpus `MALIB_OSS_data_obsnav_240822-1100.sbf`。
+- 实现内容：补齐 SBF BDSRAW(4047)：SVID→canonical BDS、parity flag gate、10个 little-endian receiver words repack为 MSB-first bits、D1 IGSO/MEO subframes1-3 ephemeris、D1 subframe5 page10 UTC + subframe1 ionosphere ret9、GEO D2 pages1/3-10 ephemeris、toe exact dedupe、ret2。D2 page102 UTC branch按 upstream保留为 dead branch，因为 upstream在该 lane只读4-bit page field，无法编码102。
+- oracle/证据：从真实37MB corpus按 SVID抽取小而完整的 block sequences，而非 synthetic bits。PRN25/svid165 D1 fixture为115 blocks/6900 bytes： upstream C输出2个 ephemeris ret2（broadcast update toe changed）和1个 ion/UTC ret9，Rust byte-feed全部打印字段 exact-match，含 angular fields、TGD、A/e/clock、ion8项、utc8项。PRN1/svid141 GEO D2 fixture为208 blocks/12480 bytes：upstream/Rust ephemeris全部打印字段 exact-match，含 type1/flag2 GEO semantics。TDD红证据：实现前 fixture事件输出为空。
+- upstream quirk/边界：upstream D2 page102 branch在 SBF lane不可达；Rust保留语义但不声称其 oracle。coverage闭合的是合法真实 capture的 D1 ephemeris+ion/UTC与 D2 GEO ephemeris，不代表 NAVICRAW(4093)、PVTGeodetic(4007)、MeasExtra(4000 explicit stub)、 malformed/negative paths已闭合。MeasExtra upstream本身是 `return0` stub，因此 Rust default no-event语义等价但尚无显式 dispatch label。
+- 验证：`golden_sbf_bdsraw_utest` 2/2 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 19 suites / 92 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 178 suites / 610 passed / 0 failed / 20 ignored。
+
 ## SBF decoded-navigation exact-PI correction + field-level oracle（12-25——task126落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_septentrio.c`。文件顶部虽定义 `SC2RAD=3.1415926535898`，但 decoded-navigation blocks（GPSNav/GLONav/GALNav/BDSNav/BDSCNAV1/QZSNav）的 angular fields全部乘 exact `PI=3.1415926535897932`；`SC2RAD`在该文件实际未使用。
 - 实现内容：纠正 task123的 over-generalization：SBF decoded-navigation angular conversions恢复 exact PI，而非 truncated SC2RAD。为防再次 drift，用既有真实 fixture `sbf_decoded_nav_frames.sbf`（672 bytes，GPS/GLO/GAL/BDS/QZS五 block）建立 upstream C field-level oracle。
