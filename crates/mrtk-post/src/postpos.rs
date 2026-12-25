@@ -523,7 +523,9 @@ fn procpos_rtk(
         let time = robs[0].time;
         if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, nav, &spp.rr) {
             out.push(Sol {
-                time,
+                // fidelity: rtkpos preserves the receiver-clock-corrected sol.time
+                // written by the SPP seed rather than replacing it with raw obs time.
+                time: spp.time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
                 qr: [0.0; 6],
                 stat: if fixed { 1 } else { 2 },
@@ -882,7 +884,9 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
             prev_sol = Some(rr);
             last_time = Some(time);
             out.push(Sol {
-                time,
+                // fidelity: ppppos preserves the receiver-clock-corrected sol.time
+                // written by the SPP seed rather than replacing it with raw obs time.
+                time: ppp.sol_time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
                 qr: [0.0; 6],
                 stat: 6, // SOLQ_PPP
@@ -1245,7 +1249,9 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
                 }
             }
             out.push(Sol {
-                time,
+                // fidelity: ppppos preserves the receiver-clock-corrected sol.time
+                // written by the SPP seed rather than replacing it with raw obs time.
+                time: ppp.sol_time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
                 qr: [0.0; 6],
                 stat: q as i32,

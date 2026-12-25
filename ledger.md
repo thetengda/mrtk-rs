@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTK/PPP postpos solution time继承SPP钟改历元（12-25——task191落地）
+- upstream 语义/基线：`develop @ b9bf8206` `rtkpos`先以`pntpos`写`rtk->sol`；`pppos/relpos`后续只更新`rr/stat`等，不把`sol.time`重置为raw observation time。因此RTK/PPP输出历元同样继承estpos的receiver-clock-corrected time。
+- 缺陷：Rust postpos RTK/PPP输出仍使用raw`obs[0].time`，与刚闭合的SPP upstream语义不一致。
+- 实现内容：RTK输出使用`spp.time`；PPP输出使用`ppp_epoch`已由solver clock米单位计算的`ppp.sol_time`。
+- oracle/证据：这是直接upstream控制流对齐；现有RINEX PPP/RTK oracle输入历元大多无显著receiver-clock drift，因此没有新增数值差异oracle。验证重点是既有位置oracle不回归。
+- 边界：该改动只影响postpos输出时间戳/过程噪声时间基准相关语义；realtime PPP/PPP-RTK主路径另行审查。
+- 验证：`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-ppp` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## GPS URA out-of-range fallback（12-25——task190落地）
 - upstream 语义/基线：`develop @ b9bf8206` `var_uraeph`对非Galileo仅在`0<=ura<=14`使用`ura_value[]`；`ura<0`或`ura>14`均回落`6144²`。
 - 缺陷：Rust边界写成`0..=15`，`ura=15`会越界panic，而不是按upstream fallback。
