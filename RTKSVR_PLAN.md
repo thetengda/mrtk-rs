@@ -37,6 +37,10 @@
 - 两变体（l6_merge 0/1）均 PASS 全部 official gates：epochs 1166 与 upstream 相同、fix_rate 0.9836、max_herr 0.124、misfix 0、max_gap 2.0
 - boundary：first_fix 83.0s vs upstream 5.0s convergence-timing divergence 已按证据收窄登记（ledger task97 条目）——前 5 历元数值一致、分歧精确在 epoch-6 AR 点、稳态连续 fix 结构一致；属 correction-availability timing 或 AR validation numerics deep-water 未定罪类
 
+**lg290p integration matrix 状态（12-25 落地）**：
+- upstream fixture/gate semantics 已移植：lg290p-v1 单端口 stream hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_lg290p/`）；`check_has_ppp.py` 四门在 `golden_rtksvr_lg290p_utest.rs` 复现；upstream oracle（informational）入库
+- lane PASS：epochs 584/585 vs upstream 584、qbad 0、h95 0.153/v95 0.433、mean_ns 28.9；x10 pacing 下历元计数 run-to-run 非确定（wall-clock race 类，与 upstream 自身 x1/x10 差同量级）——byte-exact parity 证据沿用 ledger task68 x2 验证
+
 **handover integration matrix 状态（12-25 落地）**：
 - upstream fixture/gate semantics 已移植：handover-v1 五窗口切片+manifest hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_handover/`，sha256 pinning 在 `.provenance`+fixture contract test）；`check_handover.py` 行为判据全套（pre-fix-rate/recovery/nonfix/nsat/max-gap/first/herr）在 `golden_rtksvr_handover_utest.rs` 复现；upstream oracle（informational non-bit-reproducible）入库
 - 六案例全部 PASS 且形状与 upstream exact：epochs 890/884/885/867/864/867、first 10/16/15/33/36/33、nsat 15/16/15/14/13/14 全 exact；mcla_a recovery 29s vs upstream 115s（均在门内，non-bit-reproducible 容差）

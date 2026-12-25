@@ -1,0 +1,18 @@
+# upstream oracle provenance (upstream_oracle.pos)
+#
+# Captured 2026-12-25 on this machine from upstream MRTKLIB build (commit
+# 62f07aa) running the official lane:
+# tests/cmake/run_rtkrcv_test.sh /home/ubuntu/repos/MRTKLIB/build/mrtk run
+# /home/ubuntu/repos/MRTKLIB 600 10 build/lg290p/madoca.toml 52026 120 —
+# conf/madocalib/rtkrcv_lg290p_madoca.toml with the serial rover stream
+# replaced by the file replay exactly as the CMake `_lg290p_rt` function does.
+# Run result: "OK: rtkrcv regression passed", epochs 584/600 (the documented
+# MADOCA count). check_has_ppp.py gates on the oracle output: availability
+# 0.973, all Q=6, well inside h95 2.0/v95 3.0.
+#
+# upstream notes: RT replay is wall-clock dependent at x10; upstream's own
+# x1-vs-x10 outputs differ by the same magnitude as Rust-vs-upstream here
+# (tail-240 mean3d ~0.26 m during convergence). The oracle is therefore an
+# informational reference, not a parity pin. The byte-exact numeric parity of
+# this lane at x2 pacing is established separately (ledger task68 entries:
+# 586/586 lines incl. header byte-for-byte identical).

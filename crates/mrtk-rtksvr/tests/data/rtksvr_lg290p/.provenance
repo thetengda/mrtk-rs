@@ -1,0 +1,18 @@
+# rtksvr_lg290p fixture provenance
+#
+# Source: release asset lg290p-v1.tar.gz of h-shiono/mrtklib-data (#386),
+# one Quectel LG290P (03) port byte stream, kubolab, GPST 2026-12-04
+# 06:20:00-06:30:00 (week 2447, TOW 454800-455400). Tarball sha256 pinned by
+# upstream tests/data/lg290p/README.md:
+#   2796c61910237d9d61b65d7ca8eadc1724af771a6bebd3c829055c8f6251c0fb (verified
+#   against the downloaded tarball before extraction)
+#
+# Payload sha256:
+#   LG29338g_10m.qgc      7075cd08ca58cd0afb23816a3e4ab6b08b460caa73c5272574b200eec0f33ee9
+#   LG29338g_10m.qgc.tag  334bd21257cdd4ddbb06c063b41129c003306c7ae188a16ec794a56014f9f0f1
+#
+# The stream carries RTCM3 MSM7 obs+ephemerides, QGC-RAW-QZSSL6 MADOCA L6E
+# frames, NAV-TIME, QGC-RAW-HASE6 and QGC-RAW-B2B plus NMEA, see the upstream
+# README table. rtkrcv_lg290p_madoca.template.toml is the upstream
+# conf/madocalib/rtkrcv_lg290p_madoca.toml with only the rover stream and the
+# output path replaced by placeholders.
