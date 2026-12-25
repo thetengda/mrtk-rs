@@ -238,6 +238,18 @@ pub fn satid2no(id: &str) -> Option<i32> {
 
 /// fidelity: searchpcv — satellite match on sat+validity window; receiver match on
 /// type-with-radome substring first, then type-without-radome prefix.
+/// fidelity: readsap — read an ANTEX/SAP file and select each satellite's
+/// first time-valid antenna into a MAXSAT-indexed table. Rust represents the
+/// upstream zeroed `pcv0` fallback as None at the table slot.
+pub fn readsap(path: &Path, time: Gtime) -> Result<Vec<Option<Pcv>>, mrtk_core::MrtkError> {
+    let pcvs = read_antex(path)?;
+    let mut out = vec![None; mrtk_io::bias_sinex::MAXSAT];
+    for (sat, slot) in out.iter_mut().enumerate() {
+        *slot = searchpcv((sat + 1) as i32, "", time, &pcvs).cloned();
+    }
+    Ok(out)
+}
+
 pub fn searchpcv<'a>(sat: i32, atype: &str, time: Gtime, pcvs: &'a [Pcv]) -> Option<&'a Pcv> {
     if sat != 0 {
         for pcv in pcvs {

@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## SAP satellite-antenna selection lane（12-25——task142落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_peph.c:readsap`，实际是 `readpcv` 后按 `searchpcv(sat,"",time)` 填 `nav->pcvs`。
+- 实现内容：新增 `mrtk-models::antenna::readsap`：ANTEX读取、MAXSAT-indexed table、每颗卫星首个时间有效PCV选择。Rust用 `Option<Pcv>` 表达 upstream zeroed `pcv0` fallback。
+- oracle/证据：upstream C在既有 synthetic `antenna_grid.atx` 上的 numeric oracle exact-match：G01存在并选中、G02 zero/default；`cargo test`红证据为 `readsap` unresolved import。
+- 边界：本lane只闭合 reader/selector surface；尚未把 selected satellite PCV表接入 postpos/PPP measurement consumer。fixture无 VALID FROM/UNTIL窗口，因此时间门、同日多版本覆盖与真实 IGS ATX corpus未 oracle化。owned Vec替代 `nav_t` fixed array ABI。
+- 验证：`golden_sap_utest` 1/1 PASS、`cargo test -p mrtk-models` 11 suites / 23 passed / 0 failed、`cargo clippy -p mrtk-models --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## CODE DCB reader lane（12-25——task141落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_peph.c:readdcb/readdcbf`；upstream tests/data没有独立 DCB fixture，因此使用手工 synthetic P1-P2/P1-C1/P2-C2 两文件 wildcard table。
 - 实现内容：新增 `mrtk-io::dcb`：satellite `cbias[MAXSAT][3]`、receiver `rbias[64][2][3]`、type header state、fixed-column `str2num(26,9)`、zero-value skip、station-name receiver lane、ns→m scaling、wildcard expansion顺序、missing-file success behavior、later-file overwrite。
