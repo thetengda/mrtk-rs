@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## SP3 parser precision/system fidelity（12-25——task151落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_peph.c readsp3h/readsp3b`。
+- 实现内容：`read_sp3`现解析首个`%f` orbit/clock base并按SP3 exponent生成position std(mm→m)与clock std(1e-12s)；`%c` time-system为UTC时epoch转GPST；body blank system按GPS、QZSS `Jxx`按upstream +192映射。
+- oracle/证据：用`igs15904.sp3`首历元upstream C oracle验证G02/G05四个std分量 exact；合成文件upstream C验证 blank+G、`J01`行为。发现并修正两处反向fidelity偏差：Rust此前不支持blank-as-GPS，却错误支持`S` SBAS行；upstream `code2sys`没有`S` arm，source中的`prn+=100`是不可达死分支。TDD红证据：std全0、system test len=2 vs upstream 1。
+- 边界：flat `Peph`仍无velocity/velocity-std/covariance/index字段，`V`行被跳过；nav-level wildcard append/combpeph和readsp3 opt filtering未移植，utest1 wildcard ne=192、utest4/5 peph2pos/satpos dense output仍未闭合。`%c`多行覆盖语义按upstream机械镜像，可能有upstream怪异行为。
+- 验证：`golden_preceph_utest` 4/4 PASS、`cargo test -p mrtk-io` 22 suites / 44 passed / 0 failed、`cargo clippy -p mrtk-io --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## CRC consumer centralization（12-25——task150落地）
 - upstream 语义/基线：`develop @ b9bf8206` core CRC为共享 primitive，receiver/RTCM调用同一实现。
 - 实现内容：NovAtel OEM3/OEM4 frame crc32、BINEX crc16、RTCM3 crc24q改调 `core::bits`；SBF保留 `rtk_crc16` public wrapper但内部委托core，避免破坏既有测试/调用面。

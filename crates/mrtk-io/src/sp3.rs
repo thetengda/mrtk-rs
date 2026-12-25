@@ -10,12 +10,11 @@ use std::path::Path;
 
 fn sys_from_char(c: char) -> Option<NavSys> {
     match c {
-        'G' => Some(NavSys::Gps),
+        'G' | ' ' => Some(NavSys::Gps),
         'R' => Some(NavSys::Glo),
         'E' => Some(NavSys::Gal),
         'J' => Some(NavSys::Qzs),
         'C' => Some(NavSys::Cmp),
-        'S' => Some(NavSys::Sbs),
         'I' => Some(NavSys::Irn),
         _ => None,
     }
@@ -30,10 +29,37 @@ pub fn read_sp3(path: &Path) -> Result<Vec<Peph>, MrtkError> {
     read_sp3_str(&text)
 }
 
+fn fixed_num(line: &str, i: usize, n: usize) -> f64 {
+    if i >= line.len() {
+        return 0.0;
+    }
+    let end = (i + n).min(line.len());
+    line[i..end].trim().parse().unwrap_or(0.0)
+}
+
+fn fixed_str(line: &str, i: usize, n: usize) -> &str {
+    if i >= line.len() {
+        return "";
+    }
+    let end = (i + n).min(line.len());
+    &line[i..end]
+}
+
 pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
     let mut out = Vec::new();
     let mut time = Gtime::default();
+    let mut bfact = [0.0; 2];
+    let mut tsys = String::new();
     for line in text.lines() {
+        if line.starts_with("%c") {
+            tsys = fixed_str(line, 9, 3).to_string();
+            continue;
+        }
+        if line.starts_with("%f") && bfact[0] == 0.0 {
+            bfact[0] = fixed_num(line, 3, 10);
+            bfact[1] = fixed_num(line, 14, 12);
+            continue;
+        }
         if line.starts_with('*') {
             // epoch line: "*  2026  5  1  0  0  0.00000000"
             let p = format!("{:<46}", line);
@@ -46,12 +72,22 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
                 p[20..31].trim().parse().unwrap_or(0.0),
             ];
             time = epoch2time(&ep);
+            if tsys == "UTC" {
+                time = time.utc2gpst();
+            }
         } else if line.starts_with('P') && line.len() >= 46 {
             let c = line.chars().nth(1).unwrap_or(' ');
             let Some(sys) = sys_from_char(c) else {
                 continue;
             };
-            let prn: i32 = line[2..4].trim().parse().unwrap_or(0);
+            let mut prn: i32 = line[2..4].trim().parse().unwrap_or(0);
+            /* fidelity: SP3-c extension numbering — upstream maps short SBS/QZS
+            file PRNs into the internal PRN ranges before satno(). */
+            if sys == NavSys::Sbs {
+                prn += 100;
+            } else if sys == NavSys::Qzs {
+                prn += 192;
+            }
             let sat = satno(sys, prn);
             if sat == 0 {
                 continue;
@@ -69,12 +105,21 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
             } else {
                 Some(clk * 1e-6)
             };
+            let mut std = [0.0f32; 4];
+            for (j, slot) in std.iter_mut().enumerate() {
+                let width = if j < 3 { 2 } else { 3 };
+                let exponent = fixed_num(line, 61 + j * 3, width);
+                let base = bfact[if j < 3 { 0 } else { 1 }];
+                if base > 0.0 && exponent > 0.0 {
+                    *slot = (base.powf(exponent) * if j < 3 { 1e-3 } else { 1e-12 }) as f32;
+                }
+            }
             out.push(Peph {
                 time,
                 sat,
                 pos: [x * 1000.0, y * 1000.0, z * 1000.0],
                 clock,
-                std: [0.0; 4],
+                std,
             });
         }
     }
