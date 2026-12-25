@@ -230,8 +230,12 @@ fn golden_postpos_rtk_covariance_status() {
         "",
     );
     assert_eq!(stat, 0);
-    let line = std::fs::read_to_string("status_rtk.pos")
-        .unwrap()
+    let rtk_text = std::fs::read_to_string("status_rtk.pos").unwrap();
+    assert!(
+        rtk_text.contains("% ref pos   : 35.132066140  139.624302130    75.8027\n"),
+        "missing upstream ref pos header"
+    );
+    let line = rtk_text
         .lines()
         .find(|l| l.starts_with("2005/"))
         .unwrap()
@@ -240,7 +244,6 @@ fn golden_postpos_rtk_covariance_status() {
     assert_eq!(f[6], "7", "upstream common-satellite ns {line}");
     assert_eq!(&f[7..10], ["0.0058", "0.0044", "0.0136"], "cov {line}");
     assert_eq!(f[14], "24.9", "ratio {line}");
-    let rtk_text = std::fs::read_to_string("status_rtk.pos").unwrap();
     let rows: Vec<Vec<&str>> = rtk_text
         .lines()
         .filter(|l| l.starts_with("2005/"))

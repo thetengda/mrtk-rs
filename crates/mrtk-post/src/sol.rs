@@ -40,33 +40,23 @@ fn sqvar(x: f64) -> f64 {
 /// postpos file preamble — fidelity: outheader default SOLF_LLH/TIMES_GPST
 /// branch. Input paths are the caller's original strings, not keyword-expanded
 /// filesystem paths.
-pub fn postheader(infile: &[&str], obs: &[mrtk_io::rinex_obs::Obs]) -> String {
-    let mut s = String::from(
-        "% program   : rnx2rtkp(MRTKLIB ver.0.7.20)
-",
-    );
+pub fn postheader(
+    infile: &[&str],
+    obs: &[mrtk_io::rinex_obs::Obs],
+    ref_pos: Option<[f64; 3]>,
+) -> String {
+    let mut s = String::from("% program   : rnx2rtkp(MRTKLIB ver.0.7.20)\n");
     for file in infile {
-        s.push_str(&format!(
-            "% inp file  : {file}
-"
-        ));
+        s.push_str(&format!("% inp file  : {file}\n"));
     }
     let first = obs.iter().position(|o| o.rcv == 1);
     let last = obs.iter().rposition(|o| o.rcv == 1);
     let (Some(i), Some(j)) = (first, last) else {
-        s.push_str(
-            "
-% no rover obs data
-",
-        );
+        s.push_str("\n% no rover obs data\n");
         return s;
     };
     if j < i {
-        s.push_str(
-            "
-% no rover obs data
-",
-        );
+        s.push_str("\n% no rover obs data\n");
         return s;
     }
     let ts = obs[i].time;
@@ -76,15 +66,20 @@ pub fn postheader(infile: &[&str], obs: &[mrtk_io::rinex_obs::Obs]) -> String {
     for (label, t, w, tow) in [("obs start", ts, w1, t1), ("obs end  ", te, w2, t2)] {
         let ep = mrtk_core::time::time2epoch(t);
         s.push_str(&format!(
-            "% {} : {:04.0}/{:02.0}/{:02.0} {:02.0}:{:02.0}:{:04.1} GPST (week{:04} {:8.1}s)
-",
+            "% {} : {:04.0}/{:02.0}/{:02.0} {:02.0}:{:02.0}:{:04.1} GPST (week{:04} {:8.1}s)\n",
             label, ep[0], ep[1], ep[2], ep[3], ep[4], ep[5], w, tow
         ));
     }
-    s.push_str(
-        "%
-",
-    );
+    if let Some(rb) = ref_pos {
+        let pos = mrtk_core::coord::ecef2pos(&rb);
+        s.push_str(&format!(
+            "% ref pos   :{:13.9} {:14.9} {:10.4}\n",
+            pos[0].to_degrees(),
+            pos[1].to_degrees(),
+            pos[2]
+        ));
+    }
+    s.push_str("%\n");
     s
 }
 

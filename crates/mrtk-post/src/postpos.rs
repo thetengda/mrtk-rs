@@ -1469,8 +1469,23 @@ pub fn postpos(
         }
         all_sols.extend(sols);
     }
-    // write solution file — fidelity: outsolheads + per-epoch outsol
-    let mut text = postheader(infile, &inputs.obs);
+    // write solution file — fidelity: outheader + outsolheads + per-epoch outsol
+    let mut base_header_pos = None;
+    if (1..=5).contains(&popt.mode) && popt.mode != 4 {
+        for f in infile {
+            let p = reppath(f, rov, base);
+            let pp = Path::new(&p);
+            if pp.exists() && matches!(detect_rinex(pp), RnxKind::Obs) {
+                if let Some(bp) = read_approx_pos(pp) {
+                    if Some(bp) != seed {
+                        base_header_pos = Some(bp);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let mut text = postheader(infile, &inputs.obs, base_header_pos);
     text.push_str(&solhead());
     for s in &all_sols {
         text.push_str(&outsol(s));

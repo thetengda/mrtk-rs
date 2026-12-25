@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## postpos RTK ref-pos header（12-25——task193落地）
+- upstream 语义/基线：`develop @ b9bf8206` `outheader`在`PMODE_DGPS..PMODE_FIXED`且非MOVEB时输出`% ref pos`，默认LLH格式为`ecef2pos(rb)`的lat/lon/height。
+- 缺陷：Rust postpos RTK solution header没有该行。
+- 实现内容：`postheader`接收可选base position；postpos在非moving-base relative modes从第二个RINEX obs header提取并输出。
+- oracle/证据：TDD红证据`07590920/30400920` RTK header缺`% ref pos`；修复后输出与upstream reference完全一致一行：`% ref pos   : 35.132066140  139.624302130    75.8027`。
+- 边界：base position仍按当前简化RINEX-header lane提取；upstream完整`ant2-postype`/stapos/显式`-r/-l`优先级未闭合。RTK ratio/age残余边界仍按task192记录。
+- 验证：`golden_postpos_rtk_covariance_status` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## RTK common-satellite count/covariance/age output接线（12-25——task192落地）
 - upstream 语义/基线：`develop @ b9bf8206` `relpos`把common-satellite处理结果写入`sol.ns`；fixed解从`Pa`（leading dimension`na`）、非fixed解从`P`（leading dimension`nx`）提取`qr`并经`sol_t::qr`float量化；static base的`sol.age=timediff(obs[0].time,obs[nu].time)`。
 - 缺陷：Rust postpos RTK输出`ns`用全部rover rows、协方差硬编码0、age硬编码0；RTK golden因旧的绝对数据路径缺失而静默skip。
