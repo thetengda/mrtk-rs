@@ -32,6 +32,11 @@
 - boundary：该 matrix 是 valid-row key/coverage/count gate，不比较 residual values；PPP dynamics/TRPG/IFLC-positioning `$SAT` 与 RTK-mode `.stat`、`SOLF_STAT`、HAS/B2B/PVS/handover sat_usage lanes 未做
 
 
+**l6gap integration matrix 状态（12-25 落地，convergence divergence 登记）**：
+- upstream fixture/gate semantics 已移植：dataset clas_l6gap-v1 live mosaic-G5 capture hash-lock 入库，`check_clas_l6gap.py` 行为精度五门在 `golden_rtksvr_l6gap_utest.rs` 复现；upstream oracle（informational，upstream 明示 non-bit-reproducible 无 RMS gate）入库
+- 两变体（l6_merge 0/1）均 PASS 全部 official gates：epochs 1166 与 upstream 相同、fix_rate 0.9836、max_herr 0.124、misfix 0、max_gap 2.0
+- boundary：first_fix 83.0s vs upstream 5.0s convergence-timing divergence 已按证据收窄登记（ledger task97 条目）——前 5 历元数值一致、分歧精确在 epoch-6 AR 点、稳态连续 fix 结构一致；属 correction-availability timing 或 AR validation numerics deep-water 未定罪类
+
 **dgs_clas integration matrix 状态（12-25 落地）**：
 - upstream fixture/gate semantics 已移植：dataset ma10p_dgs-v1 五分钟切片 `D203329g_5m.{rtcm3,dgs}` 与 upstream-generated replay time tags hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_dgs/`，tarball/payload sha256 在 `.provenance`）；`check_dgs_replay.py` 三门（min-epochs 270/first-fix 60/min-fix 200）在 `golden_rtksvr_dgs_clas_utest.rs` 复现，并加 captured upstream oracle（committed `upstream_oracle.pos`）epoch-set、`(Q,ns)` 序列与 quality histogram 钉扎
 - 前置 fidelity 缺口红绿修复：`outsol` 原是 hardcoded calendar 且不接收 opt——upstream `outpos` 的 timef/times/timeu 动态语义（TFTOPT `0:tow,1:hms`、timeu clamp、UTC/JST conversion、week+tow week-end carry）与 `opt2sep`（empty sep→space、`\t` literal→tab）已落地；缺的 separator 曾让 week/tow 粘连导致 checker 字段错位（0/0/0 红）——修复后 lane 即绿
@@ -532,7 +537,7 @@
 验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据
 
 ### P4——55-test integration matrix+判据对齐
-逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 及该 lane sat_usage、`rtkrcv_rt_clas_sf1gap`、`rtkrcv_rt_clas_rtcm3`、`rtkrcv_rt_empty_epoch` 与 `rtkrcv_rt_dgs_clas` 已落地）→l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再按各族 twin `.stat` 补剩余 sat_usage lanes
+逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 及该 lane sat_usage、`rtkrcv_rt_clas_sf1gap`、`rtkrcv_rt_clas_rtcm3`、`rtkrcv_rt_empty_epoch`、`rtkrcv_rt_dgs_clas` 与 `rtkrcv_clas_l6gap` 已落地）→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再按各族 twin `.stat` 补剩余 sat_usage lanes
 
 ## 风险与纪律
 - wall-clock pacing 测试对宿主负载敏感（upstream 自身 flaky——文档明判）——判据复现须容忍时序噪声

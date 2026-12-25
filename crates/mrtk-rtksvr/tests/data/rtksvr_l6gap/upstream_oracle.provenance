@@ -1,0 +1,14 @@
+# upstream oracle provenance (out_merge.nmea / out_nomerge.nmea)
+#
+# Captured 2026-12-25 on this machine from upstream MRTKLIB build (commit
+# 62f07aa) running the official lanes: tests/cmake/run_rtkrcv_test.sh with
+# build/clas_l6gap/rtkrcv_clas_l6gap_{nomerge,merge}.toml, reference 1185,
+# playback x10, ports 52018/52019, binary /home/ubuntu/repos/MRTKLIB/build/mrtk,
+# nomerge with the "l6_merge=0" toml override. Both runs passed the official
+# epoch-count gate (1166 >= 1066) and check_clas_l6gap.py:
+#   epochs 1166, first_fix 5.0 s, fix_rate 0.9838, max_herr 0.0524,
+#   misfix 0, max_gap 2.0, max_herr_any 0.2075, median_up 0.0016 (both variants)
+#
+# upstream notes in check_clas_l6gap.py: RT replay is not bit-reproducible,
+# so there is no RMS gate — the oracles are informational references, not
+# parity pins.

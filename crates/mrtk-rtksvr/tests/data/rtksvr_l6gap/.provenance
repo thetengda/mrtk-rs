@@ -1,0 +1,13 @@
+# rtksvr_l6gap fixture provenance
+#
+# Source: release asset clas_l6gap-v1.tar.gz of h-shiono/mrtklib-data (#386),
+# 20 min of a live mosaic-G5 SBF capture (DOY 2026-296, GPST week 2441 TOW
+# 504300-505500) in which the receiver dropped whole blocks for 1-2 s every
+# few minutes, QZSRawL6D frames included. Tarball sha256 pinned by upstream
+# tests/data/clas_l6gap/README.md:
+#   365fe0466a64badb3f52ccebe85ace855615d08e8908848ba1999323cad7bc1e (verified
+#   against the downloaded tarball before extraction)
+#
+# Payload sha256:
+#   G5P3296u_20m.sbf      703019f8633d4fd5179a51444205adb9304ae1ba32222dc0d8b2249c4625f8ef
+#   G5P3296u_20m.sbf.tag  0bc2d841aaf8bdb122e41dabcea011fb77b9ed63e5c1ac938e46187fc12dd4da
