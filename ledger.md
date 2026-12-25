@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## SkyTraq receiver protocol lane（12-25——task131落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_skytraq.c`；upstream fuzz corpus seeds `tests/fuzz/corpus/stq/{5c,83,84,dc,dd,de,df,e0,e1,e2,e3,e5}`。
+- 实现内容：新增 SkyTraq shared-Raw decoder：big-endian `a0 a1` frame machine、payload-length+7、xor checksum+CRLF、measurement epoch iod、legacy raw measurement、extended rawx measurement、GPS/QZSS LNAV subframe assembly与 ephemeris/page18 ion-UTC、GLONASS strings1-4与 frequency response、BDS D1/D2 parity-stripped subframe expansion、ACK/NACK length gates；`input_raw(STRFMT_STQ)`接入。upstream switch没有 STQSVCH/STQSTAT cases，因此这两个 fuzz seed只代表 unknown/type surface。
+- oracle/证据1（upstream fuzz corpus）：12个 upstream seeds byte-feed后的非零事件 surface exact-match；这些 seeds均为 length100 zero-payload checksum-negative witnesses。
+- oracle/证据2（synthetic positive stream）：构造 measurement epoch+legacy raw+rawx+GLOE+ACK/NACK+GPS LNAV id1/2/3+GLONASS strings1-4+BDS D1 id1-3+BDS D2 pages1-10+GPS almanac-bearing id5/page18 synthetic-id4 stream，由 upstream C生成 oracle。Rust全部事件 exact-match：2个 measurement ret1、GPS Eph、GLONASS Geph、BDS D1 Eph、BDS D2 GEO Eph、page18 ret9 ion8项/utc8项。
+- 真实 fidelity bug修正/捕获：初版 `save_subfrm`把每个 LNAV subframe都写到 slot0且缺 preamble/id validation；positive oracle暴露无 ephemeris事件后按 upstream改为 `(id-1)*30` slot addressing并补 validation。STQ UTC week expansion与 UBX/NovAtel/Javad不同：upstream `mrtk_rcv_skytraq.c::adj_utcweek`只扩展 `utc[3]`且不扩展 `WN_LSF/utc[5]`，positive oracle以 `utc[5]=78 vs 1435` 捕获 shared-helper误用；已按 STQ-specific semantics修正。
+- upstream quirks/边界：rawx upstream计算 `sig`但写 `code[0]`时未使用该值（非BDS恒 `CODE_L1C`、BDS恒 `CODE_L2I`），Rust按原样镜像。LNAV almanac/health storage尚未进入 shared Raw，因此 positive ret9只证明在 almanac-valid fixture下的 ion/UTC事件与字段面；若 ion/UTC valid但 almanac invalid，upstream `decode_frame`会 ret0而 Rust当前会 ret9，该事件-gate false-positive depth仍是 ledgered gap。coverage不包含真实 SkyTraq receiver corpus、stream re-sync negative matrix、QZSS LNAV witness或 D2 page3/4 ion/UTC消费面。
+- 验证：TDD红证据为 `mrtk_rcv::stq` 不存在导致 fuzz oracle测试编译失败；`golden_stq_fuzz_utest` 1/1 PASS、`golden_stq_positive_utest` 1/1 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 25 suites / 98 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 183 suites / 615 passed / 0 failed / 20 ignored。
+
 ## NVS receiver protocol lane（12-25——task130落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_nvs.c`；upstream fuzz corpus seeds `tests/fuzz/corpus/nvs/{4a,4b,e5,f5,f7}`已在仓库中但此前未使用。
 - 实现内容：新增 NVS shared-Raw decoder：DLE sync/byte-stuffing frame machine（end sequence计入len）、type switch `xf5/xf7/xe5/x4a/x4b`、xf5 single-frequency GPS/GLO/SBAS measurements、xf7 GPS decoded ephemeris与GLONASS ephemeris、xe5 SBAS word path、x4a ionosphere、x4b UTC；`input_raw(STRFMT_NVS)`接入。

@@ -183,6 +183,8 @@ pub struct Raw {
     pub cres_win: [u8; 4],
     /// fidelity: raw->flag positional subset — NVS byte-stuffing parity state
     pub nvs_flag: u8,
+    /// fidelity: raw->iod positional subset — SkyTraq measurement epoch iod
+    pub stq_iod: i32,
     /// fidelity: raw->icpc/icpp/off — integrated carrier-phase unwrap state
     pub icpc: f64,
     pub icpp: [f64; 256],
@@ -256,6 +258,7 @@ impl Default for Raw {
             ephset: 0,
             cres_win: [0; 4],
             nvs_flag: 0,
+            stq_iod: 0,
             icpc: 0.0,
             icpp: [0.0; 256],
             off: [0.0; 256],
