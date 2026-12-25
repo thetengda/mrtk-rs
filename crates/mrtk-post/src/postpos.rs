@@ -321,7 +321,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str, rnxopt: &[String; 2]) -> 
     })
 }
 
-fn spp_navsys_allows(sys: NavSys, sat: i32, navsys: u32) -> bool {
+fn input_navsys_allows(sys: NavSys, sat: i32, navsys: u32) -> bool {
     // fidelity: upstream input filtering is exactly `(satsys(sat) & navsys)`.
     // MRTKLIB's dynamic satsys reports BDS-2 as SYS_BD2 rather than SYS_CMP.
     navsys_bits(sys, sat) & navsys != 0
@@ -352,7 +352,7 @@ fn procpos_single(
             continue;
         };
         // navsys mask filter — fidelity: procpos satellite exclusion
-        if !spp_navsys_allows(sys, o.sat, navsys) {
+        if !input_navsys_allows(sys, o.sat, navsys) {
             continue;
         }
         if o.p[0] == 0.0 {
@@ -559,15 +559,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         // fidelity: navsys mask — upstream procpos excludes systems outside the mask;
         // omitting this admitted the full multi-GNSS set into a GPS-only reference lane
         if let Some((sys, _)) = satno2sysprn(o.sat) {
-            let bit = match sys {
-                NavSys::Gps => 0x01,
-                NavSys::Glo => 0x04,
-                NavSys::Gal => 0x08,
-                NavSys::Qzs => 0x10,
-                NavSys::Cmp => 0x20,
-                _ => 0,
-            };
-            if bit & pop.navsys == 0 {
+            if !input_navsys_allows(sys, o.sat, pop.navsys as u32) {
                 continue;
             }
         }
@@ -947,15 +939,7 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
             continue;
         }
         if let Some((sys, _)) = satno2sysprn(o.sat) {
-            let bit = match sys {
-                NavSys::Gps => 0x01,
-                NavSys::Glo => 0x04,
-                NavSys::Gal => 0x08,
-                NavSys::Qzs => 0x10,
-                NavSys::Cmp => 0x20,
-                _ => 0,
-            };
-            if bit & pop.navsys == 0 {
+            if !input_navsys_allows(sys, o.sat, pop.navsys as u32) {
                 continue;
             }
         }
@@ -1468,26 +1452,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spp_navsys_filter_uses_upstream_canonical_system_bits() {
+    fn input_navsys_filter_uses_upstream_canonical_system_bits() {
         use mrtk_io::sigplan::{SYS_BD2, SYS_CMP, SYS_GLO, SYS_IRN};
         assert!(
-            spp_navsys_allows(NavSys::Glo, 33, SYS_GLO),
+            input_navsys_allows(NavSys::Glo, 33, SYS_GLO),
             "GLONASS is 0x04"
         );
         assert!(
-            spp_navsys_allows(NavSys::Irn, 169, SYS_IRN),
+            input_navsys_allows(NavSys::Irn, 169, SYS_IRN),
             "NavIC is 0x40"
         );
         assert!(
-            spp_navsys_allows(NavSys::Sbs, 183, mrtk_io::sigplan::SYS_SBS),
+            input_navsys_allows(NavSys::Sbs, 183, mrtk_io::sigplan::SYS_SBS),
             "upstream filtering admits SBAS; missing seph support is a later ephemeris gap"
         );
         assert!(
-            spp_navsys_allows(NavSys::Cmp, 106, SYS_CMP),
+            input_navsys_allows(NavSys::Cmp, 106, SYS_CMP),
             "upstream default BDS generation table treats C01-C18 as BDS-3"
         );
         assert!(
-            spp_navsys_allows(NavSys::Cmp, 125, SYS_CMP),
+            input_navsys_allows(NavSys::Cmp, 125, SYS_CMP),
             "BDS-3 remains SYS_CMP"
         );
     }
