@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos file-dcbfile + SPP satellite DCB consumer（12-25——task178落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos`在`readobsnav`后、`setpcv`前用`file-dcbfile`调用`readdcb`；satellite `nav->cbias` slots 0/1/2分别为P1-P2/P1-C1/P2-C2（ns转m）。`prange`对GPS/GLO的`CODE_L1C` pseudorange加`cbias[][1]`、对`CODE_L2C`第二频率加`cbias[][2]`，然后才进入单频TGD或IFLC组合。
+- 实现内容：`Nav`补齐`cbias/rbias`存储；postpos接入`file-dcbfile`并把satellite cbias传入nav；SPP单频和IFLC pseudorange路径都先执行同一DCB修正。
+- oracle/证据：既有`golden_dcb_utest`已用upstream C oracle锁定wildcard satellite/receiver parsing（G01 cbias `2.098547206,0.149896229,0` m等）。新增post wiring test直接断言fixture G01 slots；新增SPP red-green test按upstream公式断言`0.3/0.7m` C1/C2 bias进入IFLC组合，修复前left/right差`0.318291109m`。
+- 边界：Rust input chain仍无upstream `sta_t` receiver-name对象，因此`file-dcbfile`的receiver `rbias`虽由reader解析但postpos不转移/消费；本次只闭合satellite cbias。PPP `corr_meas`的DCB consumer仍未接入，尤其要先分清upstream `IONOOPT_EST` OSB分支与非EST DCB分支，不能简单叠加。SPP consumer测试是upstream源码语义的算术unit oracle，不是独立C binary端到端位置oracle。
+- 验证：`cargo test -p mrtk-spp --lib` 12/0；`cargo test -p mrtk-io` PASS；`cargo test -p mrtk-post` 4 suites / 11 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；nav/spp/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos `sortobs` observation dedup（12-25——task177落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readobsnav`在nav存在性检查后先`sortobs(obs)`再`uniqnav(nav)`。`sortobs`按time（DTTOL=0.025s内视为同刻排序tie）、rcv、sat排序，并删除`sat+rcv+time`完全相同的重复rows，返回DTTOL epoch count。
 - 实现内容：`mrtk_io::rinex_obs::sortobs`补齐排序/精确重复删除/epoch count；postpos input scan在`uniqnav`前调用。

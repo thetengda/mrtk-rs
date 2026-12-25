@@ -2,6 +2,8 @@
 
 use mrtk_core::time::Gtime;
 
+pub const MAXSAT: usize = 221;
+pub const MAXRCV: usize = 64;
 pub const MAXDTOE: f64 = 7200.0;
 pub const MAXDTOE_QZS: f64 = 7200.0;
 pub const MAXDTOE_GAL: f64 = 14400.0;
@@ -87,7 +89,7 @@ pub struct Seph {
     pub af1: f64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Nav {
     pub ion_gps: [f64; 8],
     pub ion_gal: [f64; 4],
@@ -101,6 +103,13 @@ pub struct Nav {
     pub utc_cmp: [f64; 8],
     pub utc_irn: [f64; 9],
     pub utc_sbs: [f64; 4],
+    /// satellite differential code biases in metres. fidelity: nav_t.cbias
+    /// slots 0/1/2 = P1-P2, P1-C1, P2-C2.
+    pub cbias: [[f64; 3]; MAXSAT],
+    /// receiver differential code biases in metres. fidelity: nav_t.rbias
+    /// [receiver][GPS/GLO][bias type]; postpos station-name matching remains
+    /// a separate gap because the Rust input chain has no sta_t object yet.
+    pub rbias: [[[f64; 3]; 2]; MAXRCV],
     pub eph: Vec<Eph>,
     pub geph: Vec<Geph>,
     /// ephemeris selection mode per system — fidelity: nav->eph_sel (getseleph/setseleph);
@@ -112,6 +121,32 @@ pub struct Nav {
     /// MADOCA-PPP ionospheric correction store — fidelity: nav->pppiono.
     /// Upstream allocates it only for realtime MADOCA iono configurations.
     pub pppiono: Option<crate::pppiono::PppIono>,
+}
+
+impl Default for Nav {
+    fn default() -> Self {
+        Self {
+            ion_gps: [0.0; 8],
+            ion_gal: [0.0; 4],
+            ion_qzs: [0.0; 8],
+            ion_cmp: [0.0; 8],
+            ion_irn: [0.0; 8],
+            utc_gps: [0.0; 8],
+            utc_glo: [0.0; 8],
+            utc_gal: [0.0; 8],
+            utc_qzs: [0.0; 8],
+            utc_cmp: [0.0; 8],
+            utc_irn: [0.0; 9],
+            utc_sbs: [0.0; 4],
+            cbias: [[0.0; 3]; MAXSAT],
+            rbias: [[[0.0; 3]; 2]; MAXRCV],
+            eph: Vec::new(),
+            geph: Vec::new(),
+            eph_sel: [0; 6],
+            eph_prev: Vec::new(),
+            pppiono: None,
+        }
+    }
 }
 
 /// sort and unique broadcast ephemerides. fidelity: uniqnav/uniqeph/uniqgeph —

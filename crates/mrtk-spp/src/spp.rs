@@ -356,6 +356,26 @@ fn first_eph_tgd_m(nav: &Nav, sat: i32, idx: usize) -> f64 {
         .unwrap_or(0.0)
 }
 
+fn dcb_corrected_p(obs: &SppObs, nav: &Nav, p: f64, secondary: bool) -> f64 {
+    // fidelity: prange P1-C1/P2-C2 correction — GPS/GLONASS C/A observations
+    // only; cbias slots 1/2 are C1->P1 and C2->P2 respectively.
+    if !matches!(obs.sys, NavSys::Gps | NavSys::Glo)
+        || !(1..=mrtk_nav::eph::MAXSAT as i32).contains(&obs.sat)
+    {
+        return p;
+    }
+    const CODE_L1C: u8 = 1;
+    const CODE_L2C: u8 = 14;
+    let cb = nav.cbias[(obs.sat - 1) as usize];
+    if !secondary && obs.code == CODE_L1C {
+        p + cb[1]
+    } else if secondary && obs.code2 == CODE_L2C {
+        p + cb[2]
+    } else {
+        p
+    }
+}
+
 /// ionosphere-free pseudorange. fidelity: the IONOOPT_IFLC branch of upstream
 /// prange; extracted as one seam so frequency/TGD oracle behavior is directly
 /// testable instead of being inferred through a full least-squares solution.
@@ -371,8 +391,8 @@ fn iflc_pseudorange(obs: &SppObs, nav: &Nav, opt: &SppOptions) -> f64 {
     if f1s <= 0.0 || f2s <= 0.0 {
         return 0.0;
     }
-    let p1 = obs.p;
-    let mut p2 = obs.p2;
+    let p1 = dcb_corrected_p(obs, nav, obs.p, false);
+    let mut p2 = dcb_corrected_p(obs, nav, obs.p2, true);
     let gamma = (f1s / f2s).powi(2);
     if obs.sys == NavSys::Gal {
         // fidelity: prange — F/NAV clocks use BGD(E1,E5a); I/NAV uses
@@ -496,8 +516,8 @@ fn rescode(
                 vtrp = 3.0f64.powi(2);
             }
         }
-        let p_raw = obs[i].p;
-        if p_raw == 0.0 {
+        let p_raw = dcb_corrected_p(&obs[i], nav, obs[i].p, false);
+        if obs[i].p == 0.0 {
             continue;
         }
         // fidelity: prange — TGD correction for BDS/GAL single-frequency
@@ -1661,6 +1681,29 @@ mod tests {
         assert_eq!(sys_index_or_base(NavSys::Cmp, 112), Some(3));
         assert_eq!(sys_index_or_base(NavSys::Cmp, 114), Some(6));
         mrtk_nav::bds::set_bds2prn(None);
+    }
+
+    #[test]
+    fn iflc_pseudorange_applies_gps_dcb_like_upstream() {
+        // upstream prange: P1-C1 and P2-C2 corrections apply before the
+        // ionosphere-free combination whenever nav->cbias is populated.
+        let mut nav = Nav::default();
+        let obs = SppObs {
+            sat: 1,
+            sys: NavSys::Gps,
+            p: 20_000_000.0,
+            p2: 20_001_000.0,
+            code: 1,   // CODE_L1C
+            code2: 14, // CODE_L2C
+            ..Default::default()
+        };
+        let opt = SppOptions::default();
+        nav.cbias[0][1] = 0.3;
+        nav.cbias[0][2] = 0.7;
+        let got = iflc_pseudorange(&obs, &nav, &opt);
+        let gamma = (1_575_420_000.0 / 1_227_600_000.0f64).powi(2);
+        let want = ((20_001_000.0 + 0.7) - gamma * (20_000_000.0 + 0.3)) / (1.0 - gamma);
+        assert!((got - want).abs() < 1e-9, "got {got} want {want}");
     }
 
     #[test]

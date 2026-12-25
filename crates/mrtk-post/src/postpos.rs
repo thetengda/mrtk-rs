@@ -72,6 +72,16 @@ fn reppath(path: &str, rov: &str, base: &str) -> String {
     out
 }
 
+fn apply_dcb_file(nav: &mut mrtk_nav::eph::Nav, pattern: &str) {
+    let Ok(dcb) = mrtk_io::dcb::readdcb(pattern, None) else {
+        return;
+    };
+    nav.cbias = dcb.cbias;
+    /* fidelity boundary: upstream readdcb also fills station rbias through
+    sta_t receiver names. Rust postpos has no sta_t input object yet, so only
+    the satellite cbias lane is transferred here. */
+}
+
 fn rinex_version(path: &Path) -> f64 {
     let Ok(bytes) = mrtk_io::read_file_maybe_gz(path) else {
         return 0.0;
@@ -1284,6 +1294,11 @@ pub fn postpos(
     let tss = tunit * (sow / tunit).floor();
     let mut read = read_inputs(infile, rov, base);
     if let Some(inp) = &mut read {
+        // fidelity: postpos reads file-dcbfile after readobsnav and before setpcv.
+        if !fopt.dcb.is_empty() {
+            let path = reppath(&fopt.dcb, rov, base);
+            apply_dcb_file(&mut inp.nav, &path);
+        }
         inp.erp = read_erp_file(fopt, rov, base);
         /* fidelity: execses calls setpcv at the first observation epoch,
         not the user-supplied session start time. */
@@ -1467,6 +1482,24 @@ mod tests {
             "uniqnav after two expanded nav copies upstream"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dcb_file_option_populates_satellite_cbias_like_b9bf() {
+        let mut nav = mrtk_nav::eph::Nav::default();
+        apply_dcb_file(
+            &mut nav,
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../mrtk-io/tests/data/test1.dcb"
+            ),
+        );
+        assert_eq!(nav.cbias[0][0], 1.25e-9 * mrtk_core::coord::CLIGHT);
+        assert_eq!(nav.cbias[0][1], 0.5e-9 * mrtk_core::coord::CLIGHT);
+        assert!(nav
+            .rbias
+            .iter()
+            .all(|sys| sys.iter().all(|v| *v == [0.0; 3])));
     }
 
     #[test]
