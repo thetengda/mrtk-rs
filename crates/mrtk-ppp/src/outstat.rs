@@ -1,15 +1,21 @@
-//! PPP solution-status state records.
+//! PPP solution-status state and satellite residual/status records.
 //!
-//! fidelity: mrtk_ppp.c pppoutstat. The current Rust realtime PPP engine owns
-//! the upstream no-dynamics NP=3/NC=7/NT=1 layout. `$POS`, `$CLK`, `$TROP`,
-//! and `$ION` are exact for that supported layout. Upstream dynamics `$VELACC`
-//! and TROPOPT_ESTG `$TRPG` remain separate layout work and are not emitted
-//! here rather than inventing states the engine does not estimate.
+//! fidelity: mrtk_ppp.c pppoutstat plus the PPP-mode `$SAT` portion of
+//! mrtk_rtkpos.c outsolstat. The current Rust realtime PPP engine owns the
+//! upstream no-dynamics NP=3/NC=7/NT=1 layout. `$POS`, `$CLK`, `$TROP`, `$ION`,
+//! and EST/uncombined `$SAT` formatting are anchored to direct upstream oracle
+//! strings for that supported layout; real-data residual-value parity still
+//! requires a full-hour oracle before it can be claimed.
+//! Upstream dynamics `$VELACC`, TROPOPT_ESTG `$TRPG`, and PPP-IFLC positioning
+//! `$SAT` generation remain separate layout work; the IFLC combined-code
+//! trailing-field formatter is implemented because outsolstat owns it
+//! independently of the positioning layout.
 
 use crate::ppp::{ic, ii, it, Ppp, NX};
 use mrtk_core::coord::CLIGHT;
 use mrtk_core::time::Gtime;
 use mrtk_io::sig::satno2sysprn;
+use mrtk_io::sigplan::code2obs;
 use mrtk_nav::satpos::NavSys;
 
 pub const SOLQ_NONE: i32 = 0;
@@ -138,6 +144,56 @@ pub fn ppp_outstat(
                 ssat.azel[1].to_degrees(),
                 x[j],
                 std_state(ppp, sol_stat, j)
+            ));
+        }
+    }
+    out
+}
+
+/// fidelity: the statlevel>1 `$SAT` portion of upstream outsolstat for PPP
+/// modes. `iflc` selects upstream's single iono-free row and `code0+codepair`
+/// trailing-field formatting; callers pass the effective output frequency count.
+pub fn ppp_satstat(ppp: &Ppp, time: Gtime, nfreq: usize, iflc: bool) -> String {
+    const SNR_UNIT: f64 = 0.001;
+    let (week, tow) = time.time2gpst();
+    let mut out = String::new();
+    for (sat0, ssat) in ppp.ssat.iter().enumerate() {
+        if !ssat.vs {
+            continue;
+        }
+        let id = satno2id(sat0 + 1);
+        if id.is_empty() {
+            continue;
+        }
+        for j in 0..nfreq.min(crate::ppp::NFREQ) {
+            let mut code = code2obs(ssat.code[j]).to_string();
+            if iflc && j == 0 && ssat.code[0] != 0 {
+                for k in 1..crate::ppp::NFREQ {
+                    if ssat.code[k] != 0 {
+                        code = format!("{}+{}", code2obs(ssat.code[0]), code2obs(ssat.code[k]));
+                        break;
+                    }
+                }
+            }
+            out.push_str(&format!(
+                "$SAT,{},{:.3},{},{},{:.1},{:.1},{:.4},{:.4},{},{:.1},{},{},{},{},{},{},{}\n",
+                week,
+                tow,
+                id,
+                j + 1,
+                ssat.azel[0].to_degrees(),
+                ssat.azel[1].to_degrees(),
+                ssat.resp[j],
+                ssat.resc[j],
+                ssat.vsat[j],
+                ssat.snr[j] as f64 * SNR_UNIT,
+                ssat.fix[j],
+                ssat.slip[j] & 3,
+                ssat.lock[j],
+                ssat.outc[j],
+                ssat.slipc[j],
+                ssat.rejc[j],
+                code
             ));
         }
     }

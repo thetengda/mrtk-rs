@@ -169,7 +169,7 @@ impl RtkSvr {
             let Some(engine) = self.ppp_engine.as_ref() else {
                 return;
             };
-            let text = mrtk_ppp::outstat::ppp_outstat(
+            let mut text = mrtk_ppp::outstat::ppp_outstat(
                 engine,
                 self.sol.time,
                 self.sol.stat,
@@ -178,6 +178,20 @@ impl RtkSvr {
                 self.prcopt.tropopt,
                 self.prcopt.ionoopt,
             );
+            if self.solstat.level > 1 {
+                let iflc = self.prcopt.ionoopt == mrtk_ppp::outstat::IONOOPT_IFLC;
+                let nfreq = if iflc {
+                    1
+                } else {
+                    self.prcopt.nf.clamp(1, mrtk_ppp::ppp::NFREQ as i32) as usize
+                };
+                text.push_str(&mrtk_ppp::outstat::ppp_satstat(
+                    engine,
+                    self.sol.time,
+                    nfreq,
+                    iflc,
+                ));
+            }
             self.solstat.write_text(&text);
         }
     }

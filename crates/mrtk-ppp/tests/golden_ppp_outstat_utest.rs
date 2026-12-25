@@ -1,8 +1,9 @@
 //! Direct upstream pppoutstat oracles for the realtime MADOCA PPP layout.
-//! fidelity oracle: /tmp/pppoutstatprobe*.c linked against upstream MRTKLIB 62f07aa.
+//! fidelity oracle: /tmp/pppoutstatprobe*.c and /tmp/pppstatsatprobe.c linked
+//! against upstream MRTKLIB 62f07aa.
 
 use mrtk_core::time::Gtime;
-use mrtk_ppp::outstat::{ppp_outstat, IONOOPT_EST, IONOOPT_IFLC, TROPOPT_EST};
+use mrtk_ppp::outstat::{ppp_outstat, ppp_satstat, IONOOPT_EST, IONOOPT_IFLC, TROPOPT_EST};
 use mrtk_ppp::ppp::{ic, it, Ppp, PppOptions, NX};
 
 const SOLQ_FIX: i32 = 1;
@@ -110,5 +111,63 @@ fn ppp_outstat_matches_upstream_ionosphere_state_record() {
             "$TROP,2068,230523.250,6,1,0.2234,0.0500\n",
             "$ION,2068,230523.250,6,G07,28.6,34.4,0.1234,0.0500\n"
         )
+    );
+}
+
+fn only_sat7_visible(ppp: &mut Ppp) {
+    for ssat in &mut ppp.ssat {
+        ssat.vs = false;
+    }
+    ppp.ssat[6].vs = true;
+}
+
+fn fill_sat7_status(ppp: &mut Ppp) {
+    only_sat7_visible(ppp);
+    let ssat = &mut ppp.ssat[6];
+    ssat.azel = [0.5, 0.6];
+    ssat.code[0] = mrtk_io::sigplan::obs2code("1C");
+    ssat.resp[0] = 1.2345;
+    ssat.resc[0] = -0.0567;
+    ssat.vsat[0] = 1;
+    ssat.snr[0] = 456;
+    ssat.fix[0] = 2;
+    ssat.slip[0] = 3;
+    ssat.lock[0] = 123;
+    ssat.outc[0] = 4;
+    ssat.slipc[0] = 1;
+    ssat.rejc[0] = 2;
+    ssat.code[1] = mrtk_io::sigplan::obs2code("2W");
+    ssat.resp[1] = 2.3456;
+    ssat.resc[1] = -0.0678;
+    ssat.vsat[1] = 0;
+    ssat.snr[1] = 345;
+    ssat.fix[1] = 1;
+    ssat.slip[1] = 1;
+    ssat.lock[1] = 23;
+    ssat.outc[1] = 5;
+    ssat.slipc[1] = 0;
+    ssat.rejc[1] = 1;
+}
+
+#[test]
+fn ppp_satstat_matches_upstream_uncombined_status_rows() {
+    let (mut ppp, time) = fixture();
+    fill_sat7_status(&mut ppp);
+    assert_eq!(
+        ppp_satstat(&ppp, time, 2, false),
+        concat!(
+            "$SAT,2068,230523.250,G07,1,28.6,34.4,1.2345,-0.0567,1,0.5,2,3,123,4,1,2,1C\n",
+            "$SAT,2068,230523.250,G07,2,28.6,34.4,2.3456,-0.0678,0,0.3,1,1,23,5,0,1,2W\n"
+        )
+    );
+}
+
+#[test]
+fn ppp_satstat_matches_upstream_iflc_combined_code_row() {
+    let (mut ppp, time) = fixture();
+    fill_sat7_status(&mut ppp);
+    assert_eq!(
+        ppp_satstat(&ppp, time, 1, true),
+        "$SAT,2068,230523.250,G07,1,28.6,34.4,1.2345,-0.0567,1,0.5,2,3,123,4,1,2,1C+2W\n"
     );
 }

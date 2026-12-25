@@ -372,3 +372,49 @@ fn process_positioning_routes_ppp_modes_to_persistent_shell() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn realtime_ppp_process_positioning_populates_sat_residual_status_rows() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let (mut svr, epoch) = decode_fixture(madoca_shell_prcopt());
+            inject_valid_zero_ssr(&mut svr, &epoch);
+            svr.cycle = 10000;
+            svr.ppp_engine = Some(mrtk_ppp::ppp::Ppp::new(ppp_options_from_prcopt(
+                &svr.prcopt,
+            )));
+            let path = std::env::temp_dir().join(format!(
+                "mrtk-rs-ppp-shell-stat-{}.stat",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_file(&path);
+            assert!(svr.open_solution_stat(path.to_str().unwrap(), 2));
+            let outage = svr.process_positioning([8, 0, 0], mrtk_stream::stream::tickget());
+            assert_eq!(outage, 0);
+            svr.close_solution_stat();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("$SAT,")).collect();
+            assert!(
+                rows.len() >= 8 * 4,
+                "real fixture must write per-frequency rows over all eight epochs: rows={}",
+                rows.len()
+            );
+            assert!(
+                rows.iter().any(|row| {
+                    let f: Vec<&str> = row.split(',').collect();
+                    f.len() == 18
+                        && f[7].parse::<f64>().unwrap_or(0.0) != 0.0
+                        && f[8].parse::<f64>().unwrap_or(0.0) != 0.0
+                        && f[9] == "1"
+                        && f[10].parse::<f64>().unwrap_or(0.0) > 0.0
+                        && !f[17].is_empty()
+                }),
+                "at least one real residual row must carry nonzero resp/resc, vsat, SNR and observation code"
+            );
+            let _ = std::fs::remove_file(&path);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

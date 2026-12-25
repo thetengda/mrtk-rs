@@ -150,6 +150,20 @@ pub struct PppSsat {
     pub lock: [i32; NFREQ],
     pub outc: [u32; NFREQ],
     pub vsat: [u8; NFREQ],
+    /// residuals of pseudorange/carrier phase from the latest residual pass
+    /// (fidelity: ssat.resp/resc; upstream does not clear them between passes)
+    pub resp: [f64; NFREQ],
+    pub resc: [f64; NFREQ],
+    /// signal strength in upstream SNR_UNIT=0.001 dB-Hz units (fidelity: ssat.snr)
+    pub snr: [u16; NFREQ],
+    /// cumulative cycle-slip counter (fidelity: ssat.slipc)
+    pub slipc: [u32; NFREQ],
+    /// residual rejection counter, indexed upstream-style by measurement kind
+    /// (0 phase, 1 code) rather than by frequency (fidelity: ssat.rejc writes)
+    pub rejc: [u32; NFREQ],
+    /// observation code used by the latest valid phase residual per frequency
+    /// (fidelity: ssat.code; cleared at the start of every residual pass)
+    pub code: [u8; NFREQ],
     pub phw: f64,
     /// phase-derived iono delay memory for steering update (fidelity: ssat.ionc)
     pub ionc: f64,
@@ -851,6 +865,44 @@ fn testeclipse(time: Gtime, rs: &mut [[f64; 3]]) {
     }
 }
 
+fn snratio(snr: f64) -> u16 {
+    // fidelity: src/data/mrtk_rinex.c snr_val — SNR_UNIT=0.001 quantization
+    if snr <= 0.0 {
+        0
+    } else {
+        (snr / 0.001 + 0.5) as u16
+    }
+}
+
+/// fidelity: the shared-ssat bookkeeping portion of upstream update_stat.
+/// Solution fields, receiver clocks and AR covariance are owned by pppos/rtksvr
+/// in Rust; this helper owns lock/outage, raw SNR and cumulative slip status.
+fn update_ssat_status(ppp: &mut Ppp, obs: &[&Obs]) {
+    for o in obs {
+        let si = (o.sat - 1) as usize;
+        if si >= ppp.ssat.len() {
+            continue;
+        }
+        for f in 0..NFREQ {
+            if ppp.ssat[si].vsat[f] != 0 {
+                ppp.ssat[si].lock[f] += 1;
+                ppp.ssat[si].outc[f] = 0;
+            }
+            // fidelity: update_stat copies every input row's SNR independent of
+            // residual acceptance. Rust realtime receivers already store observations
+            // in semantic sigplan slots before conversion to this RINEX-facing row.
+            ppp.ssat[si].snr[f] = snratio(o.snr[f]);
+        }
+    }
+    for ssat in &mut ppp.ssat {
+        for f in 0..NFREQ {
+            if ssat.slip[f] & 3 != 0 {
+                ssat.slipc[f] += 1;
+            }
+        }
+    }
+}
+
 /// per-epoch PPP processing. fidelity: pppos chain (MAX_ITER iterations, prefit/postfit)
 /// returns position or None
 pub fn ppp_epoch(
@@ -1173,18 +1225,7 @@ pub fn ppp_epoch(
     // fidelity: update_stat runs only after a successful pppos epoch and
     // consumes the final residual pass's vsat bits. Outage counters therefore
     // survive generated-but-rejected or failed-filter rows.
-    for o in obs {
-        let si = (o.sat - 1) as usize;
-        if si >= ppp.ssat.len() {
-            continue;
-        }
-        for f in 0..NFREQ {
-            if ppp.ssat[si].vsat[f] != 0 {
-                ppp.ssat[si].lock[f] += 1;
-                ppp.ssat[si].outc[f] = 0;
-            }
-        }
-    }
+    update_ssat_status(ppp, obs);
     // fidelity: upstream update_stat writes the solution from xp/Pp whenever the AR
     // validation passes — including WL-only fixes (SOLQ_FIX_WL) — not just NL-fixed.
     // restricting xa to NL-fixed here dropped the WL constraint from the output positions.
@@ -1648,6 +1689,10 @@ fn ppp_res(
     // the rows surviving that pass; update_stat consumes only the final pass
     for ssat in &mut ppp.ssat {
         ssat.vsat = [0; NFREQ];
+        // fidelity: upstream ppp_res clears the observation-code record for all
+        // slots at every pass, while resp/resc intentionally persist unless a
+        // newly generated residual overwrites them.
+        ssat.code = [0; NFREQ];
     }
     // fidelity: ppp_res consumes the fixed epoch displacement evaluated once
     // by pppos; it deliberately does not re-evaluate tide displacement from the
@@ -1656,6 +1701,7 @@ fn ppp_res(
     let pos = ecef2pos(&rr);
     let mut v = Vec::new();
     let mut msat = Vec::new(); // satellite index per measurement row, for postfit exclusion
+    let mut mslot = Vec::new(); // upstream j slot per measurement row, for rejc kind
     let mut h = vec![0.0; NX * (n * NFREQ * 2 + MAXSAT)];
     let mut rvec = Vec::new();
     let mut nv = 0;
@@ -1815,6 +1861,14 @@ fn ppp_res(
             }
             // fidelity: model_iono EST — state IS slant iono delay, no mapping function
             let yv = meas - (r0 + cdtr - CLIGHT * dts[i] + dtrp + ccoef * dion + bias);
+            /* fidelity: upstream writes the generated residual into shared ssat
+            before prefit rejection. Rejected rows therefore remain visible in
+            detailed status output even though they never mark vsat/code. */
+            if is_phase {
+                ppp.ssat[(sat - 1) as usize].resc[f] = yv;
+            } else {
+                ppp.ssat[(sat - 1) as usize].resp[f] = yv;
+            }
             // design row
             let base = nv * NX;
             h[base] = -e[0];
@@ -1847,6 +1901,7 @@ fn ppp_res(
             }
             v.push(yv);
             msat.push(i);
+            mslot.push(j);
             // variance
             let (sat_sys, _) = mrtk_nav::satpos::satsys(sat);
             if std::env::var("PPP_RESDUMP").is_ok() && prefit {
@@ -1881,8 +1936,12 @@ fn ppp_res(
             // prefit rejection — fidelity: upstream excludes the whole satellite, sticky
             if prefit && ppp.opt.maxinno > 0.0 && yv.abs() > ppp.opt.maxinno {
                 exc[i] = true;
+                // fidelity: upstream rejc is indexed by measurement kind (j%2),
+                // not frequency: slot 0 counts phase rejections, slot 1 code.
+                ppp.ssat[(sat - 1) as usize].rejc[usize::from(!is_phase)] += 1;
                 v.pop();
                 msat.pop();
+                mslot.pop();
                 rvec.pop();
                 continue;
             }
@@ -1890,6 +1949,10 @@ fn ppp_res(
             // mark the satellite/frequency valid for AR and update_stat.
             if is_phase {
                 ppp.ssat[(sat - 1) as usize].vsat[f] = 1;
+                // fidelity: ppp_res records the resolved receiver observation
+                // code only for a phase row that survives prefit rejection.
+                ppp.ssat[(sat - 1) as usize].code[f] =
+                    crate::ssr_meas::packed_obs_code(obs[i].code[f]);
             }
             nv += 1;
         }
@@ -1899,10 +1962,12 @@ fn ppp_res(
     if !prefit && std::env::var("PPP_NOREJ").is_err() {
         if let Some(mrow) = select_postfit_reject(&v, &rvec) {
             let si = msat[mrow];
+            let sat = obs[si].sat;
             if std::env::var("PPP_DEBUG").is_ok() {
-                eprintln!("postfit reject sat{} v={:.3}", obs[si].sat, v[mrow]);
+                eprintln!("postfit reject sat{} v={:.3}", sat, v[mrow]);
             }
             exc[si] = true;
+            ppp.ssat[(sat - 1) as usize].rejc[mslot[mrow] % 2] += 1;
             return (0, Vec::new(), Vec::new(), Vec::new(), rr);
         }
     }
@@ -3007,5 +3072,164 @@ mod tests {
             [0, 0],
             "0.10 m GF jump must not slip when thresslip=0.15"
         );
+    }
+    fn one_sat_residual_fixture(
+        maxinno: f64,
+    ) -> (Ppp, Obs, [[f64; 3]; 1], [[f64; 3]; 1], [f64; 1], [f64; 1]) {
+        let time = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        let rr = [-3_950_159.0, 3_354_560.0, 3_700_470.0];
+        let range = 23_254_000.0;
+        let e = test_los_ecef(&rr, 20.0, 60.0);
+        let rs = [[
+            rr[0] + range * e[0],
+            rr[1] + range * e[1],
+            rr[2] + range * e[2],
+        ]];
+        let mut o = Obs::default();
+        o.time = time;
+        o.sat = 1;
+        o.code[0] = packed_code("1C");
+        o.code[1] = packed_code("2W");
+        o.p[0] = range;
+        o.p[1] = range;
+        o.l[0] = 120_000_000.0;
+        o.l[1] = 94_000_000.0;
+        o.snr[0] = 45.6;
+        o.snr[1] = 34.5;
+        let opt = PppOptions {
+            elmin: 10.0f64.to_radians(),
+            maxinno,
+            ..PppOptions::default()
+        };
+        let mut ppp = Ppp::new(opt);
+        ppp.x[0] = rr[0];
+        ppp.x[1] = rr[1];
+        ppp.x[2] = rr[2];
+        ppp.x[it()] = 2.3;
+        ppp.x[ii(1)] = -4.0;
+        ppp.x[ib(1, 0)] = -2.0;
+        ppp.x[ib(1, 1)] = -9.0;
+        (ppp, o, rs, [[0.0; 3]], [0.0], [0.0])
+    }
+
+    fn run_one_sat_prefit(
+        ppp: &mut Ppp,
+        o: &Obs,
+        rs: &[[f64; 3]; 1],
+        vel: &[[f64; 3]; 1],
+        dts: &[f64; 1],
+        var_rs: &[f64; 1],
+    ) -> (usize, Vec<f64>, [bool; 1]) {
+        let obs = [o];
+        let x = ppp.x.clone();
+        let mut exc = [false];
+        let (nv, v, _h, _r, _rr) = ppp_res(
+            ppp, true, &obs, rs, vel, dts, var_rs, &x, &[0.0; 3], &mut exc, None, None,
+        );
+        (nv, v, exc)
+    }
+
+    #[test]
+    fn ppp_res_commits_residuals_vsat_and_observation_codes() {
+        let (mut ppp, o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e9);
+        let (nv, v, exc) = run_one_sat_prefit(&mut ppp, &o, &rs, &vel, &dts, &var_rs);
+        assert_eq!(nv, 4, "fixture must form both frequencies' phase/code rows");
+        assert!(!exc[0]);
+        let ssat = ppp.ssat[0];
+        assert_eq!(ssat.resc[0], v[0]);
+        assert_eq!(ssat.resp[0], v[1]);
+        assert_eq!(ssat.resc[1], v[2]);
+        assert_eq!(ssat.resp[1], v[3]);
+        assert_eq!(ssat.vsat, [1, 1]);
+        assert_eq!(
+            ssat.code,
+            [
+                mrtk_io::sigplan::obs2code("1C"),
+                mrtk_io::sigplan::obs2code("2W")
+            ]
+        );
+    }
+
+    #[test]
+    fn ppp_res_keeps_rejected_residuals_and_counts_upstream_rejc_kind() {
+        let (mut high, oh, rsh, velh, dtsh, var_rsh) = one_sat_residual_fixture(1e9);
+        let (nv_high, vhigh, _) = run_one_sat_prefit(&mut high, &oh, &rsh, &velh, &dtsh, &var_rsh);
+        assert_eq!(nv_high, 4);
+
+        let (mut ppp, o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e-9);
+        let (nv, _v, exc) = run_one_sat_prefit(&mut ppp, &o, &rs, &vel, &dts, &var_rs);
+        assert_eq!(nv, 0);
+        assert!(exc[0]);
+        let ssat = ppp.ssat[0];
+        assert_eq!(ssat.resc[0], vhigh[0]);
+        assert_eq!(ssat.resp[0], vhigh[1]);
+        assert_eq!(ssat.resc[1], vhigh[2]);
+        assert_eq!(ssat.resp[1], vhigh[3]);
+        assert_eq!(ssat.vsat, [0, 0]);
+        assert_eq!(ssat.code, [0, 0]);
+        assert_eq!(ssat.rejc, [2, 2]);
+    }
+
+    #[test]
+    fn ppp_res_postfit_reject_counts_code_measurement_kind() {
+        let (mut ppp, mut o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e9);
+        // Measure the fixture residuals once, then cancel both phase rows by
+        // cycle count while leaving the two pseudorange residuals at metres
+        // scale. The larger L2-code row is then the postfit outlier, so
+        // upstream kind indexing must increment rejc[1] (code), not the
+        // per-frequency slot alone.
+        let (nv_seed, v_seed, _) = run_one_sat_prefit(&mut ppp, &o, &rs, &vel, &dts, &var_rs);
+        assert_eq!(nv_seed, 4);
+        o.l[0] -= v_seed[0] * FREQ1 / CLIGHT;
+        o.l[1] -= v_seed[2] * mrtk_nav::has::FREQ2 / CLIGHT;
+        let obs = [&o];
+        let x = ppp.x.clone();
+        let mut exc = [false];
+        let (nv, v, _h, _r, _rr) = ppp_res(
+            &mut ppp, false, &obs, &rs, &vel, &dts, &var_rs, &x, &[0.0; 3], &mut exc, None, None,
+        );
+        assert_eq!(nv, 0);
+        assert!(v.is_empty());
+        assert!(exc[0]);
+        assert_eq!(ppp.ssat[0].rejc, [0, 1]);
+    }
+
+    #[test]
+    fn update_ssat_status_writes_snr_and_latches_epoch_slip() {
+        let (mut ppp, o, _rs, _vel, _dts, _var_rs) = one_sat_residual_fixture(1e9);
+        ppp.ssat[0].vsat = [1, 0];
+        ppp.ssat[0].lock = [4, 8];
+        ppp.ssat[0].outc = [7, 9];
+        ppp.ssat[0].slip = [1, 2];
+        ppp.ssat[0].slipc = [3, 4];
+        let obs = [&o];
+        update_ssat_status(&mut ppp, &obs);
+        let ssat = ppp.ssat[0];
+        assert_eq!(ssat.lock, [5, 8]);
+        assert_eq!(ssat.outc, [0, 9]);
+        assert_eq!(ssat.snr, [45600, 34500]);
+        assert_eq!(ssat.slipc, [4, 5]);
+    }
+
+    #[test]
+    fn ppp_res_clears_code_but_not_residual_memory_when_rows_disappear() {
+        let (mut ppp, o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e9);
+        let (nv, v, _) = run_one_sat_prefit(&mut ppp, &o, &rs, &vel, &dts, &var_rs);
+        assert_eq!(nv, 4);
+        let resc0 = v[0];
+        let resp0 = v[1];
+        assert_ne!(ppp.ssat[0].code[0], 0);
+
+        let mut empty = o;
+        empty.l = [0.0; mrtk_io::rinex_obs::NOBSSLOT];
+        empty.p = [0.0; mrtk_io::rinex_obs::NOBSSLOT];
+        let (nv_empty, _v, _) = run_one_sat_prefit(&mut ppp, &empty, &rs, &vel, &dts, &var_rs);
+        assert_eq!(nv_empty, 0);
+        assert_eq!(ppp.ssat[0].code, [0, 0]);
+        assert_eq!(ppp.ssat[0].resc[0], resc0);
+        assert_eq!(ppp.ssat[0].resp[0], resp0);
     }
 }
