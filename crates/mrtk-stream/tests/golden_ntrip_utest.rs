@@ -3,11 +3,13 @@
 use mrtk_stream::ntrip::{rspntrip_s, NtripS, NTRIP_VER_1, NTRIP_VER_2};
 
 fn check(response: &str, req_v2: i32, accepted: i32, version: i32, state: i32) {
-    let mut ntrip = NtripS::default();
-    ntrip.state = 1;
-    ntrip.ver = 0; /* NTRIP_VER_AUTO */
-    ntrip.req_v2 = req_v2;
-    ntrip.nb = response.len();
+    let mut ntrip = NtripS {
+        state: 1,
+        ver: 0, /* NTRIP_VER_AUTO */
+        req_v2,
+        nb: response.len(),
+        ..Default::default()
+    };
     ntrip.buff[..ntrip.nb].copy_from_slice(response.as_bytes());
     let mut msg = String::new();
     let ret = rspntrip_s(&mut ntrip, &mut msg);

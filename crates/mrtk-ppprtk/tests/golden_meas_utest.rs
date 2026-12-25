@@ -42,7 +42,9 @@ fn rinex_meas(o: &mrtk_io::rinex_obs::Obs) -> MeasObs {
     out
 }
 
-fn expected_yprobe() -> HashMap<(i32, i32, usize), (f64, f64, f64, f64)> {
+type YProbe = HashMap<(i32, i32, usize), (f64, f64, f64, f64)>;
+
+fn expected_yprobe() -> YProbe {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../upstream_replay/probes/yprobe_239Q.log"
