@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## SPP off-model ionosphere/troposphere variance与协方差显示级闭合（12-25——task188落地）
+- upstream 语义/基线：`develop @ b9bf8206` `ionocorr/tropcorr`在`IONOOPT_OFF/TROPOPT_OFF`时确定性改正为0，但仍分别加入`ERR_ION²=25`与`ERR_TROP²=9`的先验方差；`rescode`把`vion+vtrp`加入每颗卫星量测方差。
+- 缺陷：Rust`SppOptions`已有`iono_off_error/trop_off_error`模型，但postpos从未按`prcopt.ionoopt/tropopt`接线，导致SPP量测权重大、输出协方差约2.56倍偏小。
+- 实现内容：`procpos_single`在`ionoopt==0/tropopt==0`时启用对应off-error方差；broadcast/IFLC/Saastamoinen分支不变。
+- oracle/证据：TDD红证据首历元Rust`sdn/sde/sdu=2.2733/1.7315/4.9869` vs upstream C`5.8171/4.4367/12.7659`；修复后`status_ti0.pos` 120/120历元位置字段`lat/lon/h`与协方差字段`sdn/sde/sdu/sdne/sdeu/sdun`均在显示精度逐字段一致。
+- 边界：这闭合的是PMODE_SINGLE默认off配置的SPP协方差；完整iono/trop枚举、IONEX/SBAS组合语义仍未全面实现。首历元bitwise一致是oracle事实，不声称所有输入数据都bitwise。
+- 验证：`golden_postpos_interval_screening` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-spp` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos readobsnav no-nav failure semantics（12-25——task187落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readobsnav`在`obs->n<=0`后还要求`nav->n/nav->ng/nav->ns`至少一类非空；只有观测文件时直接`error : no nav data`并返回0，postpos整体失败。
 - 实现内容：Rust`read_inputs`在`sortobs/uniqnav`前增加broadcast ephemeris非空检查（`eph`或`geph`），obs-only input返回None/postpos error。

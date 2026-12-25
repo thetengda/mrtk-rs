@@ -396,6 +396,10 @@ fn procpos_single(
         iono_brdc: pop.ionoopt == 1,
         trop_saas: pop.tropopt == 1,
         use_iflc: pop.ionoopt == 3,
+        // fidelity: ionocorr/tropcorr still add fixed a-priori variance when
+        // the deterministic correction is OFF (IONOOPT_OFF/TROPOPT_OFF).
+        iono_off_error: pop.ionoopt == 0,
+        trop_off_error: pop.tropopt == 0,
         err: pop.err,
         ..SppOptions::default()
     };

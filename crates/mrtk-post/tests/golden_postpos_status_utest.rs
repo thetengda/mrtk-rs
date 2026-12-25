@@ -267,4 +267,30 @@ fn golden_postpos_interval_screening() {
     let mean3d = sum3d / got.len() as f64;
     assert!(mean3d < 0.01, "mean 3D vs upstream {mean3d}");
     assert!(max3d < 0.03, "max 3D vs upstream {max3d}");
+
+    // upstream IONOOPT_OFF/TROPOPT_OFF still carry fixed 5 m/3 m a-priori
+    // uncertainty in the measurement variance. On this oracle all 120 epochs
+    // match at display precision for both positions and ENU covariance values.
+    let reference_text =
+        include_str!("../../../tests/reference/spp_rinex2_0759_ti0_reference_c.pos");
+    let reference_rows: Vec<Vec<&str>> = reference_text
+        .lines()
+        .filter(|l| l.starts_with("2005/"))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    let rust_text = std::fs::read_to_string("status_ti0.pos").unwrap();
+    let rust_rows: Vec<Vec<&str>> = rust_text
+        .lines()
+        .filter(|l| l.starts_with("2005/"))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(rust_rows.len(), reference_rows.len());
+    for (k, (rr, ur)) in reference_rows.iter().zip(rust_rows.iter()).enumerate() {
+        assert_eq!(ur[2..5], rr[2..5], "epoch {k} position display mismatch");
+        assert_eq!(
+            ur[7..13],
+            rr[7..13],
+            "epoch {k} covariance display mismatch"
+        );
+    }
 }
