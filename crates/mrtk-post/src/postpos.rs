@@ -346,8 +346,7 @@ fn procpos_single(
     te: Gtime,
     navsys: u32,
     seed: Option<[f64; 3]>,
-    nf: i32,
-    elmin: f64,
+    pop: &PrcOpt,
     tint: f64,
 ) -> Vec<Sol> {
     // group epochs in-window — fidelity: inputobs sorting + exsats/navsys filter
@@ -379,15 +378,20 @@ fn procpos_single(
             code2: unpack_obscode(o.code[1]),
             // fidelity: nf=1 is single-frequency — the second frequency enters the
             // ionosphere-free combination only when nf >= 2 (upstream prcopt.nf)
-            p2: if nf >= 2 { o.p[1] } else { 0.0 },
+            p2: if pop.nf >= 2 { o.p[1] } else { 0.0 },
             l: o.l[0],
             d: o.d[0],
             lli: o.lli[0],
         });
     }
     let opt = SppOptions {
-        elmin,
-        use_iflc: nf >= 2,
+        elmin: pop.elmin,
+        // fidelity: upstream pntpos leaves PMODE_SINGLE on the user's iono/trop
+        // options; unlike precise modes it does not force IFLC+Saastamoinen.
+        iono_brdc: pop.ionoopt == 1,
+        trop_saas: pop.tropopt == 1,
+        use_iflc: pop.ionoopt == 3,
+        err: pop.err,
         ..SppOptions::default()
     };
     let mut x0 = [0.0f64; 10];
@@ -403,7 +407,7 @@ fn procpos_single(
             out.push(Sol {
                 time: sol.time,
                 rr: [sol.rr[0], sol.rr[1], sol.rr[2], 0.0, 0.0, 0.0],
-                qr: [0.0; 6],
+                qr: sol.qr,
                 stat: 5, // SOLQ_SINGLE
                 ns: sol.ns as i32,
                 age: 0.0,
@@ -1409,17 +1413,7 @@ pub fn postpos(
                 procpos_ppp(&inputs, us, ue, ti, popt)
             }
         } else if popt.mode == 0 {
-            procpos_single(
-                obs,
-                nav,
-                us,
-                ue,
-                popt.navsys as u32,
-                seed,
-                popt.nf,
-                popt.elmin,
-                ti,
-            )
+            procpos_single(obs, nav, us, ue, popt.navsys as u32, seed, popt, ti)
         } else {
             // relative modes — base position from the base rinex header (fidelity:
             // upstream POSOPT_RINEX lane; explicit -r/-l positions unported)

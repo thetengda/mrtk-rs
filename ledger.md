@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos PMODE_SINGLE iono/trop option fidelity + covariance wiring（12-25——task186落地）
+- upstream 语义/基线：`develop @ b9bf8206` `pntpos`只对非PMODE_SINGLE强制brdc/IFLC+Saastamoinen；PMODE_SINGLE保留用户`ionoopt/tropopt`。`prcopt_default`虽然`nf=2`，但`ionoopt=0/tropopt=0`，所以默认RINEX2 SPP是单频、无电离层/对流层改正，而不是L1/L2 IFLC。
+- 实现内容：`procpos_single`不再用`nf>=2`伪造IFLC，改为`ionoopt==1`启用brdc、`ionoopt==3`启用IFLC、`tropopt==1`启用Saas，并传递`err`；同时把`SppSolution.qr`接入postpos `Sol.qr`，替代硬编码零协方差。
+- oracle/证据：b9bf C harness同输入`07590920.05o/n`生成`tests/reference/spp_rinex2_0759_ti0_reference_c.pos`。修复前Rust默认IFLC导致首历元高度差约11m；修复后120历元mean 3D 0.00715m、max 0.02266m。regression阈值mean<0.01/max<0.03，残余mm-cm差和协方差scale差另列边界。
+- 边界：Rust`SppOptions`仍是boolean简化，不支持IONOOPT SBAS/TEC/QZS/EST或TROPOPT SBAS/EST/ZTD等完整枚举；`SppOptions::default`自身的brdc/Saas/IFLC=true也不是upstream `prcopt_default`，只是调用方显式覆盖时才正确。`qr`已接线但数值仍不逐位匹配（首历元upstream sdn/sde/sdu约5.82/4.44/12.77m，Rust约2.27/1.73/4.99m），需单独审variance/weighting链。
+- 验证：`golden_postpos_status_utest`2/2 PASS（含120/60 count与位置oracle regression）；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-spp` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos screent ts/te/ti input screening（12-25——task185落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readobsnav→readrnxt`用`screent`筛输入历元：ts/te独立生效、默认非OBS_100HZ `DTTOL=0.025s`、`te`边界带正 tolerance、`ti>0`按绝对GPS time-of-week网格取历元；tu unit end本身是`tu-DTTOL`。
 - 实现内容：新增并接线`screent_input`到PMODE_SINGLE、RTK、PPP、MADOCA SSR四类postpos input grouping；`postpos`的`ti`不再是死参数。修正先前错误的双端同时非零才裁剪、`0.0005s` tolerance、unit end手工`+0.001` hack，unit end改为upstream `tu-DTTOL`并由screent自身处理边界。

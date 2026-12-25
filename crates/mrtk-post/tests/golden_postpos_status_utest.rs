@@ -19,6 +19,24 @@ fn count_sol(path: &Path) -> usize {
         .count()
 }
 
+fn llh_rows_text(text: &str) -> Vec<(f64, f64, f64)> {
+    text.lines()
+        .filter(|l| l.starts_with("2005/"))
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (
+                f[2].parse().unwrap(),
+                f[3].parse().unwrap(),
+                f[4].parse().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn llh_rows_file(path: &Path) -> Vec<(f64, f64, f64)> {
+    llh_rows_text(&std::fs::read_to_string(path).unwrap())
+}
+
 fn run(
     name: &str,
     ep0: [f64; 6],
@@ -230,4 +248,23 @@ fn golden_postpos_interval_screening() {
     assert_eq!(st60, 0);
     assert_eq!(count_sol(Path::new("status_ti0.pos")), 120);
     assert_eq!(count_sol(Path::new("status_ti60.pos")), 60);
+
+    let reference = llh_rows_text(include_str!(
+        "../../../tests/reference/spp_rinex2_0759_ti0_reference_c.pos"
+    ));
+    let got = llh_rows_file(Path::new("status_ti0.pos"));
+    assert_eq!(got.len(), reference.len());
+    let mut sum3d = 0.0;
+    let mut max3d = 0.0f64;
+    for ((rlat, rlon, rh), (lat, lon, h)) in reference.iter().zip(got.iter()) {
+        let dlat = (lat - rlat) * 111320.0;
+        let dlon = (lon - rlon) * 111320.0 * rlat.to_radians().cos();
+        let dh = h - rh;
+        let d3 = (dlat * dlat + dlon * dlon + dh * dh).sqrt();
+        sum3d += d3;
+        max3d = max3d.max(d3);
+    }
+    let mean3d = sum3d / got.len() as f64;
+    assert!(mean3d < 0.01, "mean 3D vs upstream {mean3d}");
+    assert!(max3d < 0.03, "max 3D vs upstream {max3d}");
 }
