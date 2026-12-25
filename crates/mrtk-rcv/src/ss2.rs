@@ -10,6 +10,7 @@ pub const MAXRAWLEN: usize = 16384;
 const CLIGHT: f64 = 299792458.0;
 const FREQ1: f64 = 1.57542e9;
 const SNR_UNIT: f64 = 0.001;
+const NFREQ: usize = 5;
 
 fn u1(p: &[u8]) -> u32 {
     p[0] as u32
@@ -57,11 +58,9 @@ fn time2gpst2(t: Gtime) -> (i32, f64) {
     t.time2gpst()
 }
 
-/// fidelity: utc2gpst — leap-second lane (fixed 18s, era-appropriate;
-/// upstream reads the UTC parameter table — documented simplification for
-/// the decode lane where only relative dating matters)
+/// fidelity: utc2gpst — core leap-second table lane.
 fn utc2gpst_t(t: Gtime) -> Gtime {
-    t.timeadd(18.0)
+    t.utc2gpst()
 }
 
 fn satno_ss2(sys: i32, prn: i32) -> i32 {
@@ -145,7 +144,7 @@ fn decode_ss2meas(raw: &mut Raw) -> i32 {
         }
         raw.icpp[(sat - 1) as usize] = icp;
         let sc = b[10];
-        let lli = ((sc as i32 - raw.lockt[(sat - 1) as usize][0] as i32) as u8) as i32 > 0;
+        let lli = sc as i32 - (raw.lockt[(sat - 1) as usize][0] as u8) as i32 > 0;
         raw.lockt[(sat - 1) as usize][0] = sc as f64;
         if n < raw.obs.data.len() {
             let e = &mut raw.obs.data[n];
@@ -154,9 +153,17 @@ fn decode_ss2meas(raw: &mut Raw) -> i32 {
             e.p[0] = CLIGHT * (code + if code < 0.0 { 1.0 } else { 0.0 });
             e.l[0] = icp + raw.icpc;
             e.d[0] = 0.0;
-            e.snr[0] = (b[1] as f64 * 0.25 / (SNR_UNIT * 1000.0) + 0.5) as u16;
+            e.snr[0] = (b[1] as f64 * 0.25 / SNR_UNIT + 0.5) as u16;
             e.lli[0] = (lli as u8) | if b[6] & 1 != 0 { 2 } else { 0 };
             e.code[0] = 1; /* CODE_L1C */
+            for j in 1..NFREQ {
+                e.l[j] = 0.0;
+                e.p[j] = 0.0;
+                e.d[j] = 0.0;
+                e.snr[j] = 0;
+                e.lli[j] = 0;
+                e.code[j] = 0;
+            }
             n += 1;
         }
     }
@@ -222,7 +229,9 @@ fn decode_ss2eph(raw: &mut Raw) -> i32 {
             buff[30 * i + 6 + j] = raw.buff[p + 1 + 24 * i + j];
         }
     }
-    let eph = mrtk_nav::lnav::decode_frame_eph(&buff, |w| w);
+    let eph = mrtk_nav::lnav::decode_frame_eph(&buff, |week| {
+        mrtk_rtcm::ephdec::adjgpsweek(week, mrtk_rtcm::ephdec::timeget())
+    });
     let mut eph = match eph {
         Some(e) => e,
         None => return -1,

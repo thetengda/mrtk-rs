@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## Superstar II complete corpus measurement/ephemeris parity（12-25——task122落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ss2.c`；upstream rcvraw corpus `ss2_20080517.log` 完整262144 bytes；upstream C harness在 b9bf/`NFREQ=5/NEXOBS=5` ABI。
+- 实现内容：为既有 SS2 frame machine/id20/id21/id22/id23/id67 lanes建立完整 corpus oracle。修正真实 fidelity defects：id23 SNR移除错误的额外1000除数；LLI counter difference恢复 C integer-promotion subtraction；observation slots1..NFREQ按 upstream清零避免 stale data；id20 UTC→GPST从固定18秒 simplification改为 core leap-second table；id22 LNAV week expansion从 identity改为 upstream `adjgpsweek` CPU-time语义。
+- oracle/证据：完整 corpus byte-feed 后 upstream C/Rust输出全文 exact-match，含694个 ret1 observation events、11个 ret2 ephemeris events、初始 malformed-frame ret=-1；P/L/D六位小数、SNR、LLI、code、time、ephemeris全部打印字段一致。TDD红证据：实现前 P/L已接近但 SNR整体小1000倍，ephemeris week为 broadcast truncated week而非 upstream-expanded week。
+- upstream quirk/边界：`adjgpsweek`仍是 upstream CPU-time/nonreentrant/date-sensitive语义；当前 oracle和Rust同日运行得到 week1479。corpus没有 id67 SBAS ret3 witness，也没有 id20/id21-only direct state oracle；这些 lanes按 source-level parity对齐但不声称 corpus behavioral proof。full-corpus oracle文件较大（约1.6MB）但保留全文以便逐字段审计。
+- 验证：`golden_ss2_utest` 1/1 PASS（完整 corpus）、`cargo test -p mrtk-rcv -- --test-threads=4` 18 suites / 87 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 176 suites / 604 passed / 0 failed / 20 ignored。
+
 ## Crescent bin65/66 GLONASS + bin1 dispatch completion（12-25——task121落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_crescent.c` `decode_cresgloeph/decode_cresgloraw/decode_crespos`；upstream C harness在 b9bf/`NFREQ=5/NEXOBS=5` ABI。
 - 实现内容：新增 Crescent bin65 GLONASS ephemeris（PRN/frequency channel、5 strings、每个4-byte receiver word reverse、frame-number validation、first10-byte subframe storage、IODE-only unchanged suppression）；bin66 GLONASS raw measurement（12 slots、L1/L2 pseudorange/carrier reconstruction、frequency-channel lookup、SNR/log scale、half-cycle/lock state、signal-plan canonical slots、same-time append）；bin1 trace-only/negative-length dispatch。至此 upstream Crescent `decode_cres` switch 的 8 个 message-id surface（1/65/66/76/80/94/95/96）全部覆盖。
