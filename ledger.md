@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime PPP-mode `pppoutstat` state records（12-25——task90第一刀落地）
+
+- upstream 语义勘察：`rtkoutstat` 对 `PMODE_PPP_KINEMA/STATIC/FIXED` dispatch 到 `pppoutstat`；SOLQ_FIX 时 state values 选 `xa`、standard deviations 选 `Pa`，其余 nonzero quality 选 `x/P`。`$CLK` 只写前两个 system-clock states 并按 C 左到右表达式 `x*1e9/CLIGHT` 转换；`$TROP` 在 TROPOPT_EST/ESTG 写；`$ION` 只在 `ionoopt==IONOOPT_EST`、`ssat.vs` 且 float-state iono nonzero 时写。PPP 与 PPP-RTK 不同：PPP covariance std 在 FIX 下切到 `Pa`（PPP-RTK 仍读 `P`）
+- Rust formatter/wiring：`mrtk_ppp::outstat::ppp_outstat` 落地 `$POS/$CLK/$TROP/$ION`；rtksvr `write_solution_stat` 对三个 realtime PPP modes 写 server-scoped detailed stat。SPP seed 现在把 upstream `pntpos` 的 az/el 一并传入 PPP shared `ssat`，每历元先清零再覆盖；既有 `azel_el` process-noise ownership 不变
+- direct oracle/red-green：临时 `/tmp/pppoutstatprobe*.c` 链接 upstream commit `62f07aa` `libmrtklib.a`（同工作区 compile flags，probe 未入库）；nonfixed(SOLQ_PPP)/fix 的 `$POS/$CLK/$TROP` 与 iono `$ION` synthetic rows 逐字符串锚定。formatter seam 先 compile-red（缺 `mrtk_ppp::outstat`），rtksvr server-file wiring 先红（空文件）后绿；`golden_rtksvr_ppp_shell_utest` 8/8 与既有 PPP-RTK solstat tests 守恒
+- verification：最终提交前 `cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings` 全绿；`cargo test --workspace` 全绿（162 suites, 519 passed, 0 failed, 4 ignored）
+- boundary：本刀只覆盖 Rust 当前 no-dynamics NP=3/NC=7/NT=1 PPP layout。upstream dynamics `$VELACC`、TROPOPT_ESTG `$TRPG`、PPP statlevel>1 `$SAT` residual/status rows、PPP IFLC combined-code `$SAT` formatting、RTK/VRS-RTK generic `rtkoutstat`、`SOLF_STAT` output stream 与 postprocessing `.stat` implementation 未做；没有 full-hour PPP `.stat` oracle，不能声称 real-data state-value parity
+
 ## realtime `rtkrcv_rt_clas` sat_usage official matrix（12-25——task89落地）
 
 - upstream 语义/artifact：`rtkrcv_rt_clas_sat_usage_check` 用 `scripts/tests/check_sat_usage.py` 比较 realtime `.stat` 与 post-processing twin `.nmea.stat`，只统计 `vsat=1` `$SAT` rows，key 为 `(system,slot,observation code)`；gates 为 common-epoch ratio>=0.80、per-system coverage>=0.90、key in-use count/share、count tolerance 0.05 与 `--require-code`。post twin 按 upstream CMake 命令由 commit `62f07aa` 生成，gzip artifact 入库 `crates/mrtk-rtksvr/tests/data/clas239_full/claslib_ppp_rtk_post_2019239.stat.gz`；raw SHA256 `6cf50b0d638bf90d63289e101d991e10ae106cb94a5d4706dd63990d8e7f0984` 与生成命令在 `.stat.provenance`，Rust artifact regression 对解压 payload hash-lock
@@ -7,7 +15,7 @@
 - execution：ignored release matrix PASS in 375.49s；primary-output gates守恒（3595 rows、abs p68 0.03128m/p95 0.04668m、fix 98.83%、max 1.924m）。sat_usage report：common epochs 3576/3580=0.999；coverage E/G/J=0.994/0.939/1.000；六个 keys `E1 1X/E3 5X/G1 1C/G2 2W/J1 1C/J2 2X` count diff 分别为 +0.001/+0.001/-0.010/-0.010/-0.010/-0.010，全 PASS。执行证据入库 `crates/mrtk-rtksvr/tests/data/clas239_full/sat_usage_matrix_execution_2026-12-25.txt`
 - additional diagnostic（非 official gate）：与 workspace-captured upstream realtime `.stat` 相比，3595 epochs 下 54162/54162 common `(epoch,satellite)` entries 的 valid-key map exact，六个 key counts 全零差；upstream 文档化 realtime scatter，因此只登记为该 run pair 证据，不设 byte/valid-map 永久 gate
 - verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（161 suites, 515 passed, 0 failed, 4 ignored）
-- boundary：sat_usage 是 valid-row key/coverage/count matrix，不比较 `$SAT` residual values；PPP/RTK-mode `rtkoutstat` state records、`SOLF_STAT` output stream、HAS/B2B/PVS/handover sat_usage lanes 与 Rust postprocessing `.stat` implementation 仍未做
+- boundary：sat_usage 是 valid-row key/coverage/count matrix，不比较 `$SAT` residual values；PPP `$SAT`/dynamics/TRPG 与 RTK-mode `rtkoutstat` state records、`SOLF_STAT` output stream、HAS/B2B/PVS/handover sat_usage lanes 与 Rust postprocessing `.stat` implementation 仍未做
 
 ## realtime PPP-RTK `ssat.code`/`$SAT` observation-code ownership（12-24——task88落地）
 
@@ -23,7 +31,7 @@
 - Rust ownership adaptation：`SsatAr` 显式新增 `resp/resc/snr/slipc/rejc`；ddres FST/SND/TRD residual commit 留在 engine，fixed-validation nonlinear recompute 也把本次 residual snapshot 回传并覆盖。raw `Obs` 的 SNR 不属于当前 engine input，因此 rtksvr output boundary 保存 SNR 并执行 fix/slipc epilogue；该 epilogue 只有在 engine `sol_position_written` 证明 upstream final epilogue 到达时才提交，避免 correction-retrieval early return 误写。task87 当时误判 upstream zdres 不写 `ssat.code`；task88 已按当前 upstream source 纠正：PPP-RTK valid raw phase/code measurement 会写 shared `ssat.code`，trailing observation-code field 可非空
 - direct oracle/red-green：临时 `/tmp/statprobe_sat.c` embed upstream `mrtk_rtkpos.c`（commit `62f07aa`、同 compile flags，probe 未入库）并调用真实 static `outsolstat`；synthetic G07 dual-frequency rows 与 Rust `ppprtk_satstat` 逐字符串一致（含 SNR_UNIT=0.001、`slip&3`、空 code trailing comma）。formatter seam 先 compile-red（缺 `ppprtk_satstat`/fields），server statlevel2 wiring 先红（无 `$SAT`），真实 2019239Q seam 先红（SNR/residual 全零）后绿；task87 direct oracle 的空 code 是 synthetic seed 状态，不足以证明 upstream zdres 不写 code（task88 已纠正）；`rejc` frequency-validation-vs-scalar 区分、ddres pass replacement、fix/slipc degradation/latch 与 no-final-epilogue gate 均有 unit regression
 - conservation：aligned raw replay regression 通过（122/122 `(Q,ns)` exact、max3d `0.000111m`）；真实 2ch lane、rtcm3/sf1gap/fullhour child harness 均未回归。`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（160 suites, 510 passed, 0 failed, 4 ignored）
-- boundary：`$SAT` exact oracle 当前是 direct synthetic C probe；task89 已采 full-hour upstream postprocessing twin `.stat` oracle 并收口 rt_clas sat_usage key/coverage/count matrix，但仍未建立 full-hour residual-value exact oracle；real-data seam 不声称全历元 residual parity。PPP/RTK-mode state records、`SOLF_STAT` output stream 仍未做；`pntpos` estimation-failure partial ssat geometry edge 仍未 oracle 定罪
+- boundary：`$SAT` exact oracle 当前是 direct synthetic C probe；task89 已采 full-hour upstream postprocessing twin `.stat` oracle 并收口 rt_clas sat_usage key/coverage/count matrix，但仍未建立 full-hour residual-value exact oracle；real-data seam 不声称全历元 residual parity。PPP `$SAT`/dynamics/TRPG 与 RTK-mode state records、`SOLF_STAT` output stream 仍未做；`pntpos` estimation-failure partial ssat geometry edge 仍未 oracle 定罪
 
 ## realtime detailed `.stat` lifecycle/state records（12-24——task86第一刀落地）
 
@@ -33,7 +41,7 @@
 - shared `ssat` ownership 第一刀：rtksvr SPP seed 把 upstream `pntpos` 的 `vs/az/el` 传入 PPP-RTK engine；formed phase DD rows（reference+member）补 scalar `vs`；measurement assembly 不再用 SSR-corrected azel 覆写 realtime SPP-propagated geometry，仅 direct engine harness 在几何为零时保留 fallback。upstream `pntpos` 还维护 `resp/resc/snr/sph/spt`，其中 `$SAT` residual/SNR 字段在 task86 时不计入已收口范围（task87 已另收口 first slice）
 - direct oracle/red-green：临时 upstream C probe（MRTKLIB commit `62f07aa`、工作区 compile flags，probe 未入库）固定 float/trop/fixed 三组 exact strings；`golden_outstat_utest` 3 条逐字符串一致。server-owned file exact-output test 从 compile-red 转绿；daily `reppath` swap unit、SPP propagation seam、formed-DD scalar-vs regression、真实 2019239Q PPP-RTK epoch 经 `process_positioning` 写 `$POS/$ION` 均绿
 - conservation：aligned raw replay regression 仍通过（122/122 `(Q,ns)` exact、max3d `0.000111m`）；真实 2ch lane 不受本结构刀影响。`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（160 suites, 504 passed, 0 failed, 4 ignored）
-- task86 boundary：statlevel>1 `$SAT` residual rows 当时未落地，level1/2 输出相同；sat_usage official matrix、PPP/RTK-mode `rtkoutstat` state records、`SOLF_STAT` output stream、extended NMEA 未做。若 `pntpos` estimation failure 使 Rust solver返回 `None`，当前不会传播 partial ssat geometry；upstream 是否仍最终 copy 取决于 failure 发生点，尚未 oracle 定罪，不能声称该 edge parity
+- task86 boundary：statlevel>1 `$SAT` residual rows 当时未落地，level1/2 输出相同；sat_usage official matrix、PPP/RTK-mode `rtkoutstat` state records、`SOLF_STAT` output stream、extended NMEA 当时未做；PPP-mode no-dynamics first slice 已由 task90 另收口。若 `pntpos` estimation failure 使 Rust solver返回 `None`，当前不会传播 partial ssat geometry；upstream 是否仍最终 copy 取决于 failure 发生点，尚未 oracle 定罪，不能声称该 edge parity
 
 ## realtime rt_clas_rtcm3 integration matrix + RTCM measurement fidelity（12-24——task85落地）
 

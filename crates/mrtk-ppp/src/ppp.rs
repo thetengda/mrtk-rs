@@ -157,8 +157,12 @@ pub struct PppSsat {
     pub gf: [f64; NFREQ],
     /// Melbourne-Wubbena combination memory (fidelity: ssat.mw)
     pub mw: f64,
-    /// last elevation used in residual generation (fidelity: ssat.azel[1]) — upstream
-    /// process noise reads the PREVIOUS epoch's elevation, not the current one
+    /// last azimuth/elevation copied from the epoch's SPP geometry
+    /// (fidelity: ssat.azel). `azel_el` remains the process-noise elevation memory.
+    pub azel: [f64; 2],
+    /// elevation memory used by temporal process noise. Realtime refreshes it
+    /// from the current SPP geometry before udstate; ppp_res also records the
+    /// residual-generation elevation for standalone/post drivers.
     pub azel_el: f64,
     /// AR fix status per frequency, 0=float 1=WL-fixed 2=NL-fixed (fidelity: ssat.fix)
     pub fix: [u8; NFREQ],
@@ -443,8 +447,8 @@ fn udiono(
             // fidelity: udiono_ppp — elevation-scaled process noise + phase steering:
             // the slant iono state is stepped by the change in carrier-derived iono (mm-precision
             // phase evolution) so the state tracks ionospheric drift between measurement updates
-            // fidelity: udiono_ppp — process noise uses ssat.azel, the PREVIOUS epoch's
-            // elevation (updated in ppp_res), clamped before sin: sin(max(el,5deg))
+            // fidelity: udiono_ppp — process noise uses the ssat azel elevation
+            // memory visible at entry to udstate, clamped before sin: sin(max(el,5deg))
             let elmem = ppp.ssat[(sat - 1) as usize].azel_el;
             // fidelity: upstream uses ssat.azel even when it is zero; the
             // residual geometry is not a substitute in the temporal update.

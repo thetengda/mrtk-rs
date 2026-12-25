@@ -4,7 +4,7 @@
 //! scopes the file and rotation state to the server instead of upstream's
 //! process-global `fp_stat/file_stat/time_stat/statlevel`.
 
-use crate::position::PMODE_PPP_RTK;
+use crate::position::{PMODE_PPP_FIXED, PMODE_PPP_KINEMA, PMODE_PPP_RTK, PMODE_PPP_STATIC};
 use crate::svr::RtkSvr;
 use mrtk_core::misc::reppath;
 use mrtk_core::time::{timeget, Gtime};
@@ -135,29 +135,51 @@ impl RtkSvr {
         self.solstat.close();
     }
 
-    /// fidelity: outsolstat for the realtime PPP-RTK lane. State records are
-    /// written at every positive statlevel; statlevel > 1 additionally emits
-    /// the per-satellite `$SAT` residual/status rows.
+    /// fidelity: outsolstat for the realtime PPP-RTK and supported PPP lanes.
+    /// State records are written at every positive statlevel; statlevel > 1
+    /// additionally emits PPP-RTK per-satellite `$SAT` residual/status rows.
     pub fn write_solution_stat(&mut self) {
         if self.solstat.level <= 0 || self.sol.stat <= 0 {
             return;
         }
-        if self.prcopt.mode != PMODE_PPP_RTK {
-            return;
-        }
-        let Some(engine) = self.ppprtk_engine.as_ref() else {
-            return;
-        };
-        let mut text =
-            mrtk_ppprtk::outstat::ppprtk_outstat(engine, self.sol.time, self.sol.stat, self.sol.rr);
-        if self.solstat.level > 1 {
-            text.push_str(&mrtk_ppprtk::outstat::ppprtk_satstat(
+        if self.prcopt.mode == PMODE_PPP_RTK {
+            let Some(engine) = self.ppprtk_engine.as_ref() else {
+                return;
+            };
+            let mut text = mrtk_ppprtk::outstat::ppprtk_outstat(
                 engine,
                 self.sol.time,
-                self.prcopt.nf.max(1) as usize,
-            ));
+                self.sol.stat,
+                self.sol.rr,
+            );
+            if self.solstat.level > 1 {
+                text.push_str(&mrtk_ppprtk::outstat::ppprtk_satstat(
+                    engine,
+                    self.sol.time,
+                    self.prcopt.nf.max(1) as usize,
+                ));
+            }
+            self.solstat.write_text(&text);
+            return;
         }
-        self.solstat.write_text(&text);
+        if matches!(
+            self.prcopt.mode,
+            PMODE_PPP_KINEMA | PMODE_PPP_STATIC | PMODE_PPP_FIXED
+        ) {
+            let Some(engine) = self.ppp_engine.as_ref() else {
+                return;
+            };
+            let text = mrtk_ppp::outstat::ppp_outstat(
+                engine,
+                self.sol.time,
+                self.sol.stat,
+                self.sol.rr,
+                self.prcopt.dynamics != 0,
+                self.prcopt.tropopt,
+                self.prcopt.ionoopt,
+            );
+            self.solstat.write_text(&text);
+        }
     }
 }
 

@@ -39,6 +39,7 @@ const MAXOBS_POS: usize = 96;
 /// accepted by estpos/RAIM; all other satellites restart invalid each epoch.
 fn propagate_spp_ssat(ppp: &mut mrtk_ppp::ppp::Ppp, spobs: &[SppObs], solution: &SppSolution) {
     for ssat in &mut ppp.ssat {
+        ssat.azel = [0.0; 2];
         ssat.azel_el = 0.0;
         ssat.vs = false;
     }
@@ -48,6 +49,7 @@ fn propagate_spp_ssat(ppp: &mut mrtk_ppp::ppp::Ppp, spobs: &[SppObs], solution: 
         }
         let ssat = &mut ppp.ssat[(o.sat - 1) as usize];
         if let Some(azel) = solution.azels.get(row) {
+            ssat.azel = *azel;
             ssat.azel_el = azel[1];
         }
         ssat.vs = solution.vsat.get(row).copied().unwrap_or(false);

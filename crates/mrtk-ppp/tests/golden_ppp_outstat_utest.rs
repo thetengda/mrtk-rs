@@ -1,0 +1,114 @@
+//! Direct upstream pppoutstat oracles for the realtime MADOCA PPP layout.
+//! fidelity oracle: /tmp/pppoutstatprobe*.c linked against upstream MRTKLIB 62f07aa.
+
+use mrtk_core::time::Gtime;
+use mrtk_ppp::outstat::{ppp_outstat, IONOOPT_EST, IONOOPT_IFLC, TROPOPT_EST};
+use mrtk_ppp::ppp::{ic, it, Ppp, PppOptions, NX};
+
+const SOLQ_FIX: i32 = 1;
+const SOLQ_PPP: i32 = 6;
+
+fn fixture() -> (Ppp, Gtime) {
+    let mut ppp = Ppp::new(PppOptions::default());
+    ppp.x[0] = -3957235.1234;
+    ppp.x[1] = 3310368.5678;
+    ppp.x[2] = 3737529.9876;
+    for i in 0..3 {
+        let sigma = 0.01 * (i + 1) as f64;
+        ppp.p[i + i * NX] = sigma * sigma;
+    }
+    let c0 = ic(0);
+    ppp.x[c0] = 0.001;
+    ppp.x[c0 + 1] = 0.002;
+    ppp.p[c0 + c0 * NX] = 0.000001;
+    ppp.p[(c0 + 1) + (c0 + 1) * NX] = 0.000002;
+    let t = it();
+    ppp.x[t] = 0.2234;
+    ppp.p[t + t * NX] = 0.0025;
+    let time = Gtime::from_epoch(&[2019.0, 8.0, 27.0, 16.0, 2.0, 3.25]).unwrap();
+    (ppp, time)
+}
+
+#[test]
+fn ppp_outstat_matches_upstream_nonfixed_state_records() {
+    let (ppp, time) = fixture();
+    assert_eq!(
+        ppp_outstat(
+            &ppp,
+            time,
+            SOLQ_PPP,
+            [0.0; 6],
+            false,
+            TROPOPT_EST,
+            IONOOPT_IFLC
+        ),
+        concat!(
+            "$POS,2068,230523.250,6,-3957235.1234,3310368.5678,3737529.9876,0.0100,0.0200,0.0300\n",
+            "$CLK,2068,230523.250,6,1,0.003,0.007,0.003,0.005\n",
+            "$TROP,2068,230523.250,6,1,0.2234,0.0500\n"
+        )
+    );
+}
+
+#[test]
+fn ppp_outstat_fixed_uses_xa_and_pa_like_upstream() {
+    let (mut ppp, time) = fixture();
+    for i in 0..3 {
+        ppp.xa[i] = ppp.x[i] + 10.0 * (i + 1) as f64;
+        let sigma = 0.1 * (i + 1) as f64;
+        ppp.pa[i + i * NX] = sigma * sigma;
+    }
+    let c0 = ic(0);
+    ppp.xa[c0] = ppp.x[c0] + 0.001;
+    ppp.pa[c0 + c0 * NX] = 0.01;
+    let t = it();
+    ppp.xa[c0 + 1] = ppp.x[c0 + 1] + 0.002;
+    ppp.pa[(c0 + 1) + (c0 + 1) * NX] = 0.02;
+    ppp.xa[t] = ppp.x[t] + 0.01;
+    ppp.pa[t + t * NX] = 0.04;
+    assert_eq!(
+        ppp_outstat(
+            &ppp,
+            time,
+            SOLQ_FIX,
+            [0.0; 6],
+            false,
+            TROPOPT_EST,
+            IONOOPT_IFLC
+        ),
+        concat!(
+            "$POS,2068,230523.250,1,-3957225.1234,3310388.5678,3737559.9876,0.1000,0.2000,0.3000\n",
+            "$CLK,2068,230523.250,1,1,0.007,0.013,0.334,0.472\n",
+            "$TROP,2068,230523.250,1,1,0.2334,0.2000\n"
+        )
+    );
+}
+
+#[test]
+fn ppp_outstat_matches_upstream_ionosphere_state_record() {
+    let (mut ppp, time) = fixture();
+    let sat = 7;
+    let j = mrtk_ppp::ppp::ii(sat);
+    ppp.x[j] = 0.1234;
+    ppp.p[j + j * NX] = 0.0025;
+    let ssat = &mut ppp.ssat[(sat - 1) as usize];
+    ssat.vs = true;
+    ssat.azel = [0.5, 0.6];
+    assert_eq!(
+        ppp_outstat(
+            &ppp,
+            time,
+            SOLQ_PPP,
+            [0.0; 6],
+            false,
+            TROPOPT_EST,
+            IONOOPT_EST
+        ),
+        concat!(
+            "$POS,2068,230523.250,6,-3957235.1234,3310368.5678,3737529.9876,0.0100,0.0200,0.0300\n",
+            "$CLK,2068,230523.250,6,1,0.003,0.007,0.003,0.005\n",
+            "$TROP,2068,230523.250,6,1,0.2234,0.0500\n",
+            "$ION,2068,230523.250,6,G07,28.6,34.4,0.1234,0.0500\n"
+        )
+    );
+}

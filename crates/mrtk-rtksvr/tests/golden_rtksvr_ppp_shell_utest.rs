@@ -318,6 +318,11 @@ fn iono_covariance_with_stale_azel(stale_el: f64) -> f64 {
     let epoch2 = svr.merged_epoch(1);
     assert!(svr.rtkpos_ppp(&epoch2));
     let ppp = svr.ppp_engine.as_ref().unwrap();
+    let azel = ppp.ssat[(sat - 1) as usize].azel;
+    assert!(
+        azel[0].abs() > 1e-12 && azel[1] > 0.0,
+        "SPP geometry must propagate both azimuth and elevation for pppoutstat: sat={sat} azel={azel:?}"
+    );
     ppp.p[idx + idx * mrtk_ppp::ppp::NX]
 }
 

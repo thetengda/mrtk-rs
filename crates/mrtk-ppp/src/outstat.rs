@@ -1,0 +1,145 @@
+//! PPP solution-status state records.
+//!
+//! fidelity: mrtk_ppp.c pppoutstat. The current Rust realtime PPP engine owns
+//! the upstream no-dynamics NP=3/NC=7/NT=1 layout. `$POS`, `$CLK`, `$TROP`,
+//! and `$ION` are exact for that supported layout. Upstream dynamics `$VELACC`
+//! and TROPOPT_ESTG `$TRPG` remain separate layout work and are not emitted
+//! here rather than inventing states the engine does not estimate.
+
+use crate::ppp::{ic, ii, it, Ppp, NX};
+use mrtk_core::coord::CLIGHT;
+use mrtk_core::time::Gtime;
+use mrtk_io::sig::satno2sysprn;
+use mrtk_nav::satpos::NavSys;
+
+pub const SOLQ_NONE: i32 = 0;
+pub const SOLQ_FIX: i32 = 1;
+pub const IONOOPT_IFLC: i32 = 3;
+pub const IONOOPT_EST: i32 = 4;
+pub const TROPOPT_EST: i32 = 3;
+pub const TROPOPT_ESTG: i32 = 4;
+
+fn sqrt_up(v: f64) -> f64 {
+    if v <= 0.0 || v.is_nan() {
+        0.0
+    } else {
+        v.sqrt()
+    }
+}
+
+fn std_state(ppp: &Ppp, stat: i32, i: usize) -> f64 {
+    let p = if stat == SOLQ_FIX { &ppp.pa } else { &ppp.p };
+    sqrt_up(p.get(i + i * NX).copied().unwrap_or(0.0))
+}
+
+fn satno2id(sat: usize) -> String {
+    let Some((sys, prn)) = satno2sysprn(sat as i32) else {
+        return String::new();
+    };
+    match sys {
+        NavSys::Gps => format!("G{:02}", prn),
+        NavSys::Glo => format!("R{:02}", prn),
+        NavSys::Gal => format!("E{:02}", prn),
+        NavSys::Qzs => format!("J{:02}", prn - 193 + 1),
+        NavSys::Cmp => format!("C{:02}", prn),
+        NavSys::Irn => format!("I{:02}", prn),
+        NavSys::Sbs => format!("{:03}", prn),
+    }
+}
+
+/// fidelity: pppoutstat for the supported no-dynamics realtime PPP layout.
+/// `sol_rr` is accepted to mirror the upstream interface, but is unused while
+/// the unsupported dynamics `$VELACC` lane is absent.
+pub fn ppp_outstat(
+    ppp: &Ppp,
+    time: Gtime,
+    sol_stat: i32,
+    _sol_rr: [f64; 6],
+    dynamics: bool,
+    tropopt: i32,
+    ionoopt: i32,
+) -> String {
+    if sol_stat <= SOLQ_NONE {
+        return String::new();
+    }
+    let (week, tow) = time.time2gpst();
+    let x = if sol_stat == SOLQ_FIX {
+        &ppp.xa
+    } else {
+        &ppp.x
+    };
+    let mut out = format!(
+        "$POS,{},{:.3},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\n",
+        week,
+        tow,
+        sol_stat,
+        x[0],
+        x[1],
+        x[2],
+        std_state(ppp, sol_stat, 0),
+        std_state(ppp, sol_stat, 1),
+        std_state(ppp, sol_stat, 2)
+    );
+    /* fidelity: pppoutstat emits receiver velocity/acceleration only when
+    opt.dynamics is set. Rust's current PPP engine is the upstream no-dynamics
+    layout, so there are no x[3..9] velocity/acceleration states to format. */
+    let _ = dynamics;
+
+    let c0 = ic(0);
+    out.push_str(&format!(
+        "$CLK,{},{:.3},{},{},{:.3},{:.3},{:.3},{:.3}\n",
+        week,
+        tow,
+        sol_stat,
+        1,
+        x[c0] * 1e9 / CLIGHT,
+        x[c0 + 1] * 1e9 / CLIGHT,
+        std_state(ppp, sol_stat, c0) * 1e9 / CLIGHT,
+        std_state(ppp, sol_stat, c0 + 1) * 1e9 / CLIGHT
+    ));
+
+    if tropopt == TROPOPT_EST || tropopt == TROPOPT_ESTG {
+        let i = it();
+        out.push_str(&format!(
+            "$TROP,{},{:.3},{},{},{:.4},{:.4}\n",
+            week,
+            tow,
+            sol_stat,
+            1,
+            x[i],
+            std_state(ppp, sol_stat, i)
+        ));
+    }
+    /* TROPOPT_ESTG $TRPG requires upstream NT=3 gradient states. The current
+    Rust PPP layout has NT=1, so emitting x[i+1]/x[i+2] here would expose
+    ionospheric states as fake gradients. */
+
+    if ionoopt == IONOOPT_EST {
+        for (sat0, ssat) in ppp.ssat.iter().enumerate() {
+            if !ssat.vs {
+                continue;
+            }
+            let sat = sat0 + 1;
+            let j = ii(sat as i32);
+            if ppp.x.get(j).copied().unwrap_or(0.0) == 0.0 {
+                continue;
+            }
+            let id = satno2id(sat);
+            if id.is_empty() {
+                continue;
+            }
+            out.push_str(&format!(
+                "$ION,{},{:.3},{},{},{:.1},{:.1},{:.4},{:.4}\n",
+                week,
+                tow,
+                sol_stat,
+                id,
+                ssat.azel[0].to_degrees(),
+                ssat.azel[1].to_degrees(),
+                x[j],
+                std_state(ppp, sol_stat, j)
+            ));
+        }
+    }
+    out
+}
