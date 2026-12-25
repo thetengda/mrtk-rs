@@ -201,12 +201,23 @@ pub fn pephclk(
 
 /// unified precise position/clock evaluation. fidelity: peph2pos opt=0 —
 /// position/clock at time and time+1ms, finite-difference velocity and clock
-/// drift, relativistic correction, and combined variance. Satellite APC
-/// correction (upstream opt=1) is intentionally not part of this helper yet.
+/// drift, relativistic correction, and combined variance.
 pub fn peph2pos(
     time: Gtime,
     ephems: &[Peph],
     pclks: Option<&[Peph]>,
+) -> Option<([f64; 6], [f64; 2], f64)> {
+    peph2pos_dant(time, ephems, pclks, [0.0; 3])
+}
+
+/// peph2pos with a precomputed satellite antenna correction. This split keeps
+/// antenna PCV ownership in mrtk-models while preserving upstream opt=1 use of
+/// the APC-corrected position in the relativistic clock term.
+pub fn peph2pos_dant(
+    time: Gtime,
+    ephems: &[Peph],
+    pclks: Option<&[Peph]>,
+    dant: [f64; 3],
 ) -> Option<([f64; 6], [f64; 2], f64)> {
     const TT: f64 = 1e-3;
     let clock_at = |t: Gtime, embedded_dts: f64, embedded_varc: f64| {
@@ -223,12 +234,12 @@ pub fn peph2pos(
     let (dtst, _) = clock_at(tt, dtst_embed, varct_embed);
     let mut rs = [0.0; 6];
     for i in 0..3 {
-        rs[i] = rss[i];
+        rs[i] = rss[i] + dant[i];
         rs[i + 3] = (rst[i] - rss[i]) / TT;
     }
     let mut dts = [0.0; 2];
     if dtss != 0.0 {
-        let rdotv = rss[0] * rs[3] + rss[1] * rs[4] + rss[2] * rs[5];
+        let rdotv = rs[0] * rs[3] + rs[1] * rs[4] + rs[2] * rs[5];
         dts[0] = dtss - 2.0 * rdotv / CLIGHT / CLIGHT;
         dts[1] = (dtst - dtss) / TT;
     }

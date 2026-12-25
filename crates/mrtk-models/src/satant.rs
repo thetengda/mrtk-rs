@@ -158,3 +158,21 @@ pub fn satantpco(
         }
     }
 }
+
+/// precise position/clock with satellite antenna phase-center correction.
+/// fidelity: peph2pos opt=1; split across crates because nav cannot depend on
+/// antenna models. The correction is computed from the base-time CoM position,
+/// then nav applies it before the relativistic clock term exactly as upstream.
+#[allow(clippy::too_many_arguments)]
+pub fn peph2pos_apc(
+    time: Gtime,
+    ephems: &[mrtk_nav::peph::Peph],
+    pclks: Option<&[mrtk_nav::peph::Peph]>,
+    sys: u32,
+    pcv: &Pcv,
+    plan: Option<&SigPlan>,
+) -> Option<([f64; 6], [f64; 2], f64)> {
+    let (rss, ..) = mrtk_nav::peph::pephpos(time, ephems)?;
+    let dant = satantoff(time, &rss, sys, pcv, plan);
+    mrtk_nav::peph::peph2pos_dant(time, ephems, pclks, dant)
+}

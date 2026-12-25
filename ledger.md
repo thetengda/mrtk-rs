@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## precise APC helper（12-25——task156落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c peph2pos` opt=1 lane。
+- 实现内容：`nav::peph2pos_dant`允许调用方注入base-time satellite antenna correction，并确保APC后的`rs`参与relativistic clock term；`models::satant::peph2pos_apc`用CoM `pephpos`计算`satantoff`后调用该helper，完成跨crate opt=1数值链。
+- oracle/证据：手工PCO `(z1=1.18575,z2=0.68161,z3=0.45)` + `igs15904.sp3` sat4在0/450/900s witness的APC position、bias、drift、variance全部匹配upstream C oracle。TDD红证据为`peph2pos_apc` unresolved import。
+- 边界：这只是helper级闭合；`postpos/PPP`尚未读取/持有nav pcvs并调用它，SAP consumer wiring仍缺。`peph2pos_dant`暴露在nav是crate依赖方向导致的结构例外，不是upstream public API形状。GLO per-satellite FDMA frequency仍未传入`satantoff`。
+- 验证：`golden_pephapc_utest` PASS、`cargo test -p mrtk-models` 13 suites / 25 passed / 0 failed、`cargo test -p mrtk-nav` 12 suites / 23 passed / 0 failed、models/nav lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## unified peph2pos helper（12-25——task155落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c peph2pos` opt=0 lane。
 - 实现内容：新增 `mrtk_nav::peph::peph2pos(time,ephems,pclks)`，统一1ms finite-difference velocity、CLK override、relativistic clock correction、clock drift与combined variance；`postpos` precise lane改调该helper。
