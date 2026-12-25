@@ -7197,3 +7197,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 
 - task100 开案即获决定性证据：GLORawCA(4026) 移植后复跑两变体——first_fix **83.0s→14.0s**（upstream 5.0s）、fix_rate **0.9837 vs upstream 0.9838**、max_herr 0.042 vs 0.052、misfix 0、max_gap 2.0——全部 official 行为判据 PASS 且精度面与 upstream oracle 实质对齐。"~80s of Float" 签名真凶并非 #389 gap-bridge lifecycle（restore_outc 早已移植），而是 GLONASS 星历缺失导致的可用星几何/AR 候选集贫乏：mosaic-G5 流同样只以 raw-string 帧下发 GLONASS 星历。
 - 残余：14s vs 5s 的 9 秒差——correction-availability/lock-counting startup timing 量级，与 wall-clock correction-vintage 类同族，不再作为独立 deep-water 登记；如后续 oracle 证明 upstream 在同宿主亦 5s 级可复现再开案。
+### 2026-12-25 rt lane fix-rate residual 定量收窄（task101——登记暂停，归 PPP-AR 战役）
+
+- 同宿主对照（rust replay vs upstream replay oracle，3637/3637 common epochs）：rust fix 2215 vs upstream 2509——上游固定而 rust 浮动的 329 历元全部 Q6 且 **ns 逐历元完全相同**——非卫星可用性、非几何，纯 AR 行为差；反向（rust fix 上游 float）仅 35。both-fixed 位置 median 差 2.7mm/p95 2.4cm——固定时数值正确。
+- 结构指纹：upstream first fix 11:11:19 vs rust 11:16:45（晚 5.5 分钟）；此后 9 个 14-86 历元的 float 回落段（11:15-11:34 集中）——upstream 持有 fix 而 rust 反复 ratio/validation 失败回落。
+- 归类：PPP-AR fix-rate numerics 深水族——与父会话暂停的 "PPP-AR x/v/H/R/P bitwise 战役" 同族同因，遵守暂停决定不重启；infrastructure（direct oracle probe 链）在案。wall-clock 分量未知但 329 vs 35 的不对称性超出噪声量级。
