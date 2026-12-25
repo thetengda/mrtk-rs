@@ -94,6 +94,7 @@ fn prcopt_maps_into_realtime_ppp_options_without_defaults_drift() {
     prc.prn[4] = 4e-2;
     prc.maxinno = 50.0;
     prc.thresslip = 0.15;
+    prc.thresdop = 0.35;
     prc.sateph = 3;
     prc.correction = 3;
     prc.ionocorr = 0;
@@ -116,6 +117,7 @@ fn prcopt_maps_into_realtime_ppp_options_without_defaults_drift() {
     assert_eq!(opt.prn[4], 4e-2);
     assert_eq!(opt.maxinno, 50.0);
     assert_eq!(opt.thresslip, 0.15);
+    assert_eq!(opt.thresdop, 0.35);
     assert_eq!(opt.sateph, 3);
     assert_eq!(opt.correction, 3);
     assert!(!opt.ionocorr);

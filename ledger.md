@@ -1,5 +1,12 @@
 # mrtk-rs M0+M1 execution ledger
 
+## PPP `detslp_dop`/`pt/ph` Doppler-rate slip fidelity（12-25——task92落地）
+- upstream 语义勘察：`detslp_dop`（demo5）在 udbias 内 `detslp_ssr` 之后、code detection 之前运行；gate `thresdop<=0` 即返回。对每个 obs/freq：相位/多普勒/前期相位 memory 任一缺失或 `|tt|<DTTOL`（0.025s，upstream 非 OBS_100HZ 构建）即跳过；`dph=(L-ph_prev)/tt`（cyc/s），`dpt=-D`（RINEX 多普勒符号取反），`dopdif=dph-dpt`。**mean 累积在 detection loop 内部**——只有越过 data/memory/time guards 的行且 `|dopdif|<3*thresdop` 才计入（red-green 实证：分离 loop 会把 exact-zero computed rows 排除导致 ndop=0 全不检）；`|dopdif-mean|>thresdop` → `slip[f]|=1`。`update_stat` 仅对非零相位行刷新 `pt[0][f]/ph[0][f]`
+- direct oracle：临时 `/tmp/pppdopprobe.c` embed upstream `mrtk_ppp.c`（commit `62f07aa` 同 compile flags，probe 未入库）——sat7 clean（4500cyc/s、D=-4500Hz、tt=30s）+sat8 f0 +5cy jump：`thresdop=0.05` → `slip7=0,0 slip8=1,0`；`thresdop=0` → 全 0；无 memory → 全 0
+- Rust ownership：`PppOptions.thresdop`（default 0）、`PppSsat.pt/ph`（upstream `pt[0][f]/ph[0][f]` 单接收机行）、`detslp_dop` 插入 udbias（detslp_ssr 之后）、`update_ssat_status` 非零相位 memory refresh；realtime `ppp_options_from_prcopt` 与 post `postpos` conversion wiring 落地（`pos2-thresdop`/`slip_detection.doppler` 配置面此前已存在）
+- verification：`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings` 全绿；`cargo test --workspace` 全绿（162 suites, 531 passed, 0 failed, 4 ignored，含 aligned raw replay regression 与 3 个新增 doppler regressions）。oracle red-green：tests 先 compile-red（缺 fields/fn），mean-loop 结构错位时 oracle pattern test 红（sat8 未标 slip），修后绿。conservation：canonical 配置均无 `pos2-thresdop`（default 0 → 函数立即返回，零行为差），aligned/full-hour replay 由 workspace regression 覆盖
+- boundary：upstream `detslp_dop` 无 `tt` 上限（SPP TDCP 的 3s 上限不适用于 PPP）；exact-zero computed dopdif 行在 final loop 被 `==0` sentinel 跳过系 upstream 语义；100Hz 数据的 DTTOL 差异不在本刀
+
 ## realtime PPP-mode `$SAT` residual/status records（12-25——task91第一刀落地）
 
 - upstream 语义勘察：`ppp_res` 每 pass 清 `vsat/code` 但不清 `resp/resc`；生成的 residual 在 prefit rejection 前写入 shared `ssat`（phase→`resc`、code→`resp`），rejected rows 仍保留 residual 但不标 `vsat/code`。只有 surviving phase row 标 `vsat` 并记录 receiver obscode；`rejc` 按 measurement kind `j%2` 计（slot0 phase、slot1 code，不是 per-frequency）。`update_stat` 保存每个输入 row 的 raw SNR、按 final-pass `vsat` 维护 lock/outc，并在 epoch `slip&3` 时递增 cumulative `slipc`；`outsolstat` 在 PPP IFLC 时只写一行并用 `code0+codepair` 尾字段

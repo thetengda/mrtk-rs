@@ -55,6 +55,7 @@ pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::
         maxinno: prc.maxinno,
         thresslip: prc.thresslip,
         maxout: prc.maxout.max(0) as u32,
+        thresdop: prc.thresdop,
         sateph: prc.sateph,
         tidecorr: prc.tidecorr != 0,
         phase_windup: prc.posopt[2] != 0,

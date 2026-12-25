@@ -104,6 +104,8 @@ pub struct PppOptions {
     pub thresslip: f64,
     /// phase-bias outage expiry — fidelity: opt.maxout
     pub maxout: u32,
+    /// Doppler-phase slip threshold in cycle/s, 0=off — fidelity: opt.thresdop
+    pub thresdop: f64,
     /// satellite ephemeris/clock option — fidelity: opt.sateph
     pub sateph: i32,
     /// solid/pole tide receiver displacement — fidelity: opt.tidecorr != 0
@@ -132,6 +134,7 @@ impl Default for PppOptions {
             maxinno: MAXINNO,
             thresslip: 0.05,
             maxout: 5,
+            thresdop: 0.0,
             sateph: 0,
             tidecorr: false,
             phase_windup: false,
@@ -184,6 +187,12 @@ pub struct PppSsat {
     pub discont: [i32; NFREQ],
     /// previous resolved observation code per frequency (fidelity: ssat.codeprev[f][0])
     pub codeprev: [u8; NFREQ],
+    /// previous phase time per frequency for Doppler-rate slip detection
+    /// (fidelity: ssat.pt[0][f]; single-receiver PPP owns only the rcv1 row)
+    pub pt: [Gtime; NFREQ],
+    /// previous carrier phase per frequency in cycles for Doppler-rate slip
+    /// detection (fidelity: ssat.ph[0][f])
+    pub ph: [f64; NFREQ],
 }
 
 pub struct Ppp {
@@ -577,6 +586,71 @@ fn udbias_value(p0: f64, p1: f64, lf: f64, pf: f64, freq1: f64, freq2: f64, freq
     lf - pf + (2.0 * ion) * sq13
 }
 
+/// tolerance of epoch time difference — fidelity: upstream DTTOL built
+/// without OBS_100HZ (0.025 s)
+const DTTOL: f64 = 0.025;
+
+/// fidelity: mrtk_ppp.c detslp_dop (demo5) — cycle-slip detection by comparing
+/// the phase rate between epochs with the measured Doppler. Rust realtime
+/// receivers already store observations in semantic frequency slots, so the
+/// upstream sigplan slot resolution is the identity here.
+fn detslp_dop(ppp: &mut Ppp, obs: &[&Obs]) {
+    if ppp.opt.thresdop <= 0.0 {
+        return;
+    }
+    let nf = NFREQ;
+    let mut dopdif = vec![[0.0f64; NFREQ]; obs.len()];
+    // fidelity: the reference mean is accumulated inside the detection loop
+    // itself, so only rows that survived the data/memory/time guards can
+    // contribute; rows already beyond 3x threshold are excluded
+    let mut mean_dop = 0.0;
+    let mut ndop = 0usize;
+    for (i, o) in obs.iter().enumerate() {
+        let sat = o.sat;
+        if sat < 1 || (sat - 1) as usize >= ppp.ssat.len() {
+            continue;
+        }
+        let si = (sat - 1) as usize;
+        for f in 0..nf {
+            if o.l[f] == 0.0 || o.d[f] == 0.0 || ppp.ssat[si].ph[f] == 0.0 {
+                continue;
+            }
+            let tt = o.time.timediff(&ppp.ssat[si].pt[f]);
+            if tt.abs() < DTTOL {
+                continue;
+            }
+            // fidelity: upstream dph is the phase advance rate in cycle/s and
+            // dpt negates the RINEX Doppler sign convention
+            let dph = (o.l[f] - ppp.ssat[si].ph[f]) / tt;
+            let dpt = -o.d[f];
+            dopdif[i][f] = dph - dpt;
+            if dopdif[i][f].abs() < 3.0 * ppp.opt.thresdop {
+                mean_dop += dopdif[i][f];
+                ndop += 1;
+            }
+        }
+    }
+    if ndop == 0 {
+        return;
+    }
+    mean_dop /= ndop as f64;
+    for (i, o) in obs.iter().enumerate() {
+        let sat = o.sat;
+        if sat < 1 || (sat - 1) as usize >= ppp.ssat.len() {
+            continue;
+        }
+        let si = (sat - 1) as usize;
+        for f in 0..nf {
+            if dopdif[i][f] == 0.0 {
+                continue;
+            }
+            if (dopdif[i][f] - mean_dop).abs() > ppp.opt.thresdop {
+                ppp.ssat[si].slip[f] |= 1;
+            }
+        }
+    }
+}
+
 /// fidelity: udbias_ppp core — process noise + init bias as L-P difference (IFLC v1: per freq non-iflc)
 fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has::Ssr]>) {
     let tt = ppp.tt.abs();
@@ -591,6 +665,9 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
         }
     }
     detslp_ssr(ppp, obs, sats, ssr);
+    // fidelity: upstream udbias order — detslp_dop runs after detslp_ssr and
+    // before the per-observation code/gf/mw detection scan
+    detslp_dop(ppp, obs);
     /* fidelity: upstream expiry is a separate per-frequency MAXSAT pass before
     observations are scanned. Missing satellites therefore age out without
     waiting for their next appearance. */
@@ -892,6 +969,12 @@ fn update_ssat_status(ppp: &mut Ppp, obs: &[&Obs]) {
             // residual acceptance. Rust realtime receivers already store observations
             // in semantic sigplan slots before conversion to this RINEX-facing row.
             ppp.ssat[si].snr[f] = snratio(o.snr[f]);
+            // fidelity: update_stat refreshes the previous phase/time memory used
+            // by detslp_dop only for nonzero phase rows
+            if o.l[f] != 0.0 {
+                ppp.ssat[si].pt[f] = o.time;
+                ppp.ssat[si].ph[f] = o.l[f];
+            }
         }
     }
     for ssat in &mut ppp.ssat {
@@ -3212,6 +3295,94 @@ mod tests {
         assert_eq!(ssat.outc, [0, 9]);
         assert_eq!(ssat.snr, [45600, 34500]);
         assert_eq!(ssat.slipc, [4, 5]);
+    }
+
+    fn doppler_oracle_fixture(thresdop: f64) -> (Ppp, Obs, Obs) {
+        /* oracle: /tmp/pppdopprobe.c embedding upstream mrtk_ppp.c (probe not
+        committed). sat7 clean at 4500 cyc/s over tt=30s with D=-4500Hz; sat8
+        identical plus a +5 cycle jump on f0 only. upstream answers:
+        thresdop=0.05 → slip7=0,0 slip8=1,0; thresdop=0 → no slips; no phase
+        memory → no slips. */
+        let t0 = Gtime {
+            sec: 1_564_128_000,
+            frac: 0.0,
+        };
+        let t1 = t0.timeadd(30.0);
+        let mut o7 = Obs::default();
+        o7.time = t1;
+        o7.sat = 7;
+        let mut o8 = Obs::default();
+        o8.time = t1;
+        o8.sat = 8;
+        let phase = 1_000_000.0 + 4500.0 * 30.0;
+        for f in 0..2 {
+            o7.l[f] = phase;
+            o7.d[f] = -4500.0;
+            o8.l[f] = phase;
+            o8.d[f] = -4500.0;
+        }
+        o8.l[0] += 5.0;
+        let opt = PppOptions {
+            thresdop,
+            ..PppOptions::default()
+        };
+        let mut ppp = Ppp::new(opt);
+        for sat in [7usize, 8] {
+            for f in 0..NFREQ {
+                ppp.ssat[sat - 1].pt[f] = t0;
+                ppp.ssat[sat - 1].ph[f] = 1_000_000.0;
+            }
+        }
+        (ppp, o7, o8)
+    }
+
+    #[test]
+    fn detslp_dop_marks_upstream_oracle_slip_pattern() {
+        let (mut ppp, o7, o8) = doppler_oracle_fixture(0.05);
+        let obs = [&o7, &o8];
+        detslp_dop(&mut ppp, &obs);
+        assert_eq!(ppp.ssat[6].slip, [0, 0]);
+        assert_eq!(ppp.ssat[7].slip, [1, 0]);
+    }
+
+    #[test]
+    fn detslp_dop_gate_off_and_no_memory_produce_no_slips() {
+        let (mut off, o7, o8) = doppler_oracle_fixture(0.0);
+        let obs = [&o7, &o8];
+        detslp_dop(&mut off, &obs);
+        assert_eq!(off.ssat[6].slip, [0, 0]);
+        assert_eq!(off.ssat[7].slip, [0, 0]);
+
+        let (mut nomem, o7, o8) = doppler_oracle_fixture(0.05);
+        for sat in 0..MAXSAT {
+            nomem.ssat[sat].ph = [0.0; NFREQ];
+        }
+        let obs = [&o7, &o8];
+        detslp_dop(&mut nomem, &obs);
+        assert_eq!(nomem.ssat[6].slip, [0, 0]);
+        assert_eq!(nomem.ssat[7].slip, [0, 0]);
+    }
+
+    #[test]
+    fn update_ssat_status_updates_doppler_phase_memory() {
+        let (mut ppp, o7, _o8) = doppler_oracle_fixture(0.05);
+        let before = ppp.ssat[6].pt[0];
+        assert_ne!(o7.time.timediff(&before), 0.0);
+        let obs = [&o7];
+        update_ssat_status(&mut ppp, &obs);
+        assert_eq!(ppp.ssat[6].pt[0].timediff(&o7.time), 0.0);
+        assert_eq!(ppp.ssat[6].ph[0], o7.l[0]);
+        assert_eq!(ppp.ssat[6].ph[1], o7.l[1]);
+
+        /* upstream update_stat skips zero-phase rows: memory must not move */
+        let mut oz = o7;
+        oz.l = [0.0; mrtk_io::rinex_obs::NOBSSLOT];
+        let tzero = oz.time.timeadd(30.0);
+        oz.time = tzero;
+        let obs = [&oz];
+        update_ssat_status(&mut ppp, &obs);
+        assert_eq!(ppp.ssat[6].pt[0].timediff(&o7.time), 0.0);
+        assert_eq!(ppp.ssat[6].ph[0], o7.l[0]);
     }
 
     #[test]
