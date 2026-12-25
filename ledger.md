@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## CRC consumer centralization（12-25——task150落地）
+- upstream 语义/基线：`develop @ b9bf8206` core CRC为共享 primitive，receiver/RTCM调用同一实现。
+- 实现内容：NovAtel OEM3/OEM4 frame crc32、BINEX crc16、RTCM3 crc24q改调 `core::bits`；SBF保留 `rtk_crc16` public wrapper但内部委托core，避免破坏既有测试/调用面。
+- oracle/证据：无新数值oracle；task148已用upstream C vectors验证core primitive bitwise exact。此次是零行为意图refactor，验证依赖既有receiver/RTCM corpora regression。
+- 边界：`mrtk-rtcm::frame::getbitu`是u64且容忍越界补0，不同于core u32 ABI，未统一；b2b bit-length CRC变体仍独立；GPS LNAV word decoding以外的bit helper重复未全部清理。
+- 验证：`cargo test -p mrtk-rcv` 30 suites / 103 passed / 0 failed、`cargo test -p mrtk-rtcm` 7 suites / 13 passed / 0 failed、两 crate lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## core decode_word centralization（12-25——task149落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/core/mrtk_bits.c:decode_word`。
 - 实现内容：在 `core::bits` 新增 `decode_word` 30-bit hamming parity API，并把 `mrtk-rtcm::rtcm2` 的局部同文实现与 `getbitu/getbits` 局部实现切到core primitives。

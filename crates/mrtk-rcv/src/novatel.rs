@@ -26,21 +26,7 @@ fn sync_oem3(win: &mut [u8; 3], data: u8) -> bool {
     win[0] == 0xAA && win[1] == 0x44 && win[2] == 0x11
 }
 
-/// fidelity: rtk_crc32 — the crc lane shared by the frame machines
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = 0u32;
-    for &b in data {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xEDB88320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    crc
-}
+use mrtk_core::bits::crc32;
 
 /// fidelity: decode_oem4 header gates — crc, time status, message form
 pub fn decode_oem4(raw: &mut Raw) -> i32 {

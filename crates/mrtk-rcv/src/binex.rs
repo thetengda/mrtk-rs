@@ -53,18 +53,7 @@ fn csum8(buff: &[u8]) -> u8 {
 
 /// fidelity: rtk_crc16
 fn crc16(buff: &[u8]) -> u16 {
-    let mut crc = 0u16;
-    for &b in buff {
-        crc ^= (b as u16) << 8;
-        for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 {
-                (crc << 1) ^ 0x1021
-            } else {
-                crc << 1
-            };
-        }
-    }
-    crc
+    mrtk_core::bits::crc16(buff)
 }
 
 /// fidelity: decode_bnx_01_01 — GPS ephemeris subrecord (big-endian)

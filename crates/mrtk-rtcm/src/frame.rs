@@ -1,29 +1,8 @@
 //! fidelity: mrtk_bits.c crc24q + mrtk_rtcm.c input_rtcm3 frame synchronization
 
-/// crc-24q (qualcomm) table, generated from the polynomial
-fn crc24q_table() -> [u32; 256] {
-    let mut tbl = [0u32; 256];
-    for (b, slot) in tbl.iter_mut().enumerate() {
-        let mut crc = (b as u32) << 16;
-        for _ in 0..8 {
-            crc <<= 1;
-            if crc & 0x1000000 != 0 {
-                crc ^= 0x1864CFB;
-            }
-        }
-        *slot = crc & 0xFFFFFF;
-    }
-    tbl
-}
-
 /// fidelity: rtk_crc24q
 pub fn crc24q(buff: &[u8]) -> u32 {
-    let tbl = crc24q_table();
-    let mut crc = 0u32;
-    for &b in buff {
-        crc = ((crc << 8) & 0xFFFFFF) ^ tbl[(((crc >> 16) ^ b as u32) & 0xFF) as usize];
-    }
-    crc
+    mrtk_core::bits::crc24q(buff)
 }
 
 /// fidelity: getbitu — MSB-first bit field read

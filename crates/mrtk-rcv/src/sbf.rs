@@ -327,20 +327,7 @@ fn adjust_wn14(ref_wn: i32, wn: i32) -> i32 {
 
 /// fidelity: rtk_crc16 (crc-16/ccitt-false seed 0) over the block body
 pub fn rtk_crc16(data: &[u8]) -> u16 {
-    /* fidelity: table-driven CRC-16 poly 0x1021 seed 0 (rtk_crc16) — bitwise
-    equivalent of the upstream table */
-    let mut crc = 0u16;
-    for &byte in data {
-        crc ^= (byte as u16) << 8;
-        for _ in 0..8 {
-            if crc & 0x8000 != 0 {
-                crc = (crc << 1) ^ 0x1021;
-            } else {
-                crc <<= 1;
-            }
-        }
-    }
-    crc
+    mrtk_core::bits::crc16(data)
 }
 
 /// fidelity: sig_tbl — SBF signal number to (system, obs code)
