@@ -1959,7 +1959,9 @@ fn ppp_res(
                 || std::env::var("PPP_CMP_AT")
                     .ok()
                     .and_then(|v| v.parse::<usize>().ok())
-                    == EPOCH_NO.with(|e| Some(e.get())))
+                    == EPOCH_NO.with(|e| Some(e.get()))
+                || std::env::var("PPP_CMP_TIME").ok().as_deref()
+                    == Some(crate::ppp::fmt_time_short(o.time).as_str()))
                 && prefit
             {
                 let geom = r0 + cdtr - CLIGHT * dts[i];

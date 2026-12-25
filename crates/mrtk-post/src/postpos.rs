@@ -900,8 +900,29 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
     };
     let mut out = Vec::new();
     let mut first = true;
+    let seed_override: Option<Vec<[f64; 4]>> = std::env::var("PPP_SEEDFILE").ok().and_then(|p| {
+        std::fs::read_to_string(p).ok().map(|txt| {
+            txt.lines()
+                .filter_map(|l| {
+                    let f: Vec<&str> = l.split_whitespace().collect();
+                    if f.len() >= 5 {
+                        Some([
+                            f[2].parse().ok()?,
+                            f[3].parse().ok()?,
+                            f[4].parse().ok()?,
+                            0.0,
+                        ])
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+    });
+    let mut epoch_idx = 0usize;
     for ep in epochs.values() {
         let time = ep[0].time;
+        epoch_idx += 1;
         update_qzssl6e(time, &mut inp, &mut reader, &mut nav_ssr);
         let cands: Vec<_> = ep
             .iter()
@@ -1019,6 +1040,17 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
                 (s.rr, s.dtr)
             }
             None => (spp.rr, spp.dtr),
+        };
+        // experiment: PPP_SEEDFILE — see procpos_ppp for provenance
+        let (rr0, dtr) = if let Some(seeds) = seed_override.as_ref() {
+            if epoch_idx < seeds.len() {
+                let sv = seeds[epoch_idx];
+                ([sv[0], sv[1], sv[2]], dtr)
+            } else {
+                (rr0, dtr)
+            }
+        } else {
+            (rr0, dtr)
         };
         for g in &nav.geph {
             if g.sat > 0 && (g.sat as usize) <= mrtk_ppp::ppp::MAXSAT {
@@ -1209,7 +1241,9 @@ pub fn postpos(
                 inputs.obs.len()
             );
         }
-        let sols = if (5..=7).contains(&popt.mode) {
+        /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
+        RTK mode and must not enter the PPP driver chain */
+        let sols = if (6..=8).contains(&popt.mode) {
             if inputs.l6e_file.is_some() {
                 procpos_ppp_ssr(&inputs, us, ue, popt)
             } else {
