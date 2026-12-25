@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## broadcast eph_for uses full seleph/Galileo selection（12-25——task183落地）
+- upstream 语义/基线：`develop @ b9bf8206` broadcast positioning调用`seleph(time,sat,-1)`；即使无SSR iode约束，也执行Galileo I/NAV/F/NAV `eph_sel`、AOD>0和BDS B-CNAV selection规则。
+- 实现内容：删除`eph_for`里的简化独立扫描，改为`seleph(time,sat,-1)` wrapper，消除两套tolerance/message-selection逻辑漂移。
+- oracle/证据：TDD红证据：同一E01同时有bit8-only F/NAV与bit9-only I/NAV时，默认选I/NAV；`setseleph(GAL,1)`后upstream应选F/NAV，修复前Rust仍返回I/NAV（left iode9/right8）。修复后regression通过。
+- 边界：本lane只统一broadcast `eph_for`入口；`seleph`本身的完整upstream oracle已有`golden_seleph_ssr_utest`覆盖SSR/BDS/eph_prev切片，但是否逐断言覆盖全部b9bf分支仍需独立审计。`maxdtoe_for` helper因无调用删除，不表示tolerance回退。
+- 验证：`cargo test -p mrtk-nav` PASS；`cargo test -p mrtk-spp` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-ppp` PASS；`cargo check --workspace` PASS；nav lib clippy `-D warnings` PASS；fmt PASS。
+
 ## seleph system-specific MAXDTOE（12-25——task182落地）
 - upstream 语义/基线：`develop @ b9bf8206` `seleph`的`tmax`按system选择：GPS/default `MAXDTOE+1=7201s`、GAL `14400s`（无+1）、QZS `7201s`、BDS `21601s`、IRN `7201s`；GLONASS走`selgeph`独立`1800s`。
 - 实现内容：修正`Nav::eph_for` tolerance分派，改用canonical `satsys`系统而不是错误的硬编码sat range。顺手修正`NavSys`注释：这些band本来就是canonical upstream numbering，不是“近似/待io落地”。

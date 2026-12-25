@@ -199,49 +199,10 @@ fn eph_last_geph(rows: &[Geph]) -> Option<&Geph> {
 }
 
 impl Nav {
-    /// Max time difference to toe by constellation. fidelity: the tmax switch
-    /// in upstream seleph; GPS/QZSS/IRN/default include upstream's +1 s pad,
-    /// Galileo/BDS use their longer product-specific windows.
-    fn maxdtoe_for(sat: i32) -> f64 {
-        match crate::satpos::satsys(sat).0 {
-            crate::satpos::NavSys::Glo => MAXDTOE_GLO,
-            crate::satpos::NavSys::Gal => MAXDTOE_GAL,
-            crate::satpos::NavSys::Cmp => MAXDTOE_CMP + 1.0,
-            crate::satpos::NavSys::Qzs => MAXDTOE_QZS + 1.0,
-            crate::satpos::NavSys::Irn => MAXDTOE_IRN + 1.0,
-            _ => MAXDTOE + 1.0,
-        }
-    }
-
-    /// Ephemeris selection: closest toe within tolerance. fidelity: seleph (mrtk_eph.c)
+    /// Ephemeris selection for broadcast positioning. fidelity: seleph with
+    /// iode=-1 — nearest toe plus the full system/message-selection rules.
     pub fn eph_for(&self, sat: i32, time: Gtime) -> Option<&Eph> {
-        let tmax = Self::maxdtoe_for(sat);
-        let mut best: Option<&Eph> = None;
-        let mut best_dt = tmax;
-        for e in &self.eph {
-            if e.sat != sat {
-                continue;
-            }
-            // fidelity: seleph Galileo branch — I/NAV selection requires data-source
-            // bit 9 and ephemeris toe strictly before the epoch (AOD > 0)
-            if (60..=95).contains(&sat) {
-                if e.code & (1 << 9) == 0 {
-                    continue;
-                }
-                if e.toe.timediff(&time) >= 0.0 {
-                    continue;
-                }
-            }
-            let dt = time.timediff(&e.toe).abs();
-            if dt > tmax {
-                continue;
-            }
-            if best.is_none() || dt <= best_dt {
-                best = Some(e);
-                best_dt = dt;
-            }
-        }
-        best
+        self.seleph(time, sat, -1)
     }
 
     /// GLONASS ephemeris selection: closest toe within MAXDTOE_GLO. fidelity: selgeph
@@ -446,6 +407,27 @@ mod tests {
             "BDS within 21601 s"
         );
         assert!(nav.eph_for(106, Gtime::gpst(2000, 121602.0)).is_none());
+    }
+
+    #[test]
+    fn eph_for_honors_galileo_inav_fnav_selection_like_upstream() {
+        let mut nav = Nav::default();
+        let time = Gtime::gpst(2000, 100000.0);
+        let mut fnav = Eph {
+            sat: 60,
+            code: 1 << 8,
+            iode: 8,
+            toe: Gtime::gpst(2000, 99000.0),
+            ..Default::default()
+        };
+        let mut inav = fnav;
+        inav.code = 1 << 9;
+        inav.iode = 9;
+        inav.toe = Gtime::gpst(2000, 99500.0);
+        nav.eph = vec![fnav, inav];
+        assert_eq!(nav.eph_for(60, time).unwrap().iode, 9, "default I/NAV");
+        nav.setseleph(2, 1);
+        assert_eq!(nav.eph_for(60, time).unwrap().iode, 8, "selected F/NAV");
     }
 
     #[test]
