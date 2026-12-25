@@ -1,0 +1,11 @@
+upstream oracles: MRTKLIB 62f07aa, captured 2026-12-25.
+- upstream_twin_oracle.pos: `mrtk post -k conf/malib/rtkrcv.toml -y 2` over the
+  RTKCONV-converted rover.obs/nav + l6extract mdc.204.l6e (upstream
+  malib_ppp_twin lane). 3646 epochs, Q1 2550 / Q6 1096.
+- upstream_replay_oracle.pos: `mrtk run -s` file replay of the same dataset at
+  x10 (upstream rtkrcv_rt lane). 3637 epochs, Q1 2513 / Q6 1124.
+The official rtkrcv_rt_check compares replay vs twin with skip-epochs 600,
+fix-q 1, max-fix-drop 5, tolerance 0.06, max-missing 150.
+Fixture payloads: MALIB_OSS_data release asset (h-shiono/mrtklib-data #386),
+sha256 obsnav d904ef65737301a4bd9edbae95bc2d13aec7aa47eee1a0f1bc8ec4762e067eef,
+l6e e274c70660db33c6be65d28ec2b3bf581769ec94d1b29a49950642490c32f363.

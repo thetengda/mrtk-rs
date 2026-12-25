@@ -100,11 +100,30 @@ fn gen_sat_sd(
 /// per-satellite L1/L2 wavelengths with system and GLONASS FDMA channel
 /// threading — fidelity: upstream get_wavelength per-pair reference satellite.
 /// GLO pairs use the reference satellite's channel per upstream approximation.
-fn sat_lam(ppp: &Ppp, sat: i32) -> [f64; 2] {
+/// fidelity: get_wavelength — per slot, the OBSERVED signal's frequency when
+/// the slot carries an observation, else the plan's nominal band frequency.
+/// The observed-frequency half is load-bearing for receivers whose second
+/// slot carries a non-default band (e.g. QZSS L5 where the default pair is
+/// L1+L2): a nominal-slot wavelength there decorrelates the wide-lane integer
+/// structure and the fraction gate rejects every pair.
+fn sat_lam(ppp: &Ppp, sat: i32, obs: &[&Obs]) -> [f64; 2] {
     let (navsys, _) = mrtk_nav::satpos::satsys(sat);
+    let o = obs.iter().copied().find(|o| o.sat == sat);
     let mut out = [0.0f64; 2];
     for (i, l) in out.iter_mut().enumerate() {
-        let f = crate::ppp::freq_of(ppp, navsys, sat, i);
+        /* upstream tests only the resolved observation code, not the
+        measurement contents */
+        let observed = o.and_then(|o| {
+            if o.code.get(i).copied().unwrap_or(0) != 0 {
+                Some(crate::ppp::freq_of_obs(ppp, navsys, sat, o, i))
+            } else {
+                None
+            }
+        });
+        let f = match observed {
+            Some(f) if f > 0.0 => f,
+            _ => crate::ppp::freq_of(ppp, navsys, sat, i),
+        };
         *l = if f > 0.0 { CLIGHT / f } else { 0.0 };
     }
     out
@@ -115,6 +134,7 @@ fn sat_lam(ppp: &Ppp, sat: i32) -> [f64; 2] {
 #[allow(clippy::too_many_arguments)]
 fn search_amb_wl(
     ppp: &mut Ppp,
+    obs: &[&Obs],
     x: &[f64],
     p: &[f64],
     sat1: &mut [i32],
@@ -136,12 +156,21 @@ fn search_amb_wl(
         let k1 = ib(sat2[i], 0);
         let k2 = ib(sat2[i], 1);
         if x[j1] == 0.0 || x[j2] == 0.0 || x[k1] == 0.0 || x[k2] == 0.0 {
+            if std::env::var("PPP_AR_DEBUG").is_ok() {
+                eprintln!(
+                    "ar: wl excl sat{} x=zero ({:.3} {:.3} {:.3} {:.3})",
+                    sat1[i], x[j1], x[j2], x[k1], x[k2]
+                );
+            }
             sat1[i] = 0;
             sat2[i] = 0;
             continue;
         }
-        let lam = sat_lam(ppp, sat1[i]);
+        let lam = sat_lam(ppp, sat1[i], obs);
         if lam[0] == 0.0 || lam[1] == 0.0 {
+            if std::env::var("PPP_AR_DEBUG").is_ok() {
+                eprintln!("ar: wl excl sat{} lam=zero", sat1[i]);
+            }
             sat1[i] = 0;
             sat2[i] = 0;
             continue;
@@ -154,6 +183,14 @@ fn search_amb_wl(
         var += p[k1 + k1 * NX] / sqr(lam[0]) + p[k2 + k2 * NX] / sqr(lam[1])
             - 2.0 * p[k1 + k2 * NX] / (lam[0] * lam[1]);
         if var.sqrt() > MAX_STD_WL_FIX || frac > MAX_FRAC_WL_FIX {
+            if std::env::var("PPP_AR_DEBUG").is_ok() {
+                eprintln!(
+                    "ar: wl excl sat{} sig={:.4} frac={:.4}",
+                    sat1[i],
+                    var.sqrt(),
+                    frac
+                );
+            }
             sat1[i] = 0;
             sat2[i] = 0;
             continue;
@@ -177,6 +214,7 @@ fn search_amb_wl(
 #[allow(clippy::too_many_arguments)]
 fn gen_sd_matrix_n1(
     ppp: &Ppp,
+    obs: &[&Obs],
     x: &[f64],
     p: &[f64],
     sat1: &[i32],
@@ -202,7 +240,7 @@ fn gen_sd_matrix_n1(
         if x[j] == 0.0 || x[k] == 0.0 {
             continue;
         }
-        let lam = sat_lam(ppp, sat1[i]);
+        let lam = sat_lam(ppp, sat1[i], obs);
         if lam[0] == 0.0 {
             continue;
         }
@@ -400,7 +438,7 @@ pub fn ppp_amb_ils(
 
     // wide-lane
     let na = search_amb_wl(
-        ppp, x, p, &mut sat1, &mut sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut nn, &mut d,
+        ppp, obs, x, p, &mut sat1, &mut sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut nn, &mut d,
     );
     if std::env::var("PPP_AR_DEBUG").is_ok() {
         eprintln!("ar: wl na={}", na);
@@ -429,7 +467,7 @@ pub fn ppp_amb_ils(
     for it in 0..ppp.opt.armaxiter.max(1) {
         iter = it;
         let na1 = gen_sd_matrix_n1(
-            ppp, x, p, &sat1, &sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut q, &mut d,
+            ppp, obs, x, p, &sat1, &sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut q, &mut d,
         );
         if na1 < MIN_AMB_RES {
             na = 0;
