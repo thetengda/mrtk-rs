@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTK per-epoch vsat清理与ratio parity（12-25——task199落地）
+- upstream 语义/基线：`develop @ b9bf8206` `relpos`在每epoch开头清空全部`ssat[].vsat[]`，随后仅由当前epoch有效DD residual重新置位；`ddidx`只能用当前epoch有效卫星。
+- 缺陷：Rust从不清理`vsat`，卫星掉线后仍以stale flag参与AR pairing。结果是forward/combined在卫星数7→6、6→5边界ratio保持连续性，而upstream ratio随当前卫星子集跳变。
+- 实现内容：`process_epoch`开头按upstream清理全部`vsat`。
+- oracle/证据：TDD红证据epoch36 Rust ratio142.5、upstream reference77.9。修复后forward 118/120 solution rows全文完全一致；backward仍120/120全文一致；combined 118/120全文一致。仅剩epoch91（213.8 vs213.9）与epoch119（390.7 vs390.6）两个一位小数舍入边界ratio差；position/Q/ns/covariance/age全部一致。
+- 边界：两个ratio舍入边界尚未解释，可能来自LAMBDA内部last-bit数值路径；不再影响任何其他输出字段。`sys`全卫星预填与SNR清理等`relpos`外围状态仍未逐项审计。
+- 验证：`golden_postpos_rtk_covariance_status` PASS（含row36 ratio断言）；backward/combined oracle测试PASS；`cargo test -p mrtk-rtk` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；rtk/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## RTK combined forward/backward smoothing（12-25——task198落地）
 - upstream 语义/基线：`develop @ b9bf8206` `execses`在`soltype=combined`时分别独立跑forward/backward filter，`combres`按时间对齐；同stat时`valcomb`后调用`smoother`融合ECEF position与3x3 covariance，`qr`再经float量化。
 - 缺陷：Rust postpos忽略`soltype=2`，只输出forward filter， covariance没有backward信息。

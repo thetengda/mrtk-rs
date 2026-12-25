@@ -259,6 +259,11 @@ fn golden_postpos_rtk_covariance_status() {
         "float age quantization row66 {:?}",
         rows[66]
     );
+    assert_eq!(
+        rows[36][14], "77.9",
+        "stale-vsat ratio row36 {:?}",
+        rows[36]
+    );
 }
 
 #[test]

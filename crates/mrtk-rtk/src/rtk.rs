@@ -1442,6 +1442,12 @@ pub fn process_epoch(
     if rover.is_empty() || base.is_empty() {
         return None;
     }
+    // fidelity: relpos clears every ssat.vsat lane before forming this epoch's
+    // residuals. Keeping stale flags let missing satellites remain in ddidx and
+    // continuity-preserved ratio across satellite-drop epochs.
+    for ssat in rtk.ssat.iter_mut() {
+        ssat.vsat = [0; NFREQ];
+    }
     // fidelity: upstream sorts observations by satellite before processing —
     // the selsat merge-join requires ascending order; file-order input silently
     // dropped every satellite after the first descent (vrs lane kept only
