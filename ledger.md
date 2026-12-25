@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## NovAtel OEM4 QZSS navigation slice + QZSS PRN correction（12-25——task107落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` OEM4 ids 1331/1336/1347 与 `mrtk_foundation.h` `MINPRNQZS=193/MAXPRNQZS=202`。
+- 实现内容：QZSSRAWEPHEM raw LNAV、QZSSEPHEMERIS decoded ephemeris、QZSSIONUTC ionosphere/UTC 接入 OEM4 dispatch；修正 NovAtel `satno` QZSS PRN 输入域从错误的 1-10 到 upstream 193-202（sat index 96-105 不变）。
+- oracle/证据：synthetic `oem4/1331` 由 corpus `oem4/41` LNAV payload 改 QZSS PRN193/type 后重算 CRC，upstream C harness 输出 sat96、完整 ephemeris 字段；synthetic `oem4/1336` 由 GPSEPHEM payload 扩到 228-byte QZSS layout，upstream 输出 `code=2/flag=1/fit=4`；synthetic `oem4/1347` 由 IONUTC payload 改 type，upstream 证实写 `ion_qzs/utc_qzs` 且 utc[5..8] 保持 0。既有 RANGECMP signal-plan synthetic 因错误使用 QZSS PRN1 曾假阳性；已改为合法 PRN193，继续通过。
+- 边界：QZSSRAWSUBFRAME id1330 仍未移植，因为 upstream 需要完整 5-subframe LNAV ion/UTC decode；QZSS decoded/rawephem oracle 均使用 synthetic frames，不是 receiver capture。satno 修正会改变此前非法 QZSS PRN1 输入行为，但这是 upstream fidelity 修复而非回归。
+- 验证：`golden_novatel_utest` 18/18 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` **14 suites/48 passed/0 failed**、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **172 suites/564 passed/0 failed/20 ignored**。
+
 ## NovAtel OEM4 RANGE measurement lane（12-25——task106落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` `decode_rangeb`（id43）。synthetic dual-frequency GPS frame `corpus/oem4/43` 按 OEM4 wire format 构造，upstream C harness（`NFREQ=5/NEXOBS=5` ABI）采收 `novatel_oem4_range_43_b9bf_oracle.txt`。
 - 实现内容：RANGE uncompressed measurement lane 移植——trackstat/signal-plan slot、`checkpri` arbitration、QZSS L1S/Tersus BX PRN adaptation、GLONASS parity/FCN/GLOBIAS、time-based lock/slip/half-cycle state、code/phase unlock 清零、L sign flip、`raw_selglol2`。

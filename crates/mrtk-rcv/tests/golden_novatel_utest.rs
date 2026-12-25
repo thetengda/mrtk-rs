@@ -142,7 +142,7 @@ fn rangecmp_uses_signal_plan_slots_extended_slots_and_header_time() {
     let tow_ms = 345_000_000u32;
     let specs = [
         (1u8, 0u32, 17u32, 6usize, 16u8, 1i32), // GPS L2C(M): extended slot
-        (1, 5, 17, 2, 16, 96),                  // QZS L2C(M): QZS slot 2
+        (193, 5, 17, 2, 16, 96),                // QZS L2C(M): QZS slot 2
         (1, 3, 6, 5, 31, 60),                   // GAL E6B: extended slot
         (1, 4, 0, 0, 40, 106),                  // BDS B1I: slot 0
     ];
@@ -444,4 +444,65 @@ fn synthetic_rangeb_matches_b9bf_oracle_at_display_precision() {
         format_raw_obs(ret, &raw),
         include_str!("data/novatel_oem4_range_43_b9bf_oracle.txt")
     );
+}
+
+#[test]
+fn synthetic_qzssrawephemb_decodes_qzss_lnav_ephemeris() {
+    let frame = corpus("oem4/1331");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 2);
+    assert_eq!(raw.ephsat, 96);
+    let eph = raw.nav_eph[95];
+    assert_eq!(eph.sat, 96);
+    assert_eq!(eph.iode, 110);
+    assert_eq!(eph.iodc, 110);
+    assert_eq!(eph.week, 1562);
+    assert_eq!(eph.toes, 518400.0);
+    assert_eq!(eph.toe.sec, 1261180800);
+    assert_eq!(eph.ttr.sec, 1261177626);
+    assert!((eph.a - 26560648.272626232).abs() < 1e-5);
+    assert_eq!(eph.code, 1);
+    assert_eq!(eph.fit, 4.0);
+}
+
+#[test]
+fn synthetic_qzssionutcb_decodes_qzss_ionosphere_and_utc() {
+    let frame = corpus("oem4/1347");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 9);
+    assert_eq!(
+        raw.ion_qzs,
+        [1.0e-8, 2.0e-8, -3.0e-8, 4.0e-8, 5.0e4, 6.0e4, -7.0e4, 8.0e4]
+    );
+    assert_eq!(raw.utc_qzs[0], 1.25e-10);
+    assert_eq!(raw.utc_qzs[1], -2.5e-12);
+    assert_eq!(raw.utc_qzs[2], 518400.0);
+    assert_eq!(raw.utc_qzs[3], 1562.0);
+    assert_eq!(raw.utc_qzs[4], 18.0);
+    assert_eq!(raw.utc_qzs[5], 0.0);
+}
+
+#[test]
+fn synthetic_qzssephemerisb_decodes_qzss_ephemeris() {
+    let frame = corpus("oem4/1336");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 2);
+    assert_eq!(raw.ephsat, 96);
+    let eph = raw.nav_eph[95];
+    assert_eq!(eph.sat, 96);
+    assert_eq!(eph.type_, 0);
+    assert_eq!(eph.iode, 110);
+    assert_eq!(eph.iodc, 110);
+    assert_eq!(eph.week, 1562);
+    assert_eq!(eph.toes, 518400.0);
+    assert_eq!(eph.toe.sec, 1261180800);
+    assert_eq!(eph.toc.sec, 1261180800);
+    assert_eq!(eph.ttr.sec, 1261177620);
+    assert!((eph.a - 26560648.272626232).abs() < 1e-5);
+    assert!((eph.e - 0.010375080165).abs() < 1e-12);
+    assert_eq!(eph.sva, 0);
+    assert_eq!(eph.svh, 0);
+    assert_eq!(eph.code, 2);
+    assert_eq!(eph.flag, 1);
+    assert_eq!(eph.fit, 4.0);
 }
