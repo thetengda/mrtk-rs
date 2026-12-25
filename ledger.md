@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTK static-single aggregation与static udpos（12-25——task196落地）
+- upstream 语义/基线：`develop @ b9bf8206` `procpos`在`out-solstatic=single`且`PMODE_STATIC/PMODE_PPP_STATIC`时只输出一条best-stat solution，时间取首个solution；`udpos`在`PMODE_STATIC`初始化后不再reseed/propagate position state。
+- 缺陷：Rust postpos没有`solopt_t`输出语义且逐epoch输出；RTK `udpos`把static mode按kinematic-no-dynamics处理，每epoch用SPP重置position covariance，静态滤波信息不能累积。
+- 实现内容：新增`postpos_with_solopt`完整签名（旧`postpos`保留默认solopt便利包装）；实现static-single best-stat/first-time aggregation；`RtkOptions`接入processing mode，`PMODE_STATIC`跳过per-epoch reseed/propagation。
+- oracle/证据：upstream C oracle由`/tmp/static_oracle.c`在`b9bf8206`生成（RINEX2 0759/3040 rover/base/nav，PMODE_STATIC/GPS/nf2/iono+trop off/refpos=rinex/out-solstatic=single）。TDD红证据先输出120行；实现aggregation后单行但position/covariance不符；修正static udpos后唯一solution行与upstream oracle全文一致：`2005/04/02 00:00:00.000 35.160875028 139.613838567 70.2786 Q1 ns5 sdn/sde/sdu=0.0009/0.0007/0.0025 ratio739.4`。
+- 边界：multi-`tu` unit下upstream是每unit aggregate，Rust当前在合并后的`all_sols`上aggregate；典型单unit oracle已闭合。`PMODE_PPP_STATIC` aggregation规则已接入，但PPP static engine parity未由此证明。`postpos`旧简化签名仍存在，只是兼容包装。
+- 验证：`golden_postpos_rtk_static_single_solution` PASS；`cargo test -p mrtk-rtk` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；rtk/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## RTK sol age/ratio float量化（12-25——task195落地）
 - upstream 语义/基线：`develop @ b9bf8206` `sol_t::age`与`sol_t::ratio`均为float；`rtkpos`写入前先把double differential age/ratio转换到float字段，solution输出再格式化该float。
 - 缺陷：Rust postpos把内部double age/ratio直接格式化。0.005s边界在double下四舍五入为`0.01`，而upstream经float量化后为`0.004999999888…`，显示`0.00`。

@@ -3,7 +3,7 @@
 
 use mrtk_core::time::epoch2time;
 use mrtk_opt::types::PrcOpt;
-use mrtk_post::postpos::postpos;
+use mrtk_post::postpos::{postpos, postpos_with_solopt};
 use std::path::Path;
 
 fn rinex_dir() -> std::path::PathBuf {
@@ -258,6 +258,45 @@ fn golden_postpos_rtk_covariance_status() {
         rows[66][13], "0.00",
         "float age quantization row66 {:?}",
         rows[66]
+    );
+}
+
+#[test]
+fn golden_postpos_rtk_static_single_solution() {
+    let dir = rinex_dir();
+    let rov = format!("{}/07590920.05o", dir.display());
+    let bas = format!("{}/30400920.05o", dir.display());
+    let nav = format!("{}/07590920.05n", dir.display());
+    let mut popt = PrcOpt::default();
+    popt.mode = 3; // PMODE_STATIC
+    popt.navsys = 0x01;
+    let mut sopt = mrtk_opt::SolOpt::default();
+    sopt.solstatic = 1; // upstream enum single
+    std::env::set_current_dir("/tmp").ok();
+    let _ = std::fs::remove_file("status_static.pos");
+    let stat = postpos_with_solopt(
+        mrtk_core::time::Gtime::default(),
+        mrtk_core::time::Gtime::default(),
+        0.0,
+        0.0,
+        &popt,
+        &sopt,
+        &Default::default(),
+        &[&rov, &bas, &nav],
+        "status_static.pos",
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let static_text = std::fs::read_to_string("status_static.pos").unwrap();
+    let rows: Vec<&str> = static_text
+        .lines()
+        .filter(|l| l.starts_with("2005/"))
+        .collect();
+    assert_eq!(rows.len(), 1, "upstream solstatic single output");
+    assert_eq!(
+        rows[0],
+        "2005/04/02 00:00:00.000   35.160875028  139.613838567    70.2786   1   5   0.0009   0.0007   0.0025  -0.0002  -0.0010   0.0009   0.01  739.4"
     );
 }
 

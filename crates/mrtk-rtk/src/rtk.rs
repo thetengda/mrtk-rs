@@ -147,6 +147,9 @@ pub struct RtkOptions {
     pub bdsmodear: i32,
     /// fidelity: prcopt minfixsats — minimum satellites of the DD search
     pub minfixsats: i32,
+    /// fidelity: prcopt.mode — static mode keeps the position state fixed after
+    /// first initialization instead of re-seeding it every epoch (udpos).
+    pub mode: i32,
     /// fidelity: prcopt.dynamics — kinematic-with-dynamics propagates position
     /// states (init once, process noise); without dynamics upstream re-seeds the
     /// position from the per-epoch single solution EVERY epoch (mrtk_rtkpos.c:578)
@@ -188,6 +191,7 @@ impl Default for RtkOptions {
             glomodear: 0,
             bdsmodear: 0,
             minfixsats: 0,
+            mode: 0,
             dynamics: false,
             fixhold: false,
             elmaskhold: 0.0,
@@ -1655,7 +1659,11 @@ pub fn process_epoch(
             }
         }
     }
-    if !rtk.opt.dynamics {
+    if rtk.opt.mode == 3 {
+        // fidelity: udpos static mode — after first initialization the position
+        // state is neither re-seeded nor propagated, so measurements accumulate
+        // covariance information across epochs.
+    } else if !rtk.opt.dynamics {
         for k in 0..3 {
             initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
         }

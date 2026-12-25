@@ -13,7 +13,7 @@ use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_io::sigplan::{obs2code, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
 use mrtk_io::NavSys;
-use mrtk_opt::types::{FilOpt, PrcOpt};
+use mrtk_opt::types::{FilOpt, PrcOpt, SolOpt};
 use mrtk_spp::{pntpos_with_init, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -480,6 +480,7 @@ fn procpos_rtk(
         glomodear: pop.glomodear,
         bdsmodear: pop.bdsmodear,
         minfixsats: pop.minfixsats,
+        mode: pop.mode,
         alphaar: 6,
         dynamics: pop.dynamics != 0,
         armaxdelsat: 0,
@@ -1274,14 +1275,48 @@ fn read_erp_file(fopt: &FilOpt, rov: &str, base: &str) -> Option<mrtk_io::erp::E
     mrtk_io::erp::readerp(Path::new(&path)).ok()
 }
 
-/// fidelity: postpos — returns 0 on success, <0 on error
-#[allow(clippy::too_many_arguments)] // fidelity: upstream postpos takes 13 args
+/// fidelity: postpos with the legacy Rust default solution options.
+/// Upstream exposes solopt_t in the same call; Rust keeps the original
+/// convenience signature and provides postpos_with_solopt for option-dependent
+/// output semantics.
+#[allow(clippy::too_many_arguments)]
 pub fn postpos(
     ts: Gtime,
     te: Gtime,
     ti: f64,
     tu: f64,
     popt: &PrcOpt,
+    fopt: &FilOpt,
+    infile: &[&str],
+    outfile: &str,
+    rov: &str,
+    base: &str,
+) -> i32 {
+    postpos_with_solopt(
+        ts,
+        te,
+        ti,
+        tu,
+        popt,
+        &SolOpt::default(),
+        fopt,
+        infile,
+        outfile,
+        rov,
+        base,
+    )
+}
+
+/// fidelity: postpos — returns 0 on success, <0 on error. This is the full
+/// Rust equivalent of the upstream signature, with solopt_t explicit.
+#[allow(clippy::too_many_arguments)]
+pub fn postpos_with_solopt(
+    ts: Gtime,
+    te: Gtime,
+    ti: f64,
+    tu: f64,
+    popt: &PrcOpt,
+    sopt: &SolOpt,
     fopt: &FilOpt,
     infile: &[&str],
     outfile: &str,
@@ -1486,9 +1521,33 @@ pub fn postpos(
             }
         }
     }
+    // fidelity: procpos static-single aggregation. out-solstatic=single is
+    // active only for PMODE_STATIC/PMODE_PPP_STATIC; equal-priority solutions
+    // replace the previous best, while the output timestamp is the first one.
+    let static_single =
+        sopt.solstatic != 0 && (popt.mode == 3 || popt.mode == 7) && !all_sols.is_empty();
+    let out_sols: Vec<Sol> = if static_single {
+        let pri = [6, 1, 2, 3, 4, 5, 1, 6];
+        let mut best = all_sols[0];
+        let mut first_time = best.time;
+        for sol in &all_sols[1..] {
+            let bs = best.stat.clamp(0, 7) as usize;
+            let ss = sol.stat.clamp(0, 7) as usize;
+            if pri[ss] <= pri[bs] {
+                best = *sol;
+            }
+            if sol.time.timediff(&first_time) < 0.0 {
+                first_time = sol.time;
+            }
+        }
+        best.time = first_time;
+        vec![best]
+    } else {
+        all_sols.clone()
+    };
     let mut text = postheader(infile, &inputs.obs, base_header_pos);
     text.push_str(&solhead());
-    for s in &all_sols {
+    for s in &out_sols {
         text.push_str(&outsol(s));
     }
     if std::fs::write(&out_path, text).is_err() {
