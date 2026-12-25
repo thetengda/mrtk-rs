@@ -496,7 +496,13 @@ fn procpos_rtk(
         ..SppOptions::default()
     };
     let mut out = Vec::new();
-    for (robs, bobs) in re.values().zip(be.values()) {
+    let mut pairs: Vec<_> = re.values().zip(be.values()).collect();
+    // fidelity: execses soltype=backward starts inputobs at the final rover/base
+    // observation and walks backward; the output rows retain that reverse order.
+    if pop.soltype == 1 {
+        pairs.reverse();
+    }
+    for (robs, bobs) in pairs {
         let spobs: Vec<SppObs> = robs
             .iter()
             .filter(|o| o.p[0] != 0.0)

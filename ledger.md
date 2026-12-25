@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTK backward solution ordering/filter lane（12-25——task197落地）
+- upstream 语义/基线：`develop @ b9bf8206` `execses`在`soltype=backward`时把input index设到末尾并反向处理；solution rows保持反向时间顺序，滤波器`tt`为负。
+- 缺陷：Rust postpos完全忽略`popt.soltype`，backward配置仍输出forward ascending rows。
+- 实现内容：relative-mode epoch pair序列在`soltype=1`时reverse后驱动同一RTK engine。
+- oracle/证据：upstream C oracle由`/tmp/back_oracle.c`在`b9bf8206`生成（RINEX2 0759/3040，PMODE_KINEMA/GPS/nf2/iono+trop off/refpos=rinex/soltype=backward）。TDD红证据首行Rust为forward epoch0，upstream为epoch119 float row。修复后120/120 backward solution rows全文完全一致（position、Q、ns、covariance、age、ratio均exact）。
+- 边界：这是RTK/RINEX pair lane；SPP/PPP soltype仍未反向，correction streams在backward中的upstream时效语义未闭合，combined smoothing未接。该结果不消除forward ratio 12行残余。
+- 验证：`golden_postpos_rtk_backward_order` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-rtk` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## RTK static-single aggregation与static udpos（12-25——task196落地）
 - upstream 语义/基线：`develop @ b9bf8206` `procpos`在`out-solstatic=single`且`PMODE_STATIC/PMODE_PPP_STATIC`时只输出一条best-stat solution，时间取首个solution；`udpos`在`PMODE_STATIC`初始化后不再reseed/propagate position state。
 - 缺陷：Rust postpos没有`solopt_t`输出语义且逐epoch输出；RTK `udpos`把static mode按kinematic-no-dynamics处理，每epoch用SPP重置position covariance，静态滤波信息不能累积。
