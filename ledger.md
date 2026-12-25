@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## core CRC lane（12-25——task148落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/core/mrtk_bits.c` `rtk_crc32/rtk_crc24q/rtk_crc16`。
+- 实现内容：在 `core::bits` 新增三个byte-wise CRC API。crc32按upstream逐位循环；crc24q/crc16用bitwise等价实现代替upstream查表，初态均为0。
+- oracle/证据：upstream C harness对 `"123456789"`、混合二进制6-byte、RTCM-like3-byte和空输入采收十六进制oracle，Rust全部 exact：a `2dfd2d88/cde703/31c3`、b `32127cdc/d30906/3057`、c `0b71cab7/8e3d34/1e96`、empty全0。TDD红证据为三个 unresolved imports。
+- 边界：目前只提供core primitive；receiver/rtcm/nav中的局部CRC helpers尚未统一到该API，不能声称调用面收敛或行为变化。b2b的bit-length CRC变体不是同一API。
+- 验证：`golden_misc_utest` 4/4 PASS、`cargo test -p mrtk-core` 8 suites / 51 passed / 0 failed、`cargo clippy -p mrtk-core --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## freqidx contract completion（12-25——task147落地）
 - upstream 语义/基线：`develop @ b9bf8206` `tests/utest/t_freqidx.c`。
 - 实现内容：补齐现有freqidx golden遗漏断言：GAL `8I`↔`CODE_L8I` roundtrip、GLO G1/G2 slots及G3无obsdef slot返回-1的converter preservation contract。

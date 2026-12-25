@@ -43,3 +43,53 @@ pub fn setbits(buff: &mut [u8], pos: usize, len: usize, data: i32) {
     }
     setbitu(buff, pos, len, u);
 }
+
+/// fidelity: rtk_crc32 — NovAtel reflected CRC-32 with zero initial state.
+pub fn crc32(buff: &[u8]) -> u32 {
+    const POLYCRC32: u32 = 0xEDB88320;
+    let mut crc = 0u32;
+    for &byte in buff {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ POLYCRC32;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    crc
+}
+
+/// fidelity: rtk_crc24q — CRC-24Q used by SBAS/RTCM3 with zero initial state.
+pub fn crc24q(buff: &[u8]) -> u32 {
+    const POLY: u32 = 0x1864CFB;
+    let mut crc = 0u32;
+    for &byte in buff {
+        crc ^= u32::from(byte) << 16;
+        for _ in 0..8 {
+            crc <<= 1;
+            if crc & 0x1000000 != 0 {
+                crc ^= POLY;
+            }
+            crc &= 0xFFFFFF;
+        }
+    }
+    crc
+}
+
+/// fidelity: rtk_crc16 — CRC-16/CCITT-FALSE-style table result with zero seed.
+pub fn crc16(buff: &[u8]) -> u16 {
+    let mut crc = 0u16;
+    for &byte in buff {
+        crc ^= u16::from(byte) << 8;
+        for _ in 0..8 {
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x1021
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
+}

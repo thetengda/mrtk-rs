@@ -1,5 +1,5 @@
 //! fidelity: tests/utest/t_misc.c utest2 — reppath template substitution exact strings.
-use mrtk_core::bits::{getbits, getbitu, setbits, setbitu};
+use mrtk_core::bits::{crc16, crc24q, crc32, getbits, getbitu, setbits, setbitu};
 use mrtk_core::misc::{reppath, reppaths};
 use mrtk_core::time::{epoch2time, Gtime};
 
@@ -104,4 +104,24 @@ fn bit_get_set_vectors() {
         setbits(&mut buff, pos, len, val);
         assert_eq!(getbits(&buff, pos, len), val);
     }
+}
+
+#[test]
+fn crc_matches_b9bf_oracle_vectors() {
+    let a = b"123456789";
+    let b = [0x00, 0x01, 0x02, 0x03, 0xfe, 0xff];
+    let c = [0xd3, 0x00, 0x13];
+    assert_eq!(
+        (crc32(a), crc24q(a), crc16(a)),
+        (0x2dfd2d88, 0xcde703, 0x31c3)
+    );
+    assert_eq!(
+        (crc32(&b), crc24q(&b), crc16(&b)),
+        (0x32127cdc, 0xd30906, 0x3057)
+    );
+    assert_eq!(
+        (crc32(&c), crc24q(&c), crc16(&c)),
+        (0x0b71cab7, 0x8e3d34, 0x1e96)
+    );
+    assert_eq!((crc32(&[]), crc24q(&[]), crc16(&[])), (0, 0, 0));
 }
