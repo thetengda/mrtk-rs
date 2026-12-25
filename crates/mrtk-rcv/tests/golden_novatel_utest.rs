@@ -433,3 +433,15 @@ fn gloephemerisb_crash_corpus_never_panics() {
         }
     }
 }
+
+#[test]
+fn synthetic_rangeb_matches_b9bf_oracle_at_display_precision() {
+    let frame = corpus("oem4/43");
+    let mut raw = Raw::default();
+    let ret = feed_oem4(&mut raw, &frame);
+
+    assert_eq!(
+        format_raw_obs(ret, &raw),
+        include_str!("data/novatel_oem4_range_43_b9bf_oracle.txt")
+    );
+}

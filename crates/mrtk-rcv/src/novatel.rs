@@ -1,9 +1,9 @@
 //! fidelity: mrtk_rcv_novatel.c — OEM3/OEM4 frame machines and checksum gates,
-//! OEM4 RANGECMPB/RAWEPHEM/GPSEPHEM/GLOEPHEMERIS/IONUTC/SBAS-frame lanes plus
+//! OEM4 RANGECMPB/RANGE/RAWEPHEM/GPSEPHEM/GLOEPHEMERIS/IONUTC/SBAS-frame lanes plus
 //! the full OEM3 dispatch surface (RGEB/RGED/REPB/FRMB/IONB/UTCB), canonical
 //! obs-code indices, signal-plan slot arbitration, and receiver lock-state
-//! handling. OEM4 RANGE and Galileo/QZSS/BDS/NavIC navigation families remain
-//! explicit coverage gaps.
+//! handling. OEM4 Galileo/QZSS/BDS/NavIC navigation families remain explicit
+//! coverage gaps.
 
 use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_rtcm::msm::{code2freq_idx_plan, code2freq_plan, NEXOBS, NFREQ};
@@ -70,6 +70,7 @@ pub fn decode_oem4(raw: &mut Raw) -> i32 {
         7 => decode_gpsephemb(raw),
         8 => decode_ionutcb(raw),
         41 => decode_rawephemb(raw),
+        43 => decode_rangeb(raw),
         140 => decode_rangecmpb(raw),
         287 | 973 => decode_rawwaasframeb(raw),
         723 => decode_gloephemerisb(raw),
@@ -813,6 +814,122 @@ pub fn decode_utcb(raw: &mut Raw) -> i32 {
     ) as f64;
     raw.utc_gps[4] = i4l(&raw.buff[base + 28..]) as f64;
     9
+}
+
+/// fidelity: decode_rangeb — OEM4 uncompressed range measurement (id 43)
+pub fn decode_rangeb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    let glo_bias = raw
+        .opt
+        .find("-GLOBIAS=")
+        .and_then(|p| {
+            raw.opt[p + 9..]
+                .split_whitespace()
+                .next()?
+                .parse::<f64>()
+                .ok()
+        })
+        .unwrap_or(0.0);
+    if raw.len < base + 4 {
+        return -1;
+    }
+    let nobs = u4l(&raw.buff[base..]) as usize;
+    if nobs > (raw.len - base - 4) / 44 {
+        return -1;
+    }
+    for i in 0..nobs {
+        let p = base + 4 + i * 44;
+        let b = raw.buff[p..p + 44].to_vec();
+        let Some(ts) = decode_track_stat(u4l(&b[40..]), &raw.sigplan) else {
+            continue;
+        };
+        let sys0 = ts.sys;
+        let mut sys = sys0;
+        let mut code = ts.code;
+        let mut prn = u2l(&b) as i32;
+        if sys == SYS_GLO {
+            prn -= 37;
+        } else if sys == SYS_SBS && (183..=191).contains(&prn) && code == CODE_L1C {
+            sys = SYS_QZS;
+            prn += 10;
+            code = CODE_L1Z;
+        } else if sys == SYS_CMP && (161..=197).contains(&prn) {
+            prn -= 160;
+        }
+        let sat = satno_nov(sys, prn);
+        if sat == 0 || (sys == SYS_GLO && !ts.parity) {
+            continue;
+        }
+        let idx = checkpri(raw, sys, code, ts.idx);
+        if idx < 0 {
+            continue;
+        }
+        let idx = idx as usize;
+        let gfrq = u2l(&b[2..]) as u8;
+        let mut psr = r8l(&b[4..]);
+        let mut adr = r8l(&b[16..]);
+        let mut dop = r4l(&b[28..]) as f64;
+        let snr = r4l(&b[32..]) as f64;
+        let lockt = r4l(&b[36..]) as f64;
+
+        if sys == SYS_GLO {
+            let freq = sat2freq_nov(raw, sys, code, prn, sat);
+            adr -= glo_bias * freq / CLIGHT;
+            let fi = (prn - 1) as usize;
+            if raw.glo_fcn[fi] == 0 {
+                raw.glo_fcn[fi] = gfrq;
+            }
+        }
+
+        let si = (sat - 1) as usize;
+        let mut lli = 0u8;
+        if raw.tobs[si][idx].sec != 0 {
+            let tt = raw.time.timediff(&raw.tobs[si][idx]);
+            if lockt - raw.lockt_sec[si][idx] + 0.05 <= tt {
+                lli |= 1;
+            }
+        }
+        if !ts.parity {
+            lli |= 2;
+        }
+        if ts.halfc {
+            lli |= 0x40;
+        }
+        raw.tobs[si][idx] = raw.time;
+        raw.lockt_sec[si][idx] = lockt;
+        raw.halfc[si][idx] = ts.halfc as u8;
+
+        if !ts.clock {
+            psr = 0.0;
+        }
+        if !ts.plock {
+            adr = 0.0;
+            dop = 0.0;
+        }
+
+        if raw.obs.data[0].time.sec != 0 && raw.obs.data[0].time.timediff(&raw.time).abs() > 1e-9 {
+            raw.obs.n = 0;
+        }
+        let mut index = raw.obs.data[..raw.obs.n].iter().position(|e| e.sat == sat);
+        if index.is_none() && raw.obs.n < raw.obs.data.len() {
+            let e = &mut raw.obs.data[raw.obs.n];
+            e.time = raw.time;
+            e.sat = sat;
+            index = Some(raw.obs.n);
+            raw.obs.n += 1;
+        }
+        if let Some(ix) = index {
+            let e = &mut raw.obs.data[ix];
+            e.l[idx] = -adr;
+            e.p[idx] = psr;
+            e.d[idx] = dop;
+            e.snr[idx] = (snr / SNR_UNIT + 0.5) as u16;
+            e.lli[idx] = lli;
+            e.code[idx] = code;
+        }
+    }
+    raw_selglol2(raw);
+    1
 }
 
 /// fidelity: decode_rawephemb — OEM4 GPS raw LNAV ephemeris (id 41)

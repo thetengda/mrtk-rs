@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## NovAtel OEM4 RANGE measurement lane（12-25——task106落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` `decode_rangeb`（id43）。synthetic dual-frequency GPS frame `corpus/oem4/43` 按 OEM4 wire format 构造，upstream C harness（`NFREQ=5/NEXOBS=5` ABI）采收 `novatel_oem4_range_43_b9bf_oracle.txt`。
+- 实现内容：RANGE uncompressed measurement lane 移植——trackstat/signal-plan slot、`checkpri` arbitration、QZSS L1S/Tersus BX PRN adaptation、GLONASS parity/FCN/GLOBIAS、time-based lock/slip/half-cycle state、code/phase unlock 清零、L sign flip、`raw_selglol2`。
+- 证据：TDD red 初跑 ret0/n0 与 upstream oracle 不符；实现后 Rust byte-feed 输出与 upstream oracle 在 code/slot、P/L/D 六位小数、SNR、LLI、epoch time 上全文 exact match。该 synthetic lane 同时实证 upstream `checkpri` 可把 GPS L2P 放到 extended slot 7，而非直觉 slot1。
+- 边界：RANGE 只有 synthetic dual-frequency GPS oracle；GLONASS FCN/GLOBIAS 与 QZSS L1S adaptation 已移植但尚无独立 positive oracle。OEM4 measurement families（RANGECMP/RANGE）至此均有 oracle，剩余 NovAtel 缺口集中到 Galileo/QZSS/BDS/NavIC navigation families。
+- 验证：`golden_novatel_utest` 15/15 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` **14 suites/45 passed/0 failed**、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **172 suites/561 passed/0 failed/20 ignored**。
+
 ## NovAtel OEM4 navigation/iono/UTC message slice（12-25——task105落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` OEM4 ids 7/8/41/287/723/973。OEM4 `len` 仍为 header+body、CRC32 tail 在 `len` 外；synthetic frame 均按该 wire format 构造并由 upstream C harness 先行验证。
 - 实现内容：RAWEPHEM GPS LNAV subframe decode、GPSEPHEM decoded GPS ephemeris、GLOEPHEMERIS decoded GLONASS ephemeris、IONUTC GPS ionosphere/UTC、RAWWAASFRAME/RAWSBASFRAME SBAS/QZSS L1S raw frame 全部接入 OEM4 dispatch。GLO flags 按 upstream unsigned arithmetic 先组合再转 signed，避免 damaged-message 高位 flags 在 Rust debug overflow。
