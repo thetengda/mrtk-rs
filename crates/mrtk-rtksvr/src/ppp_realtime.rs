@@ -48,6 +48,7 @@ pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::
         armaxiter: prc.armaxiter.max(0) as usize,
         elmaskar: prc.elmaskar,
         ar: prc.modear >= 1,
+        arsys: prc.arsys,
         ionocorr: prc.ionocorr != 0,
         pppopt: prc.pppopt.clone(),
         correction: prc.correction,

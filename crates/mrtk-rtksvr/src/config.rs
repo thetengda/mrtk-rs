@@ -337,8 +337,18 @@ impl crate::svr::RtkSvr {
         correction-source lane; the full mode/correction validity matrix is a
         later configuration lane. */
         if prcopt.correction == -1 {
+            /* fidelity: resolve_correction — PPP modes infer the MADOCA SSR
+            measurement chain unless precise orbits are configured; the
+            igs-rts share of brdc+ssrapc is never inferred, exactly as
+            upstream documents */
             prcopt.correction = if prcopt.mode == 9 || prcopt.mode == 12 {
                 6 // CORR_QZS_CLAS
+            } else if (6..=8).contains(&prcopt.mode) {
+                if prcopt.sateph == 1 {
+                    1 // CORR_IGS
+                } else {
+                    3 // CORR_QZS_MADOCA
+                }
             } else {
                 0 // CORR_NONE
             };

@@ -89,6 +89,9 @@ pub struct PppOptions {
     /// enable PPP-AR integer resolution — upstream default modear=FIXHOLD passes the
     /// ARMODE_CONT gate, so AR is on by default in the reference pipeline
     pub ar: bool,
+    /// AR system mask — fidelity: opt.arsys (pos2-arsys); 0 upstream means the
+    /// navsys mask, resolved at solver construction
+    pub arsys: i32,
     /// MADOCA-PPP L6D ionospheric correction constraints — fidelity: opt.ionocorr
     pub ionocorr: bool,
     /// PPP option string carrying -IONOCORR_* overrides — fidelity: opt.pppopt
@@ -127,6 +130,7 @@ impl Default for PppOptions {
             armaxiter: 1,
             elmaskar: 0.0,
             ar: true,
+            arsys: 0,
             ionocorr: false,
             pppopt: String::new(),
             correction: crate::ssr_meas::CORR_IGS,

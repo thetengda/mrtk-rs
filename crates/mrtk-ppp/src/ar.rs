@@ -6,6 +6,7 @@
 use crate::ppp::{filter_update, ib, Ppp, NX};
 use mrtk_core::coord::CLIGHT;
 use mrtk_io::rinex_obs::Obs;
+use mrtk_nav::satpos::NavSys;
 
 const MIN_AMB_RES: usize = 4;
 const CONST_AMB: f64 = 0.01;
@@ -19,8 +20,45 @@ fn sqr(x: f64) -> f64 {
     x * x
 }
 
-/// fidelity: gen_sat_sd — per system pick the highest-elevation valid satellite as
-/// reference, pair the rest sorted by descending elevation. GPS-only for v1 scope.
+/// fidelity: exc_sat_sd — per-satellite gate inside one system's SD generation:
+/// configured exclusion, system membership, arsys mask, vsat and elevation
+fn exc_sat_sd(ppp: &Ppp, obs: &Obs, exc: bool, el: f64, sysbit: i32) -> bool {
+    let elmask = ppp.opt.elmin.max(ppp.opt.elmaskar);
+    if exc {
+        return false;
+    }
+    let (navsys, prn) = mrtk_nav::satpos::satsys(obs.sat);
+    let plain = match navsys {
+        NavSys::Gps => 0x01i32,
+        NavSys::Sbs => 0x02,
+        NavSys::Glo => 0x04,
+        NavSys::Gal => 0x08,
+        NavSys::Qzs => 0x10,
+        NavSys::Cmp => 0x20,
+        NavSys::Irn => 0x40,
+    };
+    /* fidelity: satsys_bd2 — the CMP band reports SYS_BD2(0x80) for configured
+    BD2-generation satellites */
+    let bd2aware = if navsys == NavSys::Cmp {
+        mrtk_nav::bds::satsys_bd2_cmp(prn)
+    } else {
+        plain
+    };
+    if bd2aware & sysbit == 0 {
+        return false;
+    }
+    if plain & ppp.opt.arsys == 0 {
+        return false;
+    }
+    if ppp.ssat[(obs.sat - 1) as usize].vsat[0] == 0 || el < elmask {
+        return false;
+    }
+    true
+}
+
+/// fidelity: gen_sat_sd — per-system single differences against each system's
+/// highest-elevation reference; systems GPS/GAL/CMP/QZS/BD2 in upstream order
+#[allow(clippy::too_many_arguments)]
 fn gen_sat_sd(
     ppp: &Ppp,
     obs: &[&Obs],
@@ -31,75 +69,60 @@ fn gen_sat_sd(
     el1: &mut [f64],
     el2: &mut [f64],
 ) -> usize {
-    let elmask = ppp.opt.elmin.max(ppp.opt.elmaskar);
+    let sysloops = [0x01i32, 0x08, 0x20, 0x10, 0x80]; // GPS,GAL,CMP,QZS,BD2
     let n = obs.len();
-    let mut ns = 0;
-    // highest elevation reference among non-excluded, dual-frequency valid sats
-    let mut maxsat = 0i32;
-    let mut maxel = 0.0f64;
-    for j in 0..n {
-        if std::env::var("PPP_AR_DEBUG").is_ok() {
-            eprintln!(
-                "sd cand sat{} exc={} el={:.1} l1={:.1} l2={:.1} vsat={}",
-                obs[j].sat,
-                exc[j],
-                azel[j][1].to_degrees(),
-                obs[j].l[0],
-                obs[j].l[1],
-                ppp.ssat[(obs[j].sat - 1) as usize].vsat[0]
-            );
+    let mut ns = 0usize;
+    for &sysbit in &sysloops {
+        let mut excmask = vec![false; n];
+        let mut maxsat = 0i32;
+        let mut maxel = 0.0f64;
+        for j in 0..n {
+            if !exc_sat_sd(ppp, obs[j], exc[j], azel[j][1], sysbit) {
+                excmask[j] = true;
+                continue;
+            }
+            if obs[j].l[0] == 0.0 || obs[j].l[1] == 0.0 {
+                continue;
+            }
+            /* exclude IGSO for reference satellite */
+            let (navsys, prn) = mrtk_nav::satpos::satsys(obs[j].sat);
+            if navsys == NavSys::Cmp && mrtk_nav::bds::is_bds3igso(prn) {
+                continue;
+            }
+            if azel[j][1] > maxel {
+                maxel = azel[j][1];
+                maxsat = obs[j].sat;
+            }
         }
-        if exc[j] || azel[j][1] < elmask {
+        if maxsat == 0 {
             continue;
         }
-        if obs[j].l[0] == 0.0 || obs[j].l[1] == 0.0 {
-            continue;
+        /* sort members by elevation descending (selection sort, upstream order) */
+        let mut sats: Vec<(i32, f64)> = Vec::new();
+        for j in 0..n {
+            if excmask[j] || obs[j].sat == maxsat {
+                continue;
+            }
+            if obs[j].l[0] == 0.0 || obs[j].l[1] == 0.0 {
+                continue;
+            }
+            sats.push((obs[j].sat, azel[j][1]));
         }
-        if ppp.ssat[(obs[j].sat - 1) as usize].vsat[0] == 0 {
-            continue;
+        sats.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        for &(s, e) in &sats {
+            if ns >= sat1.len() {
+                break;
+            }
+            el1[ns] = e;
+            el2[ns] = maxel;
+            sat1[ns] = s;
+            sat2[ns] = maxsat;
+            ns += 1;
         }
-        if azel[j][1] > maxel {
-            maxel = azel[j][1];
-            maxsat = obs[j].sat;
-        }
-    }
-    if maxsat == 0 {
-        return 0;
-    }
-    // collect the rest, sorted by elevation descending (selection sort, upstream order)
-    let mut sats: Vec<(i32, f64)> = Vec::new();
-    for j in 0..n {
-        if exc[j] || azel[j][1] < elmask {
-            continue;
-        }
-        if obs[j].l[0] == 0.0 || obs[j].l[1] == 0.0 {
-            continue;
-        }
-        if obs[j].sat == maxsat {
-            continue;
-        }
-        if ppp.ssat[(obs[j].sat - 1) as usize].vsat[0] == 0 {
-            continue;
-        }
-        sats.push((obs[j].sat, azel[j][1]));
-    }
-    sats.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-    for &(s, e) in &sats {
-        if ns >= sat1.len() {
-            break;
-        }
-        el1[ns] = e;
-        el2[ns] = maxel;
-        sat1[ns] = s;
-        sat2[ns] = maxsat;
-        ns += 1;
     }
     ns
 }
 
-/// per-satellite L1/L2 wavelengths with system and GLONASS FDMA channel
-/// threading — fidelity: upstream get_wavelength per-pair reference satellite.
-/// GLO pairs use the reference satellite's channel per upstream approximation.
 /// fidelity: get_wavelength — per slot, the OBSERVED signal's frequency when
 /// the slot carries an observation, else the plan's nominal band frequency.
 /// The observed-frequency half is load-bearing for receivers whose second

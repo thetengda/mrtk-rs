@@ -866,6 +866,7 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
         thresar: [pop.thresar[0], pop.thresar[1]],
         elmaskar: pop.elmaskar,
         ar: pop.modear >= 1,
+        arsys: pop.arsys,
         ionocorr: pop.ionocorr != 0,
         pppopt: pop.pppopt.clone(),
         sateph: pop.sateph,
@@ -1037,6 +1038,26 @@ pub fn postpos(
     per run after the 2026 reassignment, not hard-coded. Invalid lists reset to
     all-BDS-3 inside set_bds2prn as upstream warns and continues. */
     mrtk_nav::bds::set_bds2prn(Some(&popt.bds2prn));
+    /* fidelity: resolve_correction CORR_AUTO inference — postpos rewrites the
+    correction source before any processing, exactly as upstream */
+    let mut popt_owned;
+    let popt = if popt.correction == -1 {
+        popt_owned = popt.clone();
+        popt_owned.correction = if popt_owned.mode == 9 || popt_owned.mode == 12 {
+            6 // CORR_QZS_CLAS
+        } else if (6..=8).contains(&popt_owned.mode) {
+            if popt_owned.sateph == 1 {
+                1 // CORR_IGS
+            } else {
+                3 // CORR_QZS_MADOCA
+            }
+        } else {
+            0 // CORR_NONE
+        };
+        &popt_owned
+    } else {
+        popt
+    };
     // validate nf — fidelity: reject outside 1..NFREQ before any processing
     // (upstream build NFREQ=5; utest_nf_reject probes 0/-1/NFREQ+1)
     if !(1..=5).contains(&popt.nf) {
