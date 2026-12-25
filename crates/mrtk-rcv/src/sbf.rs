@@ -112,11 +112,10 @@ fn irn_satno(prn: i32) -> i32 {
 pub struct Raw {
     pub time: Gtime,
     pub obs: Obs,
-    pub lockt: [[u16; NFREQ + NEXOBS]; 256],
-    /// fidelity: raw->tobs/lockt/halfc for protocols whose receiver status is
+    pub lockt: [[f64; NFREQ + NEXOBS]; 256],
+    /// fidelity: raw->tobs/halfc for protocols whose receiver status is
     /// time-based rather than a small cyclic counter (NovAtel OEM in particular)
     pub tobs: [[Gtime; NFREQ + NEXOBS]; 256],
-    pub lockt_sec: [[f64; NFREQ + NEXOBS]; 256],
     pub halfc: [[u8; NFREQ + NEXOBS]; 256],
     pub selcode: [[u8; NFREQ + NEXOBS]; 256],
     /// fidelity: sigcfg[SYS row] minimal lane — GLONASS preferred codes by band
@@ -203,9 +202,8 @@ impl Default for Raw {
         Raw {
             time: Gtime::default(),
             obs: Obs::default(),
-            lockt: [[0; NFREQ + NEXOBS]; 256],
+            lockt: [[0.0; NFREQ + NEXOBS]; 256],
             tobs: [[Gtime::default(); NFREQ + NEXOBS]; 256],
-            lockt_sec: [[0.0; NFREQ + NEXOBS]; 256],
             halfc: [[0; NFREQ + NEXOBS]; 256],
             selcode: [[0; NFREQ + NEXOBS]; 256],
             sigcfg_glo_g2_pref: 0,
@@ -612,14 +610,14 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
                 let l1 = i1(&buff, p + 14) as f64 * 65.536 + u2(&buff, p + 12) as f64 * 0.001;
                 obs.data[n].l[idx] = p1 * freq1 / CLIGHT + l1;
                 let mut lli = 0u8;
-                if lock < raw.lockt[(sat - 1) as usize][idx] {
+                if (lock as f64) < raw.lockt[(sat - 1) as usize][idx] {
                     lli += 1;
                 }
                 if info & (1 << 2) != 0 {
                     lli += 2;
                 }
                 obs.data[n].lli[idx] = lli;
-                raw.lockt[(sat - 1) as usize][idx] = lock;
+                raw.lockt[(sat - 1) as usize][idx] = lock as f64;
             }
             if u1(&buff, p + 15) != 255 {
                 let s1 =
@@ -685,14 +683,14 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
                     let lock2 = u1(&buff, q + 1) as u16;
                     if lock2 != 255 {
                         let mut lli2 = 0u8;
-                        if lock2 < raw.lockt[(sat - 1) as usize][idx2] {
+                        if (lock2 as f64) < raw.lockt[(sat - 1) as usize][idx2] {
                             lli2 += 1;
                         }
                         if info2 & (1 << 2) != 0 {
                             lli2 += 2;
                         }
                         obs.data[n].lli[idx2] = lli2;
-                        raw.lockt[(sat - 1) as usize][idx2] = lock2;
+                        raw.lockt[(sat - 1) as usize][idx2] = lock2 as f64;
                     }
                     if u1(&buff, q + 2) != 255 {
                         let s2 = u1(&buff, q + 2) as f64 * 0.25

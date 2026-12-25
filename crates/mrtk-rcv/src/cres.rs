@@ -114,7 +114,7 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
                 ((sc as u8).wrapping_sub(raw.lockt[(sat - 1) as usize][0] as u8) as i32 > 0) as i32;
         }
         lli[0] |= if (w1 >> 12) & 7 != 0 { 2 } else { 0 };
-        raw.lockt[(sat - 1) as usize][0] = sc as u8 as u16;
+        raw.lockt[(sat - 1) as usize][0] = sc as u8 as f64;
         dop[0] = ((w2 >> 1) & 0x7FFFFF) as f64 / 512.0;
         if (w2 >> 24) & 1 != 0 {
             dop[0] = -dop[0];
@@ -143,7 +143,7 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
                     > 0) as i32;
             }
             lli[1] |= if (w1 >> 12) & 7 != 0 { 2 } else { 0 };
-            raw.lockt[(sat - 1) as usize][1] = sc as u8 as u16;
+            raw.lockt[(sat - 1) as usize][1] = sc as u8 as f64;
             dop[1] = ((w2 >> 1) & 0x7FFFFF) as f64 / 512.0;
             if (w2 >> 24) & 1 != 0 {
                 dop[1] = -dop[1];
@@ -264,7 +264,7 @@ fn decode_cresraw(raw: &mut Raw) -> i32 {
         if raw.time.sec != 0 {
             lli = ((sc.wrapping_sub(raw.lockt[(sat - 1) as usize][0] as u8)) as i8 > 0) as u8;
         }
-        raw.lockt[(sat - 1) as usize][0] = sc as u16;
+        raw.lockt[(sat - 1) as usize][0] = sc as f64;
         let dop = word2 as f64 / 16.0 / 4096.0;
         if n < raw.obs.data.len() {
             let e = &mut raw.obs.data[n];

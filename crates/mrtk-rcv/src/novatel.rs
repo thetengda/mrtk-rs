@@ -500,7 +500,7 @@ pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
         let mut lli = 0u8;
         if raw.tobs[si][idx].sec != 0 {
             let tt = raw.time.timediff(&raw.tobs[si][idx]);
-            if lockt < 65535.968 && lockt - raw.lockt_sec[si][idx] + 0.05 <= tt {
+            if lockt < 65535.968 && lockt - raw.lockt[si][idx] + 0.05 <= tt {
                 lli |= 1; /* LLI_SLIP */
             }
         }
@@ -511,7 +511,7 @@ pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
             lli |= 0x40; /* LLI_HALFA */
         }
         raw.tobs[si][idx] = raw.time;
-        raw.lockt_sec[si][idx] = lockt;
+        raw.lockt[si][idx] = lockt;
         raw.halfc[si][idx] = ts.halfc as u8;
         let snr = (((u2l(&b[20..]) & 0x3FF) >> 5) as f64) + 20.0;
         if !ts.clock {
@@ -610,7 +610,7 @@ pub fn decode_rgeb(raw: &mut Raw) -> i32 {
         let mut lli = 0u8;
         if raw.tobs[si][freq].sec != 0 {
             let tt = raw.time.timediff(&raw.tobs[si][freq]);
-            if lockt - raw.lockt_sec[si][freq] + 0.05 < tt || parity as u8 != raw.halfc[si][freq] {
+            if lockt - raw.lockt[si][freq] + 0.05 < tt || parity as u8 != raw.halfc[si][freq] {
                 lli |= 1;
             }
         }
@@ -618,7 +618,7 @@ pub fn decode_rgeb(raw: &mut Raw) -> i32 {
             lli |= 2;
         }
         raw.tobs[si][freq] = raw.time;
-        raw.lockt_sec[si][freq] = lockt;
+        raw.lockt[si][freq] = lockt;
         raw.halfc[si][freq] = parity as u8;
         if raw.obs.data[0].time.sec != 0 && raw.obs.data[0].time.timediff(&raw.time).abs() > 1e-9 {
             raw.obs.n = 0;
@@ -704,7 +704,7 @@ pub fn decode_rged(raw: &mut Raw) -> i32 {
         let mut lli = 0u8;
         if raw.tobs[si][freq].sec != 0 {
             let tt = raw.time.timediff(&raw.tobs[si][freq]);
-            if lockt - raw.lockt_sec[si][freq] + 0.05 < tt || parity as u8 != raw.halfc[si][freq] {
+            if lockt - raw.lockt[si][freq] + 0.05 < tt || parity as u8 != raw.halfc[si][freq] {
                 lli |= 1;
             }
         }
@@ -712,7 +712,7 @@ pub fn decode_rged(raw: &mut Raw) -> i32 {
             lli |= 2;
         }
         raw.tobs[si][freq] = raw.time;
-        raw.lockt_sec[si][freq] = lockt;
+        raw.lockt[si][freq] = lockt;
         raw.halfc[si][freq] = parity as u8;
 
         if raw.obs.data[0].time.sec != 0 && raw.obs.data[0].time.timediff(&raw.time).abs() > 1e-9 {
@@ -894,7 +894,7 @@ pub fn decode_rangeb(raw: &mut Raw) -> i32 {
         let mut lli = 0u8;
         if raw.tobs[si][idx].sec != 0 {
             let tt = raw.time.timediff(&raw.tobs[si][idx]);
-            if lockt - raw.lockt_sec[si][idx] + 0.05 <= tt {
+            if lockt - raw.lockt[si][idx] + 0.05 <= tt {
                 lli |= 1;
             }
         }
@@ -905,7 +905,7 @@ pub fn decode_rangeb(raw: &mut Raw) -> i32 {
             lli |= 0x40;
         }
         raw.tobs[si][idx] = raw.time;
-        raw.lockt_sec[si][idx] = lockt;
+        raw.lockt[si][idx] = lockt;
         raw.halfc[si][idx] = ts.halfc as u8;
 
         if !ts.clock {

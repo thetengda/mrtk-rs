@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## Receiver lock-state storage ABI alignment（12-25——task112落地）
+- upstream 语义/基线：`develop @ b9bf8206` `raw_t.lockt` 是 floating seconds/state storage；不同 protocol 按 upstream 复用同一存储（NovAtel/SBF lock time、SS2/CRES cyclic counter、UBX accumulated seconds）。
+- 实现内容：Rust `Raw.lockt` 从 `u16` 改为 `f64`；删除临时并行 `lockt_sec`，NovAtel time-based lanes回到 upstream 同一 `lockt` 状态。SBF/SS2/CRES 的 integer-like source values显式 cast 到 f64；cyclic counter仍按上游“借类型存储”的语义处理。
+- oracle/证据：这不是行为变更切片，而是 ABI/state representation 对齐；既有 receiver oracle（尤其 NovAtel lock/LLI、SBF meas、SS2/CRES cyclic counter lanes）作为回归证据。
+- 边界：`halfc/tobs` 仍是独立状态，符合 upstream；float state 使后续 UBX RXM-RAW accumulated lockt 可以按 upstream 实现。 Rust float-to-int cast 饱和语义不适用于这些 lanes，因为输入 counter 本身在 byte/u16 范围内且存储值未越界。
+- 验证：`cargo test -p mrtk-rcv -- --test-threads=4` **15 suites/59 passed/0 failed**、`cargo test --workspace -- --test-threads=4` **173 suites/575 passed/0 failed/20 ignored**、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS。
+
 ## Receiver raw buffer MAXRAWLEN ABI alignment（12-25——task111落地）
 - upstream 语义/基线：`develop @ b9bf8206` `include/mrtklib/mrtk_foundation.h` `MAXRAWLEN=16384`；`raw_t.buff` 对所有 receiver protocol 共用该上限。
 - 实现内容：Rust shared `Raw.buff` 从 8192 扩到 16384；NovAtel/SS2/UBX/JAVAD protocol length constants、SBF/CRES hard gates、QGC/UBX private frame buffers同步到 16384。SBF/CRES length gate 改为 `raw.buff.len()`，避免再次漂移。

@@ -146,7 +146,7 @@ fn decode_ss2meas(raw: &mut Raw) -> i32 {
         raw.icpp[(sat - 1) as usize] = icp;
         let sc = b[10];
         let lli = ((sc as i32 - raw.lockt[(sat - 1) as usize][0] as i32) as u8) as i32 > 0;
-        raw.lockt[(sat - 1) as usize][0] = sc as u16;
+        raw.lockt[(sat - 1) as usize][0] = sc as f64;
         if n < raw.obs.data.len() {
             let e = &mut raw.obs.data[n];
             e.time = raw.time;
