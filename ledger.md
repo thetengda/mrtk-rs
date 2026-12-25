@@ -1,5 +1,19 @@
 # mrtk-rs execution ledger
 
+## JAVAD malformed/negative-path lane（12-25——task136落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_javad.c`；synthetic malformed stream 520 bytes/18 frames。
+- oracle/证据：upstream C oracle 11个 ret=-1事件，Rust exact-match：measurement rc checksum、SI checksum、uppercase GD checksum、lowercase gd length inconsistency、LNAV invalid subframe-id、typed CNAV invalid preamble、lD checksum、lD length inconsistency、WD checksum、WD short-length gate、`-NOET`下 ET inconsistent-tod gate。stream前部使用真实 corpus RT/RD/SI/NN/rc framing，因此不是孤立 hand-wave。
+- 边界：该矩阵证明已覆盖事件面，不代表所有 length/corruption组合闭合；frame-machine resync after embedded newline/false sync、TC loss-of-lock mutation、SI slot-changing矩阵、`-NOET` absent/present双跑、CNAV valid-preamble ret0 witness仍未独立 oracle化。
+- 验证：`golden_javad_negative_utest`新增后首次运行即 1/1 PASS（negative行为已随 measurement/raw-navigation移植精确落入）；`cargo test -p mrtk-rcv` after adding the negative suite: 30 suites / 103 passed / 0 failed；`cargo clippy -p mrtk-rcv --lib -- -D warnings` PASS。workspace validation of the production diff before adding the negative test file: 187 suites / 619 passed / 0 failed / 20 ignored。
+
+## JAVAD raw-navigation lane（12-25——task135落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_javad.c`；真实 corpus没有 GD/QD/gd/qd/ED/cd/id/LD/lD/WD positive witness，因此使用由 upstream-valid bit frames构造的 synthetic stream。
+- 实现内容：补齐 gd/qd typed raw-navigation lane（type0 LNAV assembly、type1/2 CNAV preamble-validation-only、type3 upstream unsupported ret0）、lD GLONASS strings1-4 assembly与 ephemeris、WD SBAS raw message ret3；ED/cd/id/LD按 upstream explicit unsupported ret0。修正 `::` ET dispatch：upstream只在 `-NOET` option存在时启用，先前无条件启用是 fidelity false-positive。
+- oracle/证据：synthetic stream 1025 bytes/31 frames，LNAV bits来自 upstream-valid SkyTraq positive fixture、GLONASS strings来自 upstream-valid assembly、SBAS msg来自 upstream-valid NVS positive fixture；oracle由 upstream C生成。Rust exact-match全部非零/negative events：6个 GD/QD ret=-1、GPS/QZSS gd/qd Eph ret2、GPS/QZSS ion/UTC ret9（含 ion_qzs/utc_qzs）、lD Geph ret2、WD ret3 week/tow/prn/msg29 bytes。
+- upstream bug/例外：uppercase GD/QD upstream调用 `decode_L1nav(p+2,0,sat,raw)`，len常量0必然触发 `len<10` error，因此任何有效 uppercase record都只能 ret=-1；这不是 Rust simplification，oracle明确保留6个 ret=-1作为 upstream-bug witness。type1/2 CNAV upstream只验证 preamble不 decode CNAV content；L1C CNAV2、ED/cd/id/LD均 unsupported。
+- upstream quirks/边界：lD input string bit layout是每 string 77 bits（25×3+2），fourth word右移23；WD wire frame有3个 upstream未使用 trailing bytes以满足 `len>=45`，decoder只复制前29 bytes并把 byte28 mask到 `0xC0`。coverage仍不含 malformed checksum/length/re-sync matrix、CNAV valid/invalid preamble matrix、TC LLI正负矩阵、`-NOET`行为矩阵和真实 JAVAD raw-navigation receiver corpus。
+- 验证：TDD红证据为新增 raw-navigation oracle测试在实现前无任何事件输出；`golden_javad_rawnav_utest` 1/1 PASS、`cargo test -p mrtk-rcv` 29 suites / 102 passed / 0 failed、`cargo clippy -p mrtk-rcv --lib -- -D warnings` PASS；`golden_javad_rawnav_utest` 1/1 PASS、`cargo test -p mrtk-rcv`（negative lane加入后）30 suites / 103 passed / 0 failed、`cargo clippy -p mrtk-rcv --lib -- -D warnings` PASS；workspace validation of the production diff before adding the negative test file: 187 suites / 619 passed / 0 failed / 20 ignored。
+
 ## JAVAD measurement lane（12-25——task134落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_javad.c`；真实完整 corpus `tests/data/rtklib/rcvraw/javad_20110115.jps`（262144 bytes）。
 - 实现内容：补齐 SI satellite-index mapping、NN ordered GLONASS slot resolution、C/A pseudorange/Doppler anchors、long/short absolute pseudorange、relative pseudorange/carrier phase、absolute carrier phase、Doppler、SNR、disabled-Fx flag lane、TC continuous-lock LLI、`flushobuf` epoch publication、`::` ET gate；新增 upstream canonical `CODE_L1W/CODE_L8X` constants。GLONASS FDMA frequency/channel、GPS/QZSS/GLO extended-slot arbitration与 `mrtk_raw_selglol2`均按 upstream接线。

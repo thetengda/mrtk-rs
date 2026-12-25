@@ -1,7 +1,8 @@
 //! fidelity: mrtk_rcv_javad.c — JAVAD receiver protocol. Current slice:
 //! upstream byte-class frame machine, receiver date/time priming, explicit ephemeris lanes,
 //! GPS UTC and ionosphere, and measurement-slot assembly. Raw navigation-data
-//! families remain corpus-driven gaps.
+//! families and checksum/length/CNAV/ET negative gates now have synthetic
+//! upstream oracles; resync, TC-loss, and broader option matrices remain corpus-driven gaps.
 
 use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_core::time::{epoch2time, Gtime};
@@ -1271,6 +1272,216 @@ fn decode_io(raw: &mut Raw) -> i32 {
     9
 }
 
+/// fidelity: decode_L1eph — assembled GPS/QZSS LNAV subframes 1-3
+fn decode_l1eph(sat: i32, raw: &mut Raw) -> i32 {
+    let Some(mut eph) = mrtk_nav::lnav::decode_frame_eph(&raw.subfrm[(sat - 1) as usize], |week| {
+        adjgpsweek(week, timeget())
+    }) else {
+        return 0;
+    };
+    if !raw.opt.contains("-EPHALL")
+        && eph.iode == raw.nav_eph[(sat - 1) as usize].iode
+        && eph.iodc == raw.nav_eph[(sat - 1) as usize].iodc
+    {
+        return 0;
+    }
+    eph.sat = sat;
+    raw.nav_eph[(sat - 1) as usize] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_L1ionutc — assembled LNAV page-18 ionosphere/UTC lane
+fn decode_l1ionutc(sat: i32, raw: &mut Raw) -> i32 {
+    let Some((ion, mut utc)) = mrtk_nav::lnav::decode_frame_ionutc(&raw.subfrm[(sat - 1) as usize])
+    else {
+        return 0;
+    };
+    mrtk_nav::lnav::adj_utcweek(raw.time, &mut utc);
+    if satsys(sat) == SYS_QZS {
+        raw.ion_qzs = ion;
+        raw.utc_qzs = utc;
+    } else {
+        raw.ion_gps = ion;
+        raw.utc_gps = utc;
+    }
+    9
+}
+
+/// fidelity: decode_L1nav — one parity-stripped LNAV subframe in ten little-endian words
+fn decode_l1nav(buff: &[u8], len: usize, sat: i32, raw: &mut Raw) -> i32 {
+    let sys = satsys(sat);
+    if sys != SYS_GPS && sys != SYS_QZS {
+        return -1;
+    }
+    if len < 10 {
+        return -1;
+    }
+    let mut subfrm = [0u8; 30];
+    for i in 0..10 {
+        mrtk_rtcm::frame::setbitu(&mut subfrm, 24 * i, 24, (u4l(&buff[4 * i..]) >> 6) as u64);
+    }
+    let id = mrtk_rtcm::frame::getbitu(&subfrm, 43, 3) as usize;
+    if !(1..=5).contains(&id) {
+        return -1;
+    }
+    raw.subfrm[(sat - 1) as usize][(id - 1) * 30..id * 30].copy_from_slice(&subfrm);
+    if id == 3 {
+        decode_l1eph(sat, raw)
+    } else if id == 4 || id == 5 {
+        decode_l1ionutc(sat, raw)
+    } else {
+        0
+    }
+}
+
+/// fidelity: decode_L2nav/decode_L5nav — CNAV preamble validation only upstream
+fn decode_cnav(buff: &[u8], len: usize) -> i32 {
+    let mut msg = [0u8; 1024];
+    for i in 0..len {
+        for j in 0..4 {
+            msg[3 - j + i * 4] = buff[j + i * 4];
+        }
+    }
+    if mrtk_rtcm::frame::getbitu(&msg, 0, 8) != 0x8b {
+        -1
+    } else {
+        0
+    }
+}
+
+/// fidelity: decode_nD — GD/QD multi-record raw navigation lane, including the
+/// upstream len=0 defect that makes every otherwise valid record ret=-1
+fn decode_nd_upper(raw: &mut Raw, sys: i32) -> i32 {
+    if !checksum(&raw.buff, raw.len) {
+        return -1;
+    }
+    let siz = u1l(&raw.buff[5..]) as usize;
+    if siz == 0 || raw.len < 7 {
+        return -1;
+    }
+    let n = (raw.len - 7) / siz;
+    if n == 0 {
+        return -1;
+    }
+    let mut stat = 0;
+    for i in 0..n {
+        let p = 6 + i * siz;
+        let prn = u1l(&raw.buff[p..]) as i32;
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let data = raw.buff[p + 2..].to_vec();
+        stat = decode_l1nav(&data, 0, sat, raw);
+    }
+    stat
+}
+
+/// fidelity: decode_nd — gd/qd typed raw navigation lane
+fn decode_nd_lower(raw: &mut Raw, sys: i32) -> i32 {
+    if !checksum(&raw.buff, raw.len) {
+        return -1;
+    }
+    let prn = u1l(&raw.buff[5..]) as i32;
+    let type_ = u1l(&raw.buff[10..]);
+    let len = u1l(&raw.buff[11..]) as usize;
+    if raw.len != 13 + len * 4 {
+        return -1;
+    }
+    let sat = satno_of(sys, prn);
+    if sat == 0 {
+        return 0;
+    }
+    match type_ {
+        0 => {
+            let data = raw.buff[12..].to_vec();
+            decode_l1nav(&data, len, sat, raw)
+        }
+        1 | 2 => decode_cnav(&raw.buff[12..], len),
+        3 => 0,
+        _ => 0,
+    }
+}
+
+/// fidelity: decode_lD — GLONASS raw strings without Hamming/time mark
+fn decode_ld_lower(raw: &mut Raw) -> i32 {
+    if !checksum(&raw.buff, raw.len) {
+        return -1;
+    }
+    let prn = u1l(&raw.buff[5..]) as i32;
+    let frq = i1l(&raw.buff[6..]);
+    let type_ = u1l(&raw.buff[11..]);
+    let len = u1l(&raw.buff[12..]) as usize;
+    if raw.len != 14 + len * 4 {
+        return -1;
+    }
+    let sat = satno_of(SYS_GLO, prn);
+    if sat == 0 || type_ != 0 {
+        return 0;
+    }
+    let id = ((u4l(&raw.buff[13..]) >> 20) & 0xf) as usize;
+    if id < 1 {
+        return 0;
+    }
+    let idx = (sat - 1) as usize;
+    for i in 0..4 {
+        let nbits = if i < 3 { 25 } else { 2 };
+        let shift = if i < 3 { 0 } else { 23 };
+        let v = (u4l(&raw.buff[13 + 4 * i..]) >> shift) as u64;
+        mrtk_rtcm::frame::setbitu(&mut raw.subfrm[idx][(id - 1) * 10..], i * 25, nbits, v);
+    }
+    if id != 4 {
+        return 0;
+    }
+    let Some(mut geph) = mrtk_nav::glostr::decode_glostr_eph(&raw.subfrm[idx], raw.time) else {
+        return -1;
+    };
+    if geph.sat != sat {
+        return -1;
+    }
+    geph.frq = frq;
+    if !raw.opt.contains("-EPHALL") && geph.iode == raw.nav_geph[(prn - 1) as usize].iode {
+        return 0;
+    }
+    raw.nav_geph[(prn - 1) as usize] = geph;
+    raw.ephsat = sat;
+    2
+}
+
+/// fidelity: decode_WD — SBAS raw navigation message
+fn decode_wd(raw: &mut Raw) -> i32 {
+    if !checksum(&raw.buff, raw.len) || raw.len < 45 {
+        return -1;
+    }
+    let mut prn = u1l(&raw.buff[5..]) as i32;
+    let tow = u4l(&raw.buff[6..]) as i32;
+    if !((120..=158).contains(&prn) || (193..=202).contains(&prn)) {
+        return 0;
+    }
+    if (193..=202).contains(&prn) {
+        prn -= 10;
+    }
+    raw.sbs_prn = prn;
+    raw.sbs_tow = tow;
+    if raw.time.sec == 0 {
+        raw.sbs_week = 0;
+    } else {
+        let (mut week, tow_full) = raw.time.time2gpst();
+        let tow_p = tow_full as i32;
+        if tow < tow_p - 302400 {
+            week += 1;
+        } else if tow > tow_p + 302400 {
+            week -= 1;
+        }
+        raw.sbs_week = week;
+    }
+    raw.sbs_msg.copy_from_slice(&raw.buff[12..41]);
+    raw.sbs_msg[28] &= 0xc0;
+    3
+}
+
 fn checked_eph(raw: &mut Raw, sys: i32, min_len: usize) -> i32 {
     if !checksum(&raw.buff, raw.len) || raw.len < min_len {
         -1
@@ -1285,10 +1496,17 @@ pub fn decode_javad(raw: &mut Raw) -> i32 {
     let id = [raw.buff[0], raw.buff[1]];
     match &id {
         b"~~" => return decode_rt(raw),
-        b"::" => return decode_et(raw),
+        b"::" if raw.opt.contains("-NOET") => return decode_et(raw),
         b"RD" => return decode_rd(raw),
         b"SI" => return decode_si(raw),
         b"NN" => return decode_nn(raw),
+        b"GD" => return decode_nd_upper(raw, SYS_GPS),
+        b"QD" => return decode_nd_upper(raw, SYS_QZS),
+        b"gd" => return decode_nd_lower(raw, SYS_GPS),
+        b"qd" => return decode_nd_lower(raw, SYS_QZS),
+        b"ED" | b"cd" | b"id" | b"LD" => return 0,
+        b"lD" => return decode_ld_lower(raw),
+        b"WD" => return decode_wd(raw),
         b"TC" => return decode_tc(raw),
         b"GA" | b"NA" | b"EA" | b"WA" | b"QA" | b"CA" | b"IA" | b"NU" | b"EU" | b"WU" | b"QU" => {
             return 0;
