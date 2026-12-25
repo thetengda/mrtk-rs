@@ -636,3 +636,68 @@ fn synthetic_galionob_decodes_galileo_ionosphere() {
     assert_eq!(feed_oem4(&mut raw, &frame), 9);
     assert_eq!(raw.ion_gal, [35.0, -10.0, 0.0, 0.0]);
 }
+
+fn assert_medium_core(eph: &mrtk_nav::eph::Eph) {
+    assert_eq!(eph.toes, 518400.0);
+    assert_eq!(eph.a, 26560623.689999997616);
+    assert_eq!(eph.e, 0.0123);
+    assert_eq!(eph.m0, -0.62);
+    assert_eq!(eph.deln, 4.5e-9);
+    assert_eq!(eph.omg0, 2.024);
+    assert_eq!(eph.i0, 0.888);
+    assert_eq!(eph.omg, 0.77);
+    assert_eq!(eph.omgd, -9.1e-9);
+    assert_eq!(eph.idot, 3e-8);
+    assert_eq!(eph.crc, 254.5);
+    assert_eq!(eph.crs, 2.5);
+    assert_eq!(eph.cuc, 2.8e-7);
+    assert_eq!(eph.cus, 4.4e-6);
+    assert_eq!(eph.cic, 7.6e-8);
+    assert_eq!(eph.cis, 1.65e-7);
+    assert_eq!(eph.f0, -4.4e-5);
+    assert_eq!(eph.f1, -3e-12);
+    assert_eq!(eph.f2, 2e-15);
+    assert_eq!(eph.tgd[0], 1.1e-9);
+}
+
+#[test]
+fn synthetic_bdsephemerisb_decodes_bds_ephemeris() {
+    let frame = corpus("oem4/1696");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 2);
+    assert_eq!(raw.ephsat, 116);
+    assert_eq!(raw.ephset, 0);
+    let eph = raw.nav_eph[115];
+    assert_medium_core(&eph);
+    assert_eq!(eph.sat, 116);
+    assert_eq!(eph.type_, 0);
+    assert_eq!(eph.week, 935);
+    assert_eq!(eph.iode, 66);
+    assert_eq!(eph.iodc, 55);
+    assert_eq!(eph.sva, 1);
+    assert_eq!(eph.svh, 1);
+    assert_eq!(eph.tgd[1], 2.2e-9);
+    assert_eq!(eph.toe.sec, 1702080014);
+    assert_eq!(eph.toc.sec, 1702080014);
+}
+
+#[test]
+fn synthetic_navicephemerisb_decodes_navic_ephemeris() {
+    let frame = corpus("oem4/2123");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 2);
+    assert_eq!(raw.ephsat, 170);
+    assert_eq!(raw.ephset, 0);
+    let eph = raw.nav_eph[169];
+    assert_medium_core(&eph);
+    assert_eq!(eph.sat, 170);
+    assert_eq!(eph.type_, 0);
+    assert_eq!(eph.week, 2024);
+    assert_eq!(eph.iode, 66);
+    assert_eq!(eph.iodc, 66);
+    assert_eq!(eph.sva, 7);
+    assert_eq!(eph.svh, 2);
+    assert_eq!(eph.tgd[1], 0.0);
+    assert_eq!(eph.toe.sec, 1540598400);
+    assert_eq!(eph.toc.sec, 1540598400);
+}

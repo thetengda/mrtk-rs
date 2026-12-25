@@ -2,7 +2,7 @@
 //! OEM4 RANGECMPB/RANGE/RAWEPHEM/GPSEPHEM/GLOEPHEMERIS/Galileo-nav/QZSS-nav/IONUTC/SBAS-frame lanes plus
 //! the full OEM3 dispatch surface (RGEB/RGED/REPB/FRMB/IONB/UTCB), canonical
 //! obs-code indices, signal-plan slot arbitration, and receiver lock-state
-//! handling. OEM4 BDS/NavIC navigation families remain explicit coverage gaps.
+//! handling. The upstream OEM4 dispatch surface is now covered.
 
 use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_rtcm::msm::{code2freq_idx_plan, code2freq_plan, NEXOBS, NFREQ};
@@ -81,6 +81,8 @@ pub fn decode_oem4(raw: &mut Raw) -> i32 {
         1331 => decode_qzssrawephemb(raw),
         1336 => decode_qzssephemerisb(raw),
         1347 => decode_qzssionutcb(raw),
+        1696 => decode_bdsephemerisb(raw),
+        2123 => decode_navicephemerisb(raw),
         _ => 0,
     }
 }
@@ -1321,6 +1323,188 @@ pub fn decode_galionob(raw: &mut Raw) -> i32 {
         raw.ion_gal[i] = r8l(&raw.buff[base + i * 8..]);
     }
     9
+}
+
+/// fidelity: decode_bdsephemerisb — OEM4 BeiDou decoded ephemeris (id 1696)
+pub fn decode_bdsephemerisb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 196 {
+        return -1;
+    }
+    let b = raw.buff[base..base + 196].to_vec();
+    let mut p = 0usize;
+    let prn = take_u4(&b, &mut p) as i32;
+    let week = take_u4(&b, &mut p) as i32;
+    let ura = take_r8(&b, &mut p);
+    let svh = (take_u4(&b, &mut p) & 1) as i32;
+    let tgd0 = take_r8(&b, &mut p);
+    let tgd1 = take_r8(&b, &mut p);
+    let iodc = take_u4(&b, &mut p) as i32;
+    let toc_sec = take_u4(&b, &mut p) as f64;
+    let f0 = take_r8(&b, &mut p);
+    let f1 = take_r8(&b, &mut p);
+    let f2 = take_r8(&b, &mut p);
+    let iode = take_u4(&b, &mut p) as i32;
+    let toes = take_u4(&b, &mut p) as f64;
+    let sqrt_a = take_r8(&b, &mut p);
+    let ecc = take_r8(&b, &mut p);
+    let omg = take_r8(&b, &mut p);
+    let deln = take_r8(&b, &mut p);
+    let m0 = take_r8(&b, &mut p);
+    let omg0 = take_r8(&b, &mut p);
+    let omgd = take_r8(&b, &mut p);
+    let i0 = take_r8(&b, &mut p);
+    let idot = take_r8(&b, &mut p);
+    let cuc = take_r8(&b, &mut p);
+    let cus = take_r8(&b, &mut p);
+    let crc = take_r8(&b, &mut p);
+    let crs = take_r8(&b, &mut p);
+    let cic = take_r8(&b, &mut p);
+    let cis = take_r8(&b, &mut p);
+
+    let sat = satno_nov(SYS_CMP, prn);
+    if sat == 0 {
+        return -1;
+    }
+    let mut eph = mrtk_nav::eph::Eph {
+        sat,
+        type_: if (6..=58).contains(&prn) { 0 } else { 1 },
+        iode,
+        iodc,
+        sva: mrtk_io::rinex_nav::uraindex_pub(ura),
+        svh,
+        week,
+        a: sqrt_a * sqrt_a,
+        e: ecc,
+        i0,
+        omg0,
+        omg,
+        m0,
+        deln,
+        omgd,
+        idot,
+        crc,
+        crs,
+        cuc,
+        cus,
+        cic,
+        cis,
+        toes,
+        f0,
+        f1,
+        f2,
+        tgd: [tgd0, tgd1, 0.0, 0.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    eph.toe = mrtk_core::time::Gtime::bdt(week, eph.toes).bdt2gpst();
+    eph.toc = mrtk_core::time::Gtime::bdt(week, toc_sec).bdt2gpst();
+    eph.ttr = raw.time;
+    let idx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && raw.nav_eph[idx].toe.timediff(&eph.toe) == 0.0
+        && raw.nav_eph[idx].toc.timediff(&eph.toc) == 0.0
+    {
+        return 0;
+    }
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_navicephemerisb — OEM4 NavIC decoded ephemeris (id 2123)
+pub fn decode_navicephemerisb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 204 {
+        return -1;
+    }
+    let b = raw.buff[base..base + 204].to_vec();
+    let mut p = 0usize;
+    let prn = take_u4(&b, &mut p) as i32;
+    let week_irnss = take_u4(&b, &mut p) as i32;
+    let f0 = take_r8(&b, &mut p);
+    let f1 = take_r8(&b, &mut p);
+    let f2 = take_r8(&b, &mut p);
+    let sva = take_u4(&b, &mut p) as i32;
+    let toc_sec = take_u4(&b, &mut p) as f64;
+    let tgd0 = take_r8(&b, &mut p);
+    let deln = take_r8(&b, &mut p);
+    let iode = take_u4(&b, &mut p) as i32;
+    let _rsv = take_u4(&b, &mut p);
+    let l5_health = (take_u4(&b, &mut p) & 1) as i32;
+    let s_health = (take_u4(&b, &mut p) & 1) as i32;
+    let cuc = take_r8(&b, &mut p);
+    let cus = take_r8(&b, &mut p);
+    let cic = take_r8(&b, &mut p);
+    let cis = take_r8(&b, &mut p);
+    let crc = take_r8(&b, &mut p);
+    let crs = take_r8(&b, &mut p);
+    let idot = take_r8(&b, &mut p);
+    let _rsv = take_u4(&b, &mut p);
+    let m0 = take_r8(&b, &mut p);
+    let toes = take_u4(&b, &mut p) as f64;
+    let ecc = take_r8(&b, &mut p);
+    let sqrt_a = take_r8(&b, &mut p);
+    let omg0 = take_r8(&b, &mut p);
+    let omg = take_r8(&b, &mut p);
+    let omgd = take_r8(&b, &mut p);
+    let i0 = take_r8(&b, &mut p);
+    let _rsv = take_u4(&b, &mut p);
+    let _alert = take_u4(&b, &mut p);
+    let _autonav = take_u4(&b, &mut p);
+
+    if toc_sec != toes {
+        return -1;
+    }
+    let sat = satno_nov(SYS_IRN, prn);
+    if sat == 0 {
+        return 0; /* fidelity: upstream returns 0 here, unlike most sat errors */
+    }
+    let week = week_irnss + 1024; /* irnss-week -> gps-week */
+    let mut eph = mrtk_nav::eph::Eph {
+        sat,
+        type_: 0,
+        iode,
+        iodc: iode,
+        sva,
+        svh: (l5_health << 1) | s_health,
+        week,
+        a: sqrt_a * sqrt_a,
+        e: ecc,
+        i0,
+        omg0,
+        omg,
+        m0,
+        deln,
+        omgd,
+        idot,
+        crc,
+        crs,
+        cuc,
+        cus,
+        cic,
+        cis,
+        toes,
+        f0,
+        f1,
+        f2,
+        tgd: [tgd0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    eph.toe = mrtk_core::time::Gtime::gpst(week, eph.toes);
+    eph.toc = mrtk_core::time::Gtime::gpst(week, toc_sec);
+    eph.ttr = raw.time;
+    let idx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && raw.nav_eph[idx].toe.timediff(&eph.toe) == 0.0
+        && raw.nav_eph[idx].iode == eph.iode
+    {
+        return 0;
+    }
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
 }
 
 /// fidelity: decode_qzssrawsubframeb — OEM4 QZSS raw LNAV subframe assembly (id 1330)

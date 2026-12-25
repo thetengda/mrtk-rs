@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## NovAtel OEM4 BDS/NavIC ephemeris + dispatch completion（12-25——task110落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` ids 1696/2123；对照 upstream switch，OEM4 全部 18 个 dispatch id 现已覆盖。
+- 实现内容：BDSEPHEMERIS decoded ephemeris（BDT->GPST toe/toc、URA index、D1/D2 type、toe/toc suppression）与 NAVICEPHEMERIS decoded ephemeris（IRNSS week+1024、L5/S health packing、toe==toc gate、iode suppression）。
+- oracle/证据：两个 synthetic scalar-vector corpus frames 由 upstream C harness 先跑通；sat/type/week/iode/iodc/sva/svh/tgd/toe/toc 与完整 orbit/clock field vector bitwise matched。
+- upstream quirk 记录：NAVICEPHEMERIS invalid satellite returns 0 rather than -1（与其他 OEM4 ephemeris decoders不同），已按 upstream 保留；`rsv/alert/autonav` 字段被 upstream 读取但不使用，也未进入 `eph_t`。
+- 边界：这些是 decoded receiver messages，不是 BDS/NavIC raw bitstream assembly；synthetic scalar vectors 不是 receiver capture。OEM4 dispatch complete 仅表示 upstream switch 的 message-id surface，不代表所有 receiver option/output-type side effects 或超大 frame ABI 已对齐。
+- 验证：`synthetic_bdsephemerisb` 与 `synthetic_navicephemerisb` 各 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **173 suites/574 passed/0 failed/20 ignored**。
+
 ## NovAtel OEM4 Galileo decoded navigation family（12-25——task109落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` ids 1122/1309/1121/1127。
 - 实现内容：GALEPHEMERIS combined I/F-nav decode（含 `-GALINAV/-GALFNAV` selection、F/NAV 独立 bank、week rollover）、GALINAVEPHEMERIS、GALCLOCK UTC、GALIONO NeQuick coefficients。
