@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## satellite PCV selection epoch（12-25——task170落地）
+- upstream 语义/基线：`develop @ b9bf8206` `execses`调用`setpcv(obss.n>0 ? obss.data[0].time : timeget(),...)`；satellite PCV按首个观测epoch选择，而不是`-ts` session start。
+- 实现内容：postpos `file-satantp`读取改用首个观测epoch，空观测fallback zero-time（此时没有可处理输入）。
+- oracle/证据：direct upstream control-flow alignment；无独立数值oracle。默认ANTEX多数卫星有效期跨度大，普通车道无数值变化。
+- 边界：receiver antenna PCV、per-frequency satellite PCO/PCV measurement correction仍未接入；本刀只修正selection epoch。
+- 验证：`cargo test -p mrtk-post` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## CLK global epoch-grid re-expansion（12-25——task169落地）
 - upstream 语义/基线：`develop @ b9bf8206` `nav->pclk`是epoch-major全局历元数组；某satellite在某global epoch没有记录时仍占槽且clock为0，后续`pephclk`按zero outage失败，而不是把相邻有效记录压缩后直接插值。
 - 实现内容：新增`complete_clk_grid` consumer helper，在postpos与`pppseries`按全部CLK epoch重展开per-satellite flat rows；缺失epoch插入zero-std/`clock=None` hole并重新按时间排序。`None`与upstream numeric zero在现有`pephclk` gates下都失败，数值结果等价。

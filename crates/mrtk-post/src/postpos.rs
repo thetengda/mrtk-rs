@@ -1231,11 +1231,9 @@ pub fn postpos(
     if let Some(inp) = &mut read {
         inp.erp = read_erp_file(fopt, rov, base);
         if !fopt.satantp.is_empty() {
-            let time = if ts.sec != 0 {
-                ts
-            } else {
-                inp.obs.first().map(|o| o.time).unwrap_or_default()
-            };
+            /* fidelity: execses calls setpcv at the first observation epoch,
+            not the user-supplied session start time. */
+            let time = inp.obs.first().map(|o| o.time).unwrap_or_default();
             let path = reppath(&fopt.satantp, rov, base);
             if let Ok(pcvs) = mrtk_models::antenna::readsap(Path::new(&path), time) {
                 inp.satpcv = pcvs;
