@@ -1,0 +1,8 @@
+upstream MRTKLIB commit: 62f07aa00a3023f91c3a0268ce3be593752fab34
+raw SHA256: 6d0624624869138dd7b794afb0756b5791108bf8ca0138e397fd98ab3fe92978
+generated: 2026-12-25 UTC on this workspace
+command chain: mrtk convert -r sbf -o G5P3296u.obs -n G5P3296u.nav -s G5P3296u.sbs G5P3296u.sbf
+  (2599 MT32 frames of PRN 122, matching the upstream pvs_sbs_check count);
+  mrtk post -k pvs_g5p3.toml -y 2 -o uppost.pos G5P3296u.obs BRD4296u.rnx G5P3296u.nav G5P3296u.sbs
+note: pvs_g5p3.toml is tests/data/g5p3_296u/pvs_g5p3.toml.in with @PVS_ATX@/@PVS_ROVER@ substituted;
+  inputs from the g5p3_296u-v1 release asset cache; 3499 post epochs.

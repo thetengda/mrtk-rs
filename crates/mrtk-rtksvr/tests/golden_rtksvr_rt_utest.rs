@@ -13,6 +13,9 @@
 
 use mrtk_rtksvr::config::load_config_str;
 use mrtk_rtksvr::svr::RtkSvr;
+
+#[path = "sat_usage_helper/mod.rs"]
+mod sat_usage_helper;
 use std::path::{Path, PathBuf};
 
 fn data_dir() -> PathBuf {
@@ -90,7 +93,7 @@ fn rt_fixture_matches_upstream_release_contract() {
     }
 }
 
-fn run_lane(out: &Path) {
+fn run_lane(out: &Path, stat: Option<&Path>) {
     let dir = data_dir();
     let template = std::fs::read_to_string(dir.join("rtkrcv_rt.template.toml")).unwrap();
     let text = template
@@ -113,6 +116,13 @@ fn run_lane(out: &Path) {
         );
     let cfg = load_config_str(&text, true).unwrap();
     let mut svr = RtkSvr::new();
+    if let Some(stat) = stat {
+        let _ = std::fs::remove_file(stat);
+        assert!(
+            svr.open_solution_stat(stat.to_str().unwrap(), 2),
+            "upstream rtkrcv -r 2 detailed-status lane opens before rtksvrstart"
+        );
+    }
     svr.start_with_config(&cfg).unwrap();
     /* upstream replays at x10 (3660 epochs in about 370 wall-clock seconds).
     On a loaded VM the time-tag pacing falls behind wall-clock; the deadline
@@ -135,16 +145,37 @@ fn run_lane(out: &Path) {
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
     svr.stop();
+    if stat.is_some() {
+        svr.close_solution_stat();
+    }
 }
 
 #[test]
 #[ignore]
 fn rt_lane_passes_upstream_behavioral_gates() {
     let out = std::env::temp_dir().join("rtksvr_rt_out.pos");
+    let stat = std::env::temp_dir().join("rtksvr_rt_out.stat");
     let _ = std::fs::remove_file(&out);
-    run_lane(&out);
+    run_lane(&out, Some(&stat));
     let rows = read_pos(&out);
     assert!(!rows.is_empty(), "lane produced no solution rows");
+
+    /* upstream rtkrcv_rt_sat_usage_check: detailed status of the same replay
+    vs the upstream post-processing twin (malib_ppp_twin.stat.gz oracle). */
+    assert!(
+        stat.is_file(),
+        "statlevel2 lane must produce the detailed status file"
+    );
+    let stat_text = std::fs::read_to_string(&stat).unwrap();
+    let (sat_usage_ok, sat_usage_report) = sat_usage_helper::compare_rt_stat_with_upstream_post_at(
+        &stat_text,
+        "tests/data/rtksvr_rt/malib_ppp_twin.stat.gz",
+    );
+    eprintln!("rt sat_usage report:\n{sat_usage_report}");
+    assert!(
+        sat_usage_ok,
+        "upstream rtkrcv_rt_sat_usage_check gates failed"
+    );
 
     /* official compare_pos gates vs the upstream post-twin oracle: skip the
     first 600 reference epochs, 3D RMS < 0.06 m over common epochs, Q1

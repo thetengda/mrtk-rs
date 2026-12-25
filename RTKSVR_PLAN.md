@@ -29,7 +29,14 @@
 - `check_sat_usage.py` gates 已移植到 `tests/sat_usage_helper/mod.rs`：valid `$SAT` rows keyed by `(system,slot,observation code)`，common-epoch ratio、per-system satellite-epoch coverage、in-use share/count、count tolerance 与 `--require-code` 语义一致；`golden_rtksvr_sat_usage_utest.rs` 复现 upstream selftest 的 identical/other-code/slot-unused/system-missing/no-code/short-replay/iono-free cases
 - full-hour `clas239_fullhour_official_matrix` 现在以 upstream `rtkrcv -r 2` 等价方式在 `rtksvrstart` 前打开 statlevel2 `.stat`、stop 后 close；同一次 release x10 lane 同时执行 primary-output absolute gates 与 sat_usage compare
 - Rust execution PASS in 375.49s：common epochs 3576/3580=0.999，coverage E/G/J=0.994/0.939/1.000，六个 keys E1 1X/E3 5X/G1 1C/G2 2W/J1 1C/J2 2X count diff 均在 ±1% 内；执行证据在 `sat_usage_matrix_execution_2026-12-25.txt`
-- boundary：该 matrix 是 valid-row key/coverage/count gate，不比较 residual values；PPP dynamics/TRPG/IFLC-positioning `$SAT` 与 RTK-mode `.stat`、`SOLF_STAT`、HAS/B2B/PVS/handover sat_usage lanes 未做
+- boundary：该 matrix 是 valid-row key/coverage/count gate，不比较 residual values；PPP dynamics/TRPG/IFLC-positioning `$SAT` 与 RTK-mode `.stat`、`SOLF_STAT` 仍未做
+
+**sat_usage matrix 扩展状态（12-25 落地，7 条 lane PASS + 2 条 RED 定量登记）**：
+- oracle 采收链全部按 upstream CMake 命令用 commit `62f07aa` 执行并 gzip+provenance 入库：has（convert+l6extract 13838 valid HAS records exact）/pvs（convert 2599 MT32 frames exact）/b2b（l6extract 13996 GEO records exact）/rt-malib（post twin）/handover×5（run_handover_post.py 全自动链：convert+l6extract per-PRN+manifest channel concat+post）
+- helper 泛化：`sat_usage_helper::compare_rt_stat_with_upstream_post_at(stat, oracle_rel_path)`，clas239 原调用守恒
+- **PASS**：has（E/G keys 全 +0.000，coverage 0.997/1.000）、pvs（E/G 1C+5Q keys 全 +0.000）、handover×5 d9c_m/d9c_s/mcla_a/mcla_e/mcla_o（全部 keys 在 5% tolerance 内，多数 +0.000；system coverage 0.976-1.000）
+- **RED 定量登记**：rt-malib `system R coverage 0.000`——realtime replay 全程零 GLONASS `$SAT` rows vs upstream post 15701/31492；E/G/J keys 全部 +0.000 exact。probe 实证：SBF decode 本身完好（GLONav 4004 → nav_geph 8 sats stored、MeasEpoch GLO 1755 obs rows/2MB）——drop 发生在 decode 之后的 positioning 链，是 rt fix-rate deep-water 的独立新线索（ledger 登记）。b2b `C1 2I+6I count diff -0.116` FAIL——与已登记 C33 categorical-exclusion deep-water 定量一致（缺一颗 GEO/IGSO 卫星全小时的使用计数）；system coverage 1.000 ok。两 lane 的 sat_usage 比较已重排到 position gates 之前执行，确保证据收集不受已登记 position deep-water 阻断
+- harness 模式：各 lane 在同一次 replay 中以 upstream `rtkrcv -r 2` 等价方式打开 statlevel2 `.stat`，stop 后 close 再比较
 
 
 **l6gap integration matrix 状态（12-25 落地，convergence divergence 登记）**：

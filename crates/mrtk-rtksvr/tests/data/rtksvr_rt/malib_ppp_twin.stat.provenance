@@ -1,0 +1,8 @@
+upstream MRTKLIB commit: 62f07aa00a3023f91c3a0268ce3be593752fab34
+raw SHA256: 124e1f93af79cc45f0bac25f7b7b9d9fd3c4506f2dffc576df059caaf0afb1d5
+generated: 2026-12-25 UTC on this workspace
+command: mrtk post -k conf/malib/rtkrcv.toml -y 2 -o malibtwin.pos rover.obs rover.nav mdc.204.l6e
+  (inputs identical to the task68 byte-exact twin harvest; the igs14 atx byte copy is
+  pinned in this fixture dir, upstream references it as ./tests/data/malib/igs14_20230719_KMD_add.atx)
+note: twin of the upstream rtkrcv_rt_sat_usage_check (MADOCA-PPP keys G 1C/2W, R 1C/2C,
+  E 1C/5Q, J 1C/5Q).

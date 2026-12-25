@@ -1,0 +1,9 @@
+upstream MRTKLIB commit: 62f07aa00a3023f91c3a0268ce3be593752fab34
+raw SHA256: d8fab1675bdfc10187ce16f9fee90e9026ad798b14f9c0e59819022ec07a3888
+generated: 2026-12-25 UTC on this workspace
+command chain: scripts/tests/run_handover_post.py build/mrtk handover-dataset mcla_e conf
+  (convert sbf to obs/nav; l6extract -no-has per-PRN .l6d; per-channel concatenation in
+  the time order of handover_manifest.json; mrtk post with rnx2rtkp_handover.toml.in
+  configured with HO_L6_MERGE=0); inputs from the handover-v1 release asset cache.
+note: the concatenated-channel reference run (not the --per-prn variant), matching the
+  upstream rtkrcv_handover_mcla_e_sat_usage_check twin out_post_handover_mcla_e.nmea.stat.

@@ -184,9 +184,13 @@ pub fn compare_sat_usage(rt: &SatUsage, post: &SatUsage, gate: UsageGate) -> (bo
     (ok, report)
 }
 
+#[allow(dead_code)] // per-lane oracle variant used by the clas239 lane binary only
 pub fn upstream_post_usage() -> SatUsage {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/clas239_full/claslib_ppp_rtk_post_2019239.stat.gz");
+    upstream_post_usage_at("tests/data/clas239_full/claslib_ppp_rtk_post_2019239.stat.gz")
+}
+
+pub fn upstream_post_usage_at(rel: &str) -> SatUsage {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
     let mut text = String::new();
     GzDecoder::new(std::fs::File::open(path).unwrap())
         .read_to_string(&mut text)
@@ -194,10 +198,19 @@ pub fn upstream_post_usage() -> SatUsage {
     parse_sat_usage(&text)
 }
 
+#[allow(dead_code)] // per-lane oracle variant used by the clas239 lane binary only
 pub fn compare_rt_stat_with_upstream_post(stat_text: &str) -> (bool, String) {
     compare_sat_usage(
         &parse_sat_usage(stat_text),
         &upstream_post_usage(),
+        UsageGate::default(),
+    )
+}
+
+pub fn compare_rt_stat_with_upstream_post_at(stat_text: &str, rel: &str) -> (bool, String) {
+    compare_sat_usage(
+        &parse_sat_usage(stat_text),
+        &upstream_post_usage_at(rel),
         UsageGate::default(),
     )
 }

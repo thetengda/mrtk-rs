@@ -7174,3 +7174,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 2. **完美 seed 实验证伪收敛假说**：PPP_SEEDFILE 注入 upstream 精确位置序列（前 796 历元）——Q1/fix 完全不变（1126 vs 1124，first fix 11:11:33 不动）——seed/收敛动力学非根因，盖棺。
 3. **分歧增长指纹**：epoch-60 对照——星集两侧完全一致，dv 0.1-0.5m 频率无关逐星变化（滤波器状态发散投影特征），J2(QZSS) 几乎 exact(0.014)；corr_meas bias 静态覆盖（42/99/102 无 orbit correction 两侧一致）；upstream 同期亦 ratio 1.0-1.4 失败系正常收敛期——**分歧在滤波器时间演化内部**（process noise/数值算术/rejection gates 候选），非测量内容、非 seed、非改正覆盖。
 下一刀规格（取证基础设施全备）：lg290p 战役同款 x/v/H/R/P bitwise 对照——upstream instrumented build dump filter inputs at matched epoch，isolate 时间更新/测量更新算术。upstream trace 取证法在案：`-x 4` 全量 651MB/45s runtime、ppp_res post=0 行含 res/sig/dion/dtrp/bias 逐星逐频、search_amb_lambda 行含 na/ratio/thres 时间序列（6878 timestamped 行）。PPP_CMP_TIME env 门已入库（时间字符串匹配，规避 EPOCH_NO skip 偏移）。
+
+### 2026-12-25 sat_usage matrix 扩展（7 PASS + 2 RED 定量登记）
+
+- 采收链：全部 upstream `62f07aa` CMake 命令原样执行——has convert/l6extract（13838 valid HAS records exact）、pvs convert（2599 MT32 frames of PRN122 exact）、b2b l6extract（13996 GEO correction records exact）、rt-malib post twin、handover×5 run_handover_post.py 全自动链；oracle gz+provenance 入库 `tests/data/rtksvr_{has,pvs,b2b,rt,handover}/`。
+- PASS：has（keys +0.000）、pvs（keys +0.000）、handover×5（tolerance 内，多 +0.000）。
+- RED 定量：rt-malib GLONASS coverage 0.000（rust realtime 全程零 R `$SAT` rows vs upstream post 15701）——probe 实证 SBF decode 完好（GLONav 4004→nav_geph 8 sats、GLO MeasEpoch 1755 rows/2MB），drop 在 decode 之后的 positioning 链；E/G/J keys 全 +0.000。**新线索**：rt fix-rate deep-water（32.34%）与 GLONASS 完全缺失可能同源——upstream mean_ns 28.9 含 GLO，rust 缺 R 后 ns/几何结构改变。调查入口：geph 进入 nav 后的 seleph/satpos/seed-vs 链（lg290p MADOCA lane byte-exact 证明 engine 本身能消费 GLO，差异在 SBF-input 路径或 corr_meas 门）。
+- RED 定量：b2b C1 2I+6I count -0.116 FAIL——与 C33 categorical-exclusion deep-water 一致（缺一颗星全小时计数）；coverage 1.000 ok。

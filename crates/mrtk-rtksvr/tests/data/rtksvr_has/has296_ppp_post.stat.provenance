@@ -1,0 +1,9 @@
+upstream MRTKLIB commit: 62f07aa00a3023f91c3a0268ce3be593752fab34
+raw SHA256: 89b24c61dcf557cb2ae1cb44cf88da9f3043e292ec68837fc738594789cc19ac
+generated: 2026-12-25 UTC on this workspace
+command chain: mrtk l6extract -in G5P3296u_has.sbf -o l6out (13838 valid records, matching upstream CMakeLists);
+  mrtk convert -r sbf -o G5P3296u_has.obs -n G5P3296u_has.nav G5P3296u_has.sbf;
+  mrtk post -k has_g5p3.toml -y 2 -o uppost.pos G5P3296u_has.obs G5P3296u_has.nav G5P3296u_has.has
+note: has_g5p3.toml is tests/data/has/has_g5p3.toml.in with @HAS_ATX@ substituted to the
+  igs14_L5copy.atx byte copy pinned in this fixture dir; 3549 epochs of 3557 expected,
+  matching the upstream CMakeLists measured value (3549/3557, H95 0.154/V95 0.273).

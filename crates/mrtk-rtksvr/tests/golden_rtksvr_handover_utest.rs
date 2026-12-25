@@ -12,6 +12,9 @@
 
 use mrtk_rtksvr::config::load_config_str;
 use mrtk_rtksvr::svr::RtkSvr;
+
+#[path = "sat_usage_helper/mod.rs"]
+mod sat_usage_helper;
 use std::path::{Path, PathBuf};
 
 fn data_dir() -> PathBuf {
@@ -281,7 +284,7 @@ fn metrics(rows: &[GgaRow], start: f64, end: f64, ho: f64, pre: f64) -> Metrics 
     m
 }
 
-fn run_case(spec: &CaseSpec, out: &Path) {
+fn run_case(spec: &CaseSpec, out: &Path, stat: Option<&Path>) {
     let dir = data_dir();
     let template = std::fs::read_to_string(dir.join("rtkrcv_handover.template.toml")).unwrap();
     let rover = dir.join(spec.rover);
@@ -304,6 +307,13 @@ fn run_case(spec: &CaseSpec, out: &Path) {
         .replace("{{CORRFMT}}", cfmt);
     let cfg = load_config_str(&text, true).unwrap();
     let mut svr = RtkSvr::new();
+    if let Some(stat) = stat {
+        let _ = std::fs::remove_file(stat);
+        assert!(
+            svr.open_solution_stat(stat.to_str().unwrap(), 2),
+            "upstream rtkrcv -r 2 detailed-status lane opens before rtksvrstart"
+        );
+    }
     svr.start_with_config(&cfg).unwrap();
     /* upstream replays at x10: 15 min of data finish in about 90 wall-clock
     seconds; the official run script allows 300 s. */
@@ -324,6 +334,9 @@ fn run_case(spec: &CaseSpec, out: &Path) {
         std::thread::sleep(std::time::Duration::from_millis(400));
     }
     svr.stop();
+    if stat.is_some() {
+        svr.close_solution_stat();
+    }
 }
 
 fn count_gga(path: &Path) -> usize {
@@ -336,8 +349,9 @@ fn count_gga(path: &Path) -> usize {
 
 fn check_case(spec: &CaseSpec) {
     let out = std::env::temp_dir().join(format!("rtksvr_ho_{}_out.nmea", spec.name));
+    let stat = std::env::temp_dir().join(format!("rtksvr_ho_{}_out.stat", spec.name));
     let _ = std::fs::remove_file(&out);
-    run_case(spec, &out);
+    run_case(spec, &out, Some(&stat));
     let (start, end, ho) = manifest_window(spec.manifest_case);
     let day = (start / 86400.0).floor();
     let rows = read_gga(&out, day);
@@ -389,6 +403,33 @@ fn check_case(spec: &CaseSpec) {
         ));
     }
     assert!(fails.is_empty(), "{} gate failures: {fails:?}", spec.name);
+
+    /* upstream rtkrcv_handover_<case>_sat_usage_check: detailed status of the
+    same replay vs the upstream post twin. upstream has no twin for the
+    mcla_e_merge variant (post mcla_e runs l6_merge = 0). */
+    if spec.name != "mcla_e_merge" {
+        assert!(
+            stat.is_file(),
+            "statlevel2 lane must produce the detailed status file"
+        );
+        let stat_text = std::fs::read_to_string(&stat).unwrap();
+        let oracle = format!(
+            "tests/data/rtksvr_handover/handover_{}_post.stat.gz",
+            spec.manifest_case
+        );
+        let (sat_usage_ok, sat_usage_report) =
+            sat_usage_helper::compare_rt_stat_with_upstream_post_at(&stat_text, &oracle);
+        eprintln!(
+            "{} sat_usage report:
+{sat_usage_report}",
+            spec.name
+        );
+        assert!(
+            sat_usage_ok,
+            "upstream rtkrcv_handover_{}_sat_usage_check gates failed",
+            spec.manifest_case
+        );
+    }
 }
 
 macro_rules! handover_case {

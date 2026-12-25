@@ -1,0 +1,9 @@
+upstream MRTKLIB commit: 62f07aa00a3023f91c3a0268ce3be593752fab34
+raw SHA256: 36883c59eb89268e063b1bb3c1d7023e74f9846b7a7047c64c9dd370e8be4550
+generated: 2026-12-25 UTC on this workspace
+command chain: mrtk convert -r sbf -o G5P3296u.obs -n G5P3296u.nav G5P3296u.sbf;
+  mrtk l6extract -in G5P3296u.sbf -o l6out (13996 GEO correction records, matching
+  the upstream b2b_extract count);
+  mrtk post -k b2b_g5p3.toml -y 2 -o uppost.pos G5P3296u.obs BRD4296u.rnx G5P3296u.b2b
+note: b2b_g5p3.toml is tests/data/g5p3_296u/b2b_g5p3.toml.in with @B2B_ATX@/@B2B_ROVER@
+  substituted; inputs from the g5p3_296u-v1 release asset cache.

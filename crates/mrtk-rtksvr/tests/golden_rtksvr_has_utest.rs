@@ -15,6 +15,9 @@ use mrtk_rtksvr::config::load_config_str;
 use mrtk_rtksvr::svr::RtkSvr;
 use std::path::{Path, PathBuf};
 
+#[path = "sat_usage_helper/mod.rs"]
+mod sat_usage_helper;
+
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/rtksvr_has")
 }
@@ -81,7 +84,7 @@ fn has296_fixture_matches_upstream_release_contract() {
     }
 }
 
-fn run_lane(out: &Path) {
+fn run_lane(out: &Path, stat: Option<&Path>) {
     let dir = data_dir();
     let template = std::fs::read_to_string(dir.join("rtkrcv_has.template.toml")).unwrap();
     let rover = dir.join("G5P3296u_has.sbf");
@@ -95,6 +98,13 @@ fn run_lane(out: &Path) {
     let text = text.replace("::x10", "::x20");
     let cfg = load_config_str(&text, true).unwrap();
     let mut svr = RtkSvr::new();
+    if let Some(stat) = stat {
+        let _ = std::fs::remove_file(stat);
+        assert!(
+            svr.open_solution_stat(stat.to_str().unwrap(), 2),
+            "upstream rtkrcv -r 2 detailed-status lane opens before rtksvrstart"
+        );
+    }
     svr.start_with_config(&cfg).unwrap();
     /* upstream replays at x20 (3557 epochs in about 180 wall-clock seconds on
     the upstream CI machine, official timeout 300 s). On a loaded VM the
@@ -119,14 +129,18 @@ fn run_lane(out: &Path) {
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
     svr.stop();
+    if stat.is_some() {
+        svr.close_solution_stat();
+    }
 }
 
 #[test]
 #[ignore]
 fn has296_lane_passes_upstream_behavioral_gates() {
     let out = std::env::temp_dir().join("rtksvr_has_out.pos");
+    let stat = std::env::temp_dir().join("rtksvr_has_out.stat");
     let _ = std::fs::remove_file(&out);
-    run_lane(&out);
+    run_lane(&out, Some(&stat));
     let rows = read_pos(&out);
     assert!(!rows.is_empty(), "lane produced no solution rows");
 
@@ -206,6 +220,27 @@ fn has296_lane_passes_upstream_behavioral_gates() {
     same class upstream documents). The comparison stays informational; the
     hard parity evidence for this lane is the byte-exact x2 oracle of the
     ledger task68 entries. */
+
+    /* upstream rtkrcv_has_sat_usage_check: the detailed status of the same
+    replay is compared against the upstream post-processing twin
+    (has296_ppp_post.stat.gz oracle in the fixture dir). */
+    assert!(
+        stat.is_file(),
+        "statlevel2 lane must produce the detailed status file"
+    );
+    let stat_text = std::fs::read_to_string(&stat).unwrap();
+    let (sat_usage_ok, sat_usage_report) = sat_usage_helper::compare_rt_stat_with_upstream_post_at(
+        &stat_text,
+        "tests/data/rtksvr_has/has296_ppp_post.stat.gz",
+    );
+    eprintln!(
+        "has sat_usage report:
+{sat_usage_report}"
+    );
+    assert!(
+        sat_usage_ok,
+        "upstream rtkrcv_has_sat_usage_check gates failed"
+    );
 }
 
 fn sha256_hex(data: &[u8]) -> String {
