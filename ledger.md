@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## SP3 prediction-bit filtering（12-25——task165落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readsp3b`：P-record columns 76/80的`P`分别是clock/orbit prediction flag；`opt&1`只保留非predicted字段、`opt&2`只保留predicted字段，被排除字段保留数值0；epoch在所有satellite position/clock值都无效时不加入nav。V-record沿用前一个P-record flags。
+- 实现内容：新增`read_sp3_str_opt`；`read_sp3`保持opt=0兼容，`read_sp3_pattern`把opt传入parser。新增epoch-validity grouping：无效epoch整组剔除，但valid epoch内zero rows仍保留。
+- oracle/证据：upstream C synthetic two-epoch file（G04 epoch1 observed x=1000km/c=1us，epoch2 predicted x=1100km/c=2us）输出`opt0 ne2`、`opt1 ne1 x1000`、`opt2 ne1 x1100`；Rust golden逐值同oracle。
+- 边界：upstream fixed-width epoch数组天然保留invalid-row holes；flat rows只在valid epoch内保留zero-valued rows，能有效表达同epoch satellite hole。跨文件`bfact`继承、fixed-ns malformed-row、velocity consumer仍未实现。`opt&4`仍只影响combpeph duplicate retention，不改变parser filtering。
+- 验证：red-first unresolved-import→green；`golden_sp3pred_utest` 1/1 PASS；`cargo test -p mrtk-io` 26 suites / 58 passed / 0 failed；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-ppp` PASS；io lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## postpos satellite APC wiring（12-25——task164落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos openses/setpcv` + `satpos EPHOPT_PREC`固定`peph2pos(...,opt=1)`。
 - 实现内容：`postpos`读取`file-satantp`并用`readsap`按处理起始/首观测时刻选择satellite PCV；PPP precise lane改用`peph2pos_apc`，无PCV时以zero-PCV保持upstream `pcv0`等价行为。`read_inputs`现在携带MAXSAT-indexed satellite PCV表。

@@ -79,6 +79,10 @@ fn sp3_std(line: &str, bfact: [f64; 2], pos_scale: f64, clk_scale: f64) -> [f32;
 }
 
 pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
+    read_sp3_str_opt(text, 0)
+}
+
+pub fn read_sp3_str_opt(text: &str, opt: i32) -> Result<Vec<Peph>, MrtkError> {
     let mut out = Vec::new();
     let mut time = Gtime::default();
     let mut bfact = [0.0; 2];
@@ -113,10 +117,21 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
             if sat == 0 {
                 continue;
             }
-            let x: f64 = line[4..18].trim().parse().unwrap_or(0.0);
-            let y: f64 = line[18..32].trim().parse().unwrap_or(0.0);
-            let z: f64 = line[32..46].trim().parse().unwrap_or(0.0);
-            let clk: f64 = if line.len() >= 60 {
+            let pred_c = line.len() >= 76 && line.as_bytes()[75] == b'P';
+            let pred_o = line.len() >= 80 && line.as_bytes()[79] == b'P';
+            let use_pos = !((opt & 1 != 0 && pred_o) || (opt & 2 != 0 && !pred_o));
+            let use_clk = !((opt & 1 != 0 && pred_c) || (opt & 2 != 0 && !pred_c));
+            let parse_pos = |start: usize, end: usize| {
+                if use_pos {
+                    line[start..end].trim().parse().unwrap_or(0.0)
+                } else {
+                    0.0
+                }
+            };
+            let x: f64 = parse_pos(4, 18);
+            let y: f64 = parse_pos(18, 32);
+            let z: f64 = parse_pos(32, 46);
+            let clk: f64 = if use_clk && line.len() >= 60 {
                 line[46..60].trim().parse().unwrap_or(0.0)
             } else {
                 0.0
@@ -158,7 +173,28 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
             row.vst = sp3_std(line, bfact, 1e-7, 1e-16);
         }
     }
-    Ok(out)
+    /* upstream adds an epoch only when at least one row has a nonzero,
+    non-sentinel position/clock value. Rows that are individually zero remain in
+    a valid epoch; wholly invalid epochs disappear. */
+    let mut filtered = Vec::new();
+    let mut start = 0usize;
+    while start < out.len() {
+        let mut end = start + 1;
+        while end < out.len()
+            && out[end].time.sec == out[start].time.sec
+            && out[end].time.frac == out[start].time.frac
+        {
+            end += 1;
+        }
+        let valid = out[start..end].iter().any(|row| {
+            row.pos.iter().take(3).any(|v| *v != 0.0) || row.clock.is_some_and(|c| c != 0.0)
+        });
+        if valid {
+            filtered.extend_from_slice(&out[start..end]);
+        }
+        start = end;
+    }
+    Ok(filtered)
 }
 
 /// combpeph row-level kernel. Input order is the tie order for equal times,
@@ -220,7 +256,7 @@ pub fn read_sp3_pattern(pattern: &str, opt: i32) -> Vec<Peph> {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        let Ok(mut file_rows) = read_sp3_str(&text) else {
+        let Ok(mut file_rows) = read_sp3_str_opt(&text, opt) else {
             continue;
         };
         rows.append(&mut file_rows);
