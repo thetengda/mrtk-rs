@@ -33,7 +33,7 @@ const THRES_REJECT: f64 = 4.0;
 
 /// system clock-state index of a satellite — fidelity: clk_index() ordering
 /// (GPS=0 GLO=1 GAL=2 BDS3=3 IRN=4 QZS=5 BDS2=6). the BDS2/BDS3 split follows
-/// upstream satsys_bd2: BDS prn<=18 is generation 2 (fidelity: bds_gen)
+/// upstream satsys_bd2: configured PRNs are generation 2 (fidelity: bds_gen)
 pub fn clk_index(sat: i32) -> usize {
     match mrtk_nav::satpos::satsys(sat).0 {
         NavSys::Glo => 1,
@@ -308,7 +308,7 @@ impl Ppp {
     }
 }
 
-fn navsys_bits(sys: NavSys) -> u32 {
+fn navsys_bits(sys: NavSys, sat: i32) -> u32 {
     use mrtk_io::sigplan::*;
     match sys {
         NavSys::Gps => SYS_GPS,
@@ -316,7 +316,14 @@ fn navsys_bits(sys: NavSys) -> u32 {
         NavSys::Gal => SYS_GAL,
         NavSys::Qzs => SYS_QZS,
         NavSys::Sbs => SYS_SBS,
-        NavSys::Cmp => SYS_CMP,
+        NavSys::Cmp => {
+            let (_, prn) = mrtk_nav::satpos::satsys(sat);
+            if mrtk_nav::bds::is_bds2prn(prn) {
+                SYS_BD2
+            } else {
+                SYS_CMP
+            }
+        }
         NavSys::Irn => SYS_IRN,
     }
 }
@@ -1778,15 +1785,7 @@ fn glo_fcn_raw(ppp: &Ppp, sat: i32) -> i32 {
 
 pub fn freq_of(ppp: &Ppp, sys: NavSys, sat: i32, slot: usize) -> f64 {
     use mrtk_io::sigplan::*;
-    let bits = match sys {
-        NavSys::Gps => SYS_GPS,
-        NavSys::Glo => SYS_GLO,
-        NavSys::Gal => SYS_GAL,
-        NavSys::Qzs => SYS_QZS,
-        NavSys::Sbs => SYS_SBS,
-        NavSys::Cmp => SYS_CMP,
-        NavSys::Irn => SYS_IRN,
-    };
+    let bits = navsys_bits(sys, sat);
     let fn_ = freq_idx2freq_num(bits, slot, None);
     let fcn = if sys == NavSys::Glo {
         glo_fcn_raw(ppp, sat)
@@ -1802,15 +1801,7 @@ pub fn freq_of(ppp: &Ppp, sys: NavSys, sat: i32, slot: usize) -> f64 {
 /// would imply one.
 pub fn freq_of_obs(ppp: &Ppp, sys: NavSys, sat: i32, o: &Obs, slot: usize) -> f64 {
     use mrtk_io::sigplan::*;
-    let bits = match sys {
-        NavSys::Gps => SYS_GPS,
-        NavSys::Glo => SYS_GLO,
-        NavSys::Gal => SYS_GAL,
-        NavSys::Qzs => SYS_QZS,
-        NavSys::Sbs => SYS_SBS,
-        NavSys::Cmp => SYS_CMP,
-        NavSys::Irn => SYS_IRN,
-    };
+    let bits = navsys_bits(sys, sat);
     let code = crate::ssr_meas::packed_obs_code(o.code[slot]);
     if code == 0 {
         return 0.0;
@@ -1978,7 +1969,7 @@ fn ppp_res(
         let mut antcorr = [0.0; NFREQ];
         for (f, slotcorr) in antcorr.iter_mut().enumerate() {
             let idx = mrtk_io::sigplan::freq_idx2ant_idx(
-                navsys_bits(sat_sys0),
+                navsys_bits(sat_sys0, sat),
                 f,
                 Some(&ppp.opt.sigplan),
             );
@@ -3360,6 +3351,21 @@ mod tests {
             ppp, true, &obs, rs, vel, dts, var_rs, &x, &[0.0; 3], &mut exc, None, None,
         );
         (nv, v, exc)
+    }
+
+    #[test]
+    fn freq_of_obs_uses_configured_bds2_generation() {
+        /* upstream b9bf oracle: sat114(C09), code 1C; BDS-3 SYS_CMP gives
+        1575420000 Hz, configured BDS-2 SYS_BD2 gives 0 because the BDS-2
+        signal table has no L1C band. */
+        let ppp = Ppp::new(PppOptions::default());
+        let mut o = Obs::default();
+        o.sat = 114;
+        o.code[0] = packed_code("1C");
+        mrtk_nav::bds::set_bds2prn(Some("C09"));
+        let f = freq_of_obs(&ppp, NavSys::Cmp, 114, &o, 0);
+        mrtk_nav::bds::set_bds2prn(None);
+        assert_eq!(f, 0.0);
     }
 
     #[test]

@@ -29,13 +29,20 @@ fn unpack_obscode(packed: u16) -> u8 {
     std::str::from_utf8(&bytes).map(obs2code).unwrap_or(0)
 }
 
-fn navsys_bits(sys: NavSys) -> u32 {
+fn navsys_bits(sys: NavSys, sat: i32) -> u32 {
     match sys {
         NavSys::Gps => SYS_GPS,
         NavSys::Glo => SYS_GLO,
         NavSys::Gal => SYS_GAL,
         NavSys::Qzs => SYS_QZS,
-        NavSys::Cmp => SYS_CMP,
+        NavSys::Cmp => {
+            let (_, prn) = satno2sysprn(sat).unwrap_or((NavSys::Cmp, 0));
+            if mrtk_nav::bds::is_bds2prn(prn) {
+                mrtk_io::sigplan::SYS_BD2
+            } else {
+                SYS_CMP
+            }
+        }
         NavSys::Irn => SYS_IRN,
         NavSys::Sbs => SYS_SBS,
     }
@@ -661,7 +668,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 t_tx,
                 pe,
                 pc,
-                navsys_bits(sys),
+                navsys_bits(sys, o.sat),
                 pcv,
                 Some(&pop.sigplan),
             ) else {
@@ -677,7 +684,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                         t_tx,
                         &rs_apc,
                         &xyz_com,
-                        navsys_bits(sys),
+                        navsys_bits(sys, o.sat),
                         pcv,
                         pcv.sat == o.sat,
                         &codes,

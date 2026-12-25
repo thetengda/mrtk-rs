@@ -37,7 +37,7 @@ fn exc_sat_sd(ppp: &Ppp, obs: &Obs, exc: bool, el: f64, sysbit: i32) -> bool {
         NavSys::Cmp => 0x20,
         NavSys::Irn => 0x40,
     };
-    /* fidelity: satsys_bd2 — the CMP band reports SYS_BD2(0x80) for configured
+    /* fidelity: satsys_bd2 — the CMP band reports SYS_BD2(0x100) for configured
     BD2-generation satellites */
     let bd2aware = if navsys == NavSys::Cmp {
         mrtk_nav::bds::satsys_bd2_cmp(prn)

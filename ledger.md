@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## configured BDS-2 system/frequency selection（12-25——task172落地）
+- upstream 语义/基线：`develop @ b9bf8206` `satsys_bd2`对`set_bds2prn`列出的BDS PRN返回`SYS_BD2(0x100)`，否则返回`SYS_CMP(0x20)`；`freq_num2freq`按BDS-2独立signal table查频，因此BDS-3独有band在BDS-2下无频率。
+- 实现内容：修正Rust `SYS_BD2`常量从错误的0x200到upstream 0x100；PPP `freq_of/freq_of_obs`、PPP measurement ANTEX-slot system bits、postpos satellite APC/PCO system bits改为sat-aware BDS-2/BDS-3动态选择。
+- oracle/证据：upstream C oracle `sat114(C09), code 1C`：默认BDS-3 `sys=0x20, freq=1575420000 Hz`；`set_bds2prn("C09")`后`sys=0x100, freq=0 Hz`。TDD红证据：修复前Rust返回`1575420000`而非0；修复后exact PASS。
+- 边界：这条只覆盖PPP/postpos precise-product frequency/ANTEX lane；RTK、SSR、signal-plan resolver及其他consumer的动态BDS-2传播仍未逐项审计。配置仍是process-wide upstream语义，Rust并行测试/多实例solver共享该状态。
+- 验证：`cargo test -p mrtk-ppp` 11 suites / 60 passed / 0 failed；`cargo test -p mrtk-post` 4/8/0；`cargo test -p mrtk-nav` 14/25/0；`cargo test -p mrtk-ppprtk` 5/55/0；`cargo test -p mrtk-rcv` 30/103/0；`cargo check --workspace` PASS；ppp/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## PPP antenna measurement corrections（12-25——task171落地）
 - upstream 语义/基线：`develop @ b9bf8206` `ppp_res`在`posopt[0]`下把`sat_pco`投影到LOS并叠加`satantpcv`得到`dants`，同时用`antmodel(pcvr,antdel,azel,posopt[1])`得到`dantr`；`corr_meas`对L/P都减去`dants[ant_idx]+dantr[ant_idx]`。`sat_pco`只在IGS+precise+IONOOPT_EST lane由`satantpco`恢复CoM后生成。`udiono/udbias`中的`dantr/dants`数组保持zero，因此temporal update不使用天线改正。
 - 实现内容：新增`satantpcv`；`Ppp`携带satellite/receiver PCV、receiver antdel与per-epoch`sat_pco`；`ppp_res`逐iteration按当前rr/azel组装ANTEX-slot correction并从phase/code measurement扣除；temporal update显式传zero保持upstream行为。postpos读取`file-rcvantp`、选择rover PCV，precise driver在posopt0+IGS+precise时恢复CoM并生成`sat_pco`。

@@ -156,7 +156,7 @@ pub fn is_bds2prn(prn: i32) -> bool {
 
 /// fidelity: satsys_bd2 for the CMP band — SYS_CMP generic unless configured BD2
 pub const SYS_CMP: i32 = 0x20;
-pub const SYS_BD2: i32 = 0x200; /* distinct marker — upstream ENACMP overlays SYS_CMP */
+pub const SYS_BD2: i32 = 0x100; /* fidelity: upstream SYS_BD2 */
 
 pub fn satsys_bd2_cmp(prn: i32) -> i32 {
     if is_bds2prn(prn) {
