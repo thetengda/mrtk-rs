@@ -450,3 +450,21 @@ fn unified_peph2pos_matches_b9bf_oracle() {
         assert!((var - evar).abs() < 1e-10, "off{off} var {var} vs {evar}");
     }
 }
+
+#[test]
+fn unified_peph2pos_clk_outage_matches_b9bf_oracle() {
+    use mrtk_nav::peph::peph2pos;
+    let peph = read_sp3(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.sp3")
+            .as_path(),
+    )
+    .unwrap();
+    let mut sat4: Vec<_> = peph.iter().copied().filter(|p| p.sat == 4).collect();
+    sat4.sort_by_key(|p| (p.time.sec, (p.time.frac * 1e9) as i64));
+    let empty: Vec<mrtk_nav::peph::Peph> = Vec::new();
+    assert!(
+        peph2pos(sat4[0].time, &sat4, Some(&empty)).is_none(),
+        "upstream: an active precise-clock product with no rows for the satellite is an outage, not embedded-clock fallback"
+    );
+}

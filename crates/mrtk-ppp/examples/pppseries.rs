@@ -252,11 +252,18 @@ fn main() {
             if probe8 {
                 eprintln!("probe sat8 OK rs0={:.1}", r[0]);
             }
-            // clock: prefer CLK file, fallback embedded
-            let (dclk, varc) = if let Some(pc) = pclks.get(&o.sat) {
-                pephclk(t_tx, pc, 0.0).unwrap_or((d, varc_embed))
-            } else {
+            // fidelity: an active CLK product makes a missing/uninterpolable
+            // satellite clock an outage; embedded SP3 fallback exists only when
+            // no CLK product was input at all.
+            let (dclk, varc) = if clk.is_empty() {
                 (d, varc_embed)
+            } else if let Some(pc) = pclks.get(&o.sat) {
+                let Some(v) = pephclk(t_tx, pc, 0.0) else {
+                    continue;
+                };
+                v
+            } else {
+                continue;
             };
             rs.push(r);
             if std::env::var("PPP_DUMP_AT")

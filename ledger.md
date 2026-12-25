@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## precise-clock outage semantics（12-25——task162落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c peph2pos/pephclk`。
+- 实现内容：`peph2pos`在`pclks=Some(...)`时不再把`pephclk`失败回退为SP3 embedded clock；`postpos`在CLK产品存在但当前satellite无group时传入empty slice，从而与upstream“active CLK产品下satellite clock outage则该卫星不可用”一致；`pppseries` probe lane同步改为缺失/插值失败跳过卫星。
+- oracle/证据：删除`igs15904.clk`全部G04记录后，upstream C oracle确认`readrnxc`仍有12个CLK历元但`peph2pos(...G04...)`返回0。Rust TDD红证据为`Some(empty)`原实现错误返回embedded-clock解；修复后`golden_preceph_utest` 10/10 PASS。
+- 边界：flat per-sat rows仍不能完整表达upstream每历元MAXSAT数组中的中间缺测洞；如果CLK中间删除若干行而首尾仍存在，压缩向量可能跨洞插值，该gap lane尚未闭合。`peph2pos(None)`仍表示完全未输入CLK产品并允许embedded clock。
+- 验证：`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed、`cargo test -p mrtk-ppp` 11 suites / 58 passed / 0 failed、`cargo test -p mrtk-nav` 12 suites / 23 passed / 0 failed、`cargo test -p mrtk-models` 13 suites / 25 passed / 0 failed、nav/post lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## precise product combine consumer wiring（12-25——task161落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos`输入读取后nav内`combpeph/combpclk`语义。
 - 实现内容：把SP3/CLK合并kernel拆为`combine_sp3_rows/combine_clk_rows`；`postpos::read_inputs`在所有输入读取后统一调用，避免此前多SP3/CLK仅append导致重复历元/覆盖顺序不符合upstream。wildcard API与postpos consumer现在共用同一kernel。

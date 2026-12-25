@@ -222,16 +222,19 @@ pub fn peph2pos_dant(
     const TT: f64 = 1e-3;
     let clock_at = |t: Gtime, embedded_dts: f64, embedded_varc: f64| {
         if let Some(pc) = pclks {
-            pephclk(t, pc, 0.0).unwrap_or((embedded_dts, embedded_varc))
+            /* fidelity: once a precise-clock product is active upstream never
+            falls back to the embedded SP3 clock for a missing satellite group;
+            the evaluation fails as an outage. */
+            pephclk(t, pc, 0.0)
         } else {
-            (embedded_dts, embedded_varc)
+            Some((embedded_dts, embedded_varc))
         }
     };
     let (rss, dts_embed, vare, varc_embed) = pephpos(time, ephems)?;
-    let (dtss, varc) = clock_at(time, dts_embed, varc_embed);
+    let (dtss, varc) = clock_at(time, dts_embed, varc_embed)?;
     let tt = time.timeadd(TT);
     let (rst, dtst_embed, _, varct_embed) = pephpos(tt, ephems)?;
-    let (dtst, _) = clock_at(tt, dtst_embed, varct_embed);
+    let (dtst, _) = clock_at(tt, dtst_embed, varct_embed)?;
     let mut rs = [0.0; 6];
     for i in 0..3 {
         rs[i] = rss[i] + dant[i];

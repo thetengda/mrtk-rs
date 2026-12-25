@@ -603,9 +603,17 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 continue;
             };
             t_tx = t_tx.timeadd(-bdt);
-            let Some((rs6, dts2, var)) =
-                peph2pos(t_tx, pe, pclks.get(&o.sat).map(std::vec::Vec::as_slice))
-            else {
+            let empty_clk: Vec<Peph> = Vec::new();
+            let pc = if inputs.clk.is_empty() {
+                None
+            } else {
+                Some(
+                    pclks
+                        .get(&o.sat)
+                        .map_or(empty_clk.as_slice(), std::vec::Vec::as_slice),
+                )
+            };
+            let Some((rs6, dts2, var)) = peph2pos(t_tx, pe, pc) else {
                 continue;
             };
             rs.push([rs6[0], rs6[1], rs6[2]]);
