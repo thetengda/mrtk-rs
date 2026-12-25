@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## SBF NAVICRAW lane与NavIC raw bit decoder（12-25——task129落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_septentrio.c` `decode_navicraw` + `src/data/mrtk_rcvraw.c` `decode_irn_eph/decode_irn_ion/decode_irn_utc`。
+- 实现内容：补齐 SBF NAVICRAW(4093)：SVID→canonical IRN、parity gate、10个 little-endian receiver words repack为 MSB-first、wire ID0-3的37-byte subframe assembly、ID1 ephemeris ret2、ID2/3 ion/UTC ret9、处理后清零对应 message subframe、iode+toe exact dedupe。新增 shared `irnraw` bit decoder，覆盖 ephemeris、ionosphere message11、UTC message9/26。
+- 真实 fidelity bug修正：Rust既有 `irn_satno` 把 SBS band错误计入 IRN之前（得到204+prn），与 upstream canonical layout（IRN 169-182）不一致；synthetic oracle首先暴露无任何事件，修正为168+prn后才进入 decoder。该修正属于 upstream alignment，不是 decoder数值近似。
+- oracle/证据：可用 MALIB corpus没有任何 NAVICRAW block，因此 fixture是 synthetic four-subframe sequence（ID0/1 ephemeris、ID2 ion message11、ID3 UTC message9），oracle由 upstream C对同240 bytes生成。Rust byte-feed全部事件 exact-match：1个 ephemeris ret2（含所有打印字段）、2个 ret9（ion8项、utc9项，含第二事件中沿用既有ion state的语义）。
+- upstream quirks/例外：NavIC UTC subframe-4 branch upstream写作 `id4 == 9 || id3 == 26`（第二个条件重复id3而非id4），Rust逐字镜像并在源码注释立案。power-of-two scale constants必须使用 upstream rounded decimal literals（如 `P2_33=1.164153218269348E-10`）而非数学精确倒数，否则 oracle在 e/af1/idot最后1-2个打印位不一致；该差异已按 upstream literal修正。coverage不包含真实 receiver NAVICRAW corpus witness或 malformed/negative-path matrix。
+- 验证：TDD红证据为实现前 fixture事件为空且初版 canonical IRN satno错误导致继续为空；`golden_sbf_navicraw_utest` 1/1 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 21 suites / 94 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 179 suites / 611 passed / 0 failed / 20 ignored。
+
 ## SBF PVTGeodetic receiver-position lane与MeasExtra explicit stub（12-25——task128落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_septentrio.c` `decode_pvtgeodetic`/`decode_measextra`；真实 corpus `MALIB_OSS_data_obsnav_240822-1100.sbf`。
 - 实现内容：补齐 PVTGeodetic(4007)：length/mode/error/Do-Not-Use gate、lat/lon/hgt(rad,m)→`pos2ecef`、ret5 receiver-position event；`Raw`新增 `sta_pos`，对应 upstream `raw->sta.pos` positional subset。MeasExtra(4000)增加 upstream-equivalent explicit stub ret0。

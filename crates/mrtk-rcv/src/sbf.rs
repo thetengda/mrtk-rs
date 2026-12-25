@@ -1,7 +1,8 @@
 //! fidelity: mrtk_rcv_septentrio.c — SBF frame sync, MeasEpoch observation
-//! decode with signal-plan slot arbitration, and the navigation/correction
-//! blocks used by the implemented realtime lanes. This is not complete SBF
-//! block coverage; unimplemented message families remain coverage gaps.
+//! decode with signal-plan slot arbitration, and the raw/decoded navigation,
+//! correction, MeasExtra, and PVTGeodetic blocks in the upstream switch. The
+//! upstream dispatch surface is represented; malformed-input and downstream
+//! consumer depth remain coverage gaps.
 
 use mrtk_core::time::Gtime;
 use mrtk_rtcm::msm::{
@@ -104,7 +105,7 @@ fn sbs_satno(prn: i32) -> i32 {
 }
 fn irn_satno(prn: i32) -> i32 {
     if (1..=14).contains(&prn) {
-        32 + 24 + 36 + 10 + 63 + 39 + prn
+        32 + 27 + 36 + 10 + 63 + prn
     } else {
         0
     }
@@ -1193,6 +1194,81 @@ fn decode_bdscnav1(raw: &mut Raw) -> i32 {
     2
 }
 
+fn adj_utcweek_irn(time: Gtime, utc: &mut [f64; 9]) {
+    /* fidelity: adj_utcweek — expand the 10-bit NavIC UTC week fields using
+    the receiver time. utc[8] is outside upstream's adjustment helper. */
+    let week = time.gpst_week();
+    utc[3] += ((week / 256) * 256) as f64;
+    if utc[3] < week as f64 - 127.0 {
+        utc[3] += 256.0;
+    } else if utc[3] > week as f64 + 127.0 {
+        utc[3] -= 256.0;
+    }
+    utc[5] += utc[3] / 256.0 * 256.0;
+    if utc[5] < utc[3] - 127.0 {
+        utc[5] += 256.0;
+    } else if utc[5] > utc[3] + 127.0 {
+        utc[5] -= 256.0;
+    }
+}
+
+/// fidelity: decode_navicraw — SBF NAVICRAW(4093), one 37-byte NavIC subframe
+/// per block. IDs 1/2/3 in upstream comments refer to human subframe numbers;
+/// the wire ID lane uses 0-3 and ephemeris decode triggers on wire ID1.
+fn decode_navicraw(raw: &mut Raw) -> i32 {
+    if raw.len < 52 {
+        return -1;
+    }
+    let b = raw.buff;
+    let svid = u1(&b, 14) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 || mrtk_nav::satpos::satsys(sat).0 != mrtk_nav::satpos::NavSys::Irn {
+        return -1;
+    }
+    if u1(&b, 15) == 0 {
+        return 0; /* parity/crc error */
+    }
+    let mut buff = [0u8; 40];
+    for i in 0..10 {
+        let w = u4(&b, 20 + i * 4);
+        setbitu(&mut buff, 32 * i, 32, w);
+    }
+    let id = getbitu1(&buff, 27, 2) as usize;
+    let idx = (sat - 1) as usize;
+    raw.subfrm[idx][id * 37..id * 37 + 37].copy_from_slice(&buff[..37]);
+    if id == 1 {
+        let Some(mut eph) = mrtk_nav::irnraw::decode_irn_eph(&raw.subfrm[idx]) else {
+            return 0;
+        };
+        if !raw.opt.contains("-EPHALL")
+            && eph.iode == raw.nav_eph[idx].iode
+            && eph.toe.timediff(&raw.nav_eph[idx].toe) == 0.0
+        {
+            return 0;
+        }
+        eph.sat = sat;
+        raw.nav_eph[idx] = eph;
+        raw.ephsat = sat;
+        raw.ephset = 0;
+        return 2;
+    }
+    if id == 2 || id == 3 {
+        let mut ret = 0;
+        if let Some(ion) = mrtk_nav::irnraw::decode_irn_ion(&raw.subfrm[idx]) {
+            raw.ion_irn = ion;
+            ret = 9;
+        }
+        if let Some(mut utc) = mrtk_nav::irnraw::decode_irn_utc(&raw.subfrm[idx]) {
+            adj_utcweek_irn(raw.time, &mut utc);
+            raw.utc_irn = utc;
+            ret = 9;
+        }
+        raw.subfrm[idx][id * 37..id * 37 + 37].fill(0);
+        return ret;
+    }
+    0
+}
+
 fn decode_measextra(_raw: &mut Raw) -> i32 {
     /* fidelity: upstream stub — MeasExtra is parsed only for framing and
     intentionally returns no event. */
@@ -1333,6 +1409,7 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
         4023 => decode_galrawinav(raw),
         4024 => decode_galrawcnav(raw),
         4047 => decode_bdsraw(raw),
+        4093 => decode_navicraw(raw),
         4000 => decode_measextra(raw),
         4007 => decode_pvtgeodetic(raw),
         4242 => decode_bdsrawb2b(raw),

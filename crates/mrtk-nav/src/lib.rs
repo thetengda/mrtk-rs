@@ -22,6 +22,7 @@ pub mod has_rs;
 
 pub mod bds;
 pub mod bdsraw;
+pub mod irnraw;
 
 pub mod b2b;
 
