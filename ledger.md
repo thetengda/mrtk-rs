@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## SBF decoded-navigation exact-PI correction + field-level oracle（12-25——task126落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_septentrio.c`。文件顶部虽定义 `SC2RAD=3.1415926535898`，但 decoded-navigation blocks（GPSNav/GLONav/GALNav/BDSNav/BDSCNAV1/QZSNav）的 angular fields全部乘 exact `PI=3.1415926535897932`；`SC2RAD`在该文件实际未使用。
+- 实现内容：纠正 task123的 over-generalization：SBF decoded-navigation angular conversions恢复 exact PI，而非 truncated SC2RAD。为防再次 drift，用既有真实 fixture `sbf_decoded_nav_frames.sbf`（672 bytes，GPS/GLO/GAL/BDS/QZS五 block）建立 upstream C field-level oracle。
+- oracle/证据：upstream C harness在 b9bf/`NFREQ=5/NEXOBS=5` ABI输出5条 decoded-navigation records；Rust byte-feed后全部打印字段 exact-match，含 GPS/Galileo/BDS/QZSS angular fields i0/OMG0/omg/M0/deln/OMGd/idot、GLONASS pos/vel/acc/taun/gamn/dtaun、week/time conversion、flags/code/fit/type。TDD红证据：错误 SC2RAD 状态下仅 angular末位偏离，例如 GPS i0 `9.302766183723429e-01` vs upstream `9.302766183723408e-01`、Galileo OMGd `-6.010250351051713e-09` vs upstream `-6.010250351051700e-09`；恢复 exact PI后全文一致。
+- upstream quirk/边界：该结果同时证明“文件名出现 SC2RAD定义”不能推出 decode lanes使用它；BINEX/JAVAD/raw bit decoders仍正确使用 truncated literal。SBF oracle只覆盖5个真实 decoded blocks，不覆盖 NavIC raw、PVTGeodetic、MeasExtra或 malformed negative paths。
+- 验证：`golden_sbf_decoded_nav_utest` targeted PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 18 suites / 90 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 176 suites / 607 passed / 0 failed / 20 ignored。
+
 ## BINEX record0x01 decoded-navigation subrecord completion（12-25——task125落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_binex.c` record0x01 subrecord switch。上游 cases为00/01/02/03/04/05/06/07/14；00本身是 unsupported stub return0。
 - 实现内容：补齐 subrecord03 SBAS ephemeris、05 BDS ephemeris、07 NavIC/IRNSS ephemeris；`mrtk-nav::eph::Seph`按 upstream `seph_t` 1:1落地，`Raw.nav_seph`按 upstream `NSATSBS*2` storage ABI落地。BDS lane包含 signed10-bit TGD、BDT week+1356/toes+14 GPST conversion、D1/D2 type、URA/health/nav-type/message-source flags、toe-only dedupe；NavIC lane包含 IRNSS week+1024、health bit composition、iodec low8 IODE/IODC、high8 signed TGD×upstream decimal `P2_31`、iode+toe+toc dedupe。SBAS lane包含 per-axis pos/vel/acc interleaved km→m、t0/tof、URA/health、t0+sva dedupe。
@@ -15,8 +22,8 @@
 - 验证：`golden_binex_stream_utest` targeted PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 18 suites / 87 passed / 0 failed；workspace `cargo test --workspace -- --test-threads=4` 176 suites / 604 passed / 0 failed / 20 ignored。
 
 ## Receiver decoded-navigation SC2RAD literal fidelity sweep（12-25——task123落地）
-- upstream 语义/基线：`develop @ b9bf8206` `mrtk_rcv_binex.c`/`mrtk_rcv_javad.c`/`mrtk_rcv_septentrio.c`/`mrtk_rcvraw.c` 均定义 `SC2RAD=3.1415926535898` truncated literal，而非 exact PI。
-- 实现内容：修正 BINEX decoded ephemeris、JAVAD decoded ephemeris、SBF decoded GPS/Galileo/BDS/QZSS navigation、shared Galileo F/NAV/I/NAV bit decoder中 semi-circle→radian conversions，全部使用 upstream truncated literal。SBF原先散落 exact `std::f64::consts::PI` direct multiplication，统一为 single crate constant，避免后续 drift。
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_rcv_binex.c`/`mrtk_rcv_javad.c`/`mrtk_rcvraw.c` 的半周 decode lanes使用 `SC2RAD=3.1415926535898` truncated literal，而非 exact PI；`mrtk_rcv_septentrio.c`虽定义同名常量，但其 decoded-navigation blocks实际使用 exact `PI`（task126纠正）。
+- 实现内容：修正 BINEX decoded ephemeris、JAVAD decoded ephemeris、shared Galileo F/NAV/I/NAV bit decoder中 semi-circle→radian conversions，使用 upstream truncated literal。原 entry曾错误把 SBF decoded GPS/Galileo/BDS/QZSS navigation也改为 truncated literal；task126已用 upstream oracle证明并纠正为 exact PI。
 - oracle/证据：上游 source-level witness是各 receiver file line-local `SC2RAD` definition；此前 Crescent/LNAV oracle已证明 exact PI会造成 angular ephemeris末位 mismatch，truncated literal后 exact-match。本 sweep后既有 receiver/nav oracle regression全部保持 PASS，说明修正不破坏已闭合的显示精度 evidence；尚未新增 SBF/BINEX/JAVAD decoded-navigation angular-field high-precision oracle，因此本 entry证据级别是 upstream source parity + regression non-break，不声称新 oracle闭合。
 - upstream quirk/边界：`pppiono` 等 geodetic degree-radian常数不属于 IS-GPS semi-circle decode lane，未改动。clippy `approx_constant`在三个 constants处显式 allow，因为 upstream literal fidelity优先于 Rust canonical PI lint。
 - 验证：`cargo test -p mrtk-rcv -- --test-threads=4` 18 suites / 87 passed / 0 failed、`cargo test -p mrtk-nav -- --test-threads=4` 12 suites / 23 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 176 suites / 604 passed / 0 failed / 20 ignored。
