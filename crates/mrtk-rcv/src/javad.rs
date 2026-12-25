@@ -5,7 +5,7 @@
 use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
 
-pub const MAXRAWLEN: usize = 8192;
+pub const MAXRAWLEN: usize = 16384;
 const SC2RAD: f64 = std::f64::consts::PI;
 const SYS_GPS: i32 = 1;
 

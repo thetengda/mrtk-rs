@@ -701,3 +701,11 @@ fn synthetic_navicephemerisb_decodes_navic_ephemeris() {
     assert_eq!(eph.toe.sec, 1540598400);
     assert_eq!(eph.toc.sec, 1540598400);
 }
+
+#[test]
+fn oem4_accepts_upstream_maxrawlen_sized_frames() {
+    let frame = corpus("oem4/range_large_12032");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 1);
+    assert_eq!(raw.obs.n, 0);
+}

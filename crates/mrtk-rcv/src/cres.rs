@@ -323,7 +323,7 @@ pub fn input_cres(raw: &mut Raw, data: u8) -> i32 {
     raw.nbyte += 1;
     if raw.nbyte == 8 {
         raw.len = (u2(&raw.buff, 6) as usize) + 12;
-        if raw.len > 8192 {
+        if raw.len > raw.buff.len() {
             raw.nbyte = 0;
             return -1;
         }

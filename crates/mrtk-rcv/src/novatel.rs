@@ -8,7 +8,7 @@ use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_rtcm::msm::{code2freq_idx_plan, code2freq_plan, NEXOBS, NFREQ};
 
 pub const OEM4HLEN: usize = 28;
-pub const MAXRAWLEN: usize = 8192;
+pub const MAXRAWLEN: usize = 16384;
 
 /// fidelity: sync_oem4 — AA 44 12
 fn sync_oem4(win: &mut [u8; 3], data: u8) -> bool {

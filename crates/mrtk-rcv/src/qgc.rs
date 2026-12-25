@@ -86,7 +86,7 @@ impl Default for QgcInput {
         QgcInput {
             nbyte: 0,
             len: 0,
-            buff: vec![0u8; 8192],
+            buff: vec![0u8; 16384],
             q: QgcState::new(),
             time: Gtime::default(),
             l6tag: 0.0,

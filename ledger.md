@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## Receiver raw buffer MAXRAWLEN ABI alignment（12-25——task111落地）
+- upstream 语义/基线：`develop @ b9bf8206` `include/mrtklib/mrtk_foundation.h` `MAXRAWLEN=16384`；`raw_t.buff` 对所有 receiver protocol 共用该上限。
+- 实现内容：Rust shared `Raw.buff` 从 8192 扩到 16384；NovAtel/SS2/UBX/JAVAD protocol length constants、SBF/CRES hard gates、QGC/UBX private frame buffers同步到 16384。SBF/CRES length gate 改为 `raw.buff.len()`，避免再次漂移。
+- oracle/证据：构造 12032-byte OEM4 RANGE frame（nobs=0 + padding，合法 CRC），upstream C 接受并返回 ret1；改动前 Rust 在 length gate 拒绝，改动后 exact ret1/n=0。该 oracle 同时验证 OEM4 `MAXRAWLEN-4` CRC-tail semantics。
+- 边界：8192 仍是某些算法域常数（例如 GLONASS week rollover、CRES phase window），不是 raw-buffer ABI，未改动。 larger frames 只解除 frame-machine gate，不表示所有大 payload message family 已解码。
+- 验证：`oem4_accepts_upstream_maxrawlen_sized_frames` PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **173 suites/575 passed/0 failed/20 ignored**。
+
 ## NovAtel OEM4 BDS/NavIC ephemeris + dispatch completion（12-25——task110落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` ids 1696/2123；对照 upstream switch，OEM4 全部 18 个 dispatch id 现已覆盖。
 - 实现内容：BDSEPHEMERIS decoded ephemeris（BDT->GPST toe/toc、URA index、D1/D2 type、toe/toc suppression）与 NAVICEPHEMERIS decoded ephemeris（IRNSS week+1024、L5/S health packing、toe==toc gate、iode suppression）。

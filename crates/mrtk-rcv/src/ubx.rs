@@ -7,7 +7,7 @@ use crate::mcssr::{Mcssr, Ssr, MAXSAT};
 pub const UBXSYNC1: u8 = 0xB5;
 pub const UBXSYNC2: u8 = 0x62;
 pub const ID_RXMQZSSL6: u16 = 0x0273;
-pub const MAXRAWLEN: usize = 8192;
+pub const MAXRAWLEN: usize = 16384;
 
 pub struct UbxInput {
     pub nbyte: usize,

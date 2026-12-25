@@ -130,7 +130,7 @@ pub struct Raw {
     pub sigplan_qzs_l1_claslib: bool,
     pub nbyte: usize,
     pub len: usize,
-    pub buff: [u8; 8192],
+    pub buff: [u8; 16384],
     /// fidelity: raw->l6tag — receiver time tag of the last L6 frame
     pub l6tag: f64,
     /// fidelity: raw->ephsat — L6D satellite of the last routed frame
@@ -216,7 +216,7 @@ impl Default for Raw {
             sigplan_qzs_l1_claslib: false,
             nbyte: 0,
             len: 0,
-            buff: [0; 8192],
+            buff: [0; 16384],
             l6tag: 0.0,
             ephsat: 0,
             mcssr: crate::mcssr::Mcssr::default(),
@@ -1113,7 +1113,7 @@ pub fn input_sbf(raw: &mut Raw, data: u8) -> i32 {
         }
         return 0;
     }
-    if raw.nbyte < 8192 {
+    if raw.nbyte < raw.buff.len() {
         raw.buff[raw.nbyte] = data;
     }
     raw.nbyte += 1;
@@ -1121,7 +1121,7 @@ pub fn input_sbf(raw: &mut Raw, data: u8) -> i32 {
         return 0;
     }
     raw.len = u16::from_le_bytes([raw.buff[6], raw.buff[7]]) as usize;
-    if raw.len <= 8 || raw.len > 8192 {
+    if raw.len <= 8 || raw.len > raw.buff.len() {
         raw.nbyte = 0;
         return -1;
     }

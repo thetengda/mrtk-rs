@@ -6,7 +6,7 @@ use mrtk_rtcm::msm::SYS_GPS;
 pub const SYS_SBS: i32 = 2;
 
 pub const SS2SOH: u8 = 0x01;
-pub const MAXRAWLEN: usize = 8192;
+pub const MAXRAWLEN: usize = 16384;
 const CLIGHT: f64 = 299792458.0;
 const FREQ1: f64 = 1.57542e9;
 const SNR_UNIT: f64 = 0.001;
