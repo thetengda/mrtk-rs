@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## UBX RXM-RAW measurement lane（12-25——task113落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` id0210；upstream rcvraw corpus `ubx_20080526.ubx`。
+- 实现内容：UbxInput 内嵌 upstream-equivalent `Raw` receiver lane；legacy RXM-RAW GPS/SBAS observations、time-tag `-TADJ`、phase polarity `-INVCP`、lockt accumulation/reset、SNR scaling、single-frequency slot clearing；rtksvr STRFMT_UBX ret1 observation mirror。
+- oracle/证据：从 upstream corpus 提取前 3 个真实 RXM-RAW frames；全部 3 epoch x 11 rows 的 time/sat/P/L/D/SNR/LLI/code/lockt 与 upstream C harness 输出全文 exact-match。另用单 frame upstream oracle 验证 `-INVCP` 和 `-TADJ=1`（含 time integerization 与 P/L offset）。
+- 边界：该 lane 是 legacy RXM-RAW，不是 multiband RXM-RAWX；SFRB/TRK 与 UBX navigation messages仍未覆盖。UbxInput 现在内嵌 Raw，会有一定状态复制，但这是当前 Rust architecture 下接入 upstream raw_t 语义的最小改动。
+- 验证：`golden_ubx_utest` 3/3 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **174 suites/578 passed/0 failed/20 ignored**。
+
 ## Receiver lock-state storage ABI alignment（12-25——task112落地）
 - upstream 语义/基线：`develop @ b9bf8206` `raw_t.lockt` 是 floating seconds/state storage；不同 protocol 按 upstream 复用同一存储（NovAtel/SBF lock time、SS2/CRES cyclic counter、UBX accumulated seconds）。
 - 实现内容：Rust `Raw.lockt` 从 `u16` 改为 `f64`；删除临时并行 `lockt_sec`，NovAtel time-based lanes回到 upstream 同一 `lockt` 状态。SBF/SS2/CRES 的 integer-like source values显式 cast 到 f64；cyclic counter仍按上游“借类型存储”的语义处理。

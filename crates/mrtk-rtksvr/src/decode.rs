@@ -1045,6 +1045,12 @@ impl RtkSvr {
                 }
                 STRFMT_UBX => {
                     let ret = mrtk_rcv::ubx::input_ubx(&mut self.ubx[index], data);
+                    /* fidelity: input_ubx writes the receiver raw lane; mirror
+                    observation epochs into rtksvr exactly as other raw formats */
+                    if ret == 1 {
+                        self.raw[index].obs = self.ubx[index].raw.obs.clone();
+                        self.raw[index].time = self.ubx[index].raw.time;
+                    }
                     if ret == 10 || ret == 16 {
                         self.raw[index].l6tag = self.ubx[index].l6tag;
                         self.raw[index].l6frame = self.ubx[index].l6frame;
