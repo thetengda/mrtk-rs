@@ -1380,6 +1380,11 @@ mod tests {
                 vsat: vec![false; NF],
                 el: 0.0,
                 fix: vec![0; NF],
+                resp: vec![0.0; NF],
+                resc: vec![0.0; NF],
+                snr: vec![0; NF],
+                slipc: vec![0; NF],
+                rejc: vec![0; NF],
             }]
         };
         let rr = [6_378_137.0, 0.0, 0.0];
@@ -1469,6 +1474,11 @@ mod tests {
             vsat: vec![false; NF],
             el: 0.0,
             fix: vec![0; NF],
+            resp: vec![0.0; NF],
+            resc: vec![0.0; NF],
+            snr: vec![0; NF],
+            slipc: vec![0; NF],
+            rejc: vec![0; NF],
         }];
         let (out, _, _) = MeasAssembler::reassemble(
             std::slice::from_ref(&sat),
@@ -1543,6 +1553,11 @@ mod tests {
                 vsat: vec![false; NF],
                 el: 0.0,
                 fix: vec![0; NF],
+                resp: vec![0.0; NF],
+                resc: vec![0.0; NF],
+                snr: vec![0; NF],
+                slipc: vec![0; NF],
+                rejc: vec![0; NF],
             }]
         };
         let rr = [6_378_137.0, 0.0, 0.0];

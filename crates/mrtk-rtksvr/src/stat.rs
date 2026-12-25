@@ -148,8 +148,15 @@ impl RtkSvr {
         let Some(engine) = self.ppprtk_engine.as_ref() else {
             return;
         };
-        let text =
+        let mut text =
             mrtk_ppprtk::outstat::ppprtk_outstat(engine, self.sol.time, self.sol.stat, self.sol.rr);
+        if self.solstat.level > 1 {
+            text.push_str(&mrtk_ppprtk::outstat::ppprtk_satstat(
+                engine,
+                self.sol.time,
+                self.prcopt.nf.max(1) as usize,
+            ));
+        }
         self.solstat.write_text(&text);
     }
 }

@@ -35,8 +35,9 @@
 - Rust ownership adaptation：`SolStat` server-scoped（不复制 upstream process-global `fp_stat/file_stat/time_stat/statlevel`），公开 open/write/close；`process_positioning` 在每次 rover-epoch positioning branch 后、`writesol`/`timeset` 前写 detailed stat
 - PPP-RTK state records 已落地：`$POS/$VELACC/$TROP/$TRPG/$ION`；fixed 时 `$POS` 与 iono state 按 upstream 选 `xa`，covariance 仍读 float `P`；velocity/acceleration covariance 后六项按 upstream 硬编码零
 - shared `ssat` ownership 已补齐第一刀：SPP seed 把 upstream `pntpos` 的 `vs/az/el` 传入 PPP-RTK engine；formed phase DD rows（reference+member）标 scalar `vs`；realtime lane 不再让 SSR-corrected measurement azel 覆写 SPP-propagated geometry（direct engine harness 仅保留无 SPP 时的 fallback）
-- oracle/red-green：direct upstream C probe（commit `62f07aa`、同 compile flags，临时 probe 未入库）固定 float/trop/fixed 三组 exact strings；`golden_outstat_utest` 3 条逐字符串一致；server-owned file exact-output test、daily `reppath` swap unit、SPP propagation seam、formed-DD scalar-vs regression、真实 2019239Q PPP-RTK epoch 经 `process_positioning` 写 `$POS/$ION` 均绿
-- boundary：`$SAT` residual rows 未落地，statlevel 1/2 当前输出相同；sat_usage official matrix、PPP/RTK-mode state output、`SOLF_STAT` output stream、extended NMEA 仍未做。upstream process-global lifecycle 与 Rust server-scoped ownership 是有意结构差异，不能冒充 bit-level C ownership parity；若 `pntpos` estimation failure 使 Rust solver 返回 `None`，当前不会传播 partial ssat geometry，该 edge 未 oracle 定罪
+- statlevel>1 `$SAT` residual-status first slice 已落地：Rust `SsatAr` 现在显式拥有 upstream `resp/resc/snr/slipc/rejc`；ddres FST/SND/TRD 每 pass 先清后写 member residuals，postfit/fixed validation rejc 只按 dispersive/non-dispersive rejection 递增，rover raw SNR 与 fix/slipc epilogue 只在 engine final epilogue 到达时提交。CLAS PPP-RTK upstream zdres 不写 `ssat.code`，因此 trailing observation-code field 按 upstream real output 为空
+- oracle/red-green：direct upstream C probe（commit `62f07aa`、同 compile flags，临时 probe 未入库）固定 float/trop/fixed state strings 与 synthetic `$SAT` exact rows；`golden_outstat_utest` state/row oracle 逐字符串一致；server-owned file exact-output test、statlevel2 row wiring、daily `reppath` swap unit、SPP propagation seam、formed-DD scalar-vs regression、真实 2019239Q PPP-RTK epoch 经 `process_positioning` 写 `$POS/$ION/$SAT` 且 SNR/residual 非零均绿
+- boundary：sat_usage official matrix、PPP/RTK-mode state output、`SOLF_STAT` output stream、extended NMEA 仍未做；`$SAT` 尚未建立 full-hour upstream real-data exact oracle，当前 exact oracle 是 direct synthetic C probe，real-data seam 是 ownership/nonzero evidence。upstream process-global lifecycle 与 Rust server-scoped ownership 是有意结构差异，不能冒充 bit-level C ownership parity；若 `pntpos` estimation failure 使 Rust solver 返回 `None`，当前不会传播 partial ssat geometry，该 edge 未 oracle 定罪
 
 ## 分期实施
 
@@ -492,7 +493,7 @@
 验收：rtkrcv_rt_clas 等价物——upstream 参考判据对照。**12-24 已落地并收口 transient/nsat**：`golden_rtksvr_clas239_full_utest.rs` full-hour x10 official matrix PASS，quality/nsat/RMC speed 3595/3595 exact，160030-160137 transient 67/67 display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；残余仅 161742 one-epoch correction-arrival scheduling boundary 与 extended output 面
 
 ### P3——输出管理+console 功能面
-1. `.stat` 输出+upstream `INT_SWAP_STAT=86400s` 日切档（sat_usage official checks 的必要前件；文件名虽含时分但轮转间隔是日）
+1. `.stat` 输出+upstream `INT_SWAP_STAT=86400s` 日切档：PPP-RTK lifecycle/state records/`$SAT` first slices 已落地；sat_usage、PPP/RTK-mode records 与 SOLF_STAT 仍缺（文件名虽含时分但轮转间隔是日）
 2. NMEA extended GSA/GSV 流
 3. TCP console server（`rtkrcv.c` 功能面；当前 upstream matrix 没有四个独立 console CTest，不能再拿虚构的 console 四测试当验收。既有 `rcvcmd.rs/rcvevent.rs` 是早期 speculative scaffold，当前 upstream 无 `rcvcmd.c/rcvevent.c/utest_rcvcmd_events.c` 对应物，实现 console 前必须重新以 `rtkrcv.c` 为准审理，不能把该 scaffold 当 upstream parity 资产）
 验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据

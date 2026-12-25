@@ -22,6 +22,16 @@ pub struct SsatAr {
     pub vsat: Vec<bool>,
     pub el: f64,
     pub fix: Vec<u8>,
+    /// upstream ssat.resp/resc — pseudorange/carrier DD residuals written by
+    /// the latest ddres pass and cleared at the start of every such pass
+    pub resp: Vec<f64>,
+    pub resc: Vec<f64>,
+    /// upstream ssat.snr in SNR_UNIT=0.001 dB-Hz units
+    pub snr: Vec<u16>,
+    /// upstream ssat.slipc — set when the epoch slip bit1 is present
+    pub slipc: Vec<u8>,
+    /// upstream ssat.rejc — dispersive/non-dispersive validation rejection count
+    pub rejc: Vec<u32>,
 }
 
 // fidelity: mrtk_ppp_rtk.c qf[6][60] — F-distribution ratio-test thresholds by significance level (rows: 0.1%/0.5%/1%/5%/10%/20% — upstream alpha index 0..5) and dof nb-1
@@ -479,6 +489,11 @@ mod tests {
                 vsat: vec![false, false],
                 el: 0.0,
                 fix: vec![0, 0],
+                resp: vec![0.0, 0.0],
+                resc: vec![0.0, 0.0],
+                snr: vec![0, 0],
+                slipc: vec![0, 0],
+                rejc: vec![0, 0],
                 outc: vec![0, 0, 0],
             });
         }

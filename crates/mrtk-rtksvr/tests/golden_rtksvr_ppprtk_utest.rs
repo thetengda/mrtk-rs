@@ -145,7 +145,7 @@ fn rover_epoch_ppprtk_filter_starts_and_persists() {
         std::process::id()
     ));
     let _ = std::fs::remove_file(&stat_path);
-    assert!(svr.open_solution_stat(stat_path.to_str().unwrap(), 1));
+    assert!(svr.open_solution_stat(stat_path.to_str().unwrap(), 2));
     svr.obs[0] = obs0;
     svr.process_positioning([1, 0, 0], mrtk_stream::stream::tickget());
     svr.close_solution_stat();
@@ -158,6 +158,30 @@ fn rover_epoch_ppprtk_filter_starts_and_persists() {
         stat_text.contains("\n$ION,2068,230437.000,2,")
             || stat_text.starts_with("$ION,2068,230437.000,2,"),
         "SPP/DD-propagated ssat state produces ionosphere records: {stat_text:?}"
+    );
+    let sat_rows = stat_text
+        .lines()
+        .filter(|line| line.starts_with("$SAT,2068,230437.000,"))
+        .collect::<Vec<_>>();
+    assert!(
+        !sat_rows.is_empty(),
+        "statlevel 2 emits per-satellite residual/status rows: {stat_text:?}"
+    );
+    assert!(
+        sat_rows.iter().any(|line| {
+            let fields = line.split(',').collect::<Vec<_>>();
+            fields.len() > 10 && fields[10].parse::<f64>().unwrap_or(0.0) > 0.0
+        }),
+        "real rover SNR reaches the upstream $SAT epilogue: {sat_rows:?}"
+    );
+    assert!(
+        sat_rows.iter().any(|line| {
+            let fields = line.split(',').collect::<Vec<_>>();
+            fields.len() > 8
+                && (fields[7].parse::<f64>().unwrap_or(0.0).abs() > 0.0
+                    || fields[8].parse::<f64>().unwrap_or(0.0).abs() > 0.0)
+        }),
+        "latest ddres pass writes real resp/resc residuals: {sat_rows:?}"
     );
     let _ = std::fs::remove_file(&stat_path);
     let solved = svr.sol.stat == mrtk_ppprtk::engine::SOLQ_FLOAT;

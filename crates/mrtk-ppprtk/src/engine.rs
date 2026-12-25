@@ -130,6 +130,11 @@ impl PppRtkEngine {
                     vsat: vec![false; nf.max(3)],
                     el: 0.0,
                     fix: vec![0; nf.max(2)],
+                    resp: vec![0.0; nf.max(3)],
+                    resc: vec![0.0; nf.max(3)],
+                    snr: vec![0; nf.max(3)],
+                    slipc: vec![0; nf.max(3)],
+                    rejc: vec![0; nf.max(3)],
                     outc: vec![0u32; nf.max(3)],
                 })
                 .collect(),
@@ -385,6 +390,57 @@ fn innovation_covariance(
     q
 }
 
+fn apply_rejection_status(
+    eng: &mut PppRtkEngine,
+    rejected_phase: &[(usize, usize)],
+    dispersive_rej: &[(usize, usize)],
+) {
+    for &(si, fr) in rejected_phase {
+        if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
+            eng.ssat[si].vsat[fr] = false;
+        }
+    }
+    for &(si, fr) in dispersive_rej {
+        if si < eng.ssat.len() && fr < eng.ssat[si].rejc.len() {
+            eng.ssat[si].rejc[fr] += 1;
+        }
+    }
+}
+
+fn apply_residual_test_status(eng: &mut PppRtkEngine, rt: &crate::filter::ResidTestOut) {
+    apply_rejection_status(eng, &rt.rejected_phase, &rt.dispersive_rej);
+}
+
+fn commit_ddres_residual_status(
+    ssat: &mut [crate::resamb::SsatAr],
+    resp: &[(i32, usize, f64)],
+    resc: &[(i32, usize, f64)],
+) {
+    /* fidelity: ddres clears every resp/resc slot at entry and writes only the
+     * member-satellite residuals formed by that pass. A later SND/TRD pass
+     * therefore replaces, rather than accumulates with, the prior pass. */
+    for ss in ssat.iter_mut() {
+        ss.resp.fill(0.0);
+        ss.resc.fill(0.0);
+    }
+    for &(sat, f, v) in resp {
+        if sat > 0 && (sat as usize) <= ssat.len() {
+            let ss = &mut ssat[(sat - 1) as usize];
+            if f < ss.resp.len() {
+                ss.resp[f] = v;
+            }
+        }
+    }
+    for &(sat, f, v) in resc {
+        if sat > 0 && (sat as usize) <= ssat.len() {
+            let ss = &mut ssat[(sat - 1) as usize];
+            if f < ss.resc.len() {
+                ss.resc[f] = v;
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ddres_epoch_attempt(
     layout: &StateLayout,
@@ -453,6 +509,9 @@ struct PostfixChiResult {
     formed_vsat: Vec<(i32, usize)>,
     use_ch: Vec<(usize, i32, usize)>,
     refs: Vec<(usize, usize, i32)>,
+    resp: Vec<(i32, usize, f64)>,
+    resc: Vec<(i32, usize, f64)>,
+    dispersive_rej: Vec<(usize, usize)>,
 }
 
 type PostfixChiOut = Option<PostfixChiResult>;
@@ -487,6 +546,9 @@ fn exact_postfix_chi(
             formed_vsat: Vec::new(),
             use_ch: Vec::new(),
             refs: Vec::new(),
+            resp: outfix.resp.clone(),
+            resc: outfix.resc.clone(),
+            dispersive_rej: Vec::new(),
         });
     }
     let rfix = crate::ddres::ddcov(&outfix.nb, &outfix.ri, &outfix.rj, nv);
@@ -520,6 +582,9 @@ fn exact_postfix_chi(
         formed_vsat: outfix.vsat.clone(),
         use_ch: Vec::new(),
         refs: Vec::new(),
+        resp: outfix.resp.clone(),
+        resc: outfix.resc.clone(),
+        dispersive_rej: rt.dispersive_rej.clone(),
     })
 }
 
@@ -574,6 +639,9 @@ fn exact_postfix_chi_multi(
             formed_vsat: Vec::new(),
             use_ch: outfix.use_ch.clone(),
             refs: outfix.refs.clone(),
+            resp: outfix.resp.clone(),
+            resc: outfix.resc.clone(),
+            dispersive_rej: Vec::new(),
         });
     }
     let rfix = crate::ddres::ddcov(&outfix.nb, &outfix.ri, &outfix.rj, nv);
@@ -602,6 +670,9 @@ fn exact_postfix_chi_multi(
         formed_vsat: outfix.vsat.clone(),
         use_ch: outfix.use_ch.clone(),
         refs: outfix.refs.clone(),
+        resp: outfix.resp.clone(),
+        resc: outfix.resc.clone(),
+        dispersive_rej: rt.dispersive_rej.clone(),
     })
 }
 
@@ -1014,6 +1085,7 @@ fn ppp_rtk_epoch_impl(
             },
             merge.map(|m| m.same_facility).unwrap_or(false),
         );
+        commit_ddres_residual_status(&mut eng.ssat, &out.resp, &out.resc);
         if merge_active {
             merge_use_ch_lifecycle(
                 eng,
@@ -1081,11 +1153,7 @@ fn ppp_rtk_epoch_impl(
         // validation pass; the later postfit pass is the decisive value.
         eng.chisq = rt.chisq;
         eng.last_rejected = rt.rejected_phase.clone();
-        for &(si, fr) in &rt.rejected_phase {
-            if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
-                eng.ssat[si].vsat[fr] = false;
-            }
-        }
+        apply_residual_test_status(eng, &rt);
         let (v_acc, h_acc, r_acc) = crate::filter::select_rows(&out.v, &h, &r, &rt.iv, nx, nv);
         let kacc = rt.iv.len();
         let updated = if kacc == 0 {
@@ -1148,11 +1216,7 @@ fn ppp_rtk_epoch_impl(
                         },
                     );
                     eng.chisq = rt2.chisq;
-                    for &(si, fr) in &rt2.rejected_phase {
-                        if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
-                            eng.ssat[si].vsat[fr] = false;
-                        }
-                    }
+                    apply_residual_test_status(eng, &rt2);
                     Some(rt2.chisq)
                 } else {
                     None
@@ -1183,6 +1247,7 @@ fn ppp_rtk_epoch_impl(
                         merge.map(|m| m.mode).unwrap_or(0),
                         merge.map(|m| m.same_facility).unwrap_or(false),
                     );
+                    commit_ddres_residual_status(&mut eng.ssat, &out2.resp, &out2.resc);
                     merge_use_ch_lifecycle(
                         eng,
                         inp,
@@ -1213,6 +1278,7 @@ fn ppp_rtk_epoch_impl(
                     0,
                     false,
                 );
+                commit_ddres_residual_status(&mut eng.ssat, &out2.resp, &out2.resc);
                 if let Some(chi) = validate_out2!(out2) {
                     validated = chi < 100.0;
                 }
@@ -2035,6 +2101,7 @@ fn ppp_rtk_epoch_impl(
                     };
                     let mut exact_postfix = false;
                     if let Some(pfc) = exact {
+                        commit_ddres_residual_status(&mut eng.ssat, &pfc.resp, &pfc.resc);
                         /* upstream ddres mutates use_ch even when the Rust
                          * dynamic-shape compatibility check later rejects this
                          * fixed-state validation pass. */
@@ -2054,11 +2121,7 @@ fn ppp_rtk_epoch_impl(
                                     eng.ssat[si].vs = true;
                                 }
                             }
-                            for (si, fr) in pfc.rejected_phase {
-                                if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
-                                    eng.ssat[si].vsat[fr] = false;
-                                }
-                            }
+                            apply_rejection_status(eng, &pfc.rejected_phase, &pfc.dispersive_rej);
                         }
                     }
                     if !exact_postfix {
@@ -2685,5 +2748,37 @@ mod tests {
             eng.ssat[1].pbreset[0],
             "priority-channel switch 0→1 must reinitialize the member phase bias"
         );
+    }
+
+    #[test]
+    fn ddres_residual_status_commit_replaces_prior_pass() {
+        let mut eng = PppRtkEngine::new_dyn(2, false, false, 0);
+        eng.ssat[0].resp[0] = 9.0;
+        eng.ssat[0].resc[1] = 8.0;
+        eng.ssat[1].resp[1] = 7.0;
+        commit_ddres_residual_status(&mut eng.ssat, &[(2, 0, 1.25)], &[(2, 1, -0.5)]);
+        assert_eq!(eng.ssat[0].resp[0], 0.0);
+        assert_eq!(eng.ssat[0].resc[1], 0.0);
+        assert_eq!(eng.ssat[1].resp[0], 1.25);
+        assert_eq!(eng.ssat[1].resp[1], 0.0);
+        assert_eq!(eng.ssat[1].resc[1], -0.5);
+    }
+
+    #[test]
+    fn residual_status_increments_rejc_only_for_frequency_validation() {
+        let mut eng = PppRtkEngine::new_dyn(2, false, false, 0);
+        eng.ssat[0].vsat[0] = true;
+        eng.ssat[0].vsat[1] = true;
+        let rt = crate::filter::ResidTestOut {
+            iv: Vec::new(),
+            chisq: 0.0,
+            rejected_phase: vec![(0, 0), (0, 1)],
+            dispersive_rej: vec![(0, 1)],
+        };
+        apply_residual_test_status(&mut eng, &rt);
+        assert!(!eng.ssat[0].vsat[0]);
+        assert!(!eng.ssat[0].vsat[1]);
+        assert_eq!(eng.ssat[0].rejc[0], 0);
+        assert_eq!(eng.ssat[0].rejc[1], 1);
     }
 }

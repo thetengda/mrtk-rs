@@ -478,6 +478,7 @@ mod tests {
         assert!(out.iv.is_empty());
         assert!(out.rejected_phase.contains(&(0, 0)));
         assert!(out.rejected_phase.contains(&(0, 1)));
+        assert_eq!(out.dispersive_rej, vec![(0, 0), (0, 1)]);
     }
 
     #[test]
@@ -516,6 +517,9 @@ pub struct ResidTestOut {
     pub chisq: f64,
     /// vsat clearing per (sat-1, freq) — caller mirrors into tracking state
     pub rejected_phase: Vec<(usize, usize)>,
+    /// slots rejected by the multi-frequency dispersive/non-dispersive gates;
+    /// upstream increments ssat.rejc only for this rejection family
+    pub dispersive_rej: Vec<(usize, usize)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -636,6 +640,7 @@ pub fn residual_test(
         iv,
         chisq,
         rejected_phase,
+        dispersive_rej,
     }
 }
 

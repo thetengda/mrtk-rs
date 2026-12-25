@@ -77,6 +77,53 @@ fn propagate_spp_ssat_ppprtk(
     }
 }
 
+fn update_ppprtk_fix_slip_epilogue(
+    eng: &mut mrtk_ppprtk::engine::PppRtkEngine,
+    stat: i32,
+    nf: usize,
+) {
+    /* fidelity: ppp_rtk_pos epilogue degrades held fix candidates unless the
+    epoch itself is FIX, and latches bit1 epoch slips into cumulative slipc. */
+    for ssat in &mut eng.ssat {
+        for f in 0..nf.min(ssat.fix.len()) {
+            if ssat.fix[f] == 2 && stat != mrtk_ppprtk::engine::SOLQ_FIX {
+                ssat.fix[f] = 1;
+            }
+            if ssat.slip.get(f).copied().unwrap_or(0) & 1 != 0 && f < ssat.slipc.len() {
+                ssat.slipc[f] = 1;
+            }
+        }
+    }
+}
+
+fn save_ppprtk_snr_epilogue(eng: &mut mrtk_ppprtk::engine::PppRtkEngine, obs: &Obs, nf: usize) {
+    /* fidelity: ppp_rtk_pos epilogue saves the raw rover SNR into shared ssat
+    for every input row/frequency, independent of residual acceptance. Rust's
+    receiver decoders already store observations in semantic sigplan slots. */
+    for d in obs.data.iter().take(obs.n).filter(|d| d.rcv == 1) {
+        if !(1..=mrtk_ppprtk::state::MAXSAT as i32).contains(&d.sat) {
+            continue;
+        }
+        let ssat = &mut eng.ssat[(d.sat - 1) as usize];
+        for f in 0..nf.min(ssat.snr.len()).min(d.snr.len()) {
+            ssat.snr[f] = d.snr[f];
+        }
+    }
+}
+
+fn save_ppprtk_output_epilogue_if_reached(
+    eng: &mut mrtk_ppprtk::engine::PppRtkEngine,
+    obs: &Obs,
+    nf: usize,
+) {
+    if !eng.sol_position_written() {
+        return;
+    }
+    save_ppprtk_snr_epilogue(eng, obs, nf);
+    let stat = eng.sol.stat;
+    update_ppprtk_fix_slip_epilogue(eng, stat, nf);
+}
+
 fn seed_uses_iflc(prcopt: &PrcOpt) -> bool {
     if prcopt.mode == PMODE_SINGLE {
         prcopt.ionoopt == IONOOPT_IFLC
@@ -1194,6 +1241,7 @@ impl RtkSvr {
                 self.sol.qr = engine.sol.qr;
             }
             self.sol.stat = single_stat;
+            save_ppprtk_output_epilogue_if_reached(self.ppprtk_engine.as_mut().unwrap(), obs, nf);
             return true;
         }
         let nx = engine.layout.nx();
@@ -1233,6 +1281,7 @@ impl RtkSvr {
             ratio: engine.sol.ratio,
             refid,
         };
+        save_ppprtk_output_epilogue_if_reached(self.ppprtk_engine.as_mut().unwrap(), obs, nf);
         true
     }
 
@@ -1899,5 +1948,33 @@ mod tests {
         assert_eq!(engine.ssat[0].lock[0], -7);
         assert!(!engine.ssat[0].pbreset[0]);
         assert_eq!(engine.ssat[0].slip[0] & 1, 1);
+    }
+
+    #[test]
+    fn ppprtk_output_epilogue_requires_engine_epilogue() {
+        let mut eng = mrtk_ppprtk::engine::PppRtkEngine::new_dyn(2, false, false, 0);
+        eng.ssat[0].fix[0] = 2;
+        eng.ssat[0].slip[0] = 1;
+        let obs = Obs::default();
+        save_ppprtk_output_epilogue_if_reached(&mut eng, &obs, 2);
+        assert_eq!(eng.ssat[0].fix[0], 2);
+        assert_eq!(eng.ssat[0].slipc[0], 0);
+    }
+
+    #[test]
+    fn ppprtk_epilogue_degrades_hold_flags_and_latches_epoch_slip() {
+        let mut eng = mrtk_ppprtk::engine::PppRtkEngine::new_dyn(2, false, false, 0);
+        eng.ssat[0].fix[0] = 2;
+        eng.ssat[0].fix[1] = 3;
+        eng.ssat[0].slip[0] = 1;
+        eng.ssat[0].slip[1] = 2;
+        update_ppprtk_fix_slip_epilogue(&mut eng, mrtk_ppprtk::engine::SOLQ_FLOAT, 2);
+        assert_eq!(eng.ssat[0].fix[0], 1);
+        assert_eq!(eng.ssat[0].fix[1], 3);
+        assert_eq!(eng.ssat[0].slipc[0], 1);
+        assert_eq!(eng.ssat[0].slipc[1], 0);
+        eng.ssat[0].fix[0] = 2;
+        update_ppprtk_fix_slip_epilogue(&mut eng, mrtk_ppprtk::engine::SOLQ_FIX, 2);
+        assert_eq!(eng.ssat[0].fix[0], 2);
     }
 }

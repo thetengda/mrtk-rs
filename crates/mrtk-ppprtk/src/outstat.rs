@@ -146,3 +146,53 @@ pub fn ppprtk_outstat(
     }
     out
 }
+
+/// fidelity: the statlevel>1 `$SAT` portion of upstream outsolstat for the
+/// PPP-RTK lane. CLAS PPP-RTK does not record ssat.code in zdres, so the
+/// trailing observation-code field is empty exactly as upstream real output.
+pub fn ppprtk_satstat(engine: &PppRtkEngine, time: Gtime, nfreq: usize) -> String {
+    const SNR_UNIT: f64 = 0.001;
+    let (week, tow) = time.time2gpst();
+    let mut out = String::new();
+    for (i, ssat) in engine.ssat.iter().enumerate() {
+        if !ssat.vs {
+            continue;
+        }
+        let id = satno2id(i + 1);
+        if id.is_empty() {
+            continue;
+        }
+        for j in 0..nfreq {
+            let resp = ssat.resp.get(j).copied().unwrap_or(0.0);
+            let resc = ssat.resc.get(j).copied().unwrap_or(0.0);
+            let vsat = ssat.vsat.get(j).copied().unwrap_or(false) as i32;
+            let snr = ssat.snr.get(j).copied().unwrap_or(0) as f64 * SNR_UNIT;
+            let fix = ssat.fix.get(j).copied().unwrap_or(0);
+            let slip = ssat.slip.get(j).copied().unwrap_or(0) & 3;
+            let lock = ssat.lock.get(j).copied().unwrap_or(0);
+            let outc = ssat.outc.get(j).copied().unwrap_or(0);
+            let slipc = ssat.slipc.get(j).copied().unwrap_or(0);
+            let rejc = ssat.rejc.get(j).copied().unwrap_or(0);
+            out.push_str(&format!(
+                "$SAT,{},{:.3},{},{},{:.1},{:.1},{:.4},{:.4},{},{:.1},{},{},{},{},{},{},\n",
+                week,
+                tow,
+                id,
+                j + 1,
+                ssat.az.to_degrees(),
+                ssat.el.to_degrees(),
+                resp,
+                resc,
+                vsat,
+                snr,
+                fix,
+                slip,
+                lock,
+                outc,
+                slipc,
+                rejc
+            ));
+        }
+    }
+    out
+}
