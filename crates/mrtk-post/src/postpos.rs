@@ -168,28 +168,27 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     for f in infile {
         let path = reppath(f, rov, base);
         let p = Path::new(&path);
-        if !p.exists() {
-            return None; // missing input — upstream stat<0
+        if mrtk_io::ionex::expand_path(&path).is_empty() {
+            return None; // missing input or unmatched wildcard — upstream stat<0
         }
-        // extension-detected precise products — fidelity: upstream file-type dispatch
+        /* fidelity: readpreceph passes every input pattern through readsp3 and
+        readrnxc. Those readers expand wildcards themselves; SP3 keeps its
+        upstream .sp3/.eph extension filter, while RINEX CLK is content-driven. */
+        let sp3_rows = mrtk_io::sp3::read_sp3_pattern(&path, 0);
+        let clk_rows = mrtk_io::clk::read_clk_pattern(&path);
+        let product_rows = !sp3_rows.is_empty() || !clk_rows.is_empty();
+        sp3.extend(sp3_rows);
+        clk.extend(clk_rows);
+        if product_rows {
+            continue;
+        }
+        // extension-detected correction products — fidelity: upstream file-type dispatch
         let lower = path.to_lowercase();
         /* fidelity: postpos input scan — .l6e files are correction streams,
         never observation/nav inputs; the first match wins exactly as upstream */
         if lower.ends_with(".l6e") {
             if l6e_file.is_none() {
                 l6e_file = Some(path.clone());
-            }
-            continue;
-        }
-        if lower.ends_with(".sp3") {
-            if let Ok(mut v) = mrtk_io::sp3::read_sp3(p) {
-                sp3.append(&mut v);
-            }
-            continue;
-        }
-        if lower.ends_with(".clk") {
-            if let Ok(mut v) = mrtk_io::clk::read_clk(p) {
-                clk.append(&mut v);
             }
             continue;
         }
@@ -1421,4 +1420,33 @@ pub fn postpos(
         return -1;
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn precise_product_inputs_follow_upstream_wildcards_and_extensions() {
+        /* upstream readpreceph passes every input pattern to readsp3/readrnxc;
+        readsp3 itself expands wildcards and accepts .sp3/.SP3/.eph/.EPH. */
+        let dir =
+            std::env::temp_dir().join(format!("mrtk_post_prec_inputs_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let srcdir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data");
+        let orbdir = dir.join("orb");
+        let clkdir = dir.join("clk");
+        std::fs::create_dir_all(&orbdir).unwrap();
+        std::fs::create_dir_all(&clkdir).unwrap();
+        std::fs::copy(srcdir.join("igs15904.sp3"), orbdir.join("orbit.eph")).unwrap();
+        std::fs::copy(srcdir.join("igs15904.clk"), clkdir.join("clock.product")).unwrap();
+        let obs = srcdir.join("07590920.05o");
+        let orb_pattern = format!("{}/*", orbdir.display());
+        let clk_pattern = format!("{}/*", clkdir.display());
+        let inputs =
+            read_inputs(&[obs.to_str().unwrap(), &orb_pattern, &clk_pattern], "", "").unwrap();
+        assert_eq!(inputs.sp3.len(), 3072);
+        assert!(!inputs.clk.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

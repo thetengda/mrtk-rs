@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos precise-product wildcard input chain（12-25——task174落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readpreceph`把每个input pattern分别传给`readsp3`与`readrnxc`；`readsp3`内部expath展开并只接受扩展名中含`.sp3/.SP3/.eph/.EPH`的展开文件，`readrnxc`按RINEX内容接受clock而不看扩展名。
+- 实现内容：postpos input scan不再只识别exact lowercase `.sp3/.clk`；每个输入先检查expath展开，随后按upstream方式用SP3/CLK pattern readers扫描。因此`.eph`产品、uppercase/多文件wildcard pattern和非`.clk`扩展名的RINEX clock都能进入precise-products lane。
+- oracle/证据：upstream C oracle对`orbit.eph` wildcard返回`ne96`，对`clock.product` wildcard返回/装载`nc12`；Rust postpos input-chain regression同样读到3072条SP3 flat rows且CLK nonempty。TDD红证据：修复前同一wildcard input使`read_inputs`返回None。
+- 边界：RINEX obs/nav input wildcard本身仍未按`readrnxt`逐展开文件接入；这条只覆盖precise-product input scan。upstream `readrnxc`在单个wildcard混有非clock文件时会遇到首个非clock而中止且不combpclk，Rust pattern reader目前更宽容地跳过非clock文件；该混合异常matrix未镜像。`.bia/.fcb`仍是path/eager-reader局部分支，不是本刀范围。
+- 验证：`cargo test -p mrtk-post` 4 suites / 9 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；`cargo clippy -p mrtk-post --lib -- -D warnings` PASS；fmt PASS。
+
 ## SP3 fixed-ns row consumption + velocity prediction filtering（12-25——task173落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readsp3b`每个epoch严格消费`ns`个物理行（type-V为`2*ns`），短行/非P/V行/甚至下一个epoch头都计入预算；超出预算的额外P/V行由outer scan忽略。type-V中velocity行沿用其前一个P行留下的`pred_o/pred_c`，因此prediction opt同时过滤velocity value。
 - 实现内容：Rust SP3 parser从自由扫描P/V行改为header `ns/type`驱动的fixed-row state machine； malformed physical rows只消费预算不产出记录，extra rows不再误入库，missing rows可按upstream吞掉下一个epoch头。velocity rows现在按前一个P行的prediction flags过滤。若干 synthetic fixtures补上upstream要求的`+ ns` header行。
