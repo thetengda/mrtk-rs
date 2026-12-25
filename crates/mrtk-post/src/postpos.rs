@@ -456,7 +456,7 @@ fn procpos_rtk(
 /// ppp filter. driver pattern ported from crates/mrtk-ppp/examples/pppseries.rs
 fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> {
     use mrtk_core::coord::CLIGHT;
-    use mrtk_nav::peph::{pephclk, pephpos, Peph};
+    use mrtk_nav::peph::{peph2pos, Peph};
     use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
     use mrtk_spp::{pntpos_ext, SatData};
     use std::collections::BTreeMap;
@@ -599,29 +599,15 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 continue;
             };
             t_tx = t_tx.timeadd(-bdt);
-            let Some((r, d, vare, varc_embed)) = pephpos(t_tx, pe) else {
+            let Some((rs6, dts2, var)) =
+                peph2pos(t_tx, pe, pclks.get(&o.sat).map(std::vec::Vec::as_slice))
+            else {
                 continue;
             };
-            let (dclk, varc) = if let Some(pc) = pclks.get(&o.sat) {
-                pephclk(t_tx, pc, 0.0).unwrap_or((d, varc_embed))
-            } else {
-                (d, varc_embed)
-            };
-            rs.push(r);
-            // relativistic correction from orbit velocity — fidelity: pppseries chain
-            let t_tx2 = t_tx.timeadd(1e-3);
-            let Some((r2, ..)) = pephpos(t_tx2, pe) else {
-                continue;
-            };
-            let vel = [
-                (r2[0] - r[0]) / 1e-3,
-                (r2[1] - r[1]) / 1e-3,
-                (r2[2] - r[2]) / 1e-3,
-            ];
-            let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
-            dts.push(dclk - relcorr);
-            var_rs.push(vare + varc);
-            vels.push(vel);
+            rs.push([rs6[0], rs6[1], rs6[2]]);
+            dts.push(dts2[0]);
+            var_rs.push(var);
+            vels.push([rs6[3], rs6[4], rs6[5]]);
             used.push(*o);
         }
         if used.len() < 4 {

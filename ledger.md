@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## unified peph2pos helper（12-25——task155落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c peph2pos` opt=0 lane。
+- 实现内容：新增 `mrtk_nav::peph::peph2pos(time,ephems,pclks)`，统一1ms finite-difference velocity、CLK override、relativistic clock correction、clock drift与combined variance；`postpos` precise lane改调该helper。
+- oracle/证据：sat4在0/450/900s witness的position、bias、drift、variance均匹配upstream C `peph2pos` oracle；drift首次进入Rust断言（如450s `8.019192948571785e-12`）。TDD红证据为`peph2pos` unresolved import。
+- 边界：helper仅覆盖upstream opt=0 center-of-mass lane；opt=1 satellite APC需要pcvs/sigplan wiring，仍未闭合。per-satellite CLK group缺失时Rust仍fallback embedded clock，这与upstream global pclk-outage failure语义不完全相同。`pppseries` example仍保留手工链条作为探针车道，未统一。
+- 验证：`golden_preceph_utest` 9/9 PASS、`cargo test -p mrtk-nav` 12 suites / 23 passed / 0 failed、`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed、nav/post lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## precise ephemeris/clock variance fidelity（12-25——task154落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c pephpos/pephclk` + `igs15904.sp3/clk` upstream C oracle。
 - 实现内容：修正embedded SP3 clock variance：endpoint分支std乘CLIGHT并加extrapolation；interior分支选择较近端点并加extrapolation，同时保留upstream只在interior漏乘CLIGHT的量纲不一致缺陷。修正RINEX CLK `pephclk` interior分支std端点选择与extrapolation；CLK转Peph-like rows时std保持秒，不再错误除以CLIGHT。

@@ -198,3 +198,39 @@ pub fn pephclk(
     }
     Some((dts, std * std))
 }
+
+/// unified precise position/clock evaluation. fidelity: peph2pos opt=0 —
+/// position/clock at time and time+1ms, finite-difference velocity and clock
+/// drift, relativistic correction, and combined variance. Satellite APC
+/// correction (upstream opt=1) is intentionally not part of this helper yet.
+pub fn peph2pos(
+    time: Gtime,
+    ephems: &[Peph],
+    pclks: Option<&[Peph]>,
+) -> Option<([f64; 6], [f64; 2], f64)> {
+    const TT: f64 = 1e-3;
+    let clock_at = |t: Gtime, embedded_dts: f64, embedded_varc: f64| {
+        if let Some(pc) = pclks {
+            pephclk(t, pc, 0.0).unwrap_or((embedded_dts, embedded_varc))
+        } else {
+            (embedded_dts, embedded_varc)
+        }
+    };
+    let (rss, dts_embed, vare, varc_embed) = pephpos(time, ephems)?;
+    let (dtss, varc) = clock_at(time, dts_embed, varc_embed);
+    let tt = time.timeadd(TT);
+    let (rst, dtst_embed, _, varct_embed) = pephpos(tt, ephems)?;
+    let (dtst, _) = clock_at(tt, dtst_embed, varct_embed);
+    let mut rs = [0.0; 6];
+    for i in 0..3 {
+        rs[i] = rss[i];
+        rs[i + 3] = (rst[i] - rss[i]) / TT;
+    }
+    let mut dts = [0.0; 2];
+    if dtss != 0.0 {
+        let rdotv = rss[0] * rs[3] + rss[1] * rs[4] + rss[2] * rs[5];
+        dts[0] = dtss - 2.0 * rdotv / CLIGHT / CLIGHT;
+        dts[1] = (dtst - dtss) / TT;
+    }
+    Some((rs, dts, vare + varc))
+}

@@ -362,3 +362,91 @@ fn pephclk_override_and_variance_match_b9bf_oracle() {
         );
     }
 }
+
+#[test]
+fn unified_peph2pos_matches_b9bf_oracle() {
+    use mrtk_nav::peph::{peph2pos, Peph};
+    let peph = read_sp3(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.sp3")
+            .as_path(),
+    )
+    .unwrap();
+    let clk = read_clk(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.clk")
+            .as_path(),
+    )
+    .unwrap();
+    let mut sat4: Vec<_> = peph.iter().copied().filter(|p| p.sat == 4).collect();
+    sat4.sort_by_key(|p| (p.time.sec, (p.time.frac * 1e9) as i64));
+    let mut clk4: Vec<Peph> = clk
+        .iter()
+        .filter(|c| c.sat == 4)
+        .map(|c| Peph {
+            time: c.time,
+            sat: c.sat,
+            pos: [0.0; 3],
+            clock: Some(c.clock),
+            std: [0.0, 0.0, 0.0, c.std as f32],
+            vel: [0.0; 4],
+            vst: [0.0; 4],
+        })
+        .collect();
+    clk4.sort_by_key(|p| (p.time.sec, (p.time.frac * 1e9) as i64));
+    let t0 = sat4[0].time;
+    let cases = [
+        (
+            0.0,
+            [-8.564044770000000e6, -1.8176750564e7, -1.7362471382e7],
+            1.152702834155585e-4,
+            8.584428198669947e-12,
+            1.790504294200204e-4,
+        ),
+        (
+            450.0,
+            [
+                -8.243390036165461e6,
+                -1.909006289915137e7,
+                -1.649151121548845e7,
+            ],
+            1.152739855874335e-4,
+            8.019192948571785e-12,
+            2.437182231932340e-2,
+        ),
+        (
+            900.0,
+            [
+                -7.954606385000000e6,
+                -1.996150760000000e7,
+                -1.554936110100000e7,
+            ],
+            1.152774534942814e-4,
+            8.125227921040867e-12,
+            1.647869098123207e-4,
+        ),
+    ];
+    for (off, ers, edts, edrift, evar) in cases {
+        let (rs, dts, var) = peph2pos(t0.timeadd(off), &sat4, Some(&clk4)).unwrap();
+        for i in 0..3 {
+            assert!(
+                (rs[i] - ers[i]).abs() < 2e-5,
+                "off{off} rs{i} {} vs {}",
+                rs[i],
+                ers[i]
+            );
+        }
+        assert!(rs[3].abs() > 100.0, "finite-difference velocity populated");
+        assert!(
+            (dts[0] - edts).abs() < 2e-10,
+            "off{off} dts {} vs {edts}",
+            dts[0]
+        );
+        assert!(
+            (dts[1] - edrift).abs() < 2e-13,
+            "off{off} drift {} vs {edrift}",
+            dts[1]
+        );
+        assert!((var - evar).abs() < 1e-10, "off{off} var {var} vs {evar}");
+    }
+}
