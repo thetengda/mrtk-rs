@@ -207,6 +207,53 @@ fn golden_postpos_status() {
 }
 
 #[test]
+fn golden_postpos_rtk_covariance_status() {
+    let dir = rinex_dir();
+    let rov = format!("{}/07590920.05o", dir.display());
+    let bas = format!("{}/30400920.05o", dir.display());
+    let nav = format!("{}/07590920.05n", dir.display());
+    let mut popt = PrcOpt::default();
+    popt.mode = 2; // PMODE_KINEMA
+    popt.navsys = 0x01;
+    std::env::set_current_dir("/tmp").ok();
+    let _ = std::fs::remove_file("status_rtk.pos");
+    let stat = postpos(
+        mrtk_core::time::Gtime::default(),
+        mrtk_core::time::Gtime::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[&rov, &bas, &nav],
+        "status_rtk.pos",
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let line = std::fs::read_to_string("status_rtk.pos")
+        .unwrap()
+        .lines()
+        .find(|l| l.starts_with("2005/"))
+        .unwrap()
+        .to_string();
+    let f: Vec<&str> = line.split_whitespace().collect();
+    assert_eq!(f[6], "7", "upstream common-satellite ns {line}");
+    assert_eq!(&f[7..10], ["0.0058", "0.0044", "0.0136"], "cov {line}");
+    assert_eq!(f[14], "24.9", "ratio {line}");
+    let rtk_text = std::fs::read_to_string("status_rtk.pos").unwrap();
+    let rows: Vec<Vec<&str>> = rtk_text
+        .lines()
+        .filter(|l| l.starts_with("2005/"))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(
+        rows[73][13], "0.01",
+        "differential age row73 {:?}",
+        rows[73]
+    );
+}
+
+#[test]
 fn golden_postpos_interval_screening() {
     // upstream C oracle harness on the same input: ti=0 writes 120 solution
     // epochs, ti=60 writes 60 (the receiver clock drift in the RINEX epochs is

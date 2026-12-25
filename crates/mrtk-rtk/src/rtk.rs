@@ -229,6 +229,13 @@ pub struct Rtk {
     pub nfix: usize,
     /// fidelity: rtk_t.nb_ar — DD pair count of the last search (0 when aborted)
     pub nb_ar: usize,
+    /// rover-satellite count and ECEF position covariance exposed in sol_t.
+    /// Updated by process_epoch after the fixed/float solution is selected.
+    pub sol_ns: usize,
+    pub sol_qr: [f64; 6],
+    /// age of differential in seconds. fidelity: rtk_t.sol.age for a static
+    /// base — raw rover observation time minus raw base observation time.
+    pub sol_age: f64,
     /// receiver antenna pcv (rover/base) — fidelity: opt.pcvr chain; None = no
     /// correction (upstream zeroes anttype when the type is not found in the atx)
     pub pcv_rover: Option<mrtk_models::antenna::Pcv>,
@@ -257,6 +264,9 @@ impl Rtk {
             ratio: 0.0,
             nfix: 0,
             nb_ar: 0,
+            sol_ns: 0,
+            sol_qr: [0.0; 6],
+            sol_age: 0.0,
             pcv_rover: None,
             pcv_base: None,
         }
@@ -2038,6 +2048,22 @@ pub fn process_epoch(
     } else {
         [rtk.x[0], rtk.x[1], rtk.x[2]]
     };
+    // fidelity: relpos solution covariance — fixed epochs read Pa, other
+    // epochs read P; upstream stores through sol_t::qr as float.
+    let cov = if fixed { &rtk.pa } else { &rtk.p };
+    // fidelity: fixed Pa is stored with upstream leading dimension na=NR;
+    // float P uses nx=NX. The backing vectors share the same NX² allocation.
+    let ld = if fixed { NR } else { NX };
+    rtk.sol_qr = [
+        cov[0] as f32 as f64,
+        cov[1 + ld] as f32 as f64,
+        cov[2 + 2 * ld] as f32 as f64,
+        cov[1] as f32 as f64,
+        cov[1 + 2 * ld] as f32 as f64,
+        cov[2] as f32 as f64,
+    ];
+    rtk.sol_ns = ns;
+    rtk.sol_age = rover[0].time.timediff(&base[0].time);
     Some((rr, fixed))
 }
 

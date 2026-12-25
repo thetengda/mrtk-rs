@@ -13,12 +13,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn data_dir() -> Option<std::path::PathBuf> {
-    let d = Path::new("/home/ubuntu/repos/mrtklib/tests/data/rtklib/rinex");
-    if d.exists() {
-        Some(d.to_path_buf())
-    } else {
-        std::env::var("MRTK_RTK_DATA").ok().map(PathBuf::from)
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/rinex3");
+    if bundled.join("07590920.05o").exists() {
+        return Some(bundled);
     }
+    std::env::var("MRTK_RTK_DATA").ok().map(PathBuf::from)
 }
 
 #[test]

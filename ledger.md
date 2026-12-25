@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTK common-satellite count/covariance/age output接线（12-25——task192落地）
+- upstream 语义/基线：`develop @ b9bf8206` `relpos`把common-satellite处理结果写入`sol.ns`；fixed解从`Pa`（leading dimension`na`）、非fixed解从`P`（leading dimension`nx`）提取`qr`并经`sol_t::qr`float量化；static base的`sol.age=timediff(obs[0].time,obs[nu].time)`。
+- 缺陷：Rust postpos RTK输出`ns`用全部rover rows、协方差硬编码0、age硬编码0；RTK golden因旧的绝对数据路径缺失而静默skip。
+- 实现内容：`Rtk`新增`sol_ns/sol_qr/sol_age`并按upstream fixed/float leading-dimension语义更新；postpos接线输出；RTK golden优先使用repo内`tests/data/rinex3` fixture，消除本车道静默skip。
+- oracle/证据：TDD红证据首历元`ns=8`且cov/age为0；upstream C oracle为`ns=7, sdn/sde/sdu=0.0058/0.0044/0.0136`，row73 age=0.01。修复后120/120历元position与covariance字段均显示精度一致，104/120 solution lines完全文本一致。
+- 边界：ratio仍有12/120历元不一致（首个例子epoch36 upstream77.9 vs Rust142.5），age仍有4/120历元边界不一致（epoch66 upstream0.00 vs Rust0.01）；fixed解位置已显示一致，说明这些主要是状态/时间分组元数据残余。post header尚缺`ref pos`行，故RTK full-file byte parity未声称。
+- 验证：`golden_postpos_rtk_covariance_status` PASS；`golden_rtk`无环境变量直接PASS（120 compared/120 fixed/mean3d0.0001/max0.0001）；`cargo test -p mrtk-rtk` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；rtk/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## RTK/PPP postpos solution time继承SPP钟改历元（12-25——task191落地）
 - upstream 语义/基线：`develop @ b9bf8206` `rtkpos`先以`pntpos`写`rtk->sol`；`pppos/relpos`后续只更新`rr/stat`等，不把`sol.time`重置为raw observation time。因此RTK/PPP输出历元同样继承estpos的receiver-clock-corrected time。
 - 缺陷：Rust postpos RTK/PPP输出仍使用raw`obs[0].time`，与刚闭合的SPP upstream语义不一致。

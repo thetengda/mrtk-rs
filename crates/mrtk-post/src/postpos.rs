@@ -527,10 +527,10 @@ fn procpos_rtk(
                 // written by the SPP seed rather than replacing it with raw obs time.
                 time: spp.time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
-                qr: [0.0; 6],
+                qr: rtk.sol_qr,
                 stat: if fixed { 1 } else { 2 },
-                ns: rv.len() as i32,
-                age: 0.0,
+                ns: rtk.sol_ns as i32,
+                age: rtk.sol_age,
                 ratio: rtk.ratio,
                 refid: 0,
             });
