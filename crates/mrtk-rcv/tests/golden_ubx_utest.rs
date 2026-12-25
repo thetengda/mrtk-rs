@@ -131,6 +131,18 @@ fn c_e15(v: f64) -> String {
     )
 }
 
+fn c_e17(v: f64) -> String {
+    let s = format!("{v:.17e}");
+    let (mantissa, exp) = s.split_once('e').unwrap();
+    let exp: i32 = exp.parse().unwrap();
+    format!(
+        "{}e{}{:02}",
+        mantissa,
+        if exp < 0 { "-" } else { "+" },
+        exp.abs()
+    )
+}
+
 struct TimeGuard;
 impl Drop for TimeGuard {
     fn drop(&mut self) {
@@ -233,6 +245,108 @@ fn rxmsfrbx_gps_lnav_matches_b9bf_oracle() {
     }
     let oracle = std::fs::read_to_string(format!(
         "{}/tests/data/ubx_sfrbx_gps_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn rxmsfrbx_galileo_inav_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_sfrbx_gal.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        let ret = input_ubx(&mut inp, b);
+        if ret == 2 {
+            let idx = (inp.raw.ephsat - 1) as usize;
+            let e = &inp.raw.nav_eph[idx];
+            events.push_str(&format!(
+                "bc={bc} ret=2 sat={} set={} iode={} iodc={} svh={} sva={} week={} toe={:.12} toc={:.12} af0={} af1={} af2={} code={} type={} ion=",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.iodc,
+                e.svh,
+                e.sva,
+                e.week,
+                e.toe.sec as f64 + e.toe.frac,
+                e.toc.sec as f64 + e.toc.frac,
+                c_e15(e.f0),
+                c_e15(e.f1),
+                c_e15(e.f2),
+                e.code,
+                e.type_
+            ));
+            for v in inp.raw.ion_gal {
+                events.push_str(&format!(" {}", c_e17(v)));
+            }
+            events.push_str(" utc=");
+            for v in inp.raw.utc_gal {
+                events.push_str(&format!(" {}", c_e17(v)));
+            }
+            events.push('\n');
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_sfrbx_gal_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn trksfrbx_galileo_inav_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_trksfrbx_gal.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        let ret = input_ubx(&mut inp, b);
+        if ret == 2 {
+            let idx = (inp.raw.ephsat - 1) as usize;
+            let e = &inp.raw.nav_eph[idx];
+            events.push_str(&format!(
+                "bc={bc} ret=2 sat={} set={} iode={} iodc={} svh={} sva={} week={} toe={:.12} toc={:.12} af0={} af1={} af2={} code={} type={} ion=",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.iodc,
+                e.svh,
+                e.sva,
+                e.week,
+                e.toe.sec as f64 + e.toe.frac,
+                e.toc.sec as f64 + e.toc.frac,
+                c_e15(e.f0),
+                c_e15(e.f1),
+                c_e15(e.f2),
+                e.code,
+                e.type_
+            ));
+            for v in inp.raw.ion_gal {
+                events.push_str(&format!(" {}", c_e17(v)));
+            }
+            events.push_str(" utc=");
+            for v in inp.raw.utc_gal {
+                events.push_str(&format!(" {}", c_e17(v)));
+            }
+            events.push('\n');
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_trksfrbx_gal_b9bf_oracle.txt",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();

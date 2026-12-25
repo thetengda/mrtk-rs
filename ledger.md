@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## UBX RXM/TRK-SFRBX Galileo I/NAV lane + Galileo bit fidelity fixes（12-25——task118落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` `decode_enav` + `src/data/mrtk_rcvraw.c` `decode_gal_inav`。
+- 实现内容：RXM/TRK-SFRBX Galileo I/NAV even/odd page lane：part/page gates、upstream CRC-24Q witness bit packing、word type0-6 storage（112 even bits +16 odd bits）、type5 completion、satellite consistency、`code |= E1/E5b source bits`、ion/UTC copy、`-EPHALL` dedupe、bank0 write。TRK-SFRBX offset13同 lane。
+- oracle/证据：自行按 upstream bit layout生成 type1/2/3/4/6/5 valid pages并计算 CRC-24Q；upstream C harness最终 ret2，Rust与 C 在 bc、sat/set、iode/iodc/svh/sva/week/toe/toc/af0-af2/code/type、ion_gal4项、utc_gal8项全文 exact-match。TRK同内容 oracle exact-match。红证据：实现前无 ret2；初版 generator CRC算法错误导致 upstream无事件，修正后 C decode witness独立确认6页 CRC全部 match。
+- 顺带修复的既有 fidelity defects：`galinav/lnav/sbas/b2b/mcssr`私有 signed-bit helper从减法实现改为 upstream sign-extension语义，消除 len31负值在 Rust debug overflow panic；`galinav` `P2_34`/`P2_59`改为 upstream decimal literals（`...6740`/`...6810`），不是数学 exact power 的四舍五入值，否则 af0/af2末位不匹配；`galinav::adj_utcweek`改为 upstream整数 week除法 + double utc[5] scaling，原先两处 `.floor()` 在 raw.time zero/primitive week rollover场景使 utc[5]偏差56周。
+- upstream quirk/边界：oracle raw.time未 prime，utc week rollover值本身为负 upstream结果，测试目的是 bit-exact decode而非物理有效 UTC；Galileo fixture是 synthetic valid-bit pages，不是 receiver capture。alert page/type>6/CRC malformed negative paths尚无 oracle。BDS/GLONASS SFRBX仍 no-event partial-dispatch gap。
+- 验证：`golden_ubx_utest` 16/16 PASS、NovAtel Galileo targeted 5/5 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4`：174 suites / 592 passed / 0 failed / 20 ignored。
+
 ## UBX RXM/TRK-SFRBX GPS/QZSS/SBAS lanes（12-25——task117落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` ids 0213/030F + `decode_nav/decode_snav`。
 - 实现内容：RXM-SFRBX/TRK-SFRBX dispatch、GPS/QZSS LNAV 24bit×10 subframe assembly（SFRBX `U4>>6` padding semantics）、CNAV unsupported skip、subframe id validation、id3 ephemeris completion、id4/5 ion/UTC attempt plus upstream slot zeroing、SBAS 8×32bit message copy/mask；TRK-SFRBX metadata offsets preserved。Galileo/BDS/GLONASS cases currently return no event because their raw navigation assemblers are not yet ported；这是明确 partial-dispatch gap，不声称 multi-GNSS parity。QZSS L1S len52 reclassification已有 oracle。

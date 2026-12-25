@@ -1,7 +1,7 @@
 //! fidelity: mrtk_rcv_ublox.c — UBX stream lane (minimal: frame sync, checksum,
 //! RXM-RAW/RAWX/TRK observations, RXM-SFRB plus RXM/TRK-SFRBX GPS/QZSS/SBAS
 //! navigation, NAV receiver time and RXM-QZSSL6 decode + L6 routing).
-//! Galileo/BDS/GLONASS SFRBX navigation remains an explicit coverage gap.
+//! BDS/GLONASS SFRBX navigation remains an explicit coverage gap.
 
 use crate::mcssr::{Mcssr, Ssr, MAXSAT};
 use crate::sbf::Raw;
@@ -790,6 +790,81 @@ fn decode_sfrbx_nav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
     0
 }
 
+/// fidelity: decode_enav — Galileo I/NAV even/odd page assembly in
+/// RXM/TRK-SFRBX. The receiver lane stores 112 even-page bits plus 16 odd-page
+/// bits per word type after the upstream CRC-24Q witness check.
+fn decode_sfrbx_enav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
+    if inp.len < 40 + off {
+        return -1;
+    }
+    let base = 6 + off;
+    let mut buff = [0u8; 32];
+    for i in 0..8 {
+        setbitu(&mut buff, 32 * i, 32, u4l(&inp.buff[base + i * 4..]));
+    }
+    let part1 = getbitu(&buff, 0, 1);
+    let page1 = getbitu(&buff, 1, 1);
+    let part2 = getbitu(&buff, 128, 1);
+    let page2 = getbitu(&buff, 129, 1);
+    if part1 != 0 || part2 != 1 {
+        return -1;
+    }
+    if page1 == 1 || page2 == 1 {
+        return 0;
+    }
+    let mut crc_buff = [0u8; 26];
+    for i in 0..15 {
+        let v = getbitu(&buff, i * 8, 8);
+        setbitu(&mut crc_buff, 4 + i * 8, 8, v);
+    }
+    for i in 0..11 {
+        let v = getbitu(&buff, i * 8 + 128, 8);
+        setbitu(&mut crc_buff, 118 + i * 8, 8, v);
+    }
+    if mrtk_nav::b2b::b2b_crc24q(&crc_buff, 25 * 8) != getbitu(&buff, 128 + 82, 24) {
+        return -1;
+    }
+    let type_ = getbitu(&buff, 2, 6) as usize;
+    if type_ > 6 {
+        return 0;
+    }
+    let idx = (sat - 1) as usize;
+    for i in 0..14 {
+        inp.raw.subfrm[idx][type_ * 16 + i] = getbitu(&buff, 2 + i * 8, 8) as u8;
+    }
+    for i in 14..16 {
+        inp.raw.subfrm[idx][type_ * 16 + i] = getbitu(&buff, 130 + (i - 14) * 8, 8) as u8;
+    }
+    if type_ != 5 {
+        return 0;
+    }
+    let Some((mut eph, ion, mut utc)) = mrtk_nav::galinav::decode_gal_inav(&inp.raw.subfrm[idx])
+    else {
+        return 0;
+    };
+    if eph.sat != sat {
+        return -1;
+    }
+    eph.code |= (1 << 0) | (1 << 2);
+    mrtk_nav::galinav::adj_utcweek(inp.raw.time, &mut utc);
+    inp.raw.ion_gal = ion;
+    inp.raw.utc_gal = utc;
+    let eidx = idx;
+    if !inp.raw.opt.contains("-EPHALL") {
+        let old = &inp.raw.nav_eph[eidx];
+        if eph.iode == old.iode
+            && eph.toe.timediff(&old.toe) == 0.0
+            && eph.toc.timediff(&old.toc) == 0.0
+        {
+            return 0;
+        }
+    }
+    inp.raw.nav_eph[eidx] = eph;
+    inp.raw.ephsat = sat;
+    inp.raw.ephset = 0;
+    2
+}
+
 /// fidelity: decode_snav — SBAS 8×32-bit message lane in RXM/TRK-SFRBX.
 fn decode_sfrbx_snav(inp: &mut UbxInput, prn: i32, off: usize) -> i32 {
     if inp.len < 40 + off {
@@ -834,6 +909,7 @@ fn decode_sfrbx(inp: &mut UbxInput, trk: bool) -> i32 {
     match sys {
         x if x == SYS_GPS || x == SYS_QZS => decode_sfrbx_nav(inp, sat, off),
         x if x == SYS_SBS => decode_sfrbx_snav(inp, if trk { sat } else { prn }, off),
+        x if x == SYS_GAL => decode_sfrbx_enav(inp, sat, off),
         _ => 0,
     }
 }

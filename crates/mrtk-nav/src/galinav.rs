@@ -25,7 +25,7 @@ const P2_32: f64 = 2.328306436538696E-10;
 #[allow(clippy::excessive_precision)]
 const P2_33: f64 = 1.164153218269348E-10;
 #[allow(clippy::excessive_precision)]
-const P2_34: f64 = 5.820766091346741E-11;
+const P2_34: f64 = 5.820766091346740E-11;
 #[allow(clippy::excessive_precision)]
 const P2_43: f64 = 1.136868377216160E-13;
 #[allow(clippy::excessive_precision)]
@@ -33,7 +33,7 @@ const P2_46: f64 = 1.421085471520200E-14;
 #[allow(clippy::excessive_precision)]
 const P2_50: f64 = 8.881784197001252E-16;
 #[allow(clippy::excessive_precision)]
-const P2_59: f64 = 1.734723475976807E-18;
+const P2_59: f64 = 1.734723475976810E-18;
 
 fn getbitu(buff: &[u8], pos: usize, len: usize) -> u32 {
     let mut bits = 0u32;
@@ -50,7 +50,7 @@ fn getbitu(buff: &[u8], pos: usize, len: usize) -> u32 {
 fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
     let bits = getbitu(buff, pos, len);
     if len < 32 && (bits >> (len - 1)) & 1 != 0 {
-        (bits as i32) - (1i32 << len)
+        (bits | (!0u32 << len)) as i32
     } else {
         bits as i32
     }
@@ -409,13 +409,13 @@ pub fn decode_gal_fnav(buff: &[u8]) -> Option<(Eph, [f64; 4], [f64; 8])> {
 /// UTC parameter set against the current receiver time (256-week rollover)
 pub fn adj_utcweek(time: Gtime, utc: &mut [f64; 8]) {
     let week = time.gpst_week();
-    utc[3] += ((week as f64) / 256.0).floor() * 256.0;
+    utc[3] += ((week / 256) * 256) as f64;
     if utc[3] < (week - 127) as f64 {
         utc[3] += 256.0;
     } else if utc[3] > (week + 127) as f64 {
         utc[3] -= 256.0;
     }
-    utc[5] += (utc[3] / 256.0).floor() * 256.0;
+    utc[5] += utc[3] / 256.0 * 256.0;
     if utc[5] < utc[3] - 127.0 {
         utc[5] += 256.0;
     } else if utc[5] > utc[3] + 127.0 {

@@ -48,7 +48,7 @@ fn getbitu(buff: &[u8], pos: usize, len: usize) -> u32 {
 fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
     let bits = getbitu(buff, pos, len);
     if len < 32 && (bits >> (len - 1)) & 1 != 0 {
-        (bits as i32) - (1i32 << len)
+        (bits | (!0u32 << len)) as i32
     } else {
         bits as i32
     }
