@@ -1,0 +1,15 @@
+# rtksvr_dgs fixture provenance
+#
+# Source: DATAGNSS MA-10P dataset ma10p_dgs-v1, five-minute cut
+# D203329g_5m.{rtcm3,dgs} plus the upstream-generated replay time tags, as
+# shipped to the upstream MRTKLIB integration lane rtkrcv_rt_dgs_clas (#570).
+# Fetched through the upstream fixture mechanism into
+# ~/.cache/mrtk-rs-data/ma10p_dgs (tarball sha256
+# 72c325c2359c745359a207e2b88acf70a226c59dcafedc83813cce0d29232442, verified
+# against the upstream fixture pin) and copied byte-identical.
+#
+# Payload sha256 (verified identical between cache original and this copy):
+#   D203329g_5m.rtcm3      dfc8b742de4c1ee6df7647235f95351df7ce6a98adfea775f5486b8c87e0976e
+#   D203329g_5m.rtcm3.tag  dcb67345df253057bfbe89ad8700d8771388da36f6b58fc991d517834d4d4b30
+#   D203329g_5m.dgs        ec3a17f1421085225ce01b31a546304e73496e426fb950ec7d9bcf923b8e91c0
+#   D203329g_5m.dgs.tag    e922a6da4dddd821fc83db9b77cf80dd2f75b3abc4c959da74575c114496d891

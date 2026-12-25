@@ -62,7 +62,21 @@ pub fn solhead() -> String {
 }
 
 /// one solution body line — fidelity: outpos LLH/degf=0 branch
-pub fn outsol(sol: &Sol) -> String {
+/// fidelity: opt2sep — an empty configured separator is a single space and the
+/// two-character literal `\t` is a tab.
+pub fn opt2sep(opt: &SolOpt) -> &str {
+    if opt.sep.is_empty() {
+        " "
+    } else if opt.sep == "\\t" {
+        "\t"
+    } else {
+        &opt.sep
+    }
+}
+
+/// full upstream outpos — opt-driven time system/format/decimals. `outsol`
+/// keeps the pre-existing fixed-default signature for the legacy postpos path.
+pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
     let pos = ecef2pos(&sol.rr[0..3].try_into().unwrap());
     // fidelity: soltocov + covenu — qr is ECEF covariance in upstream
     // xx,yy,zz,xy,yz,zx order; output standard deviations are ENU
@@ -75,18 +89,61 @@ pub fn outsol(sol: &Sol) -> String {
     let sdne = sqvar(q[1]);
     let sdeu = sqvar(q[2]);
     let sdun = sqvar(q[5]);
-    // fidelity: time2str(...,timeu=3), including the rounding carry when the
-    // fractional second would print as the next integer second
+    /* fidelity: outsols time setup — timeu clamp, UTC/JST conversion, then
+    timef selects calendar (time2str) or week+tow rendering */
+    let timeu = opt.timeu.clamp(0, 20);
     let mut t = sol.time;
-    if 1.0 - t.frac < 0.0005 {
-        t.sec += 1;
-        t.frac = 0.0;
+    if opt.times >= 1 {
+        t = t.gpst2utc();
     }
-    let ep = t.epoch();
-    let times = format!(
-        "{:04}/{:02}/{:02} {:02}:{:02}:{:06.3}",
-        ep[0] as i32, ep[1] as i32, ep[2] as i32, ep[3] as i32, ep[4] as i32, ep[5]
-    );
+    if opt.times == 2 {
+        t = t.timeadd(9.0 * 3600.0);
+    }
+    let times = if opt.timef != 0 {
+        // fidelity: time2str(...,timeu), including the rounding carry when the
+        // fractional second would print as the next integer second
+        if 1.0 - t.frac < 0.5 * 10f64.powi(-timeu) {
+            t.sec += 1;
+            t.frac = 0.0;
+        }
+        let ep = t.epoch();
+        if timeu == 3 {
+            format!(
+                "{:04}/{:02}/{:02} {:02}:{:02}:{:06.3}",
+                ep[0] as i32, ep[1] as i32, ep[2] as i32, ep[3] as i32, ep[4] as i32, ep[5]
+            )
+        } else {
+            let width = 3 + timeu as usize;
+            format!(
+                "{:04}/{:02}/{:02} {:02}:{:02}:{:0width$.prec$}",
+                ep[0] as i32,
+                ep[1] as i32,
+                ep[2] as i32,
+                ep[3] as i32,
+                ep[4] as i32,
+                ep[5],
+                width = width,
+                prec = timeu as usize
+            )
+        }
+    } else {
+        /* fidelity: week+tow — the carry rolls into the next week when gpst
+        rounds to the week end */
+        let (mut week, mut gpst) = t.time2gpst();
+        if 86400.0 * 7.0 - gpst < 0.5 / 10f64.powi(timeu) {
+            week += 1;
+            gpst = 0.0;
+        }
+        let width = 6 + if timeu <= 0 { 0 } else { timeu as usize + 1 };
+        format!(
+            "{:4}{}{:width$.prec$}",
+            week,
+            opt2sep(opt),
+            gpst,
+            width = width,
+            prec = timeu.max(0) as usize
+        )
+    };
     format!(
         "{} {:14.9} {:14.9} {:10.4} {:3} {:3} {:8.4} {:8.4} {:8.4} {:8.4} {:8.4} {:8.4} {:6.2} {:6.1}\r\n",
         times,
@@ -104,6 +161,12 @@ pub fn outsol(sol: &Sol) -> String {
         sol.age,
         sol.ratio
     )
+}
+
+/// fixed-default LLH line — the pre-outpos signature of the legacy postpos
+/// path. Equivalent to outpos with the upstream default solopt.
+pub fn outsol(sol: &Sol) -> String {
+    outpos(sol, &SolOpt::default())
 }
 
 /// solution body dispatcher — fidelity: outsols for the implemented LLH and
@@ -146,7 +209,7 @@ pub fn outsols(sol: &Sol, opt: &SolOpt) -> String {
         }
         out
     } else {
-        outsol(sol)
+        outpos(sol, opt)
     }
 }
 
@@ -602,6 +665,46 @@ mod tests {
         assert!(outsolexs(&sol, &ssat, &opt).is_empty());
         opt.maxsolstd = 2.5;
         assert!(!outsolexs(&sol, &ssat, &opt).is_empty());
+    }
+
+    #[test]
+    fn outpos_tow_timeform_matches_upstream_oracle_layout() {
+        /* oracle: rtkrcv_rt_dgs_clas upstream out.pos rows —
+        `2446 281170.000   34.691874723  135.545733769    53.0293   5   8 ...`
+        week width 4, sep, tow width 10 with timeu=3 decimals */
+        let mut sol = Sol::default();
+        sol.time = mrtk_core::time::Gtime::gpst(2446, 281170.0);
+        sol.rr[0] = -3747516.0;
+        sol.rr[1] = 3676765.0;
+        sol.rr[2] = 3609853.0;
+        sol.stat = 5;
+        sol.ns = 8;
+        let opt = SolOpt {
+            timef: 0,
+            ..SolOpt::default()
+        };
+        let line = outpos(&sol, &opt);
+        assert!(
+            line.starts_with("2446 281170.000 "),
+            "tow row must open with week+sep+tow, got {:?}",
+            &line[..24]
+        );
+        /* default solopt stays calendar — conservation of the legacy path */
+        let cal = outsol(&sol);
+        assert!(
+            cal.starts_with("2026/11/25 "),
+            "calendar default must be unchanged, got {:?}",
+            &cal[..16]
+        );
+        /* week carry: tow one microsecond before the week end rolls forward */
+        let mut sol2 = sol;
+        sol2.time = mrtk_core::time::Gtime::gpst(2446, 604799.9999999);
+        let line2 = outpos(&sol2, &opt);
+        assert!(
+            line2.starts_with("2447      0.000 "),
+            "week-end carry must roll to the next week, got {:?}",
+            &line2[..20]
+        );
     }
 
     #[test]

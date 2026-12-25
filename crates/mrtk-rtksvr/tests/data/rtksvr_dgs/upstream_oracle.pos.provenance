@@ -1,0 +1,8 @@
+# upstream_oracle.pos provenance
+#
+# Captured 2026-12-25 on this machine from upstream MRTKLIB build (commit
+# 62f07aa) running the official lane: scripts/tests/run_rtkrcv_test.sh
+# build/ma10p_dgs/rtkrcv_dgs_clas.toml reference 300 playback x10 port 52025,
+# binary /home/ubuntu/repos/MRTKLIB/build/mrtk. The run PASSed the official
+# gates (check_dgs_replay.py --min-epochs 270 --first-fix 60 --min-fix 200):
+# 295 epochs, fix/float/single 285/5/5, first fix at 11.0 s.
