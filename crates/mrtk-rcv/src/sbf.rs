@@ -181,6 +181,8 @@ pub struct Raw {
     pub ephset: i32,
     /// crescent $BIN sync shift window (input_cres lane)
     pub cres_win: [u8; 4],
+    /// fidelity: raw->flag positional subset — NVS byte-stuffing parity state
+    pub nvs_flag: u8,
     /// fidelity: raw->icpc/icpp/off — integrated carrier-phase unwrap state
     pub icpc: f64,
     pub icpp: [f64; 256],
@@ -253,6 +255,7 @@ impl Default for Raw {
             b2b_time: Gtime::default(),
             ephset: 0,
             cres_win: [0; 4],
+            nvs_flag: 0,
             icpc: 0.0,
             icpp: [0.0; 256],
             off: [0.0; 256],

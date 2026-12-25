@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## NVS receiver protocol lane（12-25——task130落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_nvs.c`；upstream fuzz corpus seeds `tests/fuzz/corpus/nvs/{4a,4b,e5,f5,f7}`已在仓库中但此前未使用。
+- 实现内容：新增 NVS shared-Raw decoder：DLE sync/byte-stuffing frame machine（end sequence计入len）、type switch `xf5/xf7/xe5/x4a/x4b`、xf5 single-frequency GPS/GLO/SBAS measurements、xf7 GPS decoded ephemeris与GLONASS ephemeris、xe5 SBAS word path、x4a ionosphere、x4b UTC；`input_raw(STRFMT_NVS)`接入。
+- oracle/证据1（upstream fuzz corpus）：5个 upstream seeds byte-feed后的非零事件 surface exact-match：x4a/x4b zero-payload ret9、e5空 blocks无事件、f5/f7 length-negative ret=-1。
+- oracle/证据2（synthetic positive stream）：因 upstream只提供最小 fuzz seeds，另构造 x4a+x4b+xf5+xe5+xf7GPS+xf7GLO stream并由 upstream C生成 oracle。Rust全部事件字段 exact-match：ion8项/utc8项、xf5 time/n/sat/code/P/L/D/SNR/LLI、xe5 SBAS week/tow/prn/msg、GPS Eph全部打印字段、GLONASS Geph全部打印字段（含 vel×1e3、acc×1e6、adjday/utc2gpst toe/tof）。
+- upstream quirks/边界：xf5的 `-tadj` gate upstream搜索 lowercase `-tadj`却按 uppercase `-TADJ` sscanf，因此 advertised adjustment在 upstream实际不可达；Rust按该 dead semantics镜像，不擅自修复。xe5 SBAS positive也有 synthetic oracle：从 upstream-valid legacy UBX SFRB SBAS words构造 NVS wire input，并按 upstream `words[7] >>= 6` lane把有效低26位逆向左移6位；upstream/Rust ret3 week/tow/prn/msg29 bytes exact-match。不能声称真实 NVS receiver corpus parity或 stream re-sync negative matrix闭合。STQ/RT17/JAVAD depth仍未覆盖。
+- 验证：TDD红证据为 `mrtk_rcv::nvs` 不存在导致 fuzz oracle测试编译失败；`golden_nvs_fuzz_utest` 1/1 PASS、`golden_nvs_positive_utest` 1/1 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 23 suites / 96 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 181 suites / 613 passed / 0 failed / 20 ignored。
+
 ## SBF NAVICRAW lane与NavIC raw bit decoder（12-25——task129落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_septentrio.c` `decode_navicraw` + `src/data/mrtk_rcvraw.c` `decode_irn_eph/decode_irn_ion/decode_irn_utc`。
 - 实现内容：补齐 SBF NAVICRAW(4093)：SVID→canonical IRN、parity gate、10个 little-endian receiver words repack为 MSB-first、wire ID0-3的37-byte subframe assembly、ID1 ephemeris ret2、ID2/3 ion/UTC ret9、处理后清零对应 message subframe、iode+toe exact dedupe。新增 shared `irnraw` bit decoder，覆盖 ephemeris、ionosphere message11、UTC message9/26。

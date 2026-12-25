@@ -29,7 +29,7 @@ pub const STRFMT_DGS: i32 = 23;
 pub const STRFMT_QGC: i32 = 24;
 
 /// fidelity: input_raw — byte dispatch for receiver-native formats. UBX,
-/// DGS, QGC, STQ, NVS and RT17 keep their dedicated/incomplete input-state
+/// DGS, QGC, STQ and RT17 keep their dedicated/incomplete input-state
 /// lanes and are not collapsed into this shared Raw facade yet.
 pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
     match format {
@@ -39,6 +39,7 @@ pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
         STRFMT_CRES => cres::input_cres(raw, data),
         STRFMT_JAVAD => javad::input_javad(raw, data),
         STRFMT_BINEX => binex::input_bnx(raw, data),
+        STRFMT_NVS => nvs::input_nvs(raw, data),
         STRFMT_SEPT => sbf::input_sbf(raw, data),
         _ => 0,
     }
@@ -64,4 +65,5 @@ pub mod binex;
 pub mod cres;
 pub mod javad;
 pub mod novatel;
+pub mod nvs;
 pub mod ss2;
