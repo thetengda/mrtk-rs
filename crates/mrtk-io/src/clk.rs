@@ -101,18 +101,54 @@ pub fn combine_clk_rows(rows: &[Pclk]) -> Vec<Pclk> {
     out
 }
 
-/// fidelity: readrnxc wildcard/combpclk lane. Files are expath-expanded and
-/// read in expansion order, then passed through combpclk.
+fn is_rinex_clock(text: &str) -> bool {
+    for line in text.lines() {
+        if line.len() <= 60 {
+            continue;
+        }
+        if !line
+            .as_bytes()
+            .get(60..)
+            .is_some_and(|label| label.windows(20).any(|w| w == b"RINEX VERSION / TYPE"))
+        {
+            continue;
+        }
+        let ver = line
+            .get(..9)
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .unwrap_or(2.10);
+        let bytes = line.as_bytes();
+        // fidelity: readrnxh — RINEX 3.04 clock uses column 21 as a special
+        // clock marker; older versions use the ordinary type column 20.
+        return if ver >= 3.04 {
+            bytes.get(21) == Some(&b'C')
+        } else {
+            bytes.get(20) == Some(&b'C')
+        };
+    }
+    false
+}
+
+/// fidelity: readrnxc wildcard/combpclk lane, including its mixed-wildcard
+/// abort quirk: the first unreadable/non-clock file (or an empty first clock)
+/// stops the scan before combpclk. Rows already read remain raw and therefore
+/// duplicate same-time satellite clocks are not merged in that failure mode.
 pub fn read_clk_pattern(pattern: &str) -> Vec<Pclk> {
     let mut rows = Vec::new();
     for path in crate::ionex::expand_path(pattern) {
         let Ok(bytes) = std::fs::read(&path) else {
-            continue;
+            return rows;
         };
         let text = String::from_utf8_lossy(&bytes);
+        if !is_rinex_clock(&text) {
+            return rows;
+        }
         let Ok(mut file_rows) = read_clk_str(&text) else {
-            continue;
+            return rows;
         };
+        if file_rows.is_empty() && rows.is_empty() {
+            return rows;
+        }
         rows.append(&mut file_rows);
     }
     combine_clk_rows(&rows)

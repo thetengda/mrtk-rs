@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## RINEX CLK mixed-wildcard early-abort quirk（12-25——task179落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readrnxc`逐expansion调用`readrnxfile(...,flag=1)`；遇到第一个非RINEX-clock/不可读文件时`stat=0`并立即停止，且不会执行`combpclk`。已经读入的epoch-major raw rows仍留在`nav->pclk`中，因此失败不是“清空输入”，而是“停止扫描+不跨文件合并”。RINEX 3.04 clock type使用特殊column21 `'C'`判断，旧版使用column20。
+- 实现内容：`read_clk_pattern`新增header type识别并镜像early-abort；失败路径返回已读raw flattened rows、不执行`combine_clk_rows`。非UTF字节也不再因Rust字符串column indexing panic。
+- oracle/证据：upstream C oracle：`a.clk + duplicate b.clk + c.obs` mixed wildcard返回`ret0 nc24`；pure two-copy lane正常`combpclk`后为`nc12`。Rust flattened rows分别为720/360；TDD红证据：修复前mixed lane错误返回360（即已合并），期望720。
+- 边界：Rust API只返回flattened rows，不能表达upstream `readrnxc`的`ret=0`状态；调用方因此看不到“扫描中止”标志，只能看到raw rows。valid empty first clock导致abort这一upstream连锁行为已镜像，但未单独设oracle。
+- 验证：`cargo test -p mrtk-io` 30 suites / 64 passed / 0 failed；`cargo test -p mrtk-post` 4 suites / 11 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；io lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos file-dcbfile + SPP satellite DCB consumer（12-25——task178落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos`在`readobsnav`后、`setpcv`前用`file-dcbfile`调用`readdcb`；satellite `nav->cbias` slots 0/1/2分别为P1-P2/P1-C1/P2-C2（ns转m）。`prange`对GPS/GLO的`CODE_L1C` pseudorange加`cbias[][1]`、对`CODE_L2C`第二频率加`cbias[][2]`，然后才进入单频TGD或IFLC组合。
 - 实现内容：`Nav`补齐`cbias/rbias`存储；postpos接入`file-dcbfile`并把satellite cbias传入nav；SPP单频和IFLC pseudorange路径都先执行同一DCB修正。
@@ -25,7 +32,7 @@
 - upstream 语义/基线：`develop @ b9bf8206` `readrnxt`对每个input pattern调用`expath`并逐一读取展开文件，同一input pattern展开的多个obs文件共享同一个rcv；`expath`把目录项和pattern两侧锚定后只把`*`当通配符，因此无`*`的exact path不会substring-match更长文件名。`readrnxfp`的导航类型只接受N/G/H/J/L，type C是RINEX clock而不是BDS nav。
 - 实现内容：postpos input scan改为逐input pattern展开RINEX obs/nav；同一pattern展开的obs rows共享当前rcv，rcv只在pattern之间前进。修正`expand_path`为anchored glob matching，并修正postpos RINEX type dispatch不再把C/E/R/I/S/M误当nav。
 - oracle/证据：upstream C oracle：两个`07590920.05o`副本经`readrnxt *.obs`先得到`obs n=1896, all rcv1`（readobsnav随后sortobs去重为948）；两个`.05n`副本经`*.nav`得到`nav n=324`。expath oracle：`o.obs`只匹配自身、`o.obs.gz`只匹配自身、`*.obs`只匹配`o.obs`、`o*`匹配`o.obs+o.obs.gz`。Rust regressions均一致；TDD红证据：修复前obs wildcard返回None，exact `o.obs`错误匹配`o.obs.gz/xo.obsx`。
-- 边界：upstream `index[]`多输入分组语义仍被Rust简化为“每个命令行input item一个pattern组”；`.bia/.l6e` wildcard是Rust eager-scan行为，不代表upstream correction-update loop闭合。混合clock/non-clock单wildcard的upstream `readrnxc` early-abort quirk仍未镜像。gzip regression恢复PASS也证明exact `.gz`不再被plain input误吸进同一pattern。
+- 边界：upstream `index[]`多输入分组语义仍被Rust简化为“每个命令行input item一个pattern组”；`.bia/.l6e` wildcard是Rust eager-scan行为，不代表upstream correction-update loop闭合。混合clock/non-clock单wildcard的upstream `readrnxc` early-abort quirk已由task179镜像。gzip regression恢复PASS也证明exact `.gz`不再被plain input误吸进同一pattern。
 - 验证：`cargo test -p mrtk-io` 29 suites / 63 passed / 0 failed；`cargo test -p mrtk-post` 4 suites / 10 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；io/post lib clippy `-D warnings` PASS；fmt PASS。
 
 ## postpos precise-product wildcard input chain（12-25——task174落地）
