@@ -23,6 +23,13 @@ fn u2(b: &[u8], off: usize) -> u16 {
 fn u4(b: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
 }
+fn i2(b: &[u8], off: usize) -> i16 {
+    i16::from_le_bytes([b[off], b[off + 1]])
+}
+#[allow(dead_code)]
+fn i4(b: &[u8], off: usize) -> i32 {
+    i32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
 fn r8(b: &[u8], off: usize) -> f64 {
     f64::from_le_bytes([
         b[off],
@@ -262,10 +269,10 @@ fn decode_cresraw(raw: &mut Raw) -> i32 {
         let sc = (word1 >> 24) as u8;
         let mut lli = 0u8;
         if raw.time.sec != 0 {
-            lli = ((sc.wrapping_sub(raw.lockt[(sat - 1) as usize][0] as u8)) as i8 > 0) as u8;
+            lli = (sc as i32 - (raw.lockt[(sat - 1) as usize][0] as u8) as i32 > 0) as u8;
         }
         raw.lockt[(sat - 1) as usize][0] = sc as f64;
-        let dop = word2 as f64 / 16.0 / 4096.0;
+        let dop = (word2 / 16) as f64 / 4096.0;
         if n < raw.obs.data.len() {
             let e = &mut raw.obs.data[n];
             e.time = time;
@@ -273,7 +280,7 @@ fn decode_cresraw(raw: &mut Raw) -> i32 {
             e.p[0] = pr;
             e.l[0] = cp * FREQ1 / CLIGHT;
             e.d[0] = (-(dop * FREQ1 / CLIGHT)) as f32 as f64;
-            e.snr[0] = (snr / SNR_UNIT / 1000.0 + 0.5) as u16;
+            e.snr[0] = (snr / SNR_UNIT + 0.5) as u16;
             e.lli[0] = lli;
             e.code[0] = 1;
             n += 1;
@@ -282,6 +289,93 @@ fn decode_cresraw(raw: &mut Raw) -> i32 {
     raw.time = time;
     raw.obs.n = n;
     1
+}
+
+/// fidelity: decode_creseph — bin 95 GPS LNAV subframes repacked from ten
+/// 32-bit receiver words per subframe; unchanged suppression uses IODE only.
+fn decode_creseph(raw: &mut Raw) -> i32 {
+    if raw.len != 140 {
+        return -1;
+    }
+    let b = raw.buff;
+    let prn = u2(&b, 8) as i32;
+    if !(1..=32).contains(&prn) {
+        return -1;
+    }
+    let sat = prn;
+    let mut frame = [0u8; 90];
+    for i in 0..3 {
+        for j in 0..10 {
+            let word = u4(&b, 8 + 8 + i * 40 + j * 4) >> 6;
+            for k in 0..3 {
+                frame[i * 30 + j * 3 + k] = (word >> (8 * (2 - k))) as u8;
+            }
+        }
+    }
+    let Some(mut eph) = mrtk_nav::lnav::decode_frame_eph(&frame, |week| {
+        mrtk_rtcm::ephdec::adjgpsweek(week, mrtk_rtcm::ephdec::timeget())
+    }) else {
+        return -1;
+    };
+    if !raw.opt.contains("-EPHALL") && eph.iode == raw.nav_eph[(sat - 1) as usize].iode {
+        return 0;
+    }
+    eph.sat = sat;
+    raw.nav_eph[(sat - 1) as usize] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_cresionutc — bin 94 decoded GPS ionosphere/UTC scalars.
+fn decode_cresionutc(raw: &mut Raw) -> i32 {
+    if raw.len != 108 {
+        return -1;
+    }
+    let b = raw.buff;
+    for i in 0..8 {
+        raw.ion_gps[i] = r8(&b, 8 + i * 8);
+    }
+    raw.utc_gps[0] = r8(&b, 8 + 64);
+    raw.utc_gps[1] = r8(&b, 8 + 72);
+    raw.utc_gps[2] = u4(&b, 8 + 80) as f64;
+    raw.utc_gps[3] = u2(&b, 8 + 84) as f64;
+    raw.utc_gps[4] = i2(&b, 8 + 90) as f64;
+    9
+}
+
+/// fidelity: decode_creswaas — bin 80 WAAS/SBAS message with receiver-time
+/// week rollover and eight big-endian 32-bit words truncated to 29 bytes.
+fn decode_creswaas(raw: &mut Raw) -> i32 {
+    if raw.len != 52 {
+        return -1;
+    }
+    let b = raw.buff;
+    let prn = u2(&b, 8) as i32;
+    if !(120..=158).contains(&prn) {
+        return -1;
+    }
+    raw.sbs_prn = prn;
+    raw.sbs_tow = u4(&b, 8 + 4) as i32;
+    let (mut week, tow) = raw.time.time2gpst();
+    if (raw.sbs_tow as f64) < tow - 302400.0 {
+        week += 1;
+    } else if raw.sbs_tow as f64 > tow + 302400.0 {
+        week -= 1;
+    }
+    raw.sbs_week = week;
+    let mut k = 0usize;
+    for i in 0..8 {
+        let word = u4(&b, 8 + 8 + i * 4);
+        for j in 0..4 {
+            if k < 29 {
+                raw.sbs_msg[k] = (word >> ((3 - j) * 8)) as u8;
+                k += 1;
+            }
+        }
+    }
+    raw.sbs_msg[28] &= 0xC0;
+    3
 }
 
 /// fidelity: decode_cres — checksum + type dispatch
@@ -293,6 +387,9 @@ fn decode_cres(raw: &mut Raw) -> i32 {
     let type_ = u2(&raw.buff, 4);
     match type_ {
         76 => decode_cresraw2(raw),
+        80 => decode_creswaas(raw),
+        94 => decode_cresionutc(raw),
+        95 => decode_creseph(raw),
         96 => decode_cresraw(raw),
         _ => 0,
     }
