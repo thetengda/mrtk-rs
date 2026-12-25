@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos readobsnav no-nav failure semantics（12-25——task187落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readobsnav`在`obs->n<=0`后还要求`nav->n/nav->ng/nav->ns`至少一类非空；只有观测文件时直接`error : no nav data`并返回0，postpos整体失败。
+- 实现内容：Rust`read_inputs`在`sortobs/uniqnav`前增加broadcast ephemeris非空检查（`eph`或`geph`），obs-only input返回None/postpos error。
+- oracle/证据：TDD红证据：obs-only`07590920.05o`修复前`read_inputs`返回Some；upstream源码语义要求失败。修复后unit regression通过。既有obs-only unit fixture按upstream语义补入`07590920.05n`，不是放宽测试。
+- 边界：upstream还把SBAS`seph`计入nav存在性；Rust尚无`seph`容器，因此无法表达该类例外。BINEX nav input仍缺失。precise SP3/CLK不能替代upstream broadcast-nav要求。
+- 验证：`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-ppp` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos PMODE_SINGLE iono/trop option fidelity + covariance wiring（12-25——task186落地）
 - upstream 语义/基线：`develop @ b9bf8206` `pntpos`只对非PMODE_SINGLE强制brdc/IFLC+Saastamoinen；PMODE_SINGLE保留用户`ionoopt/tropopt`。`prcopt_default`虽然`nf=2`，但`ionoopt=0/tropopt=0`，所以默认RINEX2 SPP是单频、无电离层/对流层改正，而不是L1/L2 IFLC。
 - 实现内容：`procpos_single`不再用`nf>=2`伪造IFLC，改为`ionoopt==1`启用brdc、`ionoopt==3`启用IFLC、`tropopt==1`启用Saas，并传递`err`；同时把`SppSolution.qr`接入postpos `Sol.qr`，替代硬编码零协方差。

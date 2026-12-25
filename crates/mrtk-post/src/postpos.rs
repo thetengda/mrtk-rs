@@ -298,6 +298,11 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str, rnxopt: &[String; 2]) -> 
     if nobs_files == 0 {
         return None;
     }
+    // fidelity: readobsnav rejects inputs without any broadcast ephemeris even
+    // when observations are present (SBAS seph is still a missing Rust container).
+    if nav.eph.is_empty() && nav.geph.is_empty() {
+        return None;
+    }
     // fidelity: readobsnav sortobs before uniqnav — exact duplicate
     // observations from multi-file or wildcard inputs are removed first.
     mrtk_io::rinex_obs::sortobs(&mut obs);
@@ -1455,6 +1460,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn read_inputs_requires_navigation_like_upstream_readobsnav() {
+        let obs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05o");
+        assert!(read_inputs(&[obs.to_str().unwrap()], "", "", &Default::default()).is_none());
+    }
+
+    #[test]
     fn screent_input_matches_upstream_independent_bounds_tolerance_and_interval() {
         let ts = Gtime::gpst(2000, 1000.0);
         let te = Gtime::gpst(2000, 2000.0);
@@ -1653,7 +1664,14 @@ mod tests {
         text.push('\n');
         std::fs::write(&obs_path, text).unwrap();
         let rnxopt = ["-GL1W".to_string(), String::new()];
-        let inputs = read_inputs(&[obs_path.to_str().unwrap()], "", "", &rnxopt).unwrap();
+        let nav = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05n");
+        let inputs = read_inputs(
+            &[obs_path.to_str().unwrap(), nav.to_str().unwrap()],
+            "",
+            "",
+            &rnxopt,
+        )
+        .unwrap();
         let o = &inputs.obs[0];
         assert_eq!(o.p[0], 22_000_000.0);
         assert_eq!(o.l[0], 120_000_000.0);
@@ -1675,8 +1693,13 @@ mod tests {
 ",
         )
         .unwrap();
+        let nav = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05n");
         let inputs = read_inputs(
-            &[obs.to_str().unwrap(), bia.to_str().unwrap()],
+            &[
+                obs.to_str().unwrap(),
+                nav.to_str().unwrap(),
+                bia.to_str().unwrap(),
+            ],
             "",
             "",
             &Default::default(),
@@ -1722,8 +1745,14 @@ mod tests {
         let obs = srcdir.join("07590920.05o");
         let orb_pattern = format!("{}/*", orbdir.display());
         let clk_pattern = format!("{}/*", clkdir.display());
+        let nav = srcdir.join("07590920.05n");
         let inputs = read_inputs(
-            &[obs.to_str().unwrap(), &orb_pattern, &clk_pattern],
+            &[
+                obs.to_str().unwrap(),
+                nav.to_str().unwrap(),
+                &orb_pattern,
+                &clk_pattern,
+            ],
             "",
             "",
             &Default::default(),
