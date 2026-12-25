@@ -175,6 +175,16 @@ pub fn pephclk(
         return None;
     }
     let t1 = tdiff(time, pclks[index + 1].time);
+    /* flat rows omit missing satellite records instead of carrying upstream's
+    zero-filled per-epoch array. For regular CLK products, a bracketing spacing
+    well above the minimum positive spacing therefore represents missing global
+    epochs and must not be interpolated across. Irregular products whose native
+    spacing ratio exceeds 1.5 cannot be distinguished in this representation. */
+    let step = pclks
+        .windows(2)
+        .map(|w| tdiff(w[1].time, w[0].time))
+        .filter(|dt| *dt > 1e-9)
+        .fold(f64::INFINITY, f64::min);
     let c0 = pclks[index].clock;
     let c1 = pclks[index + 1].clock;
     let std;
@@ -186,6 +196,9 @@ pub fn pephclk(
         dts = c1?;
         std = pclks[index + 1].std[3] as f64 * CLIGHT + EXTERR_CLK * t1;
     } else {
+        if step.is_finite() && tdiff(pclks[index + 1].time, pclks[index].time) > step * 1.5 + 1e-6 {
+            return None;
+        }
         match (c0, c1) {
             (Some(cc0), Some(cc1)) if cc0 != 0.0 && cc1 != 0.0 => {
                 dts = (t1 * cc0 - t0 * cc1) / (t1 - t0);

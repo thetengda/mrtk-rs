@@ -468,3 +468,51 @@ fn unified_peph2pos_clk_outage_matches_b9bf_oracle() {
         "upstream: an active precise-clock product with no rows for the satellite is an outage, not embedded-clock fallback"
     );
 }
+
+#[test]
+fn unified_peph2pos_clk_interior_gap_matches_b9bf_oracle() {
+    use mrtk_nav::peph::{peph2pos, Peph};
+    let peph = read_sp3(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.sp3")
+            .as_path(),
+    )
+    .unwrap();
+    let clk = read_clk(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.clk")
+            .as_path(),
+    )
+    .unwrap();
+    let mut sat4: Vec<_> = peph.iter().copied().filter(|p| p.sat == 4).collect();
+    sat4.sort_by_key(|p| (p.time.sec, (p.time.frac * 1e9) as i64));
+    let mut clk4: Vec<Peph> = clk
+        .iter()
+        .filter(|c| c.sat == 4)
+        .enumerate()
+        .filter(|(i, _)| !matches!(i, 4 | 5))
+        .map(|(_, c)| Peph {
+            time: c.time,
+            sat: c.sat,
+            pos: [0.0; 3],
+            clock: Some(c.clock),
+            std: [0.0, 0.0, 0.0, c.std as f32],
+            vel: [0.0; 4],
+            vst: [0.0; 4],
+        })
+        .collect();
+    clk4.sort_by_key(|p| (p.time.sec, (p.time.frac * 1e9) as i64));
+    let t0 = sat4[0].time;
+    for off in [900.0, 1200.0, 1500.0, 1799.999] {
+        assert!(
+            peph2pos(t0.timeadd(off), &sat4, Some(&clk4)).is_none(),
+            "off{off}: upstream missing CLK epochs must not be interpolated across"
+        );
+    }
+    for off in [1800.0, 2100.0] {
+        assert!(
+            peph2pos(t0.timeadd(off), &sat4, Some(&clk4)).is_some(),
+            "off{off}: evaluation after the gap remains valid"
+        );
+    }
+}

@@ -1,10 +1,17 @@
 # mrtk-rs execution ledger
 
+## CLK interior gap detection（12-25——task163落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c pephclk/peph2pos`。
+- 实现内容：flat per-sat CLK rows在内部插值分支检测规则产品中的缺测洞：bracketing spacing超过最小正spacing约1.5倍时返回失败，不再跨洞线性插值；端点分支保持upstream只取有效端点的行为，因此gap右边界exact epoch仍可成功，同时`time+1ms`检查保护左边界/内部。
+- oracle/证据：删除G04第5/6条（00:20/00:25）CLK记录后，upstream C oracle确认0:15至0:29:59.999失败、0:30及以后成功。Rust oracle同span验证。TDD红证据为off900原实现错误跨洞返回解；首次修复过度拒绝右端点off1800后，按upstream endpoint semantics修正为仅内部插值分支检查gap。
+- 边界：这是flat-row表示的推断而不是完整上游全局历元网格；原生不规则CLK产品若相邻间隔比例超过1.5会被误判为gap，完全没有外部历元表时无法区分。SP3 position interpolation暂无同类检测，因为规范valid SP3每历元固定卫星行。`pephclk` direct caller在exact左端点单次调用仍可能返回端点值，只有`peph2pos`的+1ms双点调用完整体现upstream positioning失败面。
+- 验证：`golden_preceph_utest` 11/11 PASS、`cargo test -p mrtk-nav` 12 suites / 23 passed / 0 failed、`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed、`cargo test -p mrtk-ppp` 11 suites / 58 passed / 0 failed、nav lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## precise-clock outage semantics（12-25——task162落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c peph2pos/pephclk`。
 - 实现内容：`peph2pos`在`pclks=Some(...)`时不再把`pephclk`失败回退为SP3 embedded clock；`postpos`在CLK产品存在但当前satellite无group时传入empty slice，从而与upstream“active CLK产品下satellite clock outage则该卫星不可用”一致；`pppseries` probe lane同步改为缺失/插值失败跳过卫星。
 - oracle/证据：删除`igs15904.clk`全部G04记录后，upstream C oracle确认`readrnxc`仍有12个CLK历元但`peph2pos(...G04...)`返回0。Rust TDD红证据为`Some(empty)`原实现错误返回embedded-clock解；修复后`golden_preceph_utest` 10/10 PASS。
-- 边界：flat per-sat rows仍不能完整表达upstream每历元MAXSAT数组中的中间缺测洞；如果CLK中间删除若干行而首尾仍存在，压缩向量可能跨洞插值，该gap lane尚未闭合。`peph2pos(None)`仍表示完全未输入CLK产品并允许embedded clock。
+- 边界：flat per-sat rows仍不能完整表达upstream每历元MAXSAT数组中的中间缺测洞；规则CLK中间缺测洞已在task163补检测；不规则产品仍存在表示边界。`peph2pos(None)`仍表示完全未输入CLK产品并允许embedded clock。
 - 验证：`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed、`cargo test -p mrtk-ppp` 11 suites / 58 passed / 0 failed、`cargo test -p mrtk-nav` 12 suites / 23 passed / 0 failed、`cargo test -p mrtk-models` 13 suites / 25 passed / 0 failed、nav/post lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
 
 ## precise product combine consumer wiring（12-25——task161落地）
