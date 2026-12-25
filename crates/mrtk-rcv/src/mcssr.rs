@@ -951,3 +951,23 @@ pub fn input_qzssl6e(inp: &mut L6eInput, data: u8) -> i32 {
     inp.nbyte = 0;
     decode_qzss_l6emsg(&mut inp.mc, &inp.frame, &mut inp.ssr)
 }
+
+/// fidelity: input_qzssl6ef — byte-pump wrapper driving input_qzssl6e from a
+/// file reader; returns the first non-zero decode status, -2 at end of file,
+/// or 0 every 4k bytes exactly as upstream's scan budget
+pub fn input_qzssl6ef<R: std::io::Read>(inp: &mut L6eInput, reader: &mut R) -> i32 {
+    /* byte-at-a-time exactly as upstream's fgetc loop: a non-zero frame status
+    must not swallow the bytes after it. The reader is expected to be buffered */
+    for _ in 0..4096 {
+        let mut byte = [0u8; 1];
+        match reader.read_exact(&mut byte) {
+            Ok(()) => {}
+            Err(_) => return -2,
+        }
+        let ret = input_qzssl6e(inp, byte[0]);
+        if ret != 0 {
+            return ret;
+        }
+    }
+    0
+}

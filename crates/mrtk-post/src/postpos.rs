@@ -120,6 +120,9 @@ pub struct Inputs {
     pub sp3: Vec<mrtk_nav::peph::Peph>,
     pub clk: Vec<mrtk_io::clk::Pclk>,
     pub bia: Vec<mrtk_io::bias_sinex::BiasOsb>,
+    /// first .l6e input — fidelity: qzssl6e_file (MADOCA-PPP L6E, first match
+    /// only; CLAS-mode CMA reservation and .l6/.l6d probing are later lanes)
+    pub l6e_file: Option<String>,
 }
 
 fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
@@ -130,6 +133,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     let mut bia = Vec::new();
     let mut nobs_files = 0;
     let mut rcv = 1u8;
+    let mut l6e_file: Option<String> = None;
     for f in infile {
         let path = reppath(f, rov, base);
         let p = Path::new(&path);
@@ -138,6 +142,14 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
         }
         // extension-detected precise products — fidelity: upstream file-type dispatch
         let lower = path.to_lowercase();
+        /* fidelity: postpos input scan — .l6e files are correction streams,
+        never observation/nav inputs; the first match wins exactly as upstream */
+        if lower.ends_with(".l6e") {
+            if l6e_file.is_none() {
+                l6e_file = Some(path.clone());
+            }
+            continue;
+        }
         if lower.ends_with(".sp3") {
             if let Ok(mut v) = mrtk_io::sp3::read_sp3(p) {
                 sp3.append(&mut v);
@@ -228,6 +240,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
         sp3,
         clk,
         bia,
+        l6e_file,
     })
 }
 
@@ -731,6 +744,282 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
     out
 }
 
+/// conversion fidelity: update_ssr's mcssr->nav_ssr copy (the realtime copy
+/// lives in mrtk-rtksvr decode.rs; post streaming shares the semantics)
+fn mcssr_to_nav_ssr(src: &mrtk_rcv::mcssr::Ssr) -> mrtk_nav::has::Ssr {
+    let mut dst = mrtk_nav::has::Ssr {
+        t0: src.t0,
+        udi: src.udi,
+        iod: src.iod,
+        iode: src.iode,
+        deph: src.deph,
+        ddeph: src.ddeph,
+        dclk: src.dclk,
+        ura: src.ura,
+        update: src.update as u8,
+        ..Default::default()
+    };
+    for k in 0..mrtk_nav::has::MAXCODE {
+        dst.cbias[k] = src.cbias[k];
+        dst.pbias[k] = src.pbias[k] as f64;
+        dst.vcbias[k] = src.vcbias[k];
+        dst.vpbias[k] = src.vpbias[k];
+        dst.discnt[k] = src.discnt[k];
+    }
+    dst
+}
+
+/// fidelity: update_qzssl6e — pump L6E frames until the frame clock reaches
+/// the epoch, syncing consistent updates into the shared correction table.
+/// Unlike realtime update_ssr there is no broadcast-IODE gate here, exactly
+/// as upstream post.
+fn update_qzssl6e(
+    time: Gtime,
+    inp: &mut mrtk_rcv::mcssr::L6eInput,
+    reader: &mut std::io::BufReader<std::fs::File>,
+    nav_ssr: &mut [mrtk_nav::has::Ssr],
+) {
+    while inp.mc.gt.timediff(&time) < 1e-3 {
+        for i in 0..inp.ssr.len().min(nav_ssr.len()) {
+            if inp.ssr[i].update == 0
+                || inp.ssr[i].iod[0] != inp.ssr[i].iod[1]
+                || time.timediff(&inp.ssr[i].t0[0]) < -1e-3
+            {
+                continue;
+            }
+            nav_ssr[i] = mcssr_to_nav_ssr(&inp.ssr[i]);
+            inp.ssr[i].update = 0;
+        }
+        if mrtk_rcv::mcssr::input_qzssl6ef(inp, reader) < -1 {
+            break;
+        }
+    }
+}
+
+/// fidelity: the broadcast+SSR branch of the postpos PPP pass — per-epoch
+/// L6E correction streaming (update_qzssl6e), satposs_ssr positions and the
+/// persistent ppp filter, mirroring the realtime rtkpos_ppp driver whose
+/// display parity is proven on the LG290P lane. The precise-products driver
+/// above remains the sp3/clk lane.
+fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> {
+    use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
+    let obs = &inputs.obs;
+    let nav = &inputs.nav;
+    let bounded = ts.sec != 0 && te.sec != 0;
+    let mut epochs: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
+    for o in obs {
+        if o.rcv != 1 && o.rcv != 0 {
+            continue;
+        }
+        if bounded && (o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005) {
+            continue;
+        }
+        if let Some((sys, _)) = satno2sysprn(o.sat) {
+            let bit = match sys {
+                NavSys::Gps => 0x01,
+                NavSys::Glo => 0x04,
+                NavSys::Gal => 0x08,
+                NavSys::Qzs => 0x10,
+                NavSys::Cmp => 0x20,
+                _ => 0,
+            };
+            if bit & pop.navsys == 0 {
+                continue;
+            }
+        }
+        epochs
+            .entry((o.time.sec, (o.time.frac * 1e6) as i64))
+            .or_default()
+            .push(o);
+    }
+    let Some(l6e_path) = inputs.l6e_file.clone() else {
+        return Vec::new();
+    };
+    let Ok(file) = std::fs::File::open(&l6e_path) else {
+        eprintln!("qzssl6e file open error: {l6e_path}");
+        return Vec::new();
+    };
+    let mut reader = std::io::BufReader::new(file);
+    /* fidelity adaptation: upstream seeds the mcssr week reference from cpu
+    time inside adjweek; postprocessing of archive data seeds deterministically
+    from the first observation epoch, which is within the same half-week
+    rollover window for any same-week dataset */
+    let mut inp = mrtk_rcv::mcssr::L6eInput::default();
+    if let Some((_, first)) = epochs.iter().next() {
+        if let Some(o0) = first.first() {
+            mrtk_rcv::mcssr::init_mcssr(&mut inp.mc, o0.time);
+        }
+    }
+    let mut nav_ssr = vec![mrtk_nav::has::Ssr::default(); mrtk_ppp::ppp::MAXSAT];
+
+    let reference = if pop.sateph == 4 {
+        mrtk_models::ssrpos::SsrReference::Com
+    } else {
+        mrtk_models::ssrpos::SsrReference::Apc
+    };
+    let nf = pop.nf.clamp(1, 2) as usize;
+    let mut ppp = Ppp::new(PppOptions {
+        elmin: pop.elmin,
+        err: pop.err,
+        eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
+        uraratio: pop.uraratio,
+        thresar: [pop.thresar[0], pop.thresar[1]],
+        elmaskar: pop.elmaskar,
+        ar: pop.modear >= 1,
+        ionocorr: pop.ionocorr != 0,
+        pppopt: pop.pppopt.clone(),
+        sateph: pop.sateph,
+        thresdop: pop.thresdop,
+        correction: pop.correction,
+        semicodeless_fact: pop.semicodeless_fact,
+        ..PppOptions::default()
+    });
+    for b in &inputs.bia {
+        let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
+        if b.code1[0] == b'C' {
+            ppp.osb_code.push((b.sat, b.code1, bm));
+        } else if b.code1[0] == b'L' {
+            ppp.osb_phase.push((b.sat, b.code1, bm));
+        }
+    }
+    let opt = SppOptions::default();
+    let mut out = Vec::new();
+    let mut first = true;
+    for ep in epochs.values() {
+        let time = ep[0].time;
+        update_qzssl6e(time, &mut inp, &mut reader, &mut nav_ssr);
+        let cands: Vec<_> = ep
+            .iter()
+            .filter(|o| o.sat >= 1 && (o.sat as usize) <= mrtk_ppp::ppp::MAXSAT)
+            .copied()
+            .collect();
+        if cands.len() < 4 {
+            continue;
+        }
+        let mut ppp_obs: Vec<&mrtk_io::rinex_obs::Obs> = Vec::new();
+        let mut rs = Vec::new();
+        let mut vels = Vec::new();
+        let mut dts = Vec::new();
+        let mut var_rs = Vec::new();
+        for o in &cands {
+            let idx = (o.sat - 1) as usize;
+            let pos = mrtk_models::ssrpos::satposs_ssr(
+                time,
+                o.time,
+                o.sat,
+                &o.p,
+                nav,
+                &nav_ssr[idx],
+                reference,
+                None,
+                Some(&pop.sigplan),
+            );
+            ppp_obs.push(*o);
+            if !pos.ok {
+                rs.push([0.0; 3]);
+                vels.push([0.0; 3]);
+                dts.push(0.0);
+                var_rs.push(0.0);
+            } else {
+                rs.push([pos.rs[0], pos.rs[1], pos.rs[2]]);
+                vels.push([pos.rs[3], pos.rs[4], pos.rs[5]]);
+                dts.push(pos.dts[0]);
+                var_rs.push(pos.var);
+            }
+        }
+        /* SPP seed: plain broadcast pntpos. upstream seeds through the
+        SSR-informed chain — first-slice gap registered in ledger; the seed
+        only shifts convergence, not steady state */
+        let mut spobs: Vec<SppObs> = Vec::new();
+        for (i, o) in ppp_obs.iter().enumerate() {
+            if o.p[0] == 0.0 || rs[i] == [0.0; 3] {
+                continue;
+            }
+            let Some((sys, _)) = satno2sysprn(o.sat) else {
+                continue;
+            };
+            spobs.push(SppObs {
+                time: o.time,
+                sat: o.sat,
+                sys,
+                p: o.p[0],
+                code: unpack_obscode(o.code[0]),
+                code2: unpack_obscode(o.code[1]),
+                p2: o.p[1],
+                snr: o.snr[0],
+                l: o.l[0],
+                d: o.d[0],
+                lli: o.lli[0],
+            });
+        }
+        let dbg = std::env::var("POSTDBG").is_ok();
+        let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
+            if dbg {
+                eprintln!("dbg: spp fail cands={} spobs={}", cands.len(), spobs.len());
+            }
+            continue;
+        };
+        if dbg {
+            eprintln!(
+                "dbg: spp ok rr={:.1} spobs={} ssr0upd={}",
+                spp.rr[0],
+                spobs.len(),
+                nav_ssr[0].update
+            );
+        }
+        let rr0 = spp.rr;
+        let dtr = spp.dtr;
+        for g in &nav.geph {
+            if g.sat > 0 && (g.sat as usize) <= mrtk_ppp::ppp::MAXSAT {
+                ppp.glo_fcn[(g.sat - 1) as usize] = g.frq + 8;
+            }
+        }
+        if first {
+            ppp.tt = 0.0;
+            first = false;
+        }
+        if std::env::var("POSTDBG").is_ok() {
+            let npos = rs.iter().filter(|r| **r != [0.0; 3]).count();
+            eprintln!("dbg: epoch npos={}/{}", npos, rs.len());
+        }
+        if let Some((rr, q)) = ppp_epoch(
+            &mut ppp,
+            time,
+            &ppp_obs,
+            &rs,
+            &vels,
+            &dts,
+            &var_rs,
+            &[rr0[0], rr0[1], rr0[2]],
+            &dtr,
+            None,
+            Some(&nav_ssr),
+        ) {
+            let mut ns = 0i32;
+            for o in &ppp_obs {
+                let si = (o.sat - 1) as usize;
+                if si >= ppp.ssat.len() {
+                    continue;
+                }
+                if ppp.ssat[si].vsat.iter().take(nf).any(|&v| v != 0) {
+                    ns += 1;
+                }
+            }
+            out.push(Sol {
+                time,
+                rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
+                qr: [0.0; 6],
+                stat: q as i32,
+                ns,
+                age: 0.0,
+                ratio: 0.0,
+                refid: 0,
+            });
+        }
+    }
+    out
+}
+
 /// fidelity: postpos — returns 0 on success, <0 on error
 #[allow(clippy::too_many_arguments)] // fidelity: upstream postpos takes 13 args
 pub fn postpos(
@@ -773,6 +1062,9 @@ pub fn postpos(
     };
     let tss = tunit * (sow / tunit).floor();
     let read = read_inputs(infile, rov, base);
+    if std::env::var("POSTDBG").is_ok() {
+        eprintln!("dbg: read_inputs ok={}", read.is_some());
+    }
     let Some(inputs) = read else { return -1 };
     let obs = &inputs.obs;
     let nav = &inputs.nav;
@@ -838,8 +1130,20 @@ pub fn postpos(
         if ue.timediff(&us) < 0.0 {
             continue;
         }
+        if std::env::var("POSTDBG").is_ok() {
+            eprintln!(
+                "dbg: mode={} l6e={:?} nobs={}",
+                popt.mode,
+                inputs.l6e_file.is_some(),
+                inputs.obs.len()
+            );
+        }
         let sols = if (5..=7).contains(&popt.mode) {
-            procpos_ppp(&inputs, us, ue, popt)
+            if inputs.l6e_file.is_some() {
+                procpos_ppp_ssr(&inputs, us, ue, popt)
+            } else {
+                procpos_ppp(&inputs, us, ue, popt)
+            }
         } else if popt.mode == 0 {
             procpos_single(
                 obs,
