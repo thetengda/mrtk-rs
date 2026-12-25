@@ -12,7 +12,7 @@ use mrtk_core::time::Gtime;
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sig::satno2sysprn;
-use mrtk_io::sigplan::obs2code;
+use mrtk_io::sigplan::{obs2code, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
 use mrtk_io::NavSys;
 use mrtk_opt::types::{FilOpt, PrcOpt};
 use mrtk_spp::{pntpos_with_init, SppObs, SppOptions};
@@ -27,6 +27,18 @@ fn unpack_obscode(packed: u16) -> u8 {
     }
     let bytes = [(packed >> 8) as u8, packed as u8];
     std::str::from_utf8(&bytes).map(obs2code).unwrap_or(0)
+}
+
+fn navsys_bits(sys: NavSys) -> u32 {
+    match sys {
+        NavSys::Gps => SYS_GPS,
+        NavSys::Glo => SYS_GLO,
+        NavSys::Gal => SYS_GAL,
+        NavSys::Qzs => SYS_QZS,
+        NavSys::Cmp => SYS_CMP,
+        NavSys::Irn => SYS_IRN,
+        NavSys::Sbs => SYS_SBS,
+    }
 }
 
 /// reppath %-keyword expansion — fidelity: mrtk_misc.c reppath (%r rover %b base)
@@ -130,6 +142,8 @@ pub struct Inputs {
     pub l6e_file: Option<String>,
     /// ERP table from file-eopfile — fidelity: navs.erp loaded before readobsnav
     pub erp: Option<mrtk_io::erp::Erp>,
+    /// satellite antenna PCVs selected from file-satantfile at the processing epoch
+    pub satpcv: Vec<Option<mrtk_models::antenna::Pcv>>,
 }
 
 fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
@@ -254,6 +268,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
         bia,
         l6e_file,
         erp,
+        satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
     })
 }
 
@@ -460,7 +475,7 @@ fn procpos_rtk(
 /// ppp filter. driver pattern ported from crates/mrtk-ppp/examples/pppseries.rs
 fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> {
     use mrtk_core::coord::CLIGHT;
-    use mrtk_nav::peph::{peph2pos, Peph};
+    use mrtk_nav::peph::Peph;
     use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
     use mrtk_spp::{pntpos_ext, SatData};
     use std::collections::BTreeMap;
@@ -613,7 +628,26 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                         .map_or(empty_clk.as_slice(), std::vec::Vec::as_slice),
                 )
             };
-            let Some((rs6, dts2, var)) = peph2pos(t_tx, pe, pc) else {
+            let (sys, _) = satno2sysprn(o.sat).unwrap_or((NavSys::Gps, 0));
+            let default_pcv;
+            let pcv = if let Some(found) = inputs
+                .satpcv
+                .get(o.sat as usize - 1)
+                .and_then(|v| v.as_ref())
+            {
+                found
+            } else {
+                default_pcv = mrtk_models::antenna::Pcv::default();
+                &default_pcv
+            };
+            let Some((rs6, dts2, var)) = mrtk_models::satant::peph2pos_apc(
+                t_tx,
+                pe,
+                pc,
+                navsys_bits(sys),
+                pcv,
+                Some(&pop.sigplan),
+            ) else {
                 continue;
             };
             rs.push([rs6[0], rs6[1], rs6[2]]);
@@ -1190,6 +1224,17 @@ pub fn postpos(
     let mut read = read_inputs(infile, rov, base);
     if let Some(inp) = &mut read {
         inp.erp = read_erp_file(fopt, rov, base);
+        if !fopt.satantp.is_empty() {
+            let time = if ts.sec != 0 {
+                ts
+            } else {
+                inp.obs.first().map(|o| o.time).unwrap_or_default()
+            };
+            let path = reppath(&fopt.satantp, rov, base);
+            if let Ok(pcvs) = mrtk_models::antenna::readsap(Path::new(&path), time) {
+                inp.satpcv = pcvs;
+            }
+        }
     }
     if std::env::var("POSTDBG").is_ok() {
         eprintln!("dbg: read_inputs ok={}", read.is_some());

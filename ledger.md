@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos satellite APC wiring（12-25——task164落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos openses/setpcv` + `satpos EPHOPT_PREC`固定`peph2pos(...,opt=1)`。
+- 实现内容：`postpos`读取`file-satantp`并用`readsap`按处理起始/首观测时刻选择satellite PCV；PPP precise lane改用`peph2pos_apc`，无PCV时以zero-PCV保持upstream `pcv0`等价行为。`read_inputs`现在携带MAXSAT-indexed satellite PCV表。
+- oracle/证据：APC数值kernel本身已有task156 upstream C oracle；本刀是consumer wiring，验证无PCV/默认测试路径不回归。初次clippy暴露Rust exhaustive `NavSys`不可达wildcard并已修正。
+- 边界：upstream `posopt[0]`打开后的per-frequency satellite PCO/PCV measurement correction（`sat_pco`+`satantpcv`进入`corr_meas`）仍未接入；receiver antenna `file-rcvantp/pcvr`也未接入。GLO per-satellite FDMA frequency未显式传入，但G1/G2 channel scaling比例相同使IF系数数值不变。`readsap`选择处理起始/首观测时刻，尚未逐tu unit/epoch重选。`pppseries` probe lane未接入APC。
+- 验证：`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed、`cargo test -p mrtk-models` 13 suites / 25 passed / 0 failed、`cargo test -p mrtk-ppp` 11 suites / 58 passed / 0 failed、post lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## CLK interior gap detection（12-25——task163落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c pephclk/peph2pos`。
 - 实现内容：flat per-sat CLK rows在内部插值分支检测规则产品中的缺测洞：bracketing spacing超过最小正spacing约1.5倍时返回失败，不再跨洞线性插值；端点分支保持upstream只取有效端点的行为，因此gap右边界exact epoch仍可成功，同时`time+1ms`检查保护左边界/内部。
