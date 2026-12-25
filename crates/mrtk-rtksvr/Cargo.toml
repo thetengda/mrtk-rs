@@ -18,3 +18,7 @@ mrtk-spp = { path = "../mrtk-spp" }
 mrtk-ppprtk = { path = "../mrtk-ppprtk" }
 mrtk-ppp = { path = "../mrtk-ppp" }
 mrtk-models = { path = "../mrtk-models" }
+
+[dev-dependencies]
+flate2 = "1"
+sha2 = "0.10"

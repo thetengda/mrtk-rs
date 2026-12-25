@@ -1,0 +1,52 @@
+Rust rtkrcv_rt_clas_rtcm3 execution evidence
+date: 2026-12-24
+lane: crates/mrtk-rtksvr/tests/golden_rtksvr_clas_rtcm3_utest.rs, ignored full-hour release matrix
+
+final full-hour run:
+- command: cargo test -p mrtk-rtksvr --test golden_rtksvr_clas_rtcm3_utest --release -- --ignored --nocapture
+- result: PASS in 375.23 s; child lane PASS in 375.22 s
+- output retained during the run: /tmp/mrtk-rs-clas239-rtcm3-1130052-1798156152235487357.nmea
+- output lines=7190 bytes=607569 sha256=197129aa1ab590d5fa4aaf10ad11eb93ab98a5a25c39f130f4b77d528cd7e5a7 (volatile noncanonical run artifact; upstream writes additional GSA/GSV lines, so whole-file byte/line equality is out of scope)
+- official matrix summary: rows=3595; evaluated=3595; abs p68=0.03109m p95=0.04652m fix=98.83% max=1.924m
+- these displayed absolute metrics match the captured upstream rtcm3 oracle exactly; upstream oracle had rows=3595, fix=98.83%, p68=0.03109m, p95=0.04652m, max=1.924m
+
+red-green root causes fixed in this lane:
+1. RTCM decoder signal-plan propagation
+   - red seam: rtksvrstart_propagates_clas_signal_plan_to_rtcm_decoder saw QZSS slot layout [1,5,2,6] instead of CLAS [1,2,5,6]
+   - upstream evidence: rtksvrstart copies prcopt.sigplan into raw[i].nav.sigplan and rtcm[i].nav.sigplan; Rust had copied neither the CLAS frequency layout nor qzs_l1_claslib into the RTCM decoder
+   - effect on the full hour before later fixes: abs max 2.365m -> 2.146m, abs p68 0.04280m -> 0.03152m, quality 3595/3595 exact, nsat mismatch 1 -> 0, correction-age mismatch 2 -> 1
+2. CLAS QZSS L1 signal-priority propagation
+   - compile-red seam: qzs_l1_claslib did not exist on the RTCM decoder signal plan
+   - real wire regression: first 1117 MSM7 message of the upstream-generated artifact must select L1C into primary slot 0 under CLAS and leave L1X in the extended slot; receiver-native ordering selects L1X instead
+   - direct decoded-observation check after the fix: upstream C probe and Rust decoder rows for the first three epochs are textually identical for satellite/code/P/L/D/SNR/LLI across GPS, Galileo, and QZSS rows (temporary probes only, not committed)
+3. upstream obsd_t float Doppler storage
+   - runtime red: unquantized decode produced -251.33993840498815 where upstream float storage produces -251.33993530273438
+   - fix: RTCM MSM Doppler is f32-quantized at decode even though the Rust container keeps f64 lanes
+   - effect: final RMC speed field is 3595/3595 exact against the upstream oracle
+
+final direct upstream/Rust comparison, keyed by RMC/GGA timestamps:
+- GGA rows common 3595/3595; ordered exact rows 3572/3595
+- RMC rows common 3595/3595; ordered exact rows 3575/3595
+- quality 3595/3595 exact; nsat 3595/3595 exact; refid 3595/3595 exact; RMC speed 3595/3595 exact
+- correction age 3593/3595 exact; the only differences are opposite-direction one-epoch arrival phases:
+  * 162122 upstream 5.0 vs Rust 0.0
+  * 164717 upstream 0.0 vs Rust 5.0
+- both-fixed position residual over 3553 common fixed epochs: mean horizontal 0.244755 mm, mean3d 0.245744 mm, max horizontal 0.367522 m at 164717, max3d 0.367752 m
+- outside +/-90 s of those two correction-boundary epochs: mean horizontal 0.006949 mm, mean3d 0.007263 mm, max horizontal/max3d 0.011132 m
+- the residual is therefore concentrated in short filter transients after correction-arrival phase differences, not in ordinary measurement or solution arithmetic
+
+correction time-base diagnosis:
+- upstream timeget/timeset is wall-clock plus an offset, not a deterministic virtual clock; x10 realtime file replay is host-scheduler dependent
+- the two remaining age differences have opposite signs, so they are not a systematic one-epoch offset in either implementation
+- no upstream algorithmic root cause is proven beyond the realtime byte-arrival race at correction-update boundaries; this lane must not be represented as scheduler parity
+- this is the same open boundary class as rt_clas 161742 and sf1gap catch-up transitions, but the rtcm3 evidence strengthens the wall-clock race interpretation
+
+baseline progression evidence:
+- pre-fix full hour: official PASS; abs p68=0.04280m p95=0.06638m max=2.365m; upstream/Rust both-fixed mean horizontal 0.952674m, max horizontal 4.387763m at 160117, nsat mismatch 1, age mismatch 2
+- slot-layout-only intermediate: official PASS; abs p68=0.03152m p95=0.04682m max=2.146m; both-fixed mean horizontal 0.197745m, max horizontal 1.975403m at 164437, nsat mismatch 0, age mismatch 1
+- final after qzs_l1_claslib + Doppler fixes: official metrics match upstream display exactly; RMC speed fully exact; residuals reduced as above
+
+scope qualifiers:
+- RTCM3 encoder and mrtk relay are not ported; the input artifact is upstream-generated and hash-locked
+- upstream extended NMEA GSA/GSV output is absent in Rust, so comparisons key primary RMC/GGA rows only
+- detailed .stat output and satellite-usage gates remain outside this lane

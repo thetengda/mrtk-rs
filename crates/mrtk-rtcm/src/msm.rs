@@ -33,6 +33,7 @@ pub const SYS_BD2: i32 = 0x100;
 // observation codes (subset — upstream mrtk_const.h values)
 pub const CODE_NONE: u8 = 0;
 pub const CODE_L1C: u8 = 1;
+pub const CODE_L1X: u8 = 12;
 pub const CODE_L2W: u8 = 20;
 pub const CODE_L5Q: u8 = 25;
 pub const CODE_L7I: u8 = 27;
@@ -49,6 +50,9 @@ pub const MAXFREQ: usize = 7;
 pub struct SigPlan {
     pub freq_num: [[u8; MAXFREQ]; 8],
     pub set: bool,
+    /// fidelity: mrtk_sigplan_t.qzs_l1_claslib — CLAS uses C>S>L>X>Z
+    /// for QZSS L1 instead of the receiver-native L>X>S>C>E order.
+    pub qzs_l1_claslib: bool,
 }
 
 /// fidelity: obsdef default layout (freq_num per slot)
@@ -56,6 +60,7 @@ pub fn sigplan_default() -> SigPlan {
     let mut p = SigPlan {
         freq_num: [[0; MAXFREQ]; 8],
         set: true,
+        qzs_l1_claslib: false,
     };
     p.freq_num[0] = [1, 2, 5, 0, 0, 0, 0]; // GPS L1/L2/L5
     p.freq_num[1] = [1, 2, 0, 0, 0, 0, 0]; // GLO G1/G2
@@ -448,9 +453,20 @@ fn sigindex(sys: i32, code: &[u8], idx: &mut [i32], plan: &SigPlan) {
 /// fidelity: getcodepri — structured priority table lookup (no opt override:
 /// the msm harness passes no -xLnn options); 14 highest .. 1 lowest, 0 = not
 /// in the table. Tables ported from SIG_PRIORITY_TABLE (mrtk_obs.c)
-fn getcodepri(sys: i32, code: u8, _plan: &SigPlan) -> i32 {
+fn getcodepri(sys: i32, code: u8, plan: &SigPlan) -> i32 {
     let freq_num = code2freq_num(sys, code);
     if freq_num <= 0 {
+        return 0;
+    }
+    /* fidelity: upstream CLAS-only QZSS L1 order C>S>L>X>Z. This must stay
+    gated by the run signal plan because MADOCA uses the receiver-native order. */
+    if sys == SYS_QZS && freq_num == 1 && plan.set && plan.qzs_l1_claslib {
+        let plist: &[u8] = &[1, 7, 8, 12, 13];
+        for (i, c) in plist.iter().enumerate() {
+            if *c == code {
+                return 14 - i as i32;
+            }
+        }
         return 0;
     }
     let plist: &[u8] = match (sys, freq_num) {
@@ -705,7 +721,8 @@ pub fn save_msm_obs(
                 }
                 if let (Some(rr), Some(rrf)) = (rr, rrf) {
                     if rrf[j] > -1e12 {
-                        rtcm.obs.data[index as usize].d[slot] = -(rr[i] + rrf[j]) * f / CLIGHT;
+                        rtcm.obs.data[index as usize].d[slot] =
+                            f64::from((-(rr[i] + rrf[j]) * f / CLIGHT) as f32);
                     }
                 }
                 let slip = lossoflock(&mut rtcm.lock, sat, slot, lock[j]);

@@ -108,6 +108,16 @@ impl RtkSvr {
             self.l6e[i] = mrtk_rcv::mcssr::L6eInput::default();
             self.configure_raw_signal_options(i);
             mrtk_rtcm::rtcm::init_rtcm(&mut self.rtcm[i]);
+            /* fidelity: rtksvrstart copies the run signal plan into every
+            RTCM decoder (upstream rtcm[i].nav.sigplan). Without this an RTCM
+            rover uses receiver-default slots while the PPP-RTK solver uses the
+            CLAS layout, swapping QZSS L2/L5 and Galileo E5a/E5b rows or
+            selecting receiver-native QZSS L1X instead of CLAS L1C. */
+            if prcopt.sigplan.set {
+                self.rtcm[i].sigplan.freq_num = prcopt.sigplan.freq_num;
+                self.rtcm[i].sigplan.set = true;
+                self.rtcm[i].sigplan.qzs_l1_claslib = prcopt.sigplan.qzs_l1_claslib;
+            }
         }
         for i in 0..2 {
             self.sbuf[i] = vec![0u8; self.buffsize as usize];

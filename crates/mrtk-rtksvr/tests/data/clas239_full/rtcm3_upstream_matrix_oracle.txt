@@ -1,0 +1,34 @@
+upstream rtkrcv_rt_clas_rtcm3 oracle
+date: 2026-12-24
+upstream: /home/ubuntu/repos/MRTKLIB commit 62f07aa build tree
+command: ctest --test-dir /home/ubuntu/repos/MRTKLIB/build -R '^(claslib_setup|rtkrcv_rt_clas_rtcm3_setup|rtkrcv_rt_clas_rtcm3|rtkrcv_rt_clas_rtcm3_abs_check|claslib_cleanup)$' --output-on-failure
+result: 5/5 PASS in 376.62 s wall time; rtkrcv_rt_clas_rtcm3 itself PASS in 371.08 s
+
+upstream fixture-generation semantics:
+- scripts/tests/make_clas_rtcm3_rover.py runs upstream `mrtk relay -in file://0627239Q.bnx#binex -out file://0627239Q.rtcm3#rtcm3 -msg 1077,1097,1117,1019,1046,1044`
+- the generated rover carries MSM7 GPS/Galileo/QZSS plus GPS/QZSS/Galileo ephemerides
+- the .tag is written on the BINEX master timeline: same header time/tick_f; each message is released at its MSM epoch, non-MSM messages at the latest MSM epoch, with one final tail record
+- upstream issue #365 semantics: an RTCM3 rover advances rtcm[0].time while raw[0].time stays at the start time; CLAS L6 rate limiting must use the format-selected rover clock, not raw[0].time unconditionally
+
+persistent Rust fixture artifacts:
+- compressed rover: crates/mrtk-rtksvr/tests/data/clas239_full/0627239Q.rtcm3.gz (gzip sha256 840e46edcb4bd9202520367c4fef26f6760a9f7553b29dea7a5d53e334a57c77)
+- decompressed rover sha256=3f5f7431744df208f882a43fbd4ef9d841415f328c764d97d6d5d4d5c72708fc bytes=2922917
+- rover tag: crates/mrtk-rtksvr/tests/data/clas239_full/0627239Q.rtcm3.tag sha256=170197cb835be49454706b1c54472b4b5cfa411c33d1b493fcc9f6eed212b9ae bytes=87980
+- message counts: 3599 each of 1077/1097/1117; 14x1019; 8x1044; 168x1046; total 10987 messages; final byte offset exactly consumes the file
+- tag records: 10988 records, 3600 unique ticks, monotonic ticks/positions, final record (3599000,2922917)
+
+upstream output artifact:
+path during oracle run: /home/ubuntu/repos/MRTKLIB/build/out_rtkrcv_rt_clas_rtcm3.nmea
+persistent compressed copy: crates/mrtk-rtksvr/tests/data/clas239_full/upstream_rtcm3_x10.nmea.gz (gzip sha256 a32ee39072f62cdbe476988f2da7c634d5a80cb7b41c107e843bfa5c75377bb0)
+lines=35889 bytes=2325657 sha256=67d3131c9023bf6d8f2cd56d2ee95b18dc59685ec9d6fcdd278da0aed73abe75
+GGA rows=3595
+
+upstream official gates:
+- line-count gate: reference 3599 rows -> threshold 3239. NOTE: upstream shell arithmetic is $((3599*90/100))=3239 in the generic script, while the Rust harness follows the same shell arithmetic; do not confuse this with the abs min-epochs gate 3240
+- compare_nmea_abs: epochs=3595; fix rate 98.83%; 2D 1sigma 0.03109 m; 2D 95% 0.04652 m; max-error gate PASS at 1.924 m; RESULT PASS
+- quality distribution in the captured output: 3553 Fixed, 37 Single, 5 Float among 3595 GGA rows
+
+scope/boundary:
+- the output artifact includes upstream extended NMEA GSA/GSV; Rust currently writes only RMC/GGA primary output, so direct comparison must key RMC/GGA rows rather than whole-file byte equality
+- the official matrix proves RTCM-rover correction time-base behavior and absolute positioning quality, not by itself bitwise scheduler parity
+- the upstream-generated RTCM3 artifact is treated as input oracle; this task does not port the RTCM3 encoder or `mrtk relay`

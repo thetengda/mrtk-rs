@@ -20,8 +20,15 @@
 
 ## 我方现状（12-24 校正）
 - mrtk-rtksvr 已非骨架：time-tag file replay、多流同步、server-thread 输入 decode、SBF/BINEX/RTCM 导航与观测消费、realtime SPP/PPP/PPP-RTK persistent shell、CLAS/MADOCA correction ingress 与 NMEA RMC/GGA primary output 已落地
-- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（quality/nsat/RMC speed 3595/3595 exact，early transient display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）、`rtkrcv_rt_clas_sf1gap` full-hour official matrix PASS（3 events/0 failed；164130-164207 catch-up transition 是 scheduling boundary）
+- 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（quality/nsat/RMC speed 3595/3595 exact，early transient display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）、`rtkrcv_rt_clas_sf1gap` full-hour official matrix PASS（3 events/0 failed；164130-164207 catch-up transition 是 scheduling boundary）、`rtkrcv_rt_clas_rtcm3` full-hour official matrix PASS（official absolute display metrics 与 upstream 相同；quality/nsat/refid/RMC speed 3595/3595 exact，GGA ordered exact 3572/3595/RMC 3575/3595；162122/164717 相反方向 correction-age boundary）
 - 主要缺口转为输出管理（`.stat`/extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
+
+
+**rtcm3 integration matrix 状态（12-24 落地）**：
+- upstream-generated `0627239Q.rtcm3/.tag` 与 compressed upstream output oracle 已 hash-lock 入库；fixture unit coverage 固定 message counts/tag monotonicity/hash，full-hour lane 用 separate child process 复现 upstream x10 official line-count+F5 absolute gates
+- Rust full-hour PASS in 375.23s：3595 rows，abs p68 0.03109m/p95 0.04652m/fix 98.83%/max 1.924m，与 captured upstream oracle display 完全相同；执行证据在 `crates/mrtk-rtksvr/tests/data/clas239_full/rtcm3_matrix_execution_2026-12-24.txt`
+- 三个真实 fidelity 根因已红绿修复：RTCM decoder signal-plan propagation（QZSS L2/L5、Galileo E5a/E5b slot swap）、CLAS `qzs_l1_claslib` signal priority（QZSS L1C vs L1X）、upstream `obsd_t.D` float quantization（RMC speed）。修复后 upstream/Rust first-three-epoch decoded observations 在 probe display 文本上逐行一致
+- direct comparison：quality/nsat/refid/RMC speed 3595/3595 exact；correction age 3593/3595 exact（162122 与 164717 相反方向）；both-fixed mean horizontal 0.244755mm，max 0.367522m at 164717，离开两处 boundary +/-90s 后 mean horizontal 0.006949mm。残余属 wall-clock byte-arrival race 类 scheduling boundary，不能声称 scheduler parity
 
 ## 分期实施
 
@@ -483,7 +490,7 @@
 验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据
 
 ### P4——55-test integration matrix+判据对齐
-逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 与 `rtkrcv_rt_clas_sf1gap` 已落地）→rtcm3/empty/dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再用 `.stat` 补 sat_usage gates
+逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas`、`rtkrcv_rt_clas_sf1gap` 与 `rtkrcv_rt_clas_rtcm3` 已落地）→empty/dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再用 `.stat` 补 sat_usage gates
 
 ## 风险与纪律
 - wall-clock pacing 测试对宿主负载敏感（upstream 自身 flaky——文档明判）——判据复现须容忍时序噪声

@@ -1,5 +1,14 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime rt_clas_rtcm3 integration matrix + RTCM measurement fidelity（12-24——task85落地）
+
+- upstream 语义/基线：`rtkrcv_rt_clas_rtcm3` 先用 `make_clas_rtcm3_rover.py`/`mrtk relay` 把 0627239Q.bnx 转为 MSM7 RTCM3 rover，再按 x10 time-tag replay 跑 CLAS L6；upstream commit `62f07aa` 5/5 PASS，输出 3595 GGA rows，official abs p68 0.03109m/p95 0.04652m/fix 98.83%/max 1.924m。fixture/tag/message counts/hash 与 compressed upstream output oracle 入库在 `crates/mrtk-rtksvr/tests/data/clas239_full/rtcm3_upstream_matrix_oracle.txt`
+- Rust harness：`golden_rtksvr_clas_rtcm3_utest.rs` hash-lock upstream-generated rover/tag，复现 line-count+F5 absolute aggregate gates，ignored full-hour lane 用 separate child process 隔离 process-global/non-reentrant replay clock。Rust execution PASS in 375.23s，official matrix metrics与 upstream display 完全相同；执行证据入库 `rtcm3_matrix_execution_2026-12-24.txt`
+- 三个真实 fidelity 根因红绿修复：① `rtksvrstart` 未把 CLAS signal plan 传播到 RTCM decoder，导致 QZSS L2/L5 与 Galileo E5a/E5b slot swap；② 未传播 `qzs_l1_claslib`，QZSS L1 在 CLAS 下误选 L1X 而非 L1C；③ upstream `obsd_t.D` 是 float，RTCM MSM Doppler 必须 f32-quantize。修复后 upstream C/Rust decoder first-three-epoch rows display 文本一致，full-hour quality/nsat/refid/RMC speed 全部 3595/3595 exact
+- direct comparison：GGA ordered exact 3572/3595、RMC ordered exact 3575/3595；correction age 3593/3595 exact，仅剩 162122 upstream5/Rust0 与 164717 upstream0/Rust5 两个相反方向 one-epoch boundary。both-fixed mean horizontal 0.244755mm/mean3d 0.245744mm；max horizontal 0.367522m at164717。离开两处 boundary +/-90s 后 mean horizontal 0.006949mm/mean3d 0.007263mm，说明残余是 correction-arrival phase 触发的短 filter transient
+- scheduling boundary 定罪边界：upstream `timeget/timeset` 是 wall-clock+offset 而非 deterministic virtual clock；两个 age mismatch 方向相反，不是系统性 one-epoch offset。当前证据支持 x10 realtime byte-arrival race 解释，但没有完成 byte pacing+bank arrival trace，不能声称 scheduler parity；该边界继续留在 TASKS item11
+- scope：RTCM3 encoder/`mrtk relay` 未移植；upstream extended GSA/GSV 未落地，因此只比较 RMC/GGA primary rows；`.stat` output 与 satellite-usage gates 仍属后续 output-management/integration-matrix 工作
+
 ## realtime rt_clas_sf1gap integration matrix（12-24——task84落地）
 
 - upstream 语义/基线：`rtkrcv_rt_clas_sf1gap` 用 `make_clas_sf1_gap.py` 把 2019239Q.l6 中 PRN193、ST1 TOW 230400 起每 300s 的 5 个连续 250-byte L6 frames 原地清零（12 组，文件长度和 `.tag` 不变），rover/correction replay 都改 `::T::+2400::x10`；upstream `+start` 不跳过前 2400s 字节，而是平移 replay tick，因此开头发生 catch-up burst。upstream commit `62f07aa` 5/5 PASS（rtkrcv lane 131.79s），输出 3594 GGA，official line gate 2700 PASS，`check_clas_sf1_gap` 3 events/0 failed/max single+missing 0。baseline、hash 与压缩输出入库在 `crates/mrtk-rtksvr/tests/data/clas239_full/sf1gap_upstream_matrix_oracle.txt`

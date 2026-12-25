@@ -491,3 +491,72 @@ fn golden_lg290p_msm7_multisystem_epoch() {
     assert!((g4.d[1] + 1490.771).abs() < 1e-3);
     assert!(row(38).l[0] != 0.0 && row(38).l[1] != 0.0);
 }
+
+/// fidelity: CLAS qzs_l1_claslib selects QZSS L1C before L1X in sigindex;
+/// upstream obsd_t.D is a float, so MSM Doppler storage is f32-quantized even
+/// though the Rust container keeps f64 lanes. The wire bytes are the first
+/// 1117 MSM7 message of the upstream-generated 0627239Q.rtcm3 artifact.
+mod qzs_clas_priority {
+    use mrtk_core::time::Gtime;
+    use mrtk_rtcm::msm::{CODE_L1C, CODE_L1X, NFREQ, SYS_QZS};
+    use mrtk_rtcm::rtcm::{init_rtcm, input_rtcm3, Rtcm};
+
+    const MSM1117_HEX: &str = "d300ca45d00036efb8800000710000000000000020004080ffffbe40bdbe000035dd8513388060019ffc0000847668520485ea8847559b3791c2111cbea9b4470d6740e4bb0efcf8d84c6609ee6c38e771c6600101962f8161ed01778e015e3d07a05c8787e48790fb875325036c850364e70362e20369d6f9c5b079dbf6f9e41579c5bf0000000000000000000000000000000000000000000056d4d5f166e159b6c5985616c63175ce77b67b55794cf291e523ca67a60f4d1e987d3007620ec01d943b174d0e9a1d347a6800108ee6";
+
+    fn message() -> Vec<u8> {
+        (0..MSM1117_HEX.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&MSM1117_HEX[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn decode(claslib: bool) -> Rtcm {
+        let mut dec = Rtcm::default();
+        assert!(init_rtcm(&mut dec));
+        dec.sigplan.freq_num[3] = [1, 2, 5, 6, 0, 0, 0];
+        dec.sigplan.set = true;
+        dec.sigplan.qzs_l1_claslib = claslib;
+        dec.time = Gtime::from_epoch(&[2019.0, 8.0, 27.0, 16.0, 0.0, 0.0]).unwrap();
+        let mut ret = 0;
+        for b in message() {
+            ret = input_rtcm3(&mut dec, b);
+        }
+        assert_eq!(ret, 1);
+        assert!(dec.obs.n > 0);
+        dec
+    }
+
+    fn find_qzs193(dec: &Rtcm) -> usize {
+        (0..dec.obs.n)
+            .find(|&i| dec.obs.data[i].sat == mrtk_rtcm::msm::satno_of(SYS_QZS, 193))
+            .unwrap()
+    }
+
+    #[test]
+    fn claslib_qzss_l1_priority_selects_1c_over_1x() {
+        let default = decode(false);
+        let di = find_qzs193(&default);
+        assert_eq!(default.obs.data[di].code[0], CODE_L1X);
+        let clas = decode(true);
+        let ci = find_qzs193(&clas);
+        assert_eq!(clas.obs.data[ci].code[0], CODE_L1C);
+        assert_eq!(clas.obs.data[ci].code[NFREQ], CODE_L1X);
+        assert!((clas.obs.data[ci].p[0] - 37_300_174.616758).abs() < 0.002);
+        assert!((clas.obs.data[ci].p[NFREQ] - 37_300_174.597772).abs() < 0.002);
+    }
+
+    #[test]
+    fn msm_doppler_storage_is_upstream_float_quantized() {
+        let dec = decode(true);
+        let di = find_qzs193(&dec);
+        for slot in [0, NFREQ] {
+            let d = dec.obs.data[di].d[slot];
+            assert_ne!(d, 0.0);
+            assert_eq!(
+                d,
+                f64::from(d as f32),
+                "slot {slot} Doppler must carry upstream obsd_t float quantization"
+            );
+        }
+    }
+}
