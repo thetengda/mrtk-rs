@@ -112,6 +112,9 @@ pub fn corr_meas_madoca(ssr: &Ssr, sys: NavSys, code: u8, l: f64, p: f64) -> Mad
 
 pub const CORR_BDS_B2B: i32 = 5;
 
+/// fidelity: CORR_SOUTHPAN_PVS(7) — SouthPAN PVS DFMC L5 MT32 fast corrections
+pub const CORR_SOUTHPAN_PVS: i32 = 7;
+
 /// fidelity: corr_meas SSR branch correction-type dispatch. Upstream selects
 /// the bias signal mapping per service: gal-has uses its own valid-flag-aware
 /// selection, bds-b2b uses the B2b signal mapping, everything else (qzs-madoca

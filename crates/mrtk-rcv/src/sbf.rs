@@ -91,8 +91,10 @@ fn gal_satno(prn: i32) -> i32 {
     }
 }
 fn sbs_satno(prn: i32) -> i32 {
+    /* fidelity: canonical band layout — GLO band spans 33-59 (27 slots) and
+    IRN 169-182 precedes SBS, so SBS PRN 120 is sat 183 (prn + 63) */
     if (120..=158).contains(&prn) {
-        32 + 24 + 36 + 10 + 63 + prn - 120 + 1
+        prn + 63
     } else {
         0
     }
@@ -162,6 +164,7 @@ pub struct Raw {
     pub sbs_week: i32,
     pub sbs_tow: i32,
     pub sbs_prn: i32,
+    pub sbs_band: i32,
     pub sbs_msg: [u8; 29],
 }
 
@@ -214,6 +217,7 @@ impl Default for Raw {
             off: [0.0; 256],
             sbs_week: 0,
             sbs_tow: 0,
+            sbs_band: 0,
             sbs_prn: 0,
             sbs_msg: [0; 29],
         }
@@ -898,6 +902,37 @@ fn decode_galrawcnav(raw: &mut Raw) -> i32 {
     13
 }
 
+/// fidelity: decode_georaw — SBF GEORAWL1(4020)/GEORAWL5(4021) SBAS nav frame.
+/// Both blocks carry the 250-bit frame after Viterbi decoding in NAVBits; the
+/// 226 bits without CRC go to raw->sbsmsg. Returns 3 (SBAS message).
+fn decode_georaw(raw: &mut Raw, band: i32) -> i32 {
+    if raw.len < 52 {
+        return -1;
+    }
+    let b = raw.buff;
+    let svid = u1(&b, 14) as i32;
+    let sat = svid2sat(svid);
+    if sat == 0 || mrtk_nav::satpos::satsys(sat).0 != mrtk_nav::satpos::NavSys::Sbs {
+        return -1;
+    }
+    if u1(&b, 14 + 1) == 0 {
+        return 0; /* parity/crc error */
+    }
+    let (week, tow) = raw.time.time2gpst();
+    let mut buff = [0u8; 32];
+    for i in 0..8 {
+        let w = u4(&b, 14 + 6 + 4 * i);
+        setbitu(&mut buff, 32 * i, 32, w);
+    }
+    raw.sbs_msg[..29].copy_from_slice(&buff[..29]);
+    raw.sbs_msg[28] &= 0xC0;
+    raw.sbs_prn = mrtk_nav::satpos::satsys(sat).1;
+    raw.sbs_band = band;
+    raw.sbs_week = week;
+    raw.sbs_tow = tow as i32;
+    3
+}
+
 /// fidelity: decode_bdsrawb2b — SBF BDSRAWB2B(4242) stages a 486-bit PPP-B2b
 /// message. The first 16 NAVBits words joined MSB-first hold PRN(6)+reserved(6)
 /// then the 486-bit message (MesType(6)+data(456)+CRC-24Q(24)), so the message
@@ -1138,6 +1173,8 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
         4066 => decode_rawca(raw, SYS_QZS),
         4081 => decode_bdsnav(raw),
         5891 => decode_gpsnav(raw),
+        4020 => decode_georaw(raw, 0),
+        4021 => decode_georaw(raw, 1),
         4022 => decode_galrawfnav(raw),
         4023 => decode_galrawinav(raw),
         4024 => decode_galrawcnav(raw),

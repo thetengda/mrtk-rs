@@ -1,0 +1,8 @@
+upstream oracle: MRTKLIB 62f07aa `mrtk run -s` replay of G5P3296u.sbf at x20 with
+rtkrcv_pvs.template.toml (southpan-pvs correction, GPS+Galileo, solution_status off),
+captured 2026-12-25.
+3498 solution epochs, all Q=6; mean dENU vs CR-G5 REF [-0.120 -0.017 +0.183] over the
+last 20 minutes (horiz 0.121 m, 3d 0.219 m — inside the upstream 0.30/0.60 gates).
+Reference antenna ECEF: [-3961905.1685, 3348992.7560, 3698212.4291].
+The G5P3296u.sbf/tag payloads are byte-identical copies of the rtksvr_b2b fixture
+(git dedups the blobs); the atx is the shared igs14_L5copy.atx copy.

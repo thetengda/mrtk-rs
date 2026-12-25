@@ -1137,6 +1137,24 @@ impl RtkSvr {
                         };
                         self.update_eph(ephsat, ephset, index);
                     }
+                    3 => {
+                        /* fidelity: update_sbs — an L5 DFMC frame feeds the
+                        SouthPAN PVS fast corrections directly into the shared
+                        correction table when that service owns it */
+                        if self.prcopt.correction == 7
+                            && self.raw[index].sbs_band == mrtk_nav::sbas::SBS_BAND_L5 as i32
+                        {
+                            let msg = mrtk_nav::sbas::SbsMsg {
+                                week: self.raw[index].sbs_week,
+                                tow: self.raw[index].sbs_tow,
+                                prn: self.raw[index].sbs_prn,
+                                band: self.raw[index].sbs_band as u8,
+                                msg: self.raw[index].sbs_msg,
+                            };
+                            mrtk_nav::sbas::sbsupdatepvs(&msg, &mut self.nav_ssr_ch);
+                        }
+                        self.nmsg[index][3] += 1;
+                    }
                     7 => self.nmsg[index][5] += 1,
                     10 | 15 => {
                         if self.rtksvr_ssr_applicable(index, ret) {
