@@ -436,6 +436,406 @@ fn trksfrbx_gps_lnav_matches_b9bf_oracle() {
 }
 
 #[test]
+fn rxmsfrbx_bds_d1_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_sfrbx_bds.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        if input_ubx(&mut inp, b) == 2 {
+            let idx = (inp.raw.ephsat - 1) as usize;
+            let e = &inp.raw.nav_eph[idx];
+            events.push_str(&format!(
+                "bc={bc} ret=2 sat={} set={} iode={} iodc={} svh={} sva={} week={} toe={:.12} toc={:.12} ttr={:.12} A={:.12} e={} i0={} OMG0={} omg={} M0={} deln={} OMGd={} idot={} crc={} crs={} cuc={} cus={} cic={} cis={} af0={} af1={} af2={} tgd0={} tgd1={} flag={} type={}\n",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.iodc,
+                e.svh,
+                e.sva,
+                e.week,
+                e.toe.sec as f64 + e.toe.frac,
+                e.toc.sec as f64 + e.toc.frac,
+                e.ttr.sec as f64 + e.ttr.frac,
+                e.a,
+                c_e15(e.e),
+                c_e15(e.i0),
+                c_e15(e.omg0),
+                c_e15(e.omg),
+                c_e15(e.m0),
+                c_e15(e.deln),
+                c_e15(e.omgd),
+                c_e15(e.idot),
+                c_e15(e.crc),
+                c_e15(e.crs),
+                c_e15(e.cuc),
+                c_e15(e.cus),
+                c_e15(e.cic),
+                c_e15(e.cis),
+                c_e15(e.f0),
+                c_e15(e.f1),
+                c_e15(e.f2),
+                c_e15(e.tgd[0]),
+                c_e15(e.tgd[1]),
+                e.flag,
+                e.type_
+            ));
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_sfrbx_bds_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn rxmsfrbx_bds_d2_geo_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_sfrbx_bds_d2.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        if input_ubx(&mut inp, b) == 2 {
+            let idx = (inp.raw.ephsat - 1) as usize;
+            let e = &inp.raw.nav_eph[idx];
+            events.push_str(&format!(
+                "bc={bc} ret=2 sat={} set={} iode={} iodc={} svh={} sva={} week={} toe={:.12} toc={:.12} ttr={:.12} A={:.12} e={} i0={} OMG0={} omg={} M0={} deln={} OMGd={} idot={} crc={} crs={} cuc={} cus={} cic={} cis={} af0={} af1={} af2={} tgd0={} tgd1={} flag={} type={}\n",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.iodc,
+                e.svh,
+                e.sva,
+                e.week,
+                e.toe.sec as f64 + e.toe.frac,
+                e.toc.sec as f64 + e.toc.frac,
+                e.ttr.sec as f64 + e.ttr.frac,
+                e.a,
+                c_e15(e.e),
+                c_e15(e.i0),
+                c_e15(e.omg0),
+                c_e15(e.omg),
+                c_e15(e.m0),
+                c_e15(e.deln),
+                c_e15(e.omgd),
+                c_e15(e.idot),
+                c_e15(e.crc),
+                c_e15(e.crs),
+                c_e15(e.cuc),
+                c_e15(e.cus),
+                c_e15(e.cic),
+                c_e15(e.cis),
+                c_e15(e.f0),
+                c_e15(e.f1),
+                c_e15(e.f2),
+                c_e15(e.tgd[0]),
+                c_e15(e.tgd[1]),
+                e.flag,
+                e.type_
+            ));
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_sfrbx_bds_d2_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn trksfrbx_bds_d2_geo_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_trksfrbx_bds_d2.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        if input_ubx(&mut inp, b) == 2 {
+            let idx = (inp.raw.ephsat - 1) as usize;
+            let e = &inp.raw.nav_eph[idx];
+            events.push_str(&format!(
+                "bc={bc} ret=2 sat={} set={} iode={} iodc={} svh={} sva={} week={} toe={:.12} toc={:.12} ttr={:.12} A={:.12} e={} i0={} OMG0={} omg={} M0={} deln={} OMGd={} idot={} crc={} crs={} cuc={} cus={} cic={} cis={} af0={} af1={} af2={} tgd0={} tgd1={} flag={} type={}\n",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.iodc,
+                e.svh,
+                e.sva,
+                e.week,
+                e.toe.sec as f64 + e.toe.frac,
+                e.toc.sec as f64 + e.toc.frac,
+                e.ttr.sec as f64 + e.ttr.frac,
+                e.a,
+                c_e15(e.e),
+                c_e15(e.i0),
+                c_e15(e.omg0),
+                c_e15(e.omg),
+                c_e15(e.m0),
+                c_e15(e.deln),
+                c_e15(e.omgd),
+                c_e15(e.idot),
+                c_e15(e.crc),
+                c_e15(e.crs),
+                c_e15(e.cuc),
+                c_e15(e.cus),
+                c_e15(e.cic),
+                c_e15(e.cis),
+                c_e15(e.f0),
+                c_e15(e.f1),
+                c_e15(e.f2),
+                c_e15(e.tgd[0]),
+                c_e15(e.tgd[1]),
+                e.flag,
+                e.type_
+            ));
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_trksfrbx_bds_d2_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn trksfrbx_bds_d1_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_trksfrbx_bds.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        if input_ubx(&mut inp, b) == 2 {
+            let idx = (inp.raw.ephsat - 1) as usize;
+            let e = &inp.raw.nav_eph[idx];
+            events.push_str(&format!(
+                "bc={bc} ret=2 sat={} set={} iode={} iodc={} svh={} sva={} week={} toe={:.12} toc={:.12} ttr={:.12} A={:.12} e={} i0={} OMG0={} omg={} M0={} deln={} OMGd={} idot={} crc={} crs={} cuc={} cus={} cic={} cis={} af0={} af1={} af2={} tgd0={} tgd1={} flag={} type={}\n",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.iodc,
+                e.svh,
+                e.sva,
+                e.week,
+                e.toe.sec as f64 + e.toe.frac,
+                e.toc.sec as f64 + e.toc.frac,
+                e.ttr.sec as f64 + e.ttr.frac,
+                e.a,
+                c_e15(e.e),
+                c_e15(e.i0),
+                c_e15(e.omg0),
+                c_e15(e.omg),
+                c_e15(e.m0),
+                c_e15(e.deln),
+                c_e15(e.omgd),
+                c_e15(e.idot),
+                c_e15(e.crc),
+                c_e15(e.crs),
+                c_e15(e.cuc),
+                c_e15(e.cus),
+                c_e15(e.cic),
+                c_e15(e.cis),
+                c_e15(e.f0),
+                c_e15(e.f1),
+                c_e15(e.f2),
+                c_e15(e.tgd[0]),
+                c_e15(e.tgd[1]),
+                e.flag,
+                e.type_
+            ));
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_trksfrbx_bds_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn rxmsfrbx_bds_d1_ionutc_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_sfrbx_bds_ionutc.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        if input_ubx(&mut inp, b) == 9 {
+            events.push_str(&format!("bc={bc} ret=9 ion="));
+            for v in inp.raw.ion_cmp {
+                events.push_str(&format!(" {}", c_e17(v)));
+            }
+            events.push_str(" utc=");
+            for v in inp.raw.utc_cmp {
+                events.push_str(&format!(" {}", c_e17(v)));
+            }
+            events.push('\n');
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_sfrbx_bds_ionutc_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn rxmsfrbx_glonass_utc_matches_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_sfrbx_glo_utc.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        if input_ubx(&mut inp, b) == 9 {
+            events.push_str(&format!("bc={bc} ret=9 utc="));
+            for v in inp.raw.utc_glo {
+                events.push_str(&format!(" {}", c_e17(v)));
+            }
+            events.push('\n');
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_sfrbx_glo_utc_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn rxmsfrbx_glonass_strings_match_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_sfrbx_glo.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        if input_ubx(&mut inp, b) == 2 {
+            let prn = (inp.raw.ephsat - 32) as usize;
+            let e = &inp.raw.nav_geph[prn - 1];
+            events.push_str(&format!(
+                "bc={bc} ret=2 sat={} set={} iode={} frq={} svh={} flags={} sva={} age={} toe={:.12} tof={:.12} pos0={:.12} pos1={:.12} pos2={:.12} vel0={} vel1={} vel2={} acc0={} acc1={} acc2={} taun={} gamn={} dtaun={}\n",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.frq,
+                e.svh,
+                e.flags,
+                e.sva,
+                e.age,
+                e.toe.sec as f64 + e.toe.frac,
+                e.tof.sec as f64 + e.tof.frac,
+                e.pos[0],
+                e.pos[1],
+                e.pos[2],
+                c_e15(e.vel[0]),
+                c_e15(e.vel[1]),
+                c_e15(e.vel[2]),
+                c_e15(e.acc[0]),
+                c_e15(e.acc[1]),
+                c_e15(e.acc[2]),
+                c_e15(e.taun),
+                c_e15(e.gamn),
+                c_e15(e.dtaun)
+            ));
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_sfrbx_glo_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn trksfrbx_glonass_strings_match_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_trksfrbx_glo.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    let mut bc = 0usize;
+    for &b in &bytes {
+        bc += 1;
+        if input_ubx(&mut inp, b) == 2 {
+            let prn = (inp.raw.ephsat - 32) as usize;
+            let e = &inp.raw.nav_geph[prn - 1];
+            events.push_str(&format!(
+                "bc={bc} ret=2 sat={} set={} iode={} frq={} svh={} flags={} sva={} age={} toe={:.12} tof={:.12} pos0={:.12} pos1={:.12} pos2={:.12} vel0={} vel1={} vel2={} acc0={} acc1={} acc2={} taun={} gamn={} dtaun={}\n",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.frq,
+                e.svh,
+                e.flags,
+                e.sva,
+                e.age,
+                e.toe.sec as f64 + e.toe.frac,
+                e.tof.sec as f64 + e.tof.frac,
+                e.pos[0],
+                e.pos[1],
+                e.pos[2],
+                c_e15(e.vel[0]),
+                c_e15(e.vel[1]),
+                c_e15(e.vel[2]),
+                c_e15(e.acc[0]),
+                c_e15(e.acc[1]),
+                c_e15(e.acc[2]),
+                c_e15(e.taun),
+                c_e15(e.gamn),
+                c_e15(e.dtaun)
+            ));
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_trksfrbx_glo_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
 fn rxmsfrbx_sbas_message_matches_b9bf_oracle() {
     let bytes = std::fs::read(format!(
         "{}/tests/data/ubx_sfrbx_sbas.ubx",

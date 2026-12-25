@@ -1,7 +1,6 @@
 //! fidelity: mrtk_rcv_ublox.c — UBX stream lane (minimal: frame sync, checksum,
-//! RXM-RAW/RAWX/TRK observations, RXM-SFRB plus RXM/TRK-SFRBX GPS/QZSS/SBAS
+//! RXM-RAW/RAWX/TRK observations, RXM-SFRB plus RXM/TRK-SFRBX multi-GNSS
 //! navigation, NAV receiver time and RXM-QZSSL6 decode + L6 routing).
-//! BDS/GLONASS SFRBX navigation remains an explicit coverage gap.
 
 use crate::mcssr::{Mcssr, Ssr, MAXSAT};
 use crate::sbf::Raw;
@@ -865,6 +864,133 @@ fn decode_sfrbx_enav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
     2
 }
 
+/// fidelity: decode_cnav — BDS D1/D2 subframe assembly in RXM/TRK-SFRBX.
+fn decode_sfrbx_cnav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
+    if inp.len < 48 + off {
+        return -1;
+    }
+    let base = 6 + off;
+    let mut buff = [0u8; 38];
+    for i in 0..10 {
+        setbitu(&mut buff, 30 * i, 30, u4l(&inp.buff[base + i * 4..]));
+    }
+    let id = getbitu(&buff, 15, 3) as usize;
+    if !(1..=5).contains(&id) {
+        return -1;
+    }
+    let prn = sat - 105;
+    let idx = (sat - 1) as usize;
+    let eph = if (6..=58).contains(&prn) {
+        inp.raw.subfrm[idx][(id - 1) * 38..id * 38].copy_from_slice(&buff);
+        if id == 3 {
+            mrtk_nav::bdsraw::decode_bds_d1_eph(&inp.raw.subfrm[idx])
+        } else if id == 5 {
+            let Some(ion) = mrtk_nav::bdsraw::decode_bds_d1_ion(&inp.raw.subfrm[idx]) else {
+                return 0;
+            };
+            let Some(utc) = mrtk_nav::bdsraw::decode_bds_d1_utc(&inp.raw.subfrm[idx]) else {
+                return 0;
+            };
+            inp.raw.ion_cmp = ion;
+            inp.raw.utc_cmp = utc;
+            return 9;
+        } else {
+            return 0;
+        }
+    } else {
+        let pgn = getbitu(&buff, 42, 4) as usize;
+        if id == 1 && (1..=10).contains(&pgn) {
+            inp.raw.subfrm[idx][(pgn - 1) * 38..pgn * 38].copy_from_slice(&buff);
+            if pgn != 10 {
+                return 0;
+            }
+            mrtk_nav::bdsraw::decode_bds_d2_eph(&inp.raw.subfrm[idx])
+        } else if id == 5 && pgn == 102 {
+            /* upstream defect: pgn above is only 4 bits, so it can never equal
+             * 102; the C copy would also exceed raw_t.subfrm's 380 bytes if it
+             * were reachable. Mirror the resulting no-event behavior exactly. */
+            return 0;
+        } else {
+            return 0;
+        }
+    };
+    let Some(mut eph) = eph else {
+        return 0;
+    };
+    if !inp.raw.opt.contains("-EPHALL") {
+        let old = &inp.raw.nav_eph[idx];
+        if eph.toe.timediff(&old.toe) == 0.0 {
+            return 0;
+        }
+    }
+    eph.sat = sat;
+    inp.raw.nav_eph[idx] = eph;
+    inp.raw.ephsat = sat;
+    inp.raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_gnav — GLONASS 85-bit strings in RXM/TRK-SFRBX, including
+/// byte-swapped 32-bit lanes, Hamming validation, frame-id flush and slot copy.
+fn decode_sfrbx_gnav(inp: &mut UbxInput, sat: i32, off: usize, frq: u8) -> i32 {
+    if inp.len < 24 + off {
+        return -1;
+    }
+    let base = 6 + off;
+    let prn = sat - 32;
+    let mut buff = [0u8; 16];
+    for i in 0..4 {
+        for j in 0..4 {
+            buff[i * 4 + j] = inp.buff[base + i * 4 + (3 - j)];
+        }
+    }
+    if !mrtk_nav::glostr::test_glostr(&buff) {
+        return -1;
+    }
+    let m = getbitu(&buff, 1, 4) as usize;
+    if !(1..=15).contains(&m) {
+        return -1;
+    }
+    let idx = (sat - 1) as usize;
+    if inp.raw.subfrm[idx][150] != buff[12] || inp.raw.subfrm[idx][151] != buff[13] {
+        for slot in 0..4 {
+            inp.raw.subfrm[idx][slot * 10..slot * 10 + 10].fill(0);
+        }
+        inp.raw.subfrm[idx][150] = buff[12];
+        inp.raw.subfrm[idx][151] = buff[13];
+    }
+    inp.raw.subfrm[idx][(m - 1) * 10..m * 10].copy_from_slice(&buff[..10]);
+    if m == 4 {
+        let subframe = inp.raw.subfrm[idx];
+        let Some(mut geph) = mrtk_nav::glostr::decode_glostr_eph(&subframe, inp.raw.time) else {
+            return 0;
+        };
+        if geph.sat != sat {
+            return 0;
+        }
+        geph.frq = frq as i32 - 7;
+        if !inp.raw.opt.contains("-EPHALL") {
+            let old = &inp.raw.nav_geph[(prn - 1) as usize];
+            if geph.iode == old.iode {
+                return 0;
+            }
+        }
+        inp.raw.nav_geph[(prn - 1) as usize] = geph;
+        inp.raw.ephsat = sat;
+        inp.raw.ephset = 0;
+        return 2;
+    }
+    if m == 5 {
+        let subframe = inp.raw.subfrm[idx];
+        let Some(utc_glo) = mrtk_nav::glostr::decode_glostr_utc(&subframe) else {
+            return 0;
+        };
+        inp.raw.utc_glo = utc_glo;
+        return 9;
+    }
+    0
+}
+
 /// fidelity: decode_snav — SBAS 8×32-bit message lane in RXM/TRK-SFRBX.
 fn decode_sfrbx_snav(inp: &mut UbxInput, prn: i32, off: usize) -> i32 {
     if inp.len < 40 + off {
@@ -884,12 +1010,15 @@ fn decode_sfrbx_snav(inp: &mut UbxInput, prn: i32, off: usize) -> i32 {
     3
 }
 
-/// fidelity: decode_rxmsfrbx/decode_trksfrbx dispatch. GPS/QZSS/SBAS lanes are
-/// implemented; Galileo/BDS/GLONASS return no event until their multi-GNSS raw
-/// navigation assemblers are ported.
+/// fidelity: decode_rxmsfrbx/decode_trksfrbx dispatch. GPS/QZSS/SBAS,
+/// Galileo, BDS D1/D2 and GLONASS navigation lanes are implemented.
 fn decode_sfrbx(inp: &mut UbxInput, trk: bool) -> i32 {
     let base = 6usize;
-    let (gnss_pos, sv_pos, off) = if trk { (1, 2, 13usize) } else { (0, 1, 8usize) };
+    let (gnss_pos, sv_pos, frq_pos, off) = if trk {
+        (1, 2, 4, 13usize)
+    } else {
+        (0, 1, 3, 8usize)
+    };
     let mut sys = ubx_sys(u1(&inp.buff[base + gnss_pos..]));
     if sys == 0 {
         return -1;
@@ -910,6 +1039,8 @@ fn decode_sfrbx(inp: &mut UbxInput, trk: bool) -> i32 {
         x if x == SYS_GPS || x == SYS_QZS => decode_sfrbx_nav(inp, sat, off),
         x if x == SYS_SBS => decode_sfrbx_snav(inp, if trk { sat } else { prn }, off),
         x if x == SYS_GAL => decode_sfrbx_enav(inp, sat, off),
+        x if x == SYS_CMP => decode_sfrbx_cnav(inp, sat, off),
+        x if x == SYS_GLO => decode_sfrbx_gnav(inp, sat, off, u1(&inp.buff[base + frq_pos..])),
         _ => 0,
     }
 }
