@@ -167,6 +167,7 @@ dependencies = [
  "mrtk-nav",
  "mrtk-opt",
  "mrtk-ppp",
+ "mrtk-rcv",
  "mrtk-rtk",
  "mrtk-spp",
 ]
