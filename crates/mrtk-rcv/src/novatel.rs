@@ -2,8 +2,8 @@
 //! OEM4 RANGECMPB/RANGE/RAWEPHEM/GPSEPHEM/GLOEPHEMERIS/QZSS-nav/IONUTC/SBAS-frame lanes plus
 //! the full OEM3 dispatch surface (RGEB/RGED/REPB/FRMB/IONB/UTCB), canonical
 //! obs-code indices, signal-plan slot arbitration, and receiver lock-state
-//! handling. OEM4 Galileo/BDS/NavIC navigation families and QZSSRAWSUBFRAME
-//! remain explicit coverage gaps.
+//! handling. OEM4 Galileo/BDS/NavIC navigation families remain explicit
+//! coverage gaps.
 
 use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_rtcm::msm::{code2freq_idx_plan, code2freq_plan, NEXOBS, NFREQ};
@@ -74,6 +74,7 @@ pub fn decode_oem4(raw: &mut Raw) -> i32 {
         140 => decode_rangecmpb(raw),
         287 | 973 => decode_rawwaasframeb(raw),
         723 => decode_gloephemerisb(raw),
+        1330 => decode_qzssrawsubframeb(raw),
         1331 => decode_qzssrawephemb(raw),
         1336 => decode_qzssephemerisb(raw),
         1347 => decode_qzssionutcb(raw),
@@ -1017,6 +1018,54 @@ pub fn decode_ionutcb(raw: &mut Raw) -> i32 {
     raw.utc_gps[6] = u4l(&raw.buff[base + 92..]) as f64;
     raw.utc_gps[7] = i4l(&raw.buff[base + 100..]) as f64;
     9
+}
+
+/// fidelity: decode_qzssrawsubframeb — OEM4 QZSS raw LNAV subframe assembly (id 1330)
+pub fn decode_qzssrawsubframeb(raw: &mut Raw) -> i32 {
+    let base = OEM4HLEN;
+    if raw.len < base + 44 {
+        return -1;
+    }
+    let prn = u4l(&raw.buff[base..]) as i32;
+    let id = u4l(&raw.buff[base + 4..]) as usize;
+    let sat = satno_nov(SYS_QZS, prn);
+    if sat == 0 {
+        return -1;
+    }
+    if !(1..=5).contains(&id) {
+        return -1;
+    }
+    let idx = (sat - 1) as usize;
+    raw.subfrm[idx][(id - 1) * 30..id * 30].copy_from_slice(&raw.buff[base + 8..base + 38]);
+
+    if id == 3 {
+        let Some(mut eph) = mrtk_nav::lnav::decode_frame_eph(&raw.subfrm[idx], |week| {
+            mrtk_rtcm::ephdec::adjgpsweek(week, mrtk_rtcm::ephdec::timeget())
+        }) else {
+            return 0;
+        };
+        if !raw.opt.contains("-EPHALL")
+            && eph.iodc == raw.nav_eph[idx].iodc
+            && eph.iode == raw.nav_eph[idx].iode
+        {
+            return 0;
+        }
+        eph.sat = sat;
+        raw.nav_eph[idx] = eph;
+        raw.ephsat = sat;
+        raw.ephset = 0;
+        return 2;
+    }
+    if id == 4 || id == 5 {
+        let Some((ion, mut utc)) = mrtk_nav::lnav::decode_frame_ionutc(&raw.subfrm[idx]) else {
+            return 0;
+        };
+        mrtk_nav::lnav::adj_utcweek(raw.time, &mut utc);
+        raw.ion_qzs = ion;
+        raw.utc_qzs = utc;
+        return 9;
+    }
+    0
 }
 
 /// fidelity: decode_qzssephemerisb — OEM4 decoded QZSS LNAV ephemeris (id 1336)

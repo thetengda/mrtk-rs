@@ -506,3 +506,39 @@ fn synthetic_qzssephemerisb_decodes_qzss_ephemeris() {
     assert_eq!(eph.flag, 1);
     assert_eq!(eph.fit, 4.0);
 }
+
+#[test]
+fn synthetic_qzssrawsubframe_sequence_decodes_ephemeris_ionosphere_and_utc() {
+    let frame = corpus("oem4/1330");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem4(&mut raw, &frame), 9);
+    assert_eq!(raw.ephsat, 96);
+    let eph = raw.nav_eph[95];
+    assert_eq!(eph.sat, 96);
+    assert_eq!(eph.iode, 110);
+    assert_eq!(eph.iodc, 110);
+    assert_eq!(eph.week, 1562);
+    assert_eq!(eph.toes, 518400.0);
+    assert_eq!(eph.toe.sec, 1261180800);
+    assert_eq!(
+        raw.ion_qzs,
+        [
+            2.2351741790771484e-8,
+            -5.21540641784668e-8,
+            -2.980232238769531e-7,
+            5.960464477539063e-8,
+            153600.0,
+            376832.0,
+            1507328.0,
+            2752512.0,
+        ]
+    );
+    assert_eq!(raw.utc_qzs[0], -4.6566128730773926e-9);
+    assert_eq!(raw.utc_qzs[1], 0.0);
+    assert_eq!(raw.utc_qzs[2], 8192.0);
+    assert_eq!(raw.utc_qzs[3], 1561.0);
+    assert_eq!(raw.utc_qzs[4], 18.0);
+    assert_eq!(raw.utc_qzs[5], 1442.0);
+    assert_eq!(raw.utc_qzs[6], 7.0);
+    assert_eq!(raw.utc_qzs[7], 18.0);
+}

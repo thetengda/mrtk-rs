@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## GPS/QZSS LNAV page-18 ion/UTC + OEM4 QZSSRAWSUBFRAME（12-25——task108落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_rcvraw.c` `decode_frame_ion/decode_frame_utc`、`src/data/rcv/mrtk_rcv_septentrio.c` `decode_ionutc/decode_rawca`、`src/data/rcv/mrtk_rcv_novatel.c` id1330。`adj_utcweek` 保留 upstream 的浮点 `utc[3]/256*256` 表达式，而不是“修正”为整数截断；source-derived oracle 证明该表达式影响 WN_LSF rollover 结果。
+- 实现内容：通用 LNAV page-18 ionosphere/UTC bit decode 与 UTC week rollover；SBF GPSRawCA/QZSRawL1CA id4/5 从显式 deferred ret0 升级为 ret9 并写 `ion_gps/utc_gps` 或 `ion_qzs/utc_qzs`；NovAtel QZSSRAWSUBFRAME id1-5 assembly、id3 ephemeris、id4/5 ion/UTC。
+- oracle/证据：SBF page18 fixtures 是从仓库内 MALIB OSS capture 提取的真实单 block（60 bytes），upstream C 输出与 Rust bitwise exact；QZSSRAWSUBFRAME corpus 是 synthetic composite：前 3 个 LNAV ephemeris subframe 来自 corpus `oem4/41` 的合法 bitstream，第 4 个 page18 来自真实 QZSS SBF block，upstream 对完整序列输出 ephemeris sat96 与最终 ret9。
+- 边界：LNAV almanac/health 仍未移植；OEM4 synthetic composite 不是单台 receiver 的连续真实 capture；SBF realtime positioning lanes 现在会收到此前缺失的 broadcast ion/UTC，若下游 golden 暴露差异，需要按 upstream 语义逐项核查而不是回退该 fidelity 修复。
+- 验证：`golden_sbf_ionutc_utest` 2/2 PASS、`golden_novatel_utest` 19/19 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **173 suites/567 passed/0 failed/20 ignored**。
+
 ## NovAtel OEM4 QZSS navigation slice + QZSS PRN correction（12-25——task107落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` OEM4 ids 1331/1336/1347 与 `mrtk_foundation.h` `MINPRNQZS=193/MAXPRNQZS=202`。
 - 实现内容：QZSSRAWEPHEM raw LNAV、QZSSEPHEMERIS decoded ephemeris、QZSSIONUTC ionosphere/UTC 接入 OEM4 dispatch；修正 NovAtel `satno` QZSS PRN 输入域从错误的 1-10 到 upstream 193-202（sat index 96-105 不变）。

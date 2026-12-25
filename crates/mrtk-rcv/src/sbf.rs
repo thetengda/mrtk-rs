@@ -1268,6 +1268,23 @@ fn decode_eph(raw: &mut Raw, sat: i32) -> i32 {
     2
 }
 
+/// fidelity: decode_ionutc — completed LNAV page-18 ionosphere/UTC transfer
+fn decode_ionutc_lnav(raw: &mut Raw, sat: i32, sys: i32) -> i32 {
+    let Some((ion, mut utc)) = mrtk_nav::lnav::decode_frame_ionutc(&raw.subfrm[(sat - 1) as usize])
+    else {
+        return 0;
+    };
+    mrtk_nav::lnav::adj_utcweek(raw.time, &mut utc);
+    if sys == SYS_QZS {
+        raw.ion_qzs = ion;
+        raw.utc_qzs = utc;
+    } else {
+        raw.ion_gps = ion;
+        raw.utc_gps = utc;
+    }
+    9
+}
+
 /// fidelity: decode_rawca — QZSRawL1CA (4066): parity-stripped subframe
 /// assembly (24 bits per 32-bit word), id dispatch
 fn decode_rawca(raw: &mut Raw, sys: i32) -> i32 {
@@ -1298,11 +1315,12 @@ fn decode_rawca(raw: &mut Raw, sys: i32) -> i32 {
         return decode_eph(raw, sat);
     }
     if id == 4 || id == 5 {
-        /* ion/utc lane deferred — subframe 5 slot cleared upstream */
+        let ret = decode_ionutc_lnav(raw, sat, sys);
+        /* fidelity: upstream clears the next subframe slot after id 4/5 */
         for b in raw.subfrm[idx][id as usize * 30..(id as usize + 1) * 30].iter_mut() {
             *b = 0;
         }
-        return 0;
+        return ret;
     }
     0
 }
