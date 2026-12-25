@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## IONEX iontec interpolation lane（12-25——task137落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_ionex.c` + `tests/utest/t_ionex.c`；输入为 upstream两份真实 IGS IONEX files `igrg3380.10i`/`igrg3390.10i`，合并后25个 TEC maps。
+- 实现内容：新增 `iontec` bracketing temporal interpolation/extrapolation、per-layer `iondelay`、bilinear/nearest/mean-grid `interptec`、sun-fixed earth-rotation correction bit0、M-SLM mapping bit1、low-elevation/low-height valid zero-delay `VAR_NOTEC=900`；新增 dependency-free `core::coord::ionppp`，以及 multi-file `combine_tec` ascending/duplicate-replacement semantics。
+- oracle/证据：upstream C生成112行 deterministic oracle，Rust全文 exact-match：10个 upstream utest2 edge/error cases、4个 opt0-3 cases、84个经纬度 grid cases、13个跨三天 time-series cases。第一次红证据是 `combine_tec/iontec` unresolved import；实现后唯一实质偏差来自 Rust把 `posp*180/PI`按左结合计算，而 upstream `R2D`是编译期 `(180.0/PI)`常量，导致 lon=330deg恰好跨网格边界时选择不同 grid corner；改为 folded reciprocal后 bitwise display exact。
+- upstream quirks/边界：低 elevation返回 stat1/delay0/var900而不是 error。`interptec`把 invalid grid corner视为0并先尝试 nearest，再对 positive corners取 mean。DCB aux parsing、`readtec` wildcard expansion、upstream `readtec` direct nav allocation shape、RMS dense dump完整输出仍未闭合；当前 oracle覆盖 interpolation与 error behavior而非 parser aux surface。
+- 验证：`golden_iontec_utest` 1/1 PASS、`cargo test -p mrtk-io` 19 suites / 39 passed / 0 failed、`cargo clippy -p mrtk-io -p mrtk-core --lib -- -D warnings` PASS、`cargo fmt --all --check` PASS。本slice最终完整workspace `cargo test --workspace -- --test-threads=4`：189 suites / 621 passed / 0 failed / 20 ignored。
+
 ## JAVAD malformed/negative-path lane（12-25——task136落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_javad.c`；synthetic malformed stream 520 bytes/18 frames。
 - oracle/证据：upstream C oracle 11个 ret=-1事件，Rust exact-match：measurement rc checksum、SI checksum、uppercase GD checksum、lowercase gd length inconsistency、LNAV invalid subframe-id、typed CNAV invalid preamble、lD checksum、lD length inconsistency、WD checksum、WD short-length gate、`-NOET`下 ET inconsistent-tod gate。stream前部使用真实 corpus RT/RD/SI/NN/rc framing，因此不是孤立 hand-wave。

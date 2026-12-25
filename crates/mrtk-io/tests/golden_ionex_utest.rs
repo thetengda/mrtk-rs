@@ -1,6 +1,6 @@
-//! partial fidelity: tests/utest/t_ionex.c utest1 parse-count slice.
-//! This is not the complete upstream utest: iontec() interpolation and the
-//! upstream error paths are still unported/untested.
+//! fidelity: tests/utest/t_ionex.c utest1 parse-count slice. `iontec`
+//! interpolation/error-path coverage lives in golden_iontec_utest.rs; DCB aux
+//! data and wildcard input expansion remain unported.
 use mrtk_io::ionex::read_ionex;
 use std::path::Path;
 

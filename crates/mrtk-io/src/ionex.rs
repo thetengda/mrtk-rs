@@ -226,3 +226,167 @@ pub fn read_ionex(path: &Path) -> Result<Vec<Tec>, MrtkError> {
     }
     Ok(out)
 }
+
+const FREQ1: f64 = 1.57542e9;
+const VAR_NOTEC: f64 = 900.0;
+const MIN_EL: f64 = 0.0;
+const MIN_HGT: f64 = -1000.0;
+
+/// fidelity: combtec — ascending time order, later duplicate epoch replacing the earlier one
+pub fn combine_tec(tecs: &mut Vec<Tec>) {
+    tecs.sort_by(|a, b| a.time.timediff(&b.time).partial_cmp(&0.0).unwrap());
+    let mut out: Vec<Tec> = Vec::new();
+    for t in tecs.drain(..) {
+        if let Some(last) = out.last_mut() {
+            if t.time.timediff(&last.time) == 0.0 {
+                *last = t;
+                continue;
+            }
+        }
+        out.push(t);
+    }
+    *tecs = out;
+}
+
+fn interp_index(i: i32, j: i32, k: i32, ndata: &[usize; 3]) -> Option<usize> {
+    dataindex(i, j, k, ndata)
+}
+
+/// fidelity: interptec — bilinear interpolation inside grid, nearest-neighbour
+/// extrapolation at edges, otherwise mean of available positive grid corners
+fn interptec(tec: &Tec, k: usize, posp: &[f64; 3]) -> Option<(f64, f64)> {
+    if tec.lats[2] == 0.0 || tec.lons[2] == 0.0 {
+        return None;
+    }
+    let dlat = posp[0] * (180.0 / std::f64::consts::PI) - tec.lats[0];
+    let mut dlon = posp[1] * (180.0 / std::f64::consts::PI) - tec.lons[0];
+    if tec.lons[2] > 0.0 {
+        dlon -= (dlon / 360.0).floor() * 360.0;
+    } else {
+        dlon += (-dlon / 360.0).floor() * 360.0;
+    }
+    let mut a = dlat / tec.lats[2];
+    let mut b = dlon / tec.lons[2];
+    let i = a.floor() as i32;
+    a -= i as f64;
+    let j = b.floor() as i32;
+    b -= j as f64;
+    let mut d = [0.0; 4];
+    let mut r = [0.0; 4];
+    for n in 0..4 {
+        if let Some(index) = interp_index(
+            i + (n % 2) as i32,
+            j + if n < 2 { 0 } else { 1 },
+            k as i32,
+            &tec.ndata,
+        ) {
+            d[n] = tec.data[index];
+            r[n] = tec.rms[index] as f64;
+        }
+    }
+    if d[0] > 0.0 && d[1] > 0.0 && d[2] > 0.0 && d[3] > 0.0 {
+        Some((
+            (1.0 - a) * (1.0 - b) * d[0]
+                + a * (1.0 - b) * d[1]
+                + (1.0 - a) * b * d[2]
+                + a * b * d[3],
+            (1.0 - a) * (1.0 - b) * r[0]
+                + a * (1.0 - b) * r[1]
+                + (1.0 - a) * b * r[2]
+                + a * b * r[3],
+        ))
+    } else if a <= 0.5 && b <= 0.5 && d[0] > 0.0 {
+        Some((d[0], r[0]))
+    } else if a > 0.5 && b <= 0.5 && d[1] > 0.0 {
+        Some((d[1], r[1]))
+    } else if a <= 0.5 && b > 0.5 && d[2] > 0.0 {
+        Some((d[2], r[2]))
+    } else if a > 0.5 && b > 0.5 && d[3] > 0.0 {
+        Some((d[3], r[3]))
+    } else {
+        let mut npos = 0;
+        let mut value = 0.0;
+        let mut rms = 0.0;
+        for n in 0..4 {
+            if d[n] > 0.0 {
+                npos += 1;
+                value += d[n];
+                rms += r[n];
+            }
+        }
+        if npos == 0 {
+            None
+        } else {
+            Some((value / npos as f64, rms / npos as f64))
+        }
+    }
+}
+
+/// fidelity: iondelay — pierce-point mapping and layer-wise TEC accumulation
+fn iondelay(
+    time: Gtime,
+    tec: &Tec,
+    pos: &[f64; 3],
+    azel: &[f64; 2],
+    opt: i32,
+) -> Option<(f64, f64)> {
+    let fact = 40.30e16 / FREQ1 / FREQ1;
+    let mut delay = 0.0;
+    let mut var = 0.0;
+    for i in 0..tec.ndata[2] {
+        let hion = tec.hgts[0] + tec.hgts[2] * i as f64;
+        let (mut fs, mut posp) = mrtk_core::coord::ionppp(pos, azel, tec.rb, hion);
+        if opt & 2 != 0 {
+            let rp =
+                tec.rb / (tec.rb + hion) * (0.9782 * (std::f64::consts::PI / 2.0 - azel[1])).sin();
+            fs = 1.0 / (1.0 - rp * rp).sqrt();
+        }
+        if opt & 1 != 0 {
+            posp[1] += 2.0 * std::f64::consts::PI * time.timediff(&tec.time) / 86400.0;
+        }
+        let (vtec, rms) = interptec(tec, i, &posp)?;
+        delay += fact * fs * vtec;
+        var += fact * fact * fs * fs * rms * rms;
+    }
+    Some((delay, var))
+}
+
+/// Ionospheric L1 delay and variance from IONEX TEC grids.
+/// fidelity: iontec — bracketing-grid temporal interpolation/extrapolation,
+/// low-elevation/low-height valid zero-delay semantics, and opt bit0/bit1.
+pub fn iontec(
+    time: Gtime,
+    tecs: &[Tec],
+    pos: &[f64; 3],
+    azel: &[f64; 2],
+    opt: i32,
+) -> Option<(f64, f64)> {
+    if azel[1] < MIN_EL || pos[2] < MIN_HGT {
+        return Some((0.0, VAR_NOTEC));
+    }
+    let mut i = 0usize;
+    while i < tecs.len() {
+        if tecs[i].time.timediff(&time) > 0.0 {
+            break;
+        }
+        i += 1;
+    }
+    if i == 0 || i >= tecs.len() {
+        return None;
+    }
+    let tt = tecs[i].time.timediff(&tecs[i - 1].time);
+    if tt == 0.0 {
+        return None;
+    }
+    let s0 = iondelay(time, &tecs[i - 1], pos, azel, opt);
+    let s1 = iondelay(time, &tecs[i], pos, azel, opt);
+    match (s0, s1) {
+        (Some((d0, v0)), Some((d1, v1))) => {
+            let a = time.timediff(&tecs[i - 1].time) / tt;
+            Some((d0 * (1.0 - a) + d1 * a, v0 * (1.0 - a) + v1 * a))
+        }
+        (Some(x), None) => Some(x),
+        (None, Some(x)) => Some(x),
+        (None, None) => None,
+    }
+}

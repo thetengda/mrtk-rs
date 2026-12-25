@@ -105,6 +105,26 @@ pub fn ecef2enu(pos: &[f64; 3], r: &[f64; 3]) -> [f64; 3] {
 pub const CLIGHT: f64 = 299792458.0;
 pub const OMGE: f64 = 7.2921151467e-5;
 
+/// Ionospheric pierce point position and slant factor.
+/// fidelity: src/models/mrtk_atmos.c ionppp. Kept in the dependency-free core
+/// coordinate layer so file-format consumers can use it without a crate cycle.
+pub fn ionppp(pos: &[f64; 3], azel: &[f64; 2], re: f64, hion: f64) -> (f64, [f64; 3]) {
+    let rp = re / (re + hion) * azel[1].cos();
+    let ap = PI / 2.0 - azel[1] - rp.asin();
+    let sinap = ap.sin();
+    let tanap = ap.tan();
+    let cosaz = azel[0].cos();
+    let lat = (pos[0].sin() * ap.cos() + pos[0].cos() * sinap * cosaz).asin();
+    let lon = if (pos[0] > 70.0 * (PI / 180.0) && tanap * cosaz > (PI / 2.0 - pos[0]).tan())
+        || (pos[0] < -70.0 * (PI / 180.0) && -tanap * cosaz > (PI / 2.0 + pos[0]).tan())
+    {
+        pos[1] + PI - (sinap * azel[0].sin() / lat.cos()).asin()
+    } else {
+        pos[1] + (sinap * azel[0].sin() / lat.cos()).asin()
+    };
+    (1.0 / (1.0 - rp * rp).sqrt(), [lat, lon, 0.0])
+}
+
 /// geometric distance with sagnac correction. fidelity: geodist
 /// enu vector to ecef. fidelity: mrtk_coords.c enu2ecef — transpose rotation of xyz2enu
 pub fn enu2ecef(pos: &[f64; 3], e: &[f64; 3]) -> [f64; 3] {
