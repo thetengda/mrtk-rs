@@ -1,6 +1,7 @@
 //! MADOCA-PPP SSR measurement bias correction semantics.
 //! fidelity: mrtk_ppp.c corr_meas SSR path + mrtk_madoca.c bias selection.
 
+use mrtk_core::time::Gtime;
 use mrtk_io::sigplan::obs2code;
 use mrtk_nav::has::Ssr;
 use mrtk_nav::mcssr::mcssr_sel_biascode;
@@ -93,6 +94,113 @@ pub fn corr_meas_madoca(ssr: &Ssr, sys: NavSys, code: u8, l: f64, p: f64) -> Mad
         && (ssrcode == CODE_NONE || ssr.vpbias[(ssrcode - 1) as usize] == 0)
     {
         None
+    } else {
+        Some(l)
+    };
+    if pb <= SSR_INVALID_PBIAS + 0.00005 {
+        l_out = None;
+    }
+
+    MadocaMeas {
+        l: l_out,
+        p: p_out,
+        cbias: cb,
+        pbias: pb,
+        ssrcode,
+    }
+}
+
+pub const CORR_BDS_B2B: i32 = 5;
+
+/// fidelity: corr_meas SSR branch correction-type dispatch. Upstream selects
+/// the bias signal mapping per service: gal-has uses its own valid-flag-aware
+/// selection, bds-b2b uses the B2b signal mapping, everything else (qzs-madoca
+/// and CORR_AUTO fallback) uses the MADOCA mapping. Structurally important
+/// service differences preserved here:
+/// - the GPS L5Q->L5X backward-compatibility fallback is MADOCA-only;
+/// - HAS/B2B broadcast no phase biases, so the carrier is never dropped for a
+///   missing phase bias — the float ambiguity absorbs it (the code bias
+///   remains required);
+/// - PPP-B2b code biases are valid for udi[4] seconds after t0[4]; a stale or
+///   absent MT3 drops the pseudorange like a missing bias.
+pub fn corr_meas_ssr(
+    ssr: &Ssr,
+    time: Gtime,
+    sys: NavSys,
+    code: u8,
+    l: f64,
+    p: f64,
+    corr: i32,
+) -> MadocaMeas {
+    let sysbits = match sys {
+        NavSys::Gps => mrtk_nav::has::SYS_GPS,
+        NavSys::Gal => mrtk_nav::has::SYS_GAL,
+        NavSys::Cmp => 32, /* upstream SYS_CMP bit */
+        _ => 0,
+    };
+    let mut ssrcode = if corr == CORR_GAL_HAS {
+        mrtk_nav::has::has_sel_bias(ssr, sysbits, code, false)
+    } else if corr == CORR_BDS_B2B {
+        mrtk_nav::b2b::b2b_sel_biascode(sysbits, code)
+    } else {
+        mcssr_sel_biascode(sys, code)
+    };
+    if corr != CORR_GAL_HAS && corr != CORR_BDS_B2B && sys == NavSys::Gps && ssrcode == CODE_L5Q {
+        let q = (ssrcode - 1) as usize;
+        if ssr.pbias[q] == 0.0 && ssr.cbias[q] == 0.0 {
+            ssrcode = CODE_L5X;
+        }
+    }
+    /* HAS selects the phase-bias signal on its own valid flags (#473) */
+    let pbcode = if corr == CORR_GAL_HAS {
+        mrtk_nav::has::has_sel_bias(ssr, sysbits, code, true)
+    } else {
+        ssrcode
+    };
+    let mut pb = 0.0;
+    let mut cb = 0.0;
+    if pbcode != CODE_NONE {
+        let k = (pbcode - 1) as usize;
+        if ssr.pbias[k] != 0.0 {
+            pb = ssr.pbias[k];
+        }
+    }
+    if ssrcode != CODE_NONE {
+        let k = (ssrcode - 1) as usize;
+        if ssr.cbias[k] != 0.0 {
+            cb = f64::from(ssr.cbias[k]);
+        }
+    }
+    /* PPP-B2b code biases are valid for udi[4] (86400 s, ICD Table 6-12); an
+    older or absent MT3 drops the pseudorange like a missing bias */
+    if corr == CORR_BDS_B2B
+        && ssrcode != CODE_NONE
+        && ((ssr.t0[4].sec == 0 && ssr.t0[4].frac == 0.0) || time.timediff(&ssr.t0[4]) > ssr.udi[4])
+    {
+        ssrcode = CODE_NONE;
+        cb = 0.0;
+        pb = 0.0;
+    }
+
+    let mut p_out = if cb != 0.0 {
+        Some(p + cb)
+    } else if ssrcode == CODE_NONE || ssr.vcbias[(ssrcode - 1) as usize] == 0 {
+        None
+    } else {
+        Some(p)
+    };
+    if cb <= SSR_INVALID_CBIAS + 0.005 {
+        p_out = None;
+    }
+
+    let mut l_out = if pb != 0.0 {
+        Some(l + pb)
+    } else if sys != NavSys::Glo && corr != CORR_GAL_HAS && corr != CORR_BDS_B2B {
+        if ssrcode == CODE_NONE || ssr.vpbias[(ssrcode - 1) as usize] == 0 {
+            None
+        } else {
+            Some(l)
+        }
     } else {
         Some(l)
     };

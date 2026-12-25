@@ -295,7 +295,13 @@ fn corrected_measurement(
     // the frequency slot; otherwise neither corrected measurement exists. The
     // legacy IGS lane keeps its pre-established independent L/P behavior here;
     // changing that separate lane is outside this MADOCA slice.
-    if ppp.opt.correction == crate::ssr_meas::CORR_QZS_MADOCA && (o.l[f] == 0.0 || o.p[f] == 0.0) {
+    if matches!(
+        ppp.opt.correction,
+        crate::ssr_meas::CORR_QZS_MADOCA
+            | crate::ssr_meas::CORR_GAL_HAS
+            | crate::ssr_meas::CORR_BDS_B2B
+    ) && (o.l[f] == 0.0 || o.p[f] == 0.0)
+    {
         return None;
     }
     let sat = o.sat;
@@ -310,13 +316,19 @@ fn corrected_measurement(
         }
         o.p[f]
     };
-    if ppp.opt.correction == crate::ssr_meas::CORR_QZS_MADOCA {
+    if matches!(
+        ppp.opt.correction,
+        crate::ssr_meas::CORR_QZS_MADOCA
+            | crate::ssr_meas::CORR_GAL_HAS
+            | crate::ssr_meas::CORR_BDS_B2B
+    ) {
         let table = ssr?;
         let idx = usize::try_from(sat - 1).ok()?;
         let rec = table.get(idx)?;
         let sys = mrtk_nav::satpos::satsys(sat).0;
         let code = crate::ssr_meas::packed_obs_code(o.code[f]);
-        let corrected = crate::ssr_meas::corr_meas_madoca(rec, sys, code, base, base);
+        let corrected =
+            crate::ssr_meas::corr_meas_ssr(rec, o.time, sys, code, base, base, ppp.opt.correction);
         return if is_phase { corrected.l } else { corrected.p };
     }
     let noosb = std::env::var("PPP_NOOSB").is_ok();
