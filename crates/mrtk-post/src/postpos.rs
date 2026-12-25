@@ -7,7 +7,7 @@
 //! solution aggregation, most per-epoch correction-file update paths, and full
 //! postprocessing PPP-RTK/VRS dispatch.
 
-use crate::sol::{outsol, solhead, Sol};
+use crate::sol::{outsol, postheader, solhead, Sol};
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::sig::satno2sysprn;
@@ -796,7 +796,16 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
             continue;
         };
         let mut xseed = [
-            spp.rr[0], spp.rr[1], spp.rr[2], spp.dtr[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            spp.rr[0],
+            spp.rr[1],
+            spp.rr[2],
+            spp.xclk[0],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
         ];
         let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
         if std::env::var("PPP_SEEDDBG").is_ok() {
@@ -829,11 +838,11 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
                     ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
                     ss.vs = s.vsat.get(row).copied().unwrap_or(false);
                 }
-                (s.rr, s.dtr)
+                (s.rr, s.xclk)
             }
             None => match prev_sol {
-                Some(pr) => (pr, spp.dtr),
-                None => (spp.rr, spp.dtr),
+                Some(pr) => (pr, spp.xclk),
+                None => (spp.rr, spp.xclk),
             },
         };
         // experiment: PPP_SEEDFILE=<path> overrides the per-epoch seed with the upstream
@@ -1153,7 +1162,16 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
             );
         }
         let mut xseed = [
-            spp.rr[0], spp.rr[1], spp.rr[2], spp.dtr[0], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            spp.rr[0],
+            spp.rr[1],
+            spp.rr[2],
+            spp.xclk[0],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
         ];
         let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
         let (rr0, dtr) = match pspp {
@@ -1175,9 +1193,9 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
                     ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
                     ss.vs = s.vsat.get(row).copied().unwrap_or(false);
                 }
-                (s.rr, s.dtr)
+                (s.rr, s.xclk)
             }
-            None => (spp.rr, spp.dtr),
+            None => (spp.rr, spp.xclk),
         };
         // experiment: PPP_SEEDFILE — see procpos_ppp for provenance
         let (rr0, dtr) = if let Some(seeds) = seed_override.as_ref() {
@@ -1446,7 +1464,8 @@ pub fn postpos(
         all_sols.extend(sols);
     }
     // write solution file — fidelity: outsolheads + per-epoch outsol
-    let mut text = solhead();
+    let mut text = postheader(infile, &inputs.obs);
+    text.push_str(&solhead());
     for s in &all_sols {
         text.push_str(&outsol(s));
     }

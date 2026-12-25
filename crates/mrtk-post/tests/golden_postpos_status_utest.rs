@@ -7,7 +7,10 @@ use mrtk_post::postpos::postpos;
 use std::path::Path;
 
 fn rinex_dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/rinex3")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/rinex3")
+        .canonicalize()
+        .unwrap()
 }
 
 fn count_sol(path: &Path) -> usize {
@@ -293,4 +296,12 @@ fn golden_postpos_interval_screening() {
             "epoch {k} covariance display mismatch"
         );
     }
+    let expected_text = reference_text.replace(
+        "/home/ubuntu/repos/mrtk-rs/tests/data/rinex3",
+        rinex_dir().to_str().unwrap(),
+    );
+    assert_eq!(
+        rust_text, expected_text,
+        "full upstream solution file bytes"
+    );
 }

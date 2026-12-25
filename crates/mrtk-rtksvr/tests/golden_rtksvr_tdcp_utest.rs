@@ -204,7 +204,7 @@ fn tdcp_velocity_and_jump_rejection_match_upstream_gps_oracle() {
         // upstream snapshots sol->time after receiver-clock correction, even
         // when the epoch is subsequently rejected by the jump gate
         prev = SppPrevSolution {
-            time: sol.time.timeadd(-sol.dtr[0] / mrtk_core::coord::CLIGHT),
+            time: sol.time,
             rr: sol.rr,
             valid: true,
         };

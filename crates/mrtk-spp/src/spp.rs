@@ -87,7 +87,11 @@ impl Default for SppOptions {
 pub struct SppSolution {
     pub time: Gtime,
     pub rr: [f64; 3],
+    /// receiver clock biases in seconds. fidelity: upstream sol_t::dtr
     pub dtr: [f64; NT],
+    /// receiver clock states in metres as solved by estpos. PPP/rtksvr seed
+    /// lanes consume solver states; they are not the public sol_t::dtr units.
+    pub xclk: [f64; NT],
     /// ECEF position covariance in upstream sol_t::qr order:
     /// xx, yy, zz, xy, yz, zx
     pub qr: [f64; 6],
@@ -1248,9 +1252,17 @@ fn estpos_core(
             let dop = mrtk_core::coord::dops(&azels, opt.elmin);
             return Some(CoreOut {
                 solution: SppSolution {
-                    time,
+                    // fidelity: estpos solution time is receiver-clock-corrected;
+                    // sol_t::dtr is seconds while the solver clock states are metres
+                    time: time.timeadd(-x[3] / CLIGHT),
                     rr: [x[0], x[1], x[2]],
-                    dtr: x[3..3 + NT].try_into().unwrap(),
+                    dtr: x[3..3 + NT]
+                        .iter()
+                        .map(|v| v / CLIGHT)
+                        .collect::<Vec<_>>()
+                        .try_into()
+                        .unwrap(),
+                    xclk: x[3..3 + NT].try_into().unwrap(),
                     // fidelity: upstream sol_t::qr is float, so the covariance
                     // quantum is fixed before soltocov/covenu output rotation
                     qr: [

@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## SPP receiver-clock solution time/dtr units与postpos header显示级闭合（12-25——task189落地）
+- upstream 语义/基线：`develop @ b9bf8206` `estpos`把`sol->time`写成`timeadd(obs[0].time,-x[3]/CLIGHT)`，`sol->dtr[]`为秒；但Gauss-Newton内部/PPP种子状态`x[]`中的receiver clock仍为米。`postpos::outheader`还输出program、原始input path、rover obs start/end week/tow行，然后再写`outsolheads`列头。
+- 缺陷：Rust`SppSolution::time`保留原始观测历元，`dtr`错误地沿用求解器米单位，PPP/rtksvr种子与public solution语义混用；postpos solution file完全缺少upstream preamble。
+- 实现内容：`SppSolution`拆分public`dtr`（秒）与solver-state`xclk`（米）；solution time改按upstream receiver-clock correction；PPP/rtksvr种子改消费`xclk`；rtksvr不再重复扣钟；新增默认`outheader`preamble。
+- oracle/证据：RINEX2`07590920.05o/n`、GPS SPP、ti=0 upstream C oracle的完整`.pos`文件120历元全文byte-equal（在测试中仅把oracle生成环境固定绝对路径替换为当前canonical fixture路径）；包括program/inp/obs start/end header、receiver-clock-corrected epoch timestamps、position、covariance。TDD红证据修复前缺header且历元保留`.001/.005` receiver clock drift。
+- 边界：program/version当前固定为兼容锚点`rnx2rtkp(MRTKLIB ver.0.7.20)`；尚无solopt驱动的outhead/times/datum/posf完整header矩阵。`dtr`单位语义已按upstream改正，可能影响此前错误地把它当米的外部实验探针。
+- 验证：`golden_postpos_interval_screening` PASS（full-file bytes）；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-spp` PASS；`cargo test -p mrtk-ppp` PASS；`cargo test -p mrtk-rtksvr` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## SPP off-model ionosphere/troposphere variance与协方差显示级闭合（12-25——task188落地）
 - upstream 语义/基线：`develop @ b9bf8206` `ionocorr/tropcorr`在`IONOOPT_OFF/TROPOPT_OFF`时确定性改正为0，但仍分别加入`ERR_ION²=25`与`ERR_TROP²=9`的先验方差；`rescode`把`vion+vtrp`加入每颗卫星量测方差。
 - 缺陷：Rust`SppOptions`已有`iono_off_error/trop_off_error`模型，但postpos从未按`prcopt.ionoopt/tropopt`接线，导致SPP量测权重大、输出协方差约2.56倍偏小。

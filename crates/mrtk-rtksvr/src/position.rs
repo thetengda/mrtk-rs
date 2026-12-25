@@ -440,7 +440,7 @@ impl RtkSvr {
         };
         // fidelity: upstream pntpos writes the freshly estimated state before
         // later validation/jump rejection can clear only the solution status.
-        self.spp_dtr = solution.dtr;
+        self.spp_dtr = solution.xclk;
         // fidelity: upstream estpos clears and rewrites rtk->ssat azel for
         // every input observation before the positioning engine continues.
         // PPP temporal updates (notably ionospheric process noise) consume
@@ -459,10 +459,9 @@ impl RtkSvr {
             }
         }
         self.sol = Sol {
-            // fidelity: upstream estpos sets sol->time to
-            // timeadd(obs[0].time,-x[3]/CLIGHT); SppSolution::dtr remains in
-            // metres because the post/PPP seed lanes consume solver states
-            time: solution.time.timeadd(-solution.dtr[0] / CLIGHT),
+            // fidelity: SppSolution::time is already the upstream
+            // receiver-clock-corrected estpos solution time.
+            time: solution.time,
             rr: [
                 solution.rr[0],
                 solution.rr[1],
@@ -1800,6 +1799,7 @@ mod tests {
             time: mrtk_core::time::Gtime::default(),
             rr: [0.0; 3],
             dtr: [0.0; mrtk_spp::spp::NT],
+            xclk: [0.0; mrtk_spp::spp::NT],
             qr: [0.0; 6],
             ns: 1,
             dops: [0.0; 4],
@@ -1842,6 +1842,7 @@ mod tests {
             time: mrtk_core::time::Gtime::default(),
             rr: [0.0; 3],
             dtr: [0.0; mrtk_spp::spp::NT],
+            xclk: [0.0; mrtk_spp::spp::NT],
             qr: [0.0; 6],
             ns: 1,
             dops: [0.0; 4],

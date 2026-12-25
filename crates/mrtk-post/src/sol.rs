@@ -37,6 +37,57 @@ fn sqvar(x: f64) -> f64 {
     }
 }
 
+/// postpos file preamble — fidelity: outheader default SOLF_LLH/TIMES_GPST
+/// branch. Input paths are the caller's original strings, not keyword-expanded
+/// filesystem paths.
+pub fn postheader(infile: &[&str], obs: &[mrtk_io::rinex_obs::Obs]) -> String {
+    let mut s = String::from(
+        "% program   : rnx2rtkp(MRTKLIB ver.0.7.20)
+",
+    );
+    for file in infile {
+        s.push_str(&format!(
+            "% inp file  : {file}
+"
+        ));
+    }
+    let first = obs.iter().position(|o| o.rcv == 1);
+    let last = obs.iter().rposition(|o| o.rcv == 1);
+    let (Some(i), Some(j)) = (first, last) else {
+        s.push_str(
+            "
+% no rover obs data
+",
+        );
+        return s;
+    };
+    if j < i {
+        s.push_str(
+            "
+% no rover obs data
+",
+        );
+        return s;
+    }
+    let ts = obs[i].time;
+    let te = obs[j].time;
+    let (w1, t1) = ts.time2gpst();
+    let (w2, t2) = te.time2gpst();
+    for (label, t, w, tow) in [("obs start", ts, w1, t1), ("obs end  ", te, w2, t2)] {
+        let ep = mrtk_core::time::time2epoch(t);
+        s.push_str(&format!(
+            "% {} : {:04.0}/{:02.0}/{:02.0} {:02.0}:{:02.0}:{:04.1} GPST (week{:04} {:8.1}s)
+",
+            label, ep[0], ep[1], ep[2], ep[3], ep[4], ep[5], w, tow
+        ));
+    }
+    s.push_str(
+        "%
+",
+    );
+    s
+}
+
 /// solution file header — fidelity: outsolheads LLH/GPST/degf=0 branch
 pub fn solhead() -> String {
     let mut s = String::new();
