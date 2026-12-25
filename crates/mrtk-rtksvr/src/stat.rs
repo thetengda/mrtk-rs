@@ -135,9 +135,9 @@ impl RtkSvr {
         self.solstat.close();
     }
 
-    /// fidelity: outsolstat for the realtime PPP-RTK lane. `$SAT` residual
-    /// rows are not part of this first state-record lane; levels 1 and 2
-    /// therefore currently produce the same state records here.
+    /// fidelity: outsolstat for the realtime PPP-RTK lane. State records are
+    /// written at every positive statlevel; statlevel > 1 additionally emits
+    /// the per-satellite `$SAT` residual/status rows.
     pub fn write_solution_stat(&mut self) {
         if self.solstat.level <= 0 || self.sol.stat <= 0 {
             return;

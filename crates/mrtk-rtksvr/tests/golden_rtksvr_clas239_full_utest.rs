@@ -11,6 +11,8 @@ use mrtk_rtksvr::config::load_config_str;
 use mrtk_rtksvr::svr::RtkSvr;
 use std::path::{Path, PathBuf};
 
+mod sat_usage_helper;
+
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/clas239_full")
 }
@@ -212,7 +214,11 @@ fn temp_out() -> PathBuf {
     ))
 }
 
-fn run_full_lane(out: &Path) {
+fn temp_stat(out: &Path) -> PathBuf {
+    out.with_extension("stat")
+}
+
+fn run_full_lane(out: &Path, stat: Option<&Path>) {
     let dir = data_dir();
     let template = std::fs::read_to_string(dir.join("rtkrcv_clas_full.template.toml")).unwrap();
     let text = template
@@ -221,6 +227,13 @@ fn run_full_lane(out: &Path) {
         .replace("{{OUT}}", out.to_str().unwrap());
     let cfg = load_config_str(&text, true).unwrap();
     let mut svr = RtkSvr::new();
+    if let Some(stat) = stat {
+        let _ = std::fs::remove_file(stat);
+        assert!(
+            svr.open_solution_stat(stat.to_str().unwrap(), 2),
+            "upstream rtkrcv -r 2 detailed-status lane opens before rtksvrstart"
+        );
+    }
     svr.start_with_config(&cfg).unwrap();
     let target_rows = 3599usize;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(620);
@@ -241,14 +254,21 @@ fn run_full_lane(out: &Path) {
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     svr.stop();
+    if stat.is_some() {
+        svr.close_solution_stat();
+    }
 }
 
-fn spawn_lane_process(out: &Path) -> std::process::Child {
+fn spawn_lane_process(out: &Path, stat: Option<&Path>) -> std::process::Child {
     std::process::Command::new(std::env::current_exe().unwrap())
         .arg("clas239_fullhour_lane_child")
         .arg("--exact")
         .arg("--nocapture")
         .env("MRTK_CLAS239_FULL_OUT", out)
+        .env(
+            "MRTK_CLAS239_FULL_STAT",
+            stat.map(|p| p.to_str().unwrap()).unwrap_or(""),
+        )
         .spawn()
         .unwrap()
 }
@@ -262,7 +282,11 @@ fn clas239_fullhour_lane_child() {
     let Ok(out) = std::env::var("MRTK_CLAS239_FULL_OUT") else {
         return;
     };
-    run_full_lane(Path::new(&out));
+    let stat = std::env::var("MRTK_CLAS239_FULL_STAT")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    run_full_lane(Path::new(&out), stat.as_deref());
 }
 
 #[test]
@@ -297,7 +321,8 @@ fn nmea_coordinate_and_height_parse_matches_gga_layout() {
 #[ignore = "full-hour realtime matrix; run explicitly in release mode"]
 fn clas239_fullhour_official_matrix() {
     let out = temp_out();
-    let mut child = spawn_lane_process(&out);
+    let stat = temp_stat(&out);
+    let mut child = spawn_lane_process(&out, Some(&stat));
     let status = child.wait().unwrap();
     assert!(status.success(), "full-hour lane child failed: {status}");
     let rows = parse_gga(&out);
@@ -347,5 +372,19 @@ fn clas239_fullhour_official_matrix() {
         "official abs 95% gate: {:.3}m (tol 0.090m, ref2d {:.4}m)",
         abs.p95_2d,
         ref_prec_2d
+    );
+
+    assert!(
+        stat.is_file(),
+        "upstream rtkrcv_rt_clas save-stat lane must produce a detailed status file"
+    );
+    let stat_text = std::fs::read_to_string(&stat).unwrap();
+    eprintln!("full-hour status retained: {}", stat.display());
+    let (sat_usage_ok, sat_usage_report) =
+        sat_usage_helper::compare_rt_stat_with_upstream_post(&stat_text);
+    eprintln!("sat_usage report:\n{sat_usage_report}");
+    assert!(
+        sat_usage_ok,
+        "upstream rtkrcv_rt_clas_sat_usage_check gates failed"
     );
 }

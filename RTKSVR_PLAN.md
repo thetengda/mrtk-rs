@@ -21,7 +21,15 @@
 ## 我方现状（12-24 校正）
 - mrtk-rtksvr 已非骨架：time-tag file replay、多流同步、server-thread 输入 decode、SBF/BINEX/RTCM 导航与观测消费、realtime SPP/PPP/PPP-RTK persistent shell、CLAS/MADOCA correction ingress 与 NMEA RMC/GGA primary output 已落地
 - 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（quality/nsat/RMC speed 3595/3595 exact，early transient display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）、`rtkrcv_rt_clas_sf1gap` full-hour official matrix PASS（3 events/0 failed；164130-164207 catch-up transition 是 scheduling boundary）、`rtkrcv_rt_clas_rtcm3` full-hour official matrix PASS（official absolute display metrics 与 upstream 相同；quality/nsat/refid/RMC speed 3595/3595 exact，GGA ordered exact 3572/3595/RMC 3575/3595；162122/164717 相反方向 correction-age boundary）
-- 主要缺口转为输出管理残余（`.stat` `$SAT`/sat_usage/SOLF_STAT、extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
+- 主要缺口转为输出管理残余（`.stat` PPP/RTK-mode state/SOLF_STAT、extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
+
+
+**rtkrcv_rt_clas_sat_usage official matrix 状态（12-25 落地）**：
+- upstream post-processing twin oracle 已按 CMake 命令用 commit `62f07aa` 采收并 gzip 入库：`tests/data/clas239_full/claslib_ppp_rtk_post_2019239.stat.gz`，raw SHA256 与命令在 adjacent `.stat.provenance`；Rust artifact regression hash-lock raw payload
+- `check_sat_usage.py` gates 已移植到 `tests/sat_usage_helper.rs`：valid `$SAT` rows keyed by `(system,slot,observation code)`，common-epoch ratio、per-system satellite-epoch coverage、in-use share/count、count tolerance 与 `--require-code` 语义一致；`golden_rtksvr_sat_usage_utest.rs` 复现 upstream selftest 的 identical/other-code/slot-unused/system-missing/no-code/short-replay/iono-free cases
+- full-hour `clas239_fullhour_official_matrix` 现在以 upstream `rtkrcv -r 2` 等价方式在 `rtksvrstart` 前打开 statlevel2 `.stat`、stop 后 close；同一次 release x10 lane 同时执行 primary-output absolute gates 与 sat_usage compare
+- Rust execution PASS in 375.49s：common epochs 3576/3580=0.999，coverage E/G/J=0.994/0.939/1.000，六个 keys E1 1X/E3 5X/G1 1C/G2 2W/J1 1C/J2 2X count diff 均在 ±1% 内；执行证据在 `sat_usage_matrix_execution_2026-12-25.txt`
+- boundary：该 matrix 是 valid-row key/coverage/count gate，不比较 residual values；PPP/RTK-mode `.stat`、`SOLF_STAT` 与 HAS/B2B/PVS/handover sat_usage lanes 未做
 
 
 **rtcm3 integration matrix 状态（12-24 落地）**：
@@ -37,7 +45,7 @@
 - shared `ssat` ownership 已补齐第一刀：SPP seed 把 upstream `pntpos` 的 `vs/az/el` 传入 PPP-RTK engine；formed phase DD rows（reference+member）标 scalar `vs`；realtime lane 不再让 SSR-corrected measurement azel 覆写 SPP-propagated geometry（direct engine harness 仅保留无 SPP 时的 fallback）
 - statlevel>1 `$SAT` residual-status first slice 已落地：Rust `SsatAr` 现在显式拥有 upstream `resp/resc/snr/slipc/rejc`；ddres FST/SND/TRD 每 pass 先清后写 member residuals，postfit/fixed validation rejc 只按 dispersive/non-dispersive rejection 递增，rover raw SNR 与 fix/slipc epilogue 只在 engine final epilogue 到达时提交。task88 已纠正 task87 误判：upstream PPP-RTK zdres 会把 valid raw measurement 的 receiver obscode 写入 shared `ssat.code`；`$SAT` trailing observation-code field 可为 `1C/2W/...` 等非空值
 - oracle/red-green：direct upstream C probe（commit `62f07aa`、同 compile flags，临时 probe 未入库）固定 float/trop/fixed state strings 与 synthetic `$SAT` exact rows；`golden_outstat_utest` state/row oracle 逐字符串一致；server-owned file exact-output test、statlevel2 row wiring、daily `reppath` swap unit、SPP propagation seam、formed-DD scalar-vs regression、真实 2019239Q PPP-RTK epoch 经 `process_positioning` 写 `$POS/$ION/$SAT` 且 SNR/residual 非零、valid `$SAT` rows trailing observation-code 非空均绿
-- boundary：sat_usage official matrix、PPP/RTK-mode state output、`SOLF_STAT` output stream、extended NMEA 仍未做；`$SAT` 尚未建立 full-hour upstream real-data exact oracle，当前 exact oracle 是 direct synthetic C probe，real-data seam 是 ownership/nonzero/nonempty-code evidence。upstream process-global lifecycle 与 Rust server-scoped ownership 是有意结构差异，不能冒充 bit-level C ownership parity；若 `pntpos` estimation failure 使 Rust solver 返回 `None`，当前不会传播 partial ssat geometry，该 edge 未 oracle 定罪
+- boundary：PPP/RTK-mode state output、`SOLF_STAT` output stream、extended NMEA 仍未做；`rtkrcv_rt_clas_sat_usage_check` official matrix 已由 task89 收口，但它是 valid-row key/coverage/count gate，不是 full-hour residual-value exact oracle。`$SAT` exact value oracle 仍是 direct synthetic C probe，real-data evidence 是 ownership/nonzero/nonempty-code 与 sat_usage/captured-upstream valid-map parity。upstream process-global lifecycle 与 Rust server-scoped ownership 是有意结构差异，不能冒充 bit-level C ownership parity；若 `pntpos` estimation failure 使 Rust solver 返回 `None`，当前不会传播 partial ssat geometry，该 edge 未 oracle 定罪
 
 ## 分期实施
 
@@ -493,13 +501,13 @@
 验收：rtkrcv_rt_clas 等价物——upstream 参考判据对照。**12-24 已落地并收口 transient/nsat**：`golden_rtksvr_clas239_full_utest.rs` full-hour x10 official matrix PASS，quality/nsat/RMC speed 3595/3595 exact，160030-160137 transient 67/67 display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；残余仅 161742 one-epoch correction-arrival scheduling boundary 与 extended output 面
 
 ### P3——输出管理+console 功能面
-1. `.stat` 输出+upstream `INT_SWAP_STAT=86400s` 日切档：PPP-RTK lifecycle/state records/`$SAT` first slices 已落地；sat_usage、PPP/RTK-mode records 与 SOLF_STAT 仍缺（文件名虽含时分但轮转间隔是日）
+1. `.stat` 输出+upstream `INT_SWAP_STAT=86400s` 日切档：PPP-RTK lifecycle/state records/`$SAT` first slices 与 `rtkrcv_rt_clas` sat_usage official matrix 已落地；PPP/RTK-mode records 与 SOLF_STAT 仍缺（文件名虽含时分但轮转间隔是日）
 2. NMEA extended GSA/GSV 流
 3. TCP console server（`rtkrcv.c` 功能面；当前 upstream matrix 没有四个独立 console CTest，不能再拿虚构的 console 四测试当验收。既有 `rcvcmd.rs/rcvevent.rs` 是早期 speculative scaffold，当前 upstream 无 `rcvcmd.c/rcvevent.c/utest_rcvcmd_events.c` 对应物，实现 console 前必须重新以 `rtkrcv.c` 为准审理，不能把该 scaffold 当 upstream parity 资产）
 验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据
 
 ### P4——55-test integration matrix+判据对齐
-逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas`、`rtkrcv_rt_clas_sf1gap` 与 `rtkrcv_rt_clas_rtcm3` 已落地）→empty/dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再用 `.stat` 补 sat_usage gates
+逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 及该 lane sat_usage、`rtkrcv_rt_clas_sf1gap` 与 `rtkrcv_rt_clas_rtcm3` 已落地）→empty/dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再按各族 twin `.stat` 补剩余 sat_usage lanes
 
 ## 风险与纪律
 - wall-clock pacing 测试对宿主负载敏感（upstream 自身 flaky——文档明判）——判据复现须容忍时序噪声

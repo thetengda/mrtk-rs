@@ -1,0 +1,25 @@
+rtkrcv_rt_clas_sat_usage execution evidence (Rust harness)
+date: 2026-12-25 UTC
+command: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas239_full_utest clas239_fullhour_official_matrix -- --ignored --nocapture
+result: PASS in 375.49s
+full-hour primary-output gate: rows=3595; evaluated=3595; abs p68=0.03128m p95=0.04668m fix=98.83% max=1.924m
+status lane: upstream-equivalent rtkrcv -r 2 detailed status opened before rtksvrstart and closed after rtksvrstop
+generated Rust stat: bytes=15962702 sha256=004fc813d60d91969be9aca1d3d2fcb8e4903f1550d4f26ae79fa4109e7f05e4 (ephemeral x10 realtime run; hash is execution evidence, not a deterministic oracle)
+post twin artifact: claslib_ppp_rtk_post_2019239.stat.gz; raw sha256=6cf50b0d638bf90d63289e101d991e10ae106cb94a5d4706dd63990d8e7f0984 (see .stat.provenance)
+
+sat_usage report:
+epochs: rt 3595, post 3580, common 3576 (0.999, >= 0.80)
+system E: satellite-epochs used by post 7689, with rt records 7646 (0.994, >= 0.90) ok
+system G: satellite-epochs used by post 21331, with rt records 20037 (0.939, >= 0.90) ok
+system J: satellite-epochs used by post 9917, with rt records 9914 (1.000, >= 0.90) ok
+sys slot  code      rt    post    diff  gate
+  E    1    1X    7650    7646  +0.001  ok
+  E    3    5X    7650    7646  +0.001  ok
+  G    1    1C   19841   20037  -0.010  ok
+  G    2    2W   19841   20037  -0.010  ok
+  J    1    1C    9816    9914  -0.010  ok
+  J    2    2X    9816    9914  -0.010  ok
+PASS
+
+additional diagnostic, not an official gate:
+The captured upstream realtime stat generated from upstream MRTKLIB commit 62f07aa00a3023f91c3a0268ce3be593752fab34 in this workspace had the same 3595 epochs. Over all 54162 common (epoch,satellite) entries, the Rust and captured upstream valid-key maps were exactly equal (54162/54162); per-key valid counts were E slot1 1X=7650, E slot3 5X=7650, G slot1 1C=19955, G slot2 2W=19955, J slot1 1C=9873, J slot2 2X=9873 on both sides. Because upstream documents realtime replay scatter, this captured exact equality is evidence for this run pair, not a permanent byte-equality gate.

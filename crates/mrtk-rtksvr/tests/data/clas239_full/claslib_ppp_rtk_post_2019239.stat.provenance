@@ -1,0 +1,5 @@
+upstream MRTKLIB commit: 62f07aa00a3023f91c3a0268ce3be593752fab34
+raw SHA256: 6cf50b0d638bf90d63289e101d991e10ae106cb94a5d4706dd63990d8e7f0984
+generated: 2026-12-25 UTC on this workspace
+command: mrtk post -k conf/claslib/rnx2rtkp.toml -ts 2019/08/27 16:00:00 -te 2019/08/27 16:59:59 -ti 1 -y 2 -o out_claslib_ppp_rtk.nmea 0627239Q.obs sept_2019239.nav 2019239Q.l6
+note: auxiliary CLAS/antenna/ERP inputs were the same files used by the Rust realtime clas239_full lane; the gzip payload is the unmodified upstream .nmea.stat twin output.
