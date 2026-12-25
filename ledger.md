@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## JAVAD navigation/time lane（12-25——task133落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_javad.c`；真实 corpus `tests/data/rtklib/rcvraw/javad_20110115.jps`（262144 bytes）。
+- 实现内容：重写 JAVAD slice为 upstream-equivalent frame machine+clearbuff semantics、receiver time/date priming（`~~`/RD）、GPS/QZSS/Galileo/BDS/IRN shared floating-point ephemeris、GLONASS NE、SBAS WE、GPS UO UTC、IO ionosphere；upstream本身 unsupported的 almanac families与 NU/EU/WU/QU显式 ret0 stub映射。修正 frame length-error后整 buffer清零、完成后不清 len等既有偏差；另修正 frame sync byte-class：upstream `ISTXT`是 `0..~` 全 printable range而非仅 uppercase/`~`/`:`，该修正使 lowercase/digit measurement ids（如 rc/cp/1r/1p）可进入后续 measurement lanes。
+- 真实 fidelity bug修正：既有 GE lane缺 `adjgpsweek`、`adjweek(ttr)`、toe/iode/iodc三项 dedupe，且 `cis`后少推进4 bytes导致 Galileo extra TGD读错位；real corpus oracle以 week/time/tgd字段捕获。修正后 oracle exact-match。
+- oracle/证据：从真实 corpus提取并保留 `~~/RD/GE/NE/EN/WE/QE/CN/IE/UO/IO` frames、删除 measurement frames，形成 8213-byte navigation-only stream；upstream C oracle输出48个事件（2个 ret9 + 46个 ret2）。Rust byte-feed全部字段 exact-match：GPS/Galileo/QZSS Eph全部打印字段、12条 GLONASS Geph、4条 SBAS Seph、GPS ion8项/utc8项。该 fixture保留真实 receiver-time priming与 dedupe ordering，但不声称 measurement family闭合。
+- upstream quirks/边界：upstream almanac `GA/NA/EA/WA/QA/CA/IA`与 UTC `NU/EU/WU/QU`本来就是 unsupported ret0，不是 Rust simplification；CN/IE decode按 upstream实现但 corpus无 positive witness。JAVAD measurement families（SI/NN、PR/CP/Doppler/SNR/LLI record matrix、flushobuf、GLONASS frequency/SI mapping、raw navigation GD/QD/LD/WD等）仍未闭合；`::` ET与 `-NOET` option、`-EPHALL` matrix、malformed negative-path matrix也未 oracle化。
+- 验证：TDD红证据为新增 real-corpus oracle测试在实现前 mismatch；`golden_javad_nav_utest` 1/1 PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 27 suites / 100 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace级验证：185 suites / 617 passed / 0 failed / 20 ignored；`cargo clippy -p mrtk-rcv --lib -- -D warnings` 与 `--test golden_javad_nav_utest`均通过。`--all-targets` clippy仍受既有 binex items-after-test-module 与 qgc manual-range-contains债影响，非本slice新增。
+
+
 ## Trimble RT17 receiver protocol lane（12-25——task132落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_rt17.c`；26个 upstream fuzz corpus seeds在 scan中均无 nonzero event，因此不能作为正向覆盖证据，只说明 negative/corpus witness弱。
 - 实现内容：新增 Trimble RT17 shared-Raw decoder：STX/ETX packet framing、length/checksum、RETSVDATA immediate decode、RAWDATA/GENOUT multi-page accumulation/order/reply drop semantics、`UnwrapRawdata/UnwrapGenout` in-place page stripping、Type17 concise/expanded/enhanced GPS measurements、Type29 week priming、GSOF1/3/15/16/26/41 switch、RETSVDATA GPS ephemeris subtype1与ION/UTC subtype3；`input_raw(STRFMT_RT17)`接入。

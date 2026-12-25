@@ -187,6 +187,8 @@ pub struct Raw {
     pub stq_iod: i32,
     /// fidelity: raw->rcv_data positional subset — Trimble RT17 private state
     pub rt17: crate::rt17::Rt17State,
+    /// fidelity: raw->tod/tbase positional subset — JAVAD receiver time state
+    pub javad: crate::javad::JavadState,
     /// fidelity: raw->icpc/icpp/off — integrated carrier-phase unwrap state
     pub icpc: f64,
     pub icpp: [f64; 256],
@@ -262,6 +264,7 @@ impl Default for Raw {
             nvs_flag: 0,
             stq_iod: 0,
             rt17: crate::rt17::Rt17State::default(),
+            javad: crate::javad::JavadState::default(),
             icpc: 0.0,
             icpp: [0.0; 256],
             off: [0.0; 256],
