@@ -114,6 +114,55 @@ pub struct Nav {
     pub pppiono: Option<crate::pppiono::PppIono>,
 }
 
+/// sort and unique broadcast ephemerides. fidelity: uniqnav/uniqeph/uniqgeph —
+/// ephemerides sort by integer ttr/toe/sat seconds; uniqueness keys are
+/// sat+iode+type plus the Galileo I/NAV/F/NAV code bits, GLONASS sat+toe+svh.
+pub fn uniqnav(nav: &mut Nav) {
+    nav.eph.sort_by(|a, b| {
+        a.ttr
+            .sec
+            .cmp(&b.ttr.sec)
+            .then_with(|| a.toe.sec.cmp(&b.toe.sec))
+            .then_with(|| a.sat.cmp(&b.sat))
+    });
+    let mut eph: Vec<Eph> = Vec::with_capacity(nav.eph.len());
+    for e in nav.eph.drain(..) {
+        let duplicate = eph.last().is_some_and(|last| {
+            last.sat == e.sat
+                && last.iode == e.iode
+                && last.type_ == e.type_
+                && !(crate::satpos::satsys(e.sat).0 == crate::satpos::NavSys::Gal
+                    && (e.code & 0x300) != (last.code & 0x300))
+        });
+        if !duplicate {
+            eph.push(e);
+        }
+    }
+    nav.eph = eph;
+
+    nav.geph.sort_by(|a, b| {
+        a.tof
+            .sec
+            .cmp(&b.tof.sec)
+            .then_with(|| a.toe.sec.cmp(&b.toe.sec))
+            .then_with(|| a.sat.cmp(&b.sat))
+    });
+    let mut geph: Vec<Geph> = Vec::with_capacity(nav.geph.len());
+    for e in nav.geph.drain(..) {
+        let duplicate = eph_last_geph(&geph).is_some_and(|last| {
+            last.sat == e.sat && last.toe.sec == e.toe.sec && last.svh == e.svh
+        });
+        if !duplicate {
+            geph.push(e);
+        }
+    }
+    nav.geph = geph;
+}
+
+fn eph_last_geph(rows: &[Geph]) -> Option<&Geph> {
+    rows.last()
+}
+
 impl Nav {
     /// Max time difference to toe by constellation. fidelity: maxdtoe selection in seleph
     fn maxdtoe_for(sat: i32) -> f64 {
@@ -331,5 +380,46 @@ mod tests {
         // beyond MAXDTOE (7200) of both: latest toe 104000 + 7200 = 111200
         let far = Gtime::gpst(2000, 111201.0);
         assert!(nav.eph_for(1, far).is_none());
+    }
+
+    #[test]
+    fn uniqnav_dedups_like_upstream_but_keeps_galileo_nav_types() {
+        let mut nav = Nav::default();
+        let e = Eph {
+            sat: 1,
+            iode: 11,
+            toe: Gtime::gpst(2000, 100000.0),
+            ttr: Gtime::gpst(2000, 90000.0),
+            ..Default::default()
+        };
+        let mut gal_a = e;
+        gal_a.sat = 60;
+        gal_a.code = 0x100;
+        let mut gal_b = gal_a;
+        gal_b.code = 0x200;
+        nav.eph = vec![e, e, gal_a, gal_b];
+        uniqnav(&mut nav);
+        assert_eq!(
+            nav.eph.len(),
+            3,
+            "GPS duplicate removed; GAL I/F-NAV retained"
+        );
+
+        let g = Geph {
+            sat: 33,
+            svh: 0,
+            toe: Gtime::gpst(2000, 100000.0),
+            tof: Gtime::gpst(2000, 100100.0),
+            ..Default::default()
+        };
+        let mut gh = g;
+        gh.svh = 1;
+        nav.geph = vec![g, g, gh];
+        uniqnav(&mut nav);
+        assert_eq!(
+            nav.geph.len(),
+            2,
+            "GLONASS svh participates in upstream key"
+        );
     }
 }

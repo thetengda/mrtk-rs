@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos `uniqnav` ephemeris dedup（12-25——task176落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readobsnav`在读取obs/nav后调用`uniqnav`；`uniqeph`按`ttr,toe,sat`排序后按`sat+iode+type`去重，但Galileo I/NAV/F/NAV在`code&0x300`不同的情况下保留为不同ephemeris；`uniqgeph`按`tof,toe,sat`排序后按`sat+toe+svh`去重。
+- 实现内容：`mrtk_nav::eph::uniqnav`补齐eph/geph排序去重，postpos input scan在obs/nav完成后调用；RINEX wildcard nav regression改为upstream `readobsnav`终态oracle。
+- oracle/证据：upstream C oracle：两个`07590920.05n`副本经`readrnxt`先产生324 rows，`uniqnav`后为162 rows。Rust post regression现断言162。单元lane另锁GPS duplicate删除、Galileo `code&0x300`保留、GLONASS `svh`参与key。TDD红证据：实现前post left324/right162。
+- 边界：Rust `Nav`当前仍无upstream SBAS `seph[]`容器，因此`uniqseph`没有可作用对象；这不是本次隐藏的语义删除，而是既有SBAS nav架构缺口。upstream qsort对完全同key元素的相对次序不稳定，Rust稳定排序不影响最终保留首元素的key语义，但完全同key不同字段时保留哪一条可能不同于某次C binary的qsort排列。
+- 验证：`cargo test -p mrtk-nav --lib` PASS；`cargo test -p mrtk-post` 4 suites / 10 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；nav/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## RINEX input wildcard expansion + anchored expath（12-25——task175落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readrnxt`对每个input pattern调用`expath`并逐一读取展开文件，同一input pattern展开的多个obs文件共享同一个rcv；`expath`把目录项和pattern两侧锚定后只把`*`当通配符，因此无`*`的exact path不会substring-match更长文件名。`readrnxfp`的导航类型只接受N/G/H/J/L，type C是RINEX clock而不是BDS nav。
 - 实现内容：postpos input scan改为逐input pattern展开RINEX obs/nav；同一pattern展开的obs rows共享当前rcv，rcv只在pattern之间前进。修正`expand_path`为anchored glob matching，并修正postpos RINEX type dispatch不再把C/E/R/I/S/M误当nav。

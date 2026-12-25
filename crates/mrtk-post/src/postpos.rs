@@ -269,6 +269,9 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     if nobs_files == 0 {
         return None;
     }
+    // fidelity: readobsnav uniqnav — duplicate ephemerides from multi-file or
+    // wildcard inputs are removed before positioning.
+    mrtk_nav::eph::uniqnav(&mut nav);
     // fidelity: precise products are combined across all inputs before use,
     // not merely appended; later same-time satellite rows override earlier ones.
     let sp3 = mrtk_io::sp3::combine_sp3_rows(&sp3, 0);
@@ -1453,8 +1456,8 @@ mod tests {
         assert!(inputs.obs.iter().all(|o| o.rcv == 1));
         assert_eq!(
             inputs.nav.eph.len(),
-            324,
-            "two expanded nav copies upstream"
+            162,
+            "uniqnav after two expanded nav copies upstream"
         );
         let _ = std::fs::remove_dir_all(dir);
     }
