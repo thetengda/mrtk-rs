@@ -144,6 +144,8 @@ pub struct Inputs {
     pub erp: Option<mrtk_io::erp::Erp>,
     /// satellite antenna PCVs selected from file-satantfile at the processing epoch
     pub satpcv: Vec<Option<mrtk_models::antenna::Pcv>>,
+    /// rover receiver antenna PCV selected from file-rcvantp at the processing epoch
+    pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
 }
 
 fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
@@ -269,6 +271,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
         l6e_file,
         erp,
         satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
+        rcv_pcv: None,
     })
 }
 
@@ -545,9 +548,14 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         thresdop: pop.thresdop,
         tidecorr: pop.tidecorr != 0,
         tidecorr_mode: pop.tidecorr,
+        satellite_pcv: pop.posopt[0] != 0,
+        receiver_pcv: pop.posopt[1] != 0,
         ..PppOptions::default()
     });
     ppp.erp = inputs.erp.clone();
+    ppp.satpcv = inputs.satpcv.clone();
+    ppp.rcv_pcv = inputs.rcv_pcv.clone();
+    ppp.rcv_antdel = pop.antdel[0];
     // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m
     for b in &inputs.bia {
         let bm = -b.bias * CLIGHT / 1e9;
@@ -584,6 +592,8 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 .collect()
         })
     });
+    let use_sat_pco =
+        pop.posopt[0] != 0 && pop.sateph == 1 && ppp.opt.correction == mrtk_ppp::ssr_meas::CORR_IGS;
     let mut epoch_idx = 0usize;
     for ep in epochs.values() {
         let cands: Vec<_> = ep
@@ -599,6 +609,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         let mut dts = Vec::new();
         let mut var_rs = Vec::new();
         let mut used: Vec<&mrtk_io::rinex_obs::Obs> = Vec::new();
+        let mut sat_pco_rows = Vec::new();
         for o in &cands {
             let Some(pe) = peps.get(&o.sat) else { continue };
             let pr = if o.p[0] != 0.0 { o.p[0] } else { o.p[1] };
@@ -656,10 +667,32 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             ) else {
                 continue;
             };
+            let mut pco = [[0.0; 3]; mrtk_io::sigplan::NFREQPCV];
+            if use_sat_pco {
+                if let Some((com6, ..)) = mrtk_nav::peph::peph2pos(t_tx, pe, pc) {
+                    let rs_apc = [rs6[0], rs6[1], rs6[2]];
+                    let xyz_com = [com6[0], com6[1], com6[2]];
+                    let codes: Vec<u8> = o.code.iter().map(|code| unpack_obscode(*code)).collect();
+                    mrtk_models::satant::satantpco(
+                        t_tx,
+                        &rs_apc,
+                        &xyz_com,
+                        navsys_bits(sys),
+                        pcv,
+                        pcv.sat == o.sat,
+                        &codes,
+                        &o.p,
+                        &o.l,
+                        Some(&pop.sigplan),
+                        &mut pco,
+                    );
+                }
+            }
             rs.push([rs6[0], rs6[1], rs6[2]]);
             dts.push(dts2[0]);
             var_rs.push(var);
             vels.push([rs6[3], rs6[4], rs6[5]]);
+            sat_pco_rows.push(pco);
             used.push(*o);
         }
         if used.len() < 4 {
@@ -774,6 +807,11 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
                 ppp.glo_fcn[(o.sat - 1) as usize] = g.frq + 8;
             }
         }
+        ppp.sat_pco = if use_sat_pco {
+            Some(sat_pco_rows)
+        } else {
+            None
+        };
         if let Some((rr, _q)) = ppp_epoch(
             &mut ppp, time, &used, &rs, &vels, &dts, &var_rs, &rr0, &dtr, None, None,
         ) {
@@ -1230,13 +1268,20 @@ pub fn postpos(
     let mut read = read_inputs(infile, rov, base);
     if let Some(inp) = &mut read {
         inp.erp = read_erp_file(fopt, rov, base);
+        /* fidelity: execses calls setpcv at the first observation epoch,
+        not the user-supplied session start time. */
+        let pcv_time = inp.obs.first().map(|o| o.time).unwrap_or_default();
         if !fopt.satantp.is_empty() {
-            /* fidelity: execses calls setpcv at the first observation epoch,
-            not the user-supplied session start time. */
-            let time = inp.obs.first().map(|o| o.time).unwrap_or_default();
             let path = reppath(&fopt.satantp, rov, base);
-            if let Ok(pcvs) = mrtk_models::antenna::readsap(Path::new(&path), time) {
+            if let Ok(pcvs) = mrtk_models::antenna::readsap(Path::new(&path), pcv_time) {
                 inp.satpcv = pcvs;
+            }
+        }
+        if !fopt.rcvantp.is_empty() {
+            let path = reppath(&fopt.rcvantp, rov, base);
+            if let Ok(pcvs) = mrtk_models::antenna::read_antex(Path::new(&path)) {
+                inp.rcv_pcv =
+                    mrtk_models::antenna::searchpcv(0, &popt.anttype[0], pcv_time, &pcvs).cloned();
             }
         }
     }

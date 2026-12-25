@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## PPP antenna measurement corrections（12-25——task171落地）
+- upstream 语义/基线：`develop @ b9bf8206` `ppp_res`在`posopt[0]`下把`sat_pco`投影到LOS并叠加`satantpcv`得到`dants`，同时用`antmodel(pcvr,antdel,azel,posopt[1])`得到`dantr`；`corr_meas`对L/P都减去`dants[ant_idx]+dantr[ant_idx]`。`sat_pco`只在IGS+precise+IONOOPT_EST lane由`satantpco`恢复CoM后生成。`udiono/udbias`中的`dantr/dants`数组保持zero，因此temporal update不使用天线改正。
+- 实现内容：新增`satantpcv`；`Ppp`携带satellite/receiver PCV、receiver antdel与per-epoch`sat_pco`；`ppp_res`逐iteration按当前rr/azel组装ANTEX-slot correction并从phase/code measurement扣除；temporal update显式传zero保持upstream行为。postpos读取`file-rcvantp`、选择rover PCV，precise driver在posopt0+IGS+precise时恢复CoM并生成`sat_pco`。
+- oracle/证据：`satantpco`/ANTEX/antmodel kernels已有既有upstream oracle；本刀新增residual wiring synthetic regression：unit LOS PCO使GPS L1/L2四条L/P residual全部精确移动-1m（初测只在L1移动，验证ANTEX slot映射后L1/L2均通过）。无新开upstream end-to-end positioning oracle。
+- 边界：wiring目前只覆盖postpos precise-products driver；rtksvr realtime driver和`pppseries` probe未生成/传递`sat_pco`。upstream的`mrtk_sigplan_resolve`当前本质上恒等，Rust仍按slot index映射ANTEX slot；动态BDS2 classification未进入`navsys_bits`。azimuth-dependent antenna variation仍按upstream`antmodel`不支持。默认`posopt=0`且无`file-rcvantp`时无数值变化。
+- 验证：`cargo test -p mrtk-ppp` 11 suites / 59 passed / 0 failed；`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed；`cargo test -p mrtk-models` 13 suites / 25 passed / 0 failed；models/ppp/post lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## satellite PCV selection epoch（12-25——task170落地）
 - upstream 语义/基线：`develop @ b9bf8206` `execses`调用`setpcv(obss.n>0 ? obss.data[0].time : timeget(),...)`；satellite PCV按首个观测epoch选择，而不是`-ts` session start。
 - 实现内容：postpos `file-satantp`读取改用首个观测epoch，空观测fallback zero-time（此时没有可处理输入）。

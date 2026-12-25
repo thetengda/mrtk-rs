@@ -87,6 +87,20 @@ pub fn satantoff(
     dant
 }
 
+/// satellite antenna phase-center variation per ANTEX slot. fidelity: ppp_res
+/// satantpcv — line-of-sight unit vector dotted with nadir gives the nadir
+/// angle, then antmodel_s interpolates the satellite PCV table.
+pub fn satantpcv(rs: &[f64; 3], rr: &[f64; 3], pcv: &Pcv) -> [f64; mrtk_io::sigplan::NFREQPCV] {
+    let mut ru = [rr[0] - rs[0], rr[1] - rs[1], rr[2] - rs[2]];
+    let mut rz = [-rs[0], -rs[1], -rs[2]];
+    if !normv3(&mut ru) || !normv3(&mut rz) {
+        return [0.0; mrtk_io::sigplan::NFREQPCV];
+    }
+    let mut cosa = ru[0] * rz[0] + ru[1] * rz[1] + ru[2] * rz[2];
+    cosa = cosa.clamp(-1.0, 1.0);
+    crate::antenna::antmodel_s(pcv, cosa.acos())
+}
+
 /// per-slot satellite PCO residual corrections. fidelity: satantpco —
 /// rs is the APC-referenced position (satposs output), xyz the precise CoM position
 /// recovered at transmission time; dant[slot] = frame-projected off[slot] - (rs - xyz).

@@ -118,6 +118,11 @@ pub struct PppOptions {
     pub tidecorr_mode: i32,
     /// phase windup correction — fidelity: opt.posopt[2] != 0
     pub phase_windup: bool,
+    /// satellite antenna PCO/PCV measurement correction — fidelity: opt.posopt[0] != 0
+    pub satellite_pcv: bool,
+    /// receiver antenna PCV component enable — fidelity: opt.posopt[1] != 0;
+    /// receiver PCO applies whenever a receiver PCV is configured even if false
+    pub receiver_pcv: bool,
 }
 
 impl Default for PppOptions {
@@ -146,6 +151,8 @@ impl Default for PppOptions {
             tidecorr: false,
             tidecorr_mode: 0,
             phase_windup: false,
+            satellite_pcv: false,
+            receiver_pcv: false,
         }
     }
 }
@@ -228,6 +235,15 @@ pub struct Ppp {
     /// ERP table loaded from file-eopfile; upstream stores this in nav->erp
     /// and passes a non-null object to tidedisp even when the table is empty
     pub erp: Option<mrtk_io::erp::Erp>,
+    /// satellite antenna PCVs selected for the processing epoch (fidelity: nav->pcvs)
+    pub satpcv: Vec<Option<mrtk_models::antenna::Pcv>>,
+    /// receiver antenna PCV selected for the rover (fidelity: opt.pcvr[0])
+    pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
+    /// receiver antenna delta in upstream ENU order (fidelity: opt.antdel[0])
+    pub rcv_antdel: [f64; 3],
+    /// per-epoch satellite PCO residual vectors, indexed exactly like the obs
+    /// slice passed to ppp_epoch and then by ANTEX slot (fidelity: sat_pco)
+    pub sat_pco: Option<Vec<[[f64; 3]; mrtk_io::sigplan::NFREQPCV]>>,
     /// last AR ratio-test value (fidelity: rtk->sol.ratio)
     pub ratio: f32,
     /// AR iterations used (fidelity: rtk->sol.age)
@@ -282,10 +298,71 @@ impl Ppp {
             },
             prev_qr: [0.0; 6],
             erp: None,
+            satpcv: vec![None; MAXSAT],
+            rcv_pcv: None,
+            rcv_antdel: [0.0; 3],
+            sat_pco: None,
             ratio: 0.0,
             age: 0.0,
         }
     }
+}
+
+fn navsys_bits(sys: NavSys) -> u32 {
+    use mrtk_io::sigplan::*;
+    match sys {
+        NavSys::Gps => SYS_GPS,
+        NavSys::Glo => SYS_GLO,
+        NavSys::Gal => SYS_GAL,
+        NavSys::Qzs => SYS_QZS,
+        NavSys::Sbs => SYS_SBS,
+        NavSys::Cmp => SYS_CMP,
+        NavSys::Irn => SYS_IRN,
+    }
+}
+
+/// per-ANTEX-slot satellite+receiver antenna range corrections for one
+/// satellite in the current residual iteration. fidelity: ppp_res dants/dantr
+/// assembly — sat_pco ECEF residuals projected onto line-of-sight, satellite
+/// PCV at the current nadir angle, and receiver antmodel at current az/el.
+fn antenna_corrections(
+    ppp: &Ppp,
+    sat: i32,
+    rs: &[f64; 3],
+    rr: &[f64; 3],
+    e: &[f64; 3],
+    azel: &[f64; 2],
+    obs_index: usize,
+) -> [f64; mrtk_io::sigplan::NFREQPCV] {
+    use mrtk_io::sigplan::NFREQPCV;
+    let mut out = [0.0; NFREQPCV];
+    if ppp.opt.satellite_pcv {
+        let mut pcv_var = [0.0; NFREQPCV];
+        if let Some(pcv) = ppp
+            .satpcv
+            .get((sat - 1).max(0) as usize)
+            .and_then(|v| v.as_ref())
+        {
+            pcv_var = mrtk_models::satant::satantpcv(rs, rr, pcv);
+        }
+        for k in 0..NFREQPCV {
+            let pco = ppp
+                .sat_pco
+                .as_ref()
+                .and_then(|rows| rows.get(obs_index))
+                .map(|row| row[k])
+                .unwrap_or([0.0; 3]);
+            out[k] += e[0] * pco[0] + e[1] * pco[1] + e[2] * pco[2] + pcv_var[k];
+        }
+    }
+    if let Some(pcvr) = ppp.rcv_pcv.as_ref() {
+        let dantr =
+            mrtk_models::antenna::antmodel(pcvr, &ppp.rcv_antdel, azel, ppp.opt.receiver_pcv);
+        for k in 0..NFREQPCV {
+            out[k] += dantr[k];
+        }
+    }
+    out
 }
 
 /// corr_meas measurement construction for the uncombined PPP lane. The base
@@ -298,6 +375,7 @@ fn corrected_measurement(
     freq: f64,
     is_phase: bool,
     phw: f64,
+    antenna_corr: f64,
     ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) -> Option<f64> {
     if freq == 0.0 {
@@ -322,12 +400,12 @@ fn corrected_measurement(
         if o.l[f] == 0.0 {
             return None;
         }
-        o.l[f] * CLIGHT / freq - phw * CLIGHT / freq
+        o.l[f] * CLIGHT / freq - antenna_corr - phw * CLIGHT / freq
     } else {
         if o.p[f] == 0.0 {
             return None;
         }
-        o.p[f]
+        o.p[f] - antenna_corr
     };
     if ppp.opt.correction == crate::ssr_meas::CORR_SOUTHPAN_PVS {
         /* fidelity: corr_meas CORR_SOUTHPAN_PVS — SouthPAN PVS broadcasts no
@@ -475,10 +553,10 @@ fn udiono(
             // input — osb_corr is zero when tables are empty, so both lanes are correct
             // through the same code path. DO NOT remove the correction (lane-mixup trap,
             // ledger 2026-12-19 session-2 entry supersedes the wrong inversion).
-            let Some(p0) = corrected_measurement(ppp, o, 0, f0, false, 0.0, ssr) else {
+            let Some(p0) = corrected_measurement(ppp, o, 0, f0, false, 0.0, 0.0, ssr) else {
                 continue;
             };
-            let Some(p1) = corrected_measurement(ppp, o, 1, f1, false, 0.0, ssr) else {
+            let Some(p1) = corrected_measurement(ppp, o, 1, f1, false, 0.0, 0.0, ssr) else {
                 continue;
             };
             let ionp = (p0 - p1) / denom;
@@ -490,8 +568,8 @@ fn udiono(
             } else {
                 // fidelity: ssat.ionc — phase-derived iono in metres, negative sign per
                 // upstream; corrected phases per corr_meas
-                let l0 = corrected_measurement(ppp, o, 0, f0, true, 0.0, ssr);
-                let l1 = corrected_measurement(ppp, o, 1, f1, true, 0.0, ssr);
+                let l0 = corrected_measurement(ppp, o, 0, f0, true, 0.0, 0.0, ssr);
+                let l1 = corrected_measurement(ppp, o, 1, f1, true, 0.0, 0.0, ssr);
                 ppp.ssat[(sat - 1) as usize].ionc = if let (Some(l0), Some(l1)) = (l0, l1) {
                     -(l0 - l1) / denom
                 } else {
@@ -528,8 +606,8 @@ fn udiono(
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
             }
-            let l0c = corrected_measurement(ppp, o, 0, f0, true, 0.0, ssr);
-            let l1c = corrected_measurement(ppp, o, 1, f1, true, 0.0, ssr);
+            let l0c = corrected_measurement(ppp, o, 0, f0, true, 0.0, 0.0, ssr);
+            let l1c = corrected_measurement(ppp, o, 1, f1, true, 0.0, 0.0, ssr);
             let Some(l0c) = l0c else {
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
@@ -801,8 +879,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             if o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { f0 } else { f1 };
                 if let (Some(pf), Some(lf)) = (
-                    corrected_measurement(ppp, o, f, freq, false, 0.0, ssr),
-                    corrected_measurement(ppp, o, f, freq, true, 0.0, ssr),
+                    corrected_measurement(ppp, o, f, freq, false, 0.0, 0.0, ssr),
+                    corrected_measurement(ppp, o, f, freq, true, 0.0, 0.0, ssr),
                 ) {
                     let value = udbias_value(o.p[0], o.p[1], lf, pf, f0, f1, freq);
                     if std::env::var("PPP_PROBE").is_ok() {
@@ -1856,7 +1934,7 @@ fn ppp_res(
             exc[i] = true;
             continue;
         }
-        let (el, _az) = satazel(&pos, &e);
+        let (el, azel) = satazel(&pos, &e);
         ppp.ssat[(sat - 1) as usize].azel_el = el;
         if std::env::var("PPP_ELMINDBG").is_ok() && EPOCH_NO.with(|e| e.get()) == 1 {
             eprintln!(
@@ -1896,6 +1974,16 @@ fn ppp_res(
             ppp.ssat[(sat - 1) as usize].phw = phw;
         }
         let (sat_sys0, _) = mrtk_nav::satpos::satsys(sat);
+        let antslots = antenna_corrections(ppp, sat, &rs[i], &rr, &e, &azel, i);
+        let mut antcorr = [0.0; NFREQ];
+        for (f, slotcorr) in antcorr.iter_mut().enumerate() {
+            let idx = mrtk_io::sigplan::freq_idx2ant_idx(
+                navsys_bits(sat_sys0),
+                f,
+                Some(&ppp.opt.sigplan),
+            );
+            *slotcorr = antslots[idx];
+        }
         // fidelity: corr_meas returns no-sufficient-data unless the first
         // iono-free pair has both corrected carrier and pseudorange. upstream
         // ppp_res then skips the whole satellite even in uncombined IONOOPT_EST;
@@ -1905,8 +1993,10 @@ fn ppp_res(
             for f in 0..2 {
                 let freq = freq_of_obs(ppp, sat_sys0, sat, o, f);
                 let phw = ppp.ssat[(sat - 1) as usize].phw;
-                let l = corrected_measurement(ppp, o, f, freq, true, phw, ssr).unwrap_or(0.0);
-                let p = corrected_measurement(ppp, o, f, freq, false, 0.0, ssr).unwrap_or(0.0);
+                let l = corrected_measurement(ppp, o, f, freq, true, phw, antcorr[f], ssr)
+                    .unwrap_or(0.0);
+                let p = corrected_measurement(ppp, o, f, freq, false, 0.0, antcorr[f], ssr)
+                    .unwrap_or(0.0);
                 if l == 0.0 || p == 0.0 {
                     pair_complete = false;
                     break;
@@ -1934,7 +2024,8 @@ fn ppp_res(
             } else {
                 0.0
             };
-            let Some(meas) = corrected_measurement(ppp, o, f, freq, is_phase, phw, ssr) else {
+            let Some(meas) = corrected_measurement(ppp, o, f, freq, is_phase, phw, antcorr[f], ssr)
+            else {
                 continue;
             };
             if std::env::var("PPP_OSBDBG").is_ok() && EPOCH_NO.with(|e| e.get()) == 60 {
@@ -3269,6 +3360,31 @@ mod tests {
             ppp, true, &obs, rs, vel, dts, var_rs, &x, &[0.0; 3], &mut exc, None, None,
         );
         (nv, v, exc)
+    }
+
+    #[test]
+    fn ppp_res_subjects_measurements_to_satellite_pco_projection() {
+        let (mut base, o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e9);
+        let (_, v0, _) = run_one_sat_prefit(&mut base, &o, &rs, &vel, &dts, &var_rs);
+
+        let (mut ppp, o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e9);
+        ppp.opt.satellite_pcv = true;
+        let rr = [ppp.x[0], ppp.x[1], ppp.x[2]];
+        let dx = [rs[0][0] - rr[0], rs[0][1] - rr[1], rs[0][2] - rr[2]];
+        let norm = (dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2]).sqrt();
+        let los = [dx[0] / norm, dx[1] / norm, dx[2] / norm];
+        let mut row = [[0.0; 3]; mrtk_io::sigplan::NFREQPCV];
+        row[0] = los;
+        row[1] = los; // unit projection: exactly 1 m on both GPS L1/L2 ANTEX slots
+        ppp.sat_pco = Some(vec![row]);
+        let (_, v1, _) = run_one_sat_prefit(&mut ppp, &o, &rs, &vel, &dts, &var_rs);
+        for k in 0..4 {
+            assert!(
+                ((v1[k] - v0[k]) + 1.0).abs() < 1e-9,
+                "row {k} correction shift {} must be -1 m",
+                v1[k] - v0[k]
+            );
+        }
     }
 
     #[test]
