@@ -254,6 +254,11 @@ fn golden_postpos_rtk_covariance_status() {
         "differential age row73 {:?}",
         rows[73]
     );
+    assert_eq!(
+        rows[66][13], "0.00",
+        "float age quantization row66 {:?}",
+        rows[66]
+    );
 }
 
 #[test]

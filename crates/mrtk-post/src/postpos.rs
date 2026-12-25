@@ -530,8 +530,9 @@ fn procpos_rtk(
                 qr: rtk.sol_qr,
                 stat: if fixed { 1 } else { 2 },
                 ns: rtk.sol_ns as i32,
-                age: rtk.sol_age,
-                ratio: rtk.ratio,
+                // fidelity: sol_t::age/ratio are float in upstream rtkpos.
+                age: rtk.sol_age as f32 as f64,
+                ratio: rtk.ratio as f32 as f64,
                 refid: 0,
             });
         }

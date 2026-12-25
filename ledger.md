@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTK sol age/ratio float量化（12-25——task195落地）
+- upstream 语义/基线：`develop @ b9bf8206` `sol_t::age`与`sol_t::ratio`均为float；`rtkpos`写入前先把double differential age/ratio转换到float字段，solution输出再格式化该float。
+- 缺陷：Rust postpos把内部double age/ratio直接格式化。0.005s边界在double下四舍五入为`0.01`，而upstream经float量化后为`0.004999999888…`，显示`0.00`。
+- 实现内容：RTK输出边界将`age/ratio`按f32量化再输出。
+- oracle/证据：TDD红证据epoch66 Rust age=`0.01`、upstream reference=`0.00`；修复后row66/73均匹配。120个RTK solution rows中108行全文一致；除ratio外所有字段（position、Q、ns、covariance、age）均显示精度一致。
+- 边界：ratio仍有12/120历元不一致（epoch36 upstream77.9 vs Rust142.5），属于LAMBDA second-best/residual数值演化残余；不影响本fixture的fixed position parity。
+- 验证：`golden_postpos_rtk_covariance_status` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## 外部真实数据测试显式ignored治理（12-25——task194落地）
 - upstream 语义/基线：不新增upstream算法；这是COVERAGE/TASKS中“silent pass”测试治理缺口。
 - 缺陷：`real_data`、`spp_real`、`golden_spp`、`golden_spp_multignss`、`golden_spp_series`、`golden_ppp_series`在外部IGS数据缺失时直接return，默认测试结果显示pass，容易被误读为fidelity证据。
