@@ -1,6 +1,7 @@
 //! fidelity: mrtk_rcv_ublox.c — UBX stream lane (minimal: frame sync, checksum,
-//! RXM-RAW/RAWX observations, RXM-SFRB GPS/SBAS navigation and RXM-QZSSL6
-//! decode + L6 routing). RXM-SFRBX/TRK/NAV lanes remain explicit coverage gaps.
+//! RXM-RAW/RAWX/TRK observations, RXM-SFRB GPS/SBAS navigation, NAV receiver
+//! time and RXM-QZSSL6 decode + L6 routing). RXM-SFRBX/TRK-SFRBX lanes remain
+//! explicit coverage gaps.
 
 use crate::mcssr::{Mcssr, Ssr, MAXSAT};
 use crate::sbf::Raw;
@@ -16,6 +17,10 @@ pub const UBXSYNC2: u8 = 0x62;
 pub const ID_RXMRAW: u16 = 0x0210;
 pub const ID_RXMRAWX: u16 = 0x0215;
 pub const ID_RXMSFRB: u16 = 0x0211;
+pub const ID_NAVSOL: u16 = 0x0106;
+pub const ID_NAVTIME: u16 = 0x0120;
+pub const ID_TRKMEAS: u16 = 0x0310;
+pub const ID_TRKD5: u16 = 0x030A;
 pub const ID_RXMQZSSL6: u16 = 0x0273;
 pub const MAXRAWLEN: usize = 16384;
 const FREQ1: f64 = 1.57542e9;
@@ -79,6 +84,12 @@ fn u2l(p: &[u8]) -> u16 {
 }
 fn u4l(p: &[u8]) -> u32 {
     u32::from_le_bytes(p[..4].try_into().unwrap())
+}
+fn i4l(p: &[u8]) -> i32 {
+    i32::from_le_bytes(p[..4].try_into().unwrap())
+}
+fn i8l(p: &[u8]) -> i64 {
+    i64::from_le_bytes(p[..8].try_into().unwrap())
 }
 fn r4l(p: &[u8]) -> f32 {
     f32::from_le_bytes(p[..4].try_into().unwrap())
@@ -460,6 +471,286 @@ pub fn decode_rxmsfrb(inp: &mut UbxInput) -> i32 {
     0
 }
 
+/// fidelity: decode_navsol — NAV-SOL receiver time update when fix/flags valid
+pub fn decode_navsol(inp: &mut UbxInput) -> i32 {
+    let base = 6usize;
+    if inp.len < base + 12 {
+        return -1;
+    }
+    let itow = u4l(&inp.buff[base..]) as f64;
+    let ftow = i4l(&inp.buff[base + 4..]) as f64;
+    let week = u2l(&inp.buff[base + 8..]) as i32;
+    if u1(&inp.buff[base + 11..]) & 0x0C == 0x0C {
+        inp.raw.time = mrtk_core::time::Gtime::gpst(week, itow * 1e-3 + ftow * 1e-9);
+    }
+    0
+}
+
+/// fidelity: decode_navtime — NAV-TIMEGPS receiver time update when tow/week valid
+pub fn decode_navtime(inp: &mut UbxInput) -> i32 {
+    let base = 6usize;
+    if inp.len < base + 12 {
+        return -1;
+    }
+    let itow = u4l(&inp.buff[base..]) as f64;
+    let ftow = i4l(&inp.buff[base + 4..]) as f64;
+    let week = u2l(&inp.buff[base + 8..]) as i32;
+    if u1(&inp.buff[base + 11..]) & 0x03 == 0x03 {
+        inp.raw.time = mrtk_core::time::Gtime::gpst(week, itow * 1e-3 + ftow * 1e-9);
+    }
+    0
+}
+
+/// fidelity: decode_trkmeas — unofficial trace measurement block (id 0310).
+/// The upstream static ADR history is debug-print state only and has no
+/// behavioral effect, so it is intentionally not reproduced.
+pub fn decode_trkmeas(inp: &mut UbxInput) -> i32 {
+    if inp.raw.time.sec == 0 {
+        return 0;
+    }
+    if inp.len < 10 {
+        return -1;
+    }
+    let nch = u1(&inp.buff[8..]) as usize;
+    if inp.len < 112 + nch * 56 {
+        return -1;
+    }
+    const P2_32: f64 = 2.328306436538696e-10;
+    const P2_10: f64 = 1.0 / 1024.0;
+    let mut tr = -1.0;
+    for i in 0..nch {
+        let p = 110 + i * 56;
+        if p + 56 > inp.buff.len() {
+            break;
+        }
+        if u1(&inp.buff[p + 1..]) < 4 || ubx_sys(u1(&inp.buff[p + 4..])) != SYS_GPS {
+            continue;
+        }
+        let t = i8l(&inp.buff[p + 24..]) as f64 * P2_32 / 1000.0;
+        if t > tr {
+            tr = t;
+        }
+    }
+    if tr < 0.0 {
+        return 0;
+    }
+    tr = ((tr + 0.08) / 0.1 + 0.5).floor() * 0.1;
+    let (mut week, tnow) = inp.raw.time.time2gpst();
+    if tr < tnow - 302400.0 {
+        week += 1;
+    } else if tr > tnow + 302400.0 {
+        week -= 1;
+    }
+    let time = mrtk_core::time::Gtime::gpst(week, tr);
+    let utc_gpst = time.gpst2utc().timediff(&time);
+    let mut n = 0usize;
+    for i in 0..nch {
+        if n >= inp.raw.obs.data.len() {
+            break;
+        }
+        let p = 110 + i * 56;
+        let qi = u1(&inp.buff[p + 1..]);
+        if !(4..=7).contains(&qi) {
+            continue;
+        }
+        let sys = ubx_sys(u1(&inp.buff[p + 4..]));
+        if sys == 0 {
+            continue;
+        }
+        let prn = u1(&inp.buff[p + 5..]) as i32 + if sys == SYS_QZS { 192 } else { 0 };
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let mut ts = i8l(&inp.buff[p + 24..]) as f64 * P2_32 / 1000.0;
+        if sys == SYS_CMP {
+            ts += 14.0;
+        } else if sys == SYS_GLO {
+            ts -= 10800.0 + utc_gpst;
+        }
+        let mut tau = tr - ts;
+        if tau < -302400.0 {
+            tau += 604800.0;
+        } else if tau > 302400.0 {
+            tau -= 604800.0;
+        }
+        let flag = u1(&inp.buff[p + 8..]);
+        let lock2 = u1(&inp.buff[p + 17..]);
+        let snr = u2l(&inp.buff[p + 20..]) as f64 / 256.0;
+        let adr =
+            i8l(&inp.buff[p + 32..]) as f64 * P2_32 + if flag & 0x40 != 0 { 0.5 } else { 0.0 };
+        let dop = i4l(&inp.buff[p + 40..]) as f64 * P2_10 * 10.0;
+        let si = (sat - 1) as usize;
+        if lock2 == 0 || (lock2 as f64) < inp.raw.lockt[si][0] {
+            inp.raw.lockt[si][1] = 1.0;
+        }
+        inp.raw.lockt[si][0] = lock2 as f64;
+        if flag & 0x20 == 0 {
+            continue;
+        }
+        let mut lli = if inp.raw.lockt[si][1] > 0.0 { 1 } else { 0 };
+        if sys == SYS_SBS {
+            if lock2 <= 142 {
+                lli |= 2;
+            }
+        } else if flag & 0x80 == 0 {
+            lli |= 2;
+        }
+        inp.raw.lockt[si][1] = 0.0;
+        let e = &mut inp.raw.obs.data[n];
+        e.time = time;
+        e.sat = sat;
+        e.p[0] = tau * CLIGHT;
+        e.l[0] = -adr;
+        e.d[0] = (dop as f32) as f64;
+        e.snr[0] = (snr / SNR_UNIT + 0.5) as u16;
+        e.code[0] = if sys == SYS_CMP { CODE_L2I } else { CODE_L1C };
+        e.lli[0] = lli;
+        for j in 1..NFREQ + NEXOBS {
+            e.l[j] = 0.0;
+            e.p[j] = 0.0;
+            e.d[j] = 0.0;
+            e.snr[j] = 0;
+            e.lli[j] = 0;
+            e.code[j] = 0;
+        }
+        n += 1;
+    }
+    if n == 0 {
+        return 0;
+    }
+    inp.raw.time = time;
+    inp.raw.obs.n = n;
+    1
+}
+
+/// fidelity: decode_trkd5 — unofficial D5 trace measurement block (id 030A).
+/// Preserves the upstream first-valid-record time-tag loop, including its
+/// early break; the static ADR debug history is not behavioral and is omitted.
+pub fn decode_trkd5(inp: &mut UbxInput) -> i32 {
+    if inp.raw.time.sec == 0 {
+        return 0;
+    }
+    const P2_32: f64 = 2.328306436538696e-10;
+    const P2_10: f64 = 1.0 / 1024.0;
+    let type_ = u1(&inp.buff[6..]);
+    let (off, rec_len) = match type_ {
+        3 => (86usize, 56usize),
+        6 => (86, 64),
+        _ => (78, 56),
+    };
+    let utc_gpst0 = inp.raw.time.gpst2utc().timediff(&inp.raw.time);
+    let mut tr = -1.0;
+    let mut p = off;
+    while p < inp.len.saturating_sub(2) && p + rec_len <= inp.buff.len() {
+        let qi = u1(&inp.buff[p + 41..]) & 7;
+        if (4..=7).contains(&qi) {
+            let mut t = i8l(&inp.buff[p..]) as f64 * P2_32 / 1000.0;
+            if ubx_sys(u1(&inp.buff[p + 56..])) == SYS_GLO {
+                t -= 10800.0 + utc_gpst0;
+            }
+            if t > tr {
+                tr = t;
+                break;
+            }
+        }
+        p += rec_len;
+    }
+    if tr < 0.0 {
+        return 0;
+    }
+    tr = ((tr + 0.08) / 0.1 + 0.5).floor() * 0.1;
+    let (mut week, tnow) = inp.raw.time.time2gpst();
+    if tr < tnow - 302400.0 {
+        week += 1;
+    } else if tr > tnow + 302400.0 {
+        week -= 1;
+    }
+    let time = mrtk_core::time::Gtime::gpst(week, tr);
+    let mut n = 0usize;
+    p = off;
+    while p < inp.len.saturating_sub(2) && p + rec_len <= inp.buff.len() {
+        if n >= inp.raw.obs.data.len() {
+            break;
+        }
+        let qi = u1(&inp.buff[p + 41..]) & 7;
+        if !(4..=7).contains(&qi) {
+            p += rec_len;
+            continue;
+        }
+        let (sys, prn) = if type_ == 6 {
+            let sys = ubx_sys(u1(&inp.buff[p + 56..]));
+            if sys == 0 {
+                p += rec_len;
+                continue;
+            }
+            (
+                sys,
+                u1(&inp.buff[p + 57..]) as i32 + if sys == SYS_QZS { 192 } else { 0 },
+            )
+        } else {
+            let prn = u1(&inp.buff[p + 34..]) as i32;
+            (if prn < 120 { SYS_GPS } else { SYS_SBS }, prn)
+        };
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            p += rec_len;
+            continue;
+        }
+        let mut ts = i8l(&inp.buff[p..]) as f64 * P2_32 / 1000.0;
+        if sys == SYS_GLO {
+            ts -= 10800.0 + utc_gpst0;
+        }
+        let mut tau = tr - ts;
+        if tau < -302400.0 {
+            tau += 604800.0;
+        } else if tau > 302400.0 {
+            tau -= 604800.0;
+        }
+        let flag = u1(&inp.buff[p + 54..]);
+        let adr = if qi < 6 {
+            0.0
+        } else {
+            i8l(&inp.buff[p + 8..]) as f64 * P2_32 + if flag & 0x01 != 0 { 0.5 } else { 0.0 }
+        };
+        let dop = i4l(&inp.buff[p + 16..]) as f64 * P2_10 / 4.0;
+        let snr = u2l(&inp.buff[p + 32..]) as f64 / 256.0;
+        let si = (sat - 1) as usize;
+        if snr <= 10.0 {
+            inp.raw.lockt[si][1] = 1.0;
+        }
+        if flag & 0x08 != 0 {
+            let lli = if inp.raw.lockt[si][1] > 0.0 { 1 } else { 0 };
+            inp.raw.lockt[si][1] = 0.0;
+            let e = &mut inp.raw.obs.data[n];
+            e.time = time;
+            e.sat = sat;
+            e.p[0] = tau * CLIGHT;
+            e.l[0] = -adr;
+            e.d[0] = (dop as f32) as f64;
+            e.snr[0] = (snr / SNR_UNIT + 0.5) as u16;
+            e.code[0] = if sys == SYS_CMP { CODE_L2I } else { CODE_L1C };
+            e.lli[0] = lli;
+            for j in 1..NFREQ + NEXOBS {
+                e.l[j] = 0.0;
+                e.p[j] = 0.0;
+                e.d[j] = 0.0;
+                e.snr[j] = 0;
+                e.lli[j] = 0;
+                e.code[j] = 0;
+            }
+            n += 1;
+        }
+        p += rec_len;
+    }
+    if n == 0 {
+        return 0;
+    }
+    inp.raw.time = time;
+    inp.raw.obs.n = n;
+    1
+}
+
 /// fidelity: decode_rxmqzssl6 — err-free frames only (stat==1), routed by the
 /// L6 header service rather than the L6D/L6E message bit
 pub fn decode_rxmqzssl6(inp: &mut UbxInput) -> i32 {
@@ -504,6 +795,10 @@ fn decode_ubx(inp: &mut UbxInput) -> i32 {
         ID_RXMRAW => decode_rxmraw(inp),
         ID_RXMRAWX => decode_rxmrawx(inp),
         ID_RXMSFRB => decode_rxmsfrb(inp),
+        ID_NAVSOL => decode_navsol(inp),
+        ID_NAVTIME => decode_navtime(inp),
+        ID_TRKMEAS => decode_trkmeas(inp),
+        ID_TRKD5 => decode_trkd5(inp),
         ID_RXMQZSSL6 => decode_rxmqzssl6(inp),
         _ => 0,
     }

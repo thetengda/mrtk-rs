@@ -197,3 +197,61 @@ fn rxmsfrb_gps_lnav_and_sbas_match_b9bf_oracle() {
     .unwrap();
     assert_eq!(events, oracle);
 }
+
+#[test]
+fn navsol_and_navtime_update_receiver_time_like_b9bf() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_navtime_synthetic.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut inp = UbxInput::default();
+    let mut prev = mrtk_core::time::Gtime::default();
+    let mut changes = 0usize;
+    let mut events = String::new();
+    for &b in &bytes {
+        let ret = input_ubx(&mut inp, b);
+        if inp.raw.time != prev {
+            changes += 1;
+            events.push_str(&format!(
+                "change{changes}={} {:.12} ret{ret}\n",
+                inp.raw.time.sec, inp.raw.time.frac
+            ));
+            prev = inp.raw.time;
+        }
+    }
+    events.push_str(&format!(
+        "final={} {:.12} changes={changes}\n",
+        inp.raw.time.sec, inp.raw.time.frac
+    ));
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_navtime_synthetic_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn trkmeas_measurements_match_b9bf_oracle() {
+    let (rets, _inp, events) = feed("ubx_trkmeas_synthetic.ubx");
+    assert_eq!(rets, [1]);
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_trkmeas_synthetic_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}
+
+#[test]
+fn trkd5_measurements_match_b9bf_oracle() {
+    let (rets, _inp, events) = feed("ubx_trkd5_synthetic.ubx");
+    assert_eq!(rets, [1]);
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_trkd5_synthetic_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}

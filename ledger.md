@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## UBX NAV-TIME/NAV-SOL + TRK-MEAS/TRK-D5 lanes（12-25——task116落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` ids 0106/0120/0310/030A。
+- 实现内容：NAV-SOL/NAV-TIMEGPS receiver-time updates（valid flag gates、itow+ftow ns fractional time）；TRK-MEAS measurement lane（transmission-time reconstruction、week handover、GLO/BDS time offsets、lock/slip state、half-cycle flags、phase-lock gate）；TRK-D5 type3/6/default layout measurement lane（low-SNR slip state、phase-lock gate）。TRK lanes均经 rtksvr STRFMT_UBX ret1 mirror自动进入 observation path。
+- oracle/证据：合成 upstream-valid frames。NAV oracle 验证 valid NAV-SOL/NAV-TIME 依次更新 raw.time、invalid NAV-SOL 不更新（final exact）；TRK-MEAS/TRK-D5 oracle 各含 NAV-TIME prime + 2 satellites，time/P/L/D/SNR/LLI/code/lockt 与 upstream C harness全文 exact-match。红证据：实现前 NAV time final zero、TRK frames无 ret1。关键 fidelity 发现：upstream `P2_32` 是 decimal literal `2.328306436538696E-10`，不是 exact `2^-32`；先用 exact reciprocal导致 P 差约4mm、L 差约1.5e-8 cycle，按 upstream literal后 exact-match。
+- upstream quirk/边界：TRK-MEAS/TRK-D5的 static `adrs[]` 只服务 `#if 0` debug trace，无行为影响，未复制；TRK-D5 first-pass time-tag loop保留 upstream early-break语义，GLONASS offset沿用 upstream以进入帧前 raw.time计算的同一 utc_gpst。Rust对 malformed short/partial frames使用 defensive bounds/MAXOBS guard，可能不同于 C 对固定 raw buffer的越界/零填充读取；正常合法帧 oracle 不受影响。TRK synthetic corpus不是 receiver capture。
+- 验证：`golden_ubx_utest` 8/8 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4`：174 suites / 584 passed / 0 failed / 20 ignored。
+
 ## UBX RXM-SFRB GPS LNAV/SBAS lane（12-25——task115落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` id0211 + `src/data/mrtk_sbas.c` `sbsdecodemsg`；upstream rcvraw corpus `ubx_20080526.ubx`。
 - 实现内容：UBX RXM-SFRB legacy GPS/SBAS subframe lane；GPS 24bit×10 LNAV subframe assembly、id3 ephemeris completion/dedupe、id4 ion/UTC hook；SBAS 24bit×10 unpack、zero-time gate、CRC-24Q validation、week/tow/prn/msg transfer；rtksvr STRFMT_UBX ret2/ret3/ret9 mirror。共享 LNAV completion helpers 从 SBF module 提升为 crate-internal reuse。`UbxInput.opt` 在 frame dispatch 同步进 embedded `Raw.opt`，消除 receiver option 双源漂移。
