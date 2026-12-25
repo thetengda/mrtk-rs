@@ -32,6 +32,11 @@
 - boundary：该 matrix 是 valid-row key/coverage/count gate，不比较 residual values；PPP dynamics/TRPG/IFLC-positioning `$SAT` 与 RTK-mode `.stat`、`SOLF_STAT`、HAS/B2B/PVS/handover sat_usage lanes 未做
 
 
+**empty_epoch integration matrix 状态（12-25 落地）**：
+- upstream fixture/gate semantics 已移植：dataset `rtksvr_empty-v1` mosaic-G5 SBF rover-only slice hash-lock 入库，`check_rtksvr_empty_epoch.py` 四门（strictly increasing/no-inside/min-before-30/min-after-30）在 `golden_rtksvr_empty_epoch_utest.rs` 复现，并加 upstream oracle epoch count 133 钉扎
+- 红绿实证：Rust SBF decoder 缺 4017 GPSRawCA wire 导致零解（0 GGA）；补一行后 lane 133/84/49/0/0 与 upstream oracle 完全一致，输出句型构成（798 行、6 句/历元含 extended GSA/GSV）也一致
+- boundary：GGA 位置不 exact（mean3d 1.763m）——LNAV ion/utc subframe 提取与 `update_ionutc` wiring 缺口已定罪转 task95；official gates 行为面已 exact
+
 **rtcm3 integration matrix 状态（12-24 落地）**：
 - upstream-generated `0627239Q.rtcm3/.tag` 与 compressed upstream output oracle 已 hash-lock 入库；fixture unit coverage 固定 message counts/tag monotonicity/hash，full-hour lane 用 separate child process 复现 upstream x10 official line-count+F5 absolute gates
 - Rust full-hour PASS in 375.23s：3595 rows，abs p68 0.03109m/p95 0.04652m/fix 98.83%/max 1.924m，与 captured upstream oracle display 完全相同；执行证据在 `crates/mrtk-rtksvr/tests/data/clas239_full/rtcm3_matrix_execution_2026-12-24.txt`
@@ -521,7 +526,7 @@
 验收：`.stat`/NMEA direct upstream oracle；console 以 `rtkrcv.c` 行为 probe/命令响应为判据
 
 ### P4——55-test integration matrix+判据对齐
-逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 及该 lane sat_usage、`rtkrcv_rt_clas_sf1gap` 与 `rtkrcv_rt_clas_rtcm3` 已落地）→empty/dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再按各族 twin `.stat` 补剩余 sat_usage lanes
+逐族复现：baseline MALIB→CLAS core（2019 `rtkrcv_rt_clas` 及该 lane sat_usage、`rtkrcv_rt_clas_sf1gap`、`rtkrcv_rt_clas_rtcm3` 与 `rtkrcv_rt_empty_epoch` 已落地）→dgs/l6gap→handover→MADOCA/HAS/B2B/PVS；先复现 replay+position gates，再按各族 twin `.stat` 补剩余 sat_usage lanes
 
 ## 风险与纪律
 - wall-clock pacing 测试对宿主负载敏感（upstream 自身 flaky——文档明判）——判据复现须容忍时序噪声

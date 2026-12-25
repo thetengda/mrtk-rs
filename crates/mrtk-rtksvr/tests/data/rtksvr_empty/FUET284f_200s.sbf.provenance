@@ -1,0 +1,7 @@
+source: release asset rtksvr_empty-v1.tar.gz of https://github.com/h-shiono/mrtklib-data (#386)
+upstream MRTKLIB test: rtkrcv_rt_empty_epoch (#382)
+tarball SHA256: 3ccc8f3ca8b4711356f41ce9ba6ba43ea5823fbb022452480e88b8b49ce01f0a
+file: FUET284f_200s.sbf (351788 bytes), SBF MeasEpoch/GPSRawCA blocks, TOW 21300000-21500000 ms (GPST week 2440)
+capture: simpleRTK4 Pro (Septentrio mosaic-G5 P3), site FUET, DOY 2026-284 hour f
+note: rover epochs at TOW 21399-21448 decode with no observations (signal blockage); no time tags, replayed as fast as read
+payload SHA256: dcf846fc5071df1baf1feb8ed1932e79961222f42e8ef93a9b00a351b11c3223

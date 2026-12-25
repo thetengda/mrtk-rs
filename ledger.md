@@ -1,5 +1,13 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime rtkrcv_rt_empty_epoch integration harness + SBF GPSRawCA fidelity（12-25——task94落地）
+- upstream 语义/基线：`rtkrcv_rt_empty_epoch`（#382）用 mosaic-G5 SBF rover-only slice（FUET284f_200s.sbf，TOW 21300-21499，信号遮挡使 TOW 21399-21448 历元 decode 后无观测）跑 PPP-RTK mode 无 correction；official gates 是行为判据非位置：GGA UTC 时刻严格递增、gap 内无解、gap 前后各 ≥30 epochs。upstream oracle（commit `62f07aa`）：133 GGA、before 84、after 49、inside 0、not increasing 0，输出 798 行（RMC+GGA+GSA+3xGSV per epoch）
+- fixture/provenance：release asset `rtksvr_empty-v1.tar.gz`（h-shiono/mrtklib-data #386）入库 `crates/mrtk-rtksvr/tests/data/rtksvr_empty/`，tarball sha256 `3ccc8f3c…`、payload sha256 `dcf846fc…` 均由 unit test 锁定；config template 由 upstream `rtkrcv_empty_epoch.toml.in` 直改占位符
+- 根因修复：Rust SBF decoder 未接 4017（GPSRawCA）块——只接了 4066（QZSRawL1CA）——导致全文件零星历、零解。upstream `decode_rawca` 对 GPS/QZS 通用；补上 `4017 => decode_rawca(raw, SYS_GPS)` 一行 wire 后 10 颗 GPS 星历装配成功，integration lane 立即全绿（red-green 实证：0 GGA → 133/133 exact）
+- Rust harness：`golden_rtksvr_empty_epoch_utest.rs` 复现 checker 全部四门（strictly increasing/no-inside/min-before/min-after）+ upstream oracle epoch count 133 钉扎；lane 8.5s 跑完（tagless fast replay）。输出句型构成与 upstream 一致：798 行、399 GSV/133 GSA/133 RMC/133 GGA——task93 extended NMEA 的首个 real-data lane 证据
+- boundary：GGA 位置与 upstream oracle 不 exact（mean3d 1.763m/max3d 6.079m）——已定罪主候选：Rust realtime decode 全族未实现 LNAV subframe4/5 ion/utc 提取（`decode_rawca` 注记 "ion/utc lane deferred"），SPP seed 无 Klobuchar 参数；upstream `decode_ionutc` 返回 9 触发 `update_ionutc` 的 rtksvr wiring 也缺。该项转 task95。official gates 不比较位置，行为面已 exact
+- conservation：`decode_rawca` GPS wire 共享 QZS 已测路径；aligned replay 不受影响（CLAS lane 无 SBF GPS raw 输入）
+
 ## realtime NMEA extended GSA/GSV output（12-25——task93落地）
 - upstream 语义勘察：`outsolexs` 仅支持 NMEA；gates 为 `maxsolstd`（max-axis std-dev suppression）、`nmeaintv[1]<0` suppress、`screent` interval grid（DTTOL=0.025s，无 ts/te 边界）；**不施加 primary writer 的 `sol.stat<=0` gate**——GSA 用 `sol->stat ? 3 : 1` 即便 invalid 也发。`outnmea_gsa`：per-system 句（GPS+SBS/GLO/GAL/BDS/QZS/IRN 固定序），vs 卫星最多12 slot 不足补空逗号，`dops` 用全部 vs 卫星 azel（elmin=0），多系统时全部用 GN talker，prn remap SBS-87/GLO+64/QZS-192，尾 `%3.1f` PDOP/HDOP/VDOP+system id。`outnmea_gsv`：`azel[1]>0` 卫星最多36、4-per-message、`%02.0f/%03.0f` el/az/snr（`snr[0]*SNR_UNIT`）、固定 trailing `,0` signal-id。writesol per-stream 顺序：primary `outsols` 后 extended `outsolexs`
 - direct oracle：临时 `/tmp/nmeasatprobe.c` embed upstream `mrtk_sol.c`（commit `62f07aa` 同 compile flags，probe 未入库）——多系统天空（G03/07/15/20/25/30+R05+E11负仰角+J195）：GSA 四句 `$GNGSA,A,3,03,07,15,20,25,30,,,,,,,2.6,1.2,2.3,1*31` 等、GSV 多 message `$GPGSV,2,1,06,...`/`$GQGSV` 逐字符串锚定；E11 负仰角 GSA 有 GSV 无的分离语义实证

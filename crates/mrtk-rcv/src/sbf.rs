@@ -742,6 +742,9 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
     raw.time = Gtime::gpst(week as i32, tow as f64 * 0.001);
     match type_ {
         4002 => decode_galnav(raw),
+        /* fidelity: SBF_GPSRAWCA — mosaic receivers log the raw GPS C/A
+        subframes; upstream decodes them through the same rawca lane as QZS */
+        4017 => decode_rawca(raw, SYS_GPS),
         4004 => decode_glonav(raw),
         4027 => decode_measepoch(raw),
         4066 => decode_rawca(raw, SYS_QZS),
