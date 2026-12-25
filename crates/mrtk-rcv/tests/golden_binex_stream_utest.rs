@@ -6,6 +6,22 @@
 use mrtk_rcv::sbf::Raw;
 use mrtk_rcv::{input_raw, STRFMT_BINEX};
 
+fn c_e15(v: f64) -> String {
+    let s = format!("{v:.15e}");
+    let (mantissa, exp) = s.split_once('e').unwrap();
+    let exp: i32 = exp.parse().unwrap();
+    format!(
+        "{}e{}{:02}",
+        mantissa,
+        if exp < 0 { "-" } else { "+" },
+        exp.abs()
+    )
+}
+
+fn gpst(t: mrtk_core::time::Gtime) -> f64 {
+    t.sec as f64 + t.frac
+}
+
 fn semantic_raw() -> Raw {
     let mut raw = Raw::default();
     let mut plan = mrtk_io::sigplan::SigPlan::default_layout();
@@ -73,19 +89,60 @@ fn binex_stream_decodes_all_epochs_and_nav_subrecords() {
     let mut raw = semantic_raw();
     let mut epochs = 0usize;
     let mut nav_messages = 0usize;
+    let mut glo_events = Vec::new();
+    let mut bc = 0usize;
     for &b in &data {
+        bc += 1;
         match input_raw(&mut raw, STRFMT_BINEX, b) {
             1 => epochs += 1,
-            2 => nav_messages += 1,
+            2 => {
+                nav_messages += 1;
+                if (33..=59).contains(&raw.ephsat) {
+                    let e = raw.nav_geph[(raw.ephsat - 33) as usize];
+                    glo_events.push((bc, raw.ephset, e));
+                }
+            }
             _ => {}
         }
     }
     assert_eq!(epochs, 7200);
-    /* upstream C returns 163 decoded-navigation updates on this stream. 31 of
-    those are GLONASS 0x01-02 records, whose decoder lane is still pending; the
-    implemented GPS/Galileo/QZSS lane therefore has 132, including the IODE-zero
-    GPS30 first ephemeris sentinel regression. */
-    assert_eq!(nav_messages, 132);
+    /* upstream C returns 163 decoded-navigation updates on this stream,
+    including 31 GLONASS 0x01-02 records. */
+    assert_eq!(nav_messages, 163);
+    assert_eq!(glo_events.len(), 31);
+    let mut glo_lines = String::new();
+    for (bc, set, e) in glo_events.iter().take(3).copied() {
+        glo_lines.push_str(&format!(
+            "bc={bc} ret=2 glo sat={} set={set} iode={} frq={} svh={} flags={} sva={} age={} toe={:.12} tof={:.12} pos0={:.12} pos1={:.12} pos2={:.12} vel0={} vel1={} vel2={} acc0={} acc1={} acc2={} taun={} gamn={} dtaun={}\n",
+            e.sat,
+            e.iode,
+            e.frq,
+            e.svh,
+            e.flags,
+            e.sva,
+            e.age,
+            gpst(e.toe),
+            gpst(e.tof),
+            e.pos[0],
+            e.pos[1],
+            e.pos[2],
+            c_e15(e.vel[0]),
+            c_e15(e.vel[1]),
+            c_e15(e.vel[2]),
+            c_e15(e.acc[0]),
+            c_e15(e.acc[1]),
+            c_e15(e.acc[2]),
+            c_e15(e.taun),
+            c_e15(e.gamn),
+            c_e15(e.dtaun)
+        ));
+    }
+    let oracle = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/binex_gloeph_b9bf_oracle.txt"
+    ))
+    .unwrap();
+    assert_eq!(glo_lines, oracle);
     assert_eq!(raw.time.sec, 1_576_375_221);
 
     let mut gps = 0;

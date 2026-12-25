@@ -1,5 +1,5 @@
 //! fidelity: mrtk_rcv_binex.c — BINEX frame machine (sync/variable length/
-//! xor-or-crc16 parity), record 0x01 ephemeris subrecords 01/04/06/14, and
+//! xor-or-crc16 parity), record 0x01 ephemeris subrecords 01/02/04/06/14, and
 //! record 0x7f-05 observation decode with signal-plan slot arbitration. Other
 //! BINEX record families remain unimplemented coverage gaps.
 
@@ -19,6 +19,12 @@ fn u2b(p: &[u8]) -> u16 {
 }
 fn i4b(p: &[u8]) -> i32 {
     i32::from_be_bytes([p[0], p[1], p[2], p[3]])
+}
+fn u4b(p: &[u8]) -> u32 {
+    u32::from_be_bytes([p[0], p[1], p[2], p[3]])
+}
+fn i1(p: &[u8]) -> i32 {
+    p[0] as i8 as i32
 }
 fn r4b(p: &[u8]) -> f32 {
     f32::from_be_bytes([p[0], p[1], p[2], p[3]])
@@ -164,6 +170,22 @@ fn adjweek(time: Gtime, tow: f64) -> Gtime {
     Gtime::gpst(week, tow)
 }
 
+/// fidelity: adjday — adjust time-of-day to nearest UTC day boundary
+fn adjday(time: Gtime, tod: f64) -> Gtime {
+    let mut ep = time.epoch();
+    let tod_p = ep[3] * 3600.0 + ep[4] * 60.0 + ep[5];
+    let mut tod = tod;
+    if tod < tod_p - 43200.0 {
+        tod += 86400.0;
+    } else if tod > tod_p + 43200.0 {
+        tod -= 86400.0;
+    }
+    ep[3] = 0.0;
+    ep[4] = 0.0;
+    ep[5] = 0.0;
+    mrtk_core::time::epoch2time(&ep).timeadd(tod)
+}
+
 fn sisaindex(value: f64) -> i32 {
     if value < 0.5 {
         (value / 0.01) as i32
@@ -184,6 +206,67 @@ fn raw_plan_io(raw: &Raw) -> mrtk_io::sigplan::SigPlan {
     plan.set = raw.sigplan.set;
     plan.qzs_l1_claslib = raw.sigplan_qzs_l1_claslib;
     plan
+}
+
+/// fidelity: decode_bnx_01_02 — GLONASS ephemeris subrecord (big-endian)
+#[allow(clippy::field_reassign_with_default)]
+fn decode_bnx_01_02(raw: &mut Raw, buff: &[u8], len: usize) -> i32 {
+    if len < 119 {
+        return -1;
+    }
+    let mut p = 0usize;
+    let prn = u1(&buff[p..]) as i32 + 1;
+    p += 1;
+    p += 2; /* day */
+    let tod = u4b(&buff[p..]) as f64;
+    p += 4;
+    let mut geph = mrtk_nav::eph::Geph::default();
+    geph.taun = -r8b(&buff[p..]);
+    p += 8;
+    geph.gamn = r8b(&buff[p..]);
+    p += 8;
+    let tof = u4b(&buff[p..]) as f64;
+    p += 4;
+    for i in 0..3 {
+        geph.pos[i] = r8b(&buff[p..]) * 1000.0;
+        p += 8;
+        geph.vel[i] = r8b(&buff[p..]) * 1000.0;
+        p += 8;
+        geph.acc[i] = r8b(&buff[p..]) * 1000.0;
+        p += 8;
+    }
+    geph.svh = (u1(&buff[p..]) & 7) as i32;
+    p += 1;
+    geph.frq = i1(&buff[p..]);
+    p += 1;
+    geph.age = u1(&buff[p..]) as i32;
+    p += 1;
+    p += 1; /* leap */
+    let _tau_gps = r8b(&buff[p..]);
+    p += 8;
+    geph.dtaun = r8b(&buff[p..]);
+    let sat = satno(NavSys::Glo, prn);
+    if sat == 0 {
+        return -1;
+    }
+    if raw.time.sec == 0 {
+        return 0;
+    }
+    geph.toe = adjday(raw.time, tod - 10800.0).utc2gpst();
+    geph.tof = adjday(raw.time, tof - 10800.0).utc2gpst();
+    geph.iode = ((tod % 86400.0) / 900.0 + 0.5) as i32;
+    let idx = (prn - 1) as usize;
+    if !raw.opt.contains("-EPHALL")
+        && raw.nav_geph[idx].toe.timediff(&geph.toe).abs() < 1.0
+        && raw.nav_geph[idx].svh == geph.svh
+    {
+        return 0;
+    }
+    geph.sat = sat;
+    raw.nav_geph[idx] = geph;
+    raw.ephsat = geph.sat;
+    raw.ephset = 0;
+    2
 }
 
 /// fidelity: decode_bnx_01_04 — Galileo ephemeris subrecord
@@ -528,6 +611,7 @@ pub fn decode_bnx(raw: &mut Raw) -> i32 {
             let dlen = len as usize - 1;
             match sub {
                 0x01 => decode_bnx_01_01(raw, &data, dlen),
+                0x02 => decode_bnx_01_02(raw, &data, dlen),
                 0x04 => decode_bnx_01_04(raw, &data, dlen),
                 0x06 => decode_bnx_01_06(raw, &data, dlen),
                 0x14 => decode_bnx_01_14(raw, &data, dlen),

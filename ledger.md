@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## BINEX GLONASS 0x01-02 ephemeris lane（12-25——task124落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_binex.c` `decode_bnx_01_02`；真实 tracked replay stream `upstream_replay/work349/0627349AB.bnx`。
+- 实现内容：补齐 BINEX record0x01 subrecord02 GLONASS ephemeris：PRN/day/tod/taun/gamn/tof、km→m位置速度加速度、extended SVH low bits、frequency channel、age、leap/tau_gps wire consumption、GLONASS UTC day adjustment到GPST、`fmod(tod,86400)/900+0.5` IODE、toe+svh dedupe、ret2。关键 wire layout是每轴 `pos/vel/acc` interleaved，不是 pos数组、vel数组、acc数组三段；tod后先 taun/gamn 再有 tof。
+- oracle/证据：完整真实 stream byte-feed后，ret1 observation events 7200 与 upstream一致，ret2 decoded-navigation events 从132提升到 upstream exact 163，其中 GLONASS 0x01-02 events 31。前3个 GLONASS ephemeris events（sat41/55/48）与 upstream C harness输出在 iode/frq/svh/age/toe/tof/pos/vel/acc/taun/gamn/dtaun 全部打印字段 exact-match，oracle入库 `binex_gloeph_b9bf_oracle.txt`。TDD红证据：实现前 nav count132 vs upstream163；补测后 count/oracle PASS。
+- upstream quirk/边界：wire `day/leap/tau_gps`被 upstream读取但不用于定位状态，Rust同样只消费偏移；`flags/sva`保持 zero-default。subrecord03 SBAS ephemeris仍缺（需要 Raw/nav SBAS ephemeris storage ABI），subrecord05 BDS、07 NavIC仍缺；0x7f-05 observation lane仍保持独立既有覆盖，本 entry只闭合 GLONASS decoded-navigation lane。
+- 验证：`golden_binex_stream_utest` targeted PASS、`cargo test -p mrtk-rcv -- --test-threads=4` 18 suites / 87 passed / 0 failed；workspace `cargo test --workspace -- --test-threads=4` 176 suites / 604 passed / 0 failed / 20 ignored。
+
 ## Receiver decoded-navigation SC2RAD literal fidelity sweep（12-25——task123落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_rcv_binex.c`/`mrtk_rcv_javad.c`/`mrtk_rcv_septentrio.c`/`mrtk_rcvraw.c` 均定义 `SC2RAD=3.1415926535898` truncated literal，而非 exact PI。
 - 实现内容：修正 BINEX decoded ephemeris、JAVAD decoded ephemeris、SBF decoded GPS/Galileo/BDS/QZSS navigation、shared Galileo F/NAV/I/NAV bit decoder中 semi-circle→radian conversions，全部使用 upstream truncated literal。SBF原先散落 exact `std::f64::consts::PI` direct multiplication，统一为 single crate constant，避免后续 drift。
