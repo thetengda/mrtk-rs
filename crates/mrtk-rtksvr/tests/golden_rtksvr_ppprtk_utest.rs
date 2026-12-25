@@ -5,7 +5,7 @@ use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sigplan::{obs2code, SigPlan};
 use mrtk_rtcm::msm::{Obs, Obsd, MAXOBS};
 use mrtk_rtksvr::svr::RtkSvr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn rinex_to_rtcm(o: &mrtk_io::rinex_obs::Obs) -> Obsd {
     let mut out = Obsd {
@@ -140,7 +140,27 @@ fn prepared_server(target: Gtime) -> (Box<RtkSvr>, Obs) {
 fn rover_epoch_ppprtk_filter_starts_and_persists() {
     let t0 = Gtime::gpst(2068, 230437.0);
     let (mut svr, obs0) = prepared_server(t0);
-    let solved = svr.rtkpos_ppprtk(&obs0);
+    let stat_path: PathBuf = std::env::temp_dir().join(format!(
+        "mrtk-rs-ppprtk-realdata-{}.stat",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&stat_path);
+    assert!(svr.open_solution_stat(stat_path.to_str().unwrap(), 1));
+    svr.obs[0] = obs0;
+    svr.process_positioning([1, 0, 0], mrtk_stream::stream::tickget());
+    svr.close_solution_stat();
+    let stat_text = std::fs::read_to_string(&stat_path).unwrap();
+    assert!(
+        stat_text.starts_with("$POS,2068,230437.000,2,"),
+        "real-data PPP-RTK epoch writes its state record at the positioning seam: {stat_text:?}"
+    );
+    assert!(
+        stat_text.contains("\n$ION,2068,230437.000,2,")
+            || stat_text.starts_with("$ION,2068,230437.000,2,"),
+        "SPP/DD-propagated ssat state produces ionosphere records: {stat_text:?}"
+    );
+    let _ = std::fs::remove_file(&stat_path);
+    let solved = svr.sol.stat == mrtk_ppprtk::engine::SOLQ_FLOAT;
     assert!(
         solved,
         "first correction-valid epoch enters the PPP-RTK filter"

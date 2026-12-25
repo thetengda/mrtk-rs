@@ -11,6 +11,7 @@ pub mod doputil;
 pub mod engine;
 pub mod filter;
 pub mod meas;
+pub mod outstat;
 pub mod resamb;
 pub mod state;
 pub mod udstate;

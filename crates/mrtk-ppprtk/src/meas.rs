@@ -1370,6 +1370,8 @@ mod tests {
         };
         let make_ssat = |reset: bool| {
             vec![SsatAr {
+                vs: false,
+                az: 0.0,
                 outc: vec![0; NF],
                 sys: 1,
                 lock: vec![0; NF],
@@ -1457,6 +1459,8 @@ mod tests {
             pbias_suppress: false,
         };
         let ssat = vec![SsatAr {
+            vs: false,
+            az: 0.0,
             outc: vec![0; NF],
             sys: 1,
             lock: vec![0; NF],
@@ -1529,6 +1533,8 @@ mod tests {
         };
         let make_ssat = |reset: bool| {
             vec![SsatAr {
+                vs: false,
+                az: 0.0,
                 outc: vec![0; NF],
                 sys: 1,
                 lock: vec![0; NF],

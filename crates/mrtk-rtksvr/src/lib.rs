@@ -11,4 +11,5 @@ pub mod position;
 pub mod ppp_realtime;
 pub mod rcvcmd;
 pub mod rcvevent;
+pub mod stat;
 pub mod svr;

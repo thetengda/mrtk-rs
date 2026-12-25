@@ -54,6 +54,29 @@ fn propagate_spp_ssat(ppp: &mut mrtk_ppp::ppp::Ppp, spobs: &[SppObs], solution: 
     }
 }
 
+fn propagate_spp_ssat_ppprtk(
+    eng: &mut mrtk_ppprtk::engine::PppRtkEngine,
+    spobs: &[SppObs],
+    solution: &SppSolution,
+) {
+    for ssat in &mut eng.ssat {
+        ssat.vs = false;
+        ssat.az = 0.0;
+        ssat.el = 0.0;
+    }
+    for (row, o) in spobs.iter().enumerate() {
+        if !(1..=mrtk_ppprtk::state::MAXSAT as i32).contains(&o.sat) {
+            continue;
+        }
+        let ssat = &mut eng.ssat[(o.sat - 1) as usize];
+        if let Some(azel) = solution.azels.get(row) {
+            ssat.az = azel[0];
+            ssat.el = azel[1];
+        }
+        ssat.vs = solution.vsat.get(row).copied().unwrap_or(false);
+    }
+}
+
 fn seed_uses_iflc(prcopt: &PrcOpt) -> bool {
     if prcopt.mode == PMODE_SINGLE {
         prcopt.ionoopt == IONOOPT_IFLC
@@ -379,6 +402,11 @@ impl RtkSvr {
         ) {
             if let Some(ppp) = self.ppp_engine.as_mut() {
                 propagate_spp_ssat(ppp, &spobs, &solution);
+            }
+        }
+        if self.prcopt.mode == PMODE_PPP_RTK {
+            if let Some(engine) = self.ppprtk_engine.as_mut() {
+                propagate_spp_ssat_ppprtk(engine, &spobs, &solution);
             }
         }
         self.sol = Sol {
@@ -1337,6 +1365,7 @@ impl RtkSvr {
             } else {
                 self.rtkpos_single(&obs)
             };
+            self.write_solution_stat();
             if solved && self.sol.stat != SOLQ_NONE {
                 let tt = tickget().saturating_sub(tick) as f64 / 1000.0 + DTTOL;
                 timeset(self.sol.time.timeadd(tt).gpst2utc());
@@ -1576,6 +1605,50 @@ mod tests {
         assert_eq!(engine.tupd_gps_s, 0.0);
         assert_eq!(engine.sol.stat, mrtk_ppprtk::engine::SOLQ_FLOAT);
         assert!(!svr.clas_filreset);
+    }
+
+    #[test]
+    fn propagate_spp_ssat_ppprtk_copies_full_geometry_and_valid_single_bits() {
+        /* fidelity: pntpos clears every ssat vs/azel, copies azimuth and
+        elevation for every input row, but sets vs only for rows accepted by
+        estpos/RAIM. PPP-RTK needs both angles for rtkoutstat $ION/$SAT. */
+        let mut eng = mrtk_ppprtk::engine::PppRtkEngine::new_dyn(2, true, true, 0);
+        for ss in &mut eng.ssat {
+            ss.vs = true;
+            ss.az = 9.0;
+            ss.el = 9.0;
+        }
+        let obs = [
+            mrtk_spp::spp::SppObs {
+                sat: 1,
+                ..Default::default()
+            },
+            mrtk_spp::spp::SppObs {
+                sat: 2,
+                ..Default::default()
+            },
+        ];
+        let solution = mrtk_spp::spp::SppSolution {
+            azels: vec![[0.1, 0.2], [0.3, 0.4]],
+            vsat: vec![true, false],
+            time: mrtk_core::time::Gtime::default(),
+            rr: [0.0; 3],
+            dtr: [0.0; mrtk_spp::spp::NT],
+            qr: [0.0; 6],
+            ns: 1,
+            dops: [0.0; 4],
+            vel: [0.0; 3],
+            qv: [0.0; 6],
+            converged: true,
+            rejected: false,
+        };
+        propagate_spp_ssat_ppprtk(&mut eng, &obs, &solution);
+        assert!(eng.ssat[0].vs);
+        assert_eq!((eng.ssat[0].az, eng.ssat[0].el), (0.1, 0.2));
+        assert!(!eng.ssat[1].vs);
+        assert_eq!((eng.ssat[1].az, eng.ssat[1].el), (0.3, 0.4));
+        assert!(!eng.ssat[2].vs);
+        assert_eq!((eng.ssat[2].az, eng.ssat[2].el), (0.0, 0.0));
     }
 
     #[test]

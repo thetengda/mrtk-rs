@@ -1,4 +1,4 @@
-# rtksvr/stream 子系统实施规格（2026-12-23 侦察定稿）
+# rtksvr/stream 子系统实施规格（2026-12-23 侦察定稿，12-24 持续校正）
 
 ## upstream 测试面（commit `62f07aa` 精确 55 个 rtkrcv 族 CTest——最大剩余面）
 
@@ -21,7 +21,7 @@
 ## 我方现状（12-24 校正）
 - mrtk-rtksvr 已非骨架：time-tag file replay、多流同步、server-thread 输入 decode、SBF/BINEX/RTCM 导航与观测消费、realtime SPP/PPP/PPP-RTK persistent shell、CLAS/MADOCA correction ingress 与 NMEA RMC/GGA primary output 已落地
 - 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（quality/nsat/RMC speed 3595/3595 exact，early transient display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）、`rtkrcv_rt_clas_sf1gap` full-hour official matrix PASS（3 events/0 failed；164130-164207 catch-up transition 是 scheduling boundary）、`rtkrcv_rt_clas_rtcm3` full-hour official matrix PASS（official absolute display metrics 与 upstream 相同；quality/nsat/refid/RMC speed 3595/3595 exact，GGA ordered exact 3572/3595/RMC 3575/3595；162122/164717 相反方向 correction-age boundary）
-- 主要缺口转为输出管理（`.stat`/extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
+- 主要缺口转为输出管理残余（`.stat` `$SAT`/sat_usage/SOLF_STAT、extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
 
 
 **rtcm3 integration matrix 状态（12-24 落地）**：
@@ -29,6 +29,14 @@
 - Rust full-hour PASS in 375.23s：3595 rows，abs p68 0.03109m/p95 0.04652m/fix 98.83%/max 1.924m，与 captured upstream oracle display 完全相同；执行证据在 `crates/mrtk-rtksvr/tests/data/clas239_full/rtcm3_matrix_execution_2026-12-24.txt`
 - 三个真实 fidelity 根因已红绿修复：RTCM decoder signal-plan propagation（QZSS L2/L5、Galileo E5a/E5b slot swap）、CLAS `qzs_l1_claslib` signal priority（QZSS L1C vs L1X）、upstream `obsd_t.D` float quantization（RMC speed）。修复后 upstream/Rust first-three-epoch decoded observations 在 probe display 文本上逐行一致
 - direct comparison：quality/nsat/refid/RMC speed 3595/3595 exact；correction age 3593/3595 exact（162122 与 164717 相反方向）；both-fixed mean horizontal 0.244755mm，max 0.367522m at 164717，离开两处 boundary +/-90s 后 mean horizontal 0.006949mm。残余属 wall-clock byte-arrival race 类 scheduling boundary，不能声称 scheduler parity
+
+**realtime detailed `.stat` state-record first slice 状态（12-24 落地）**：
+- upstream 勘察定论：`rtkopenstat/outsolstat/swapsolstat/rtkclosestat` 是 process-global C state；`INT_SWAP_STAT=86400s`，按 replay-adjusted `timeget`+`reppath` 日切档；`outsolstat` 在 `rtkpos` positioning branch 内、normal `writesol`/replay-clock adjustment 前调用；`rtkoutstat` 对 PMODE_PPP_RTK dispatch 到 `ppprtk_outstat`
+- Rust ownership adaptation：`SolStat` server-scoped（不复制 upstream process-global `fp_stat/file_stat/time_stat/statlevel`），公开 open/write/close；`process_positioning` 在每次 rover-epoch positioning branch 后、`writesol`/`timeset` 前写 detailed stat
+- PPP-RTK state records 已落地：`$POS/$VELACC/$TROP/$TRPG/$ION`；fixed 时 `$POS` 与 iono state 按 upstream 选 `xa`，covariance 仍读 float `P`；velocity/acceleration covariance 后六项按 upstream 硬编码零
+- shared `ssat` ownership 已补齐第一刀：SPP seed 把 upstream `pntpos` 的 `vs/az/el` 传入 PPP-RTK engine；formed phase DD rows（reference+member）标 scalar `vs`；realtime lane 不再让 SSR-corrected measurement azel 覆写 SPP-propagated geometry（direct engine harness 仅保留无 SPP 时的 fallback）
+- oracle/red-green：direct upstream C probe（commit `62f07aa`、同 compile flags，临时 probe 未入库）固定 float/trop/fixed 三组 exact strings；`golden_outstat_utest` 3 条逐字符串一致；server-owned file exact-output test、daily `reppath` swap unit、SPP propagation seam、formed-DD scalar-vs regression、真实 2019239Q PPP-RTK epoch 经 `process_positioning` 写 `$POS/$ION` 均绿
+- boundary：`$SAT` residual rows 未落地，statlevel 1/2 当前输出相同；sat_usage official matrix、PPP/RTK-mode state output、`SOLF_STAT` output stream、extended NMEA 仍未做。upstream process-global lifecycle 与 Rust server-scoped ownership 是有意结构差异，不能冒充 bit-level C ownership parity；若 `pntpos` estimation failure 使 Rust solver 返回 `None`，当前不会传播 partial ssat geometry，该 edge 未 oracle 定罪
 
 ## 分期实施
 

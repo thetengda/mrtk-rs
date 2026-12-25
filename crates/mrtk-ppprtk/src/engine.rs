@@ -121,6 +121,8 @@ impl PppRtkEngine {
             tupd_gps_s: 0.0,
             ssat: (0..300)
                 .map(|_| crate::resamb::SsatAr {
+                    vs: false,
+                    az: 0.0,
                     sys: 0,
                     lock: vec![0; nf.max(3)],
                     slip: vec![0; nf.max(3)],
@@ -1052,6 +1054,7 @@ fn ppp_rtk_epoch_impl(
             let si = (sat - 1) as usize;
             if si < eng.ssat.len() && f < eng.ssat[si].vsat.len() {
                 eng.ssat[si].vsat[f] = true;
+                eng.ssat[si].vs = true;
             }
         }
         let r = crate::ddres::ddcov(&out.nb, &out.ri, &out.rj, nv);
@@ -1121,6 +1124,7 @@ fn ppp_rtk_epoch_impl(
                         let si = (sat - 1) as usize;
                         if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
                             eng.ssat[si].vsat[fr] = true;
+                            eng.ssat[si].vs = true;
                         }
                     }
                     let r2 = crate::ddres::ddcov(&out2.nb, &out2.ri, &out2.rj, nv2);
@@ -1453,8 +1457,16 @@ fn ppp_rtk_epoch_impl(
     let posvar = (eng.p[0] + eng.p[1 + nx] + eng.p[2 + 2 * nx]) / 3.0;
     if eng.sol.stat != SOLQ_NONE && (inp.posvar_ar_gate <= 0.0 || posvar <= inp.posvar_ar_gate) {
         for o in &inp.obs {
-            eng.ssat[(o.sat - 1) as usize].sys = o.sys;
-            eng.ssat[(o.sat - 1) as usize].el = o.azel[1];
+            let ssat = &mut eng.ssat[(o.sat - 1) as usize];
+            ssat.sys = o.sys;
+            /* structural fallback for direct engine harnesses that bypass
+            rtksvr's shared-ssat SPP propagation. In the realtime/upstream path
+            pntpos geometry is authoritative and must not be overwritten by
+            SSR-corrected measurement azel. */
+            if ssat.az == 0.0 && ssat.el == 0.0 {
+                ssat.az = o.azel[0];
+                ssat.el = o.azel[1];
+            }
         }
         if std::env::var("IBX_DEBUG").is_ok() && (1566921639.0 - inp.time_gps_s).abs() < 0.5 {
             for sat in [26usize, 86, 89, 80] {
@@ -2039,6 +2051,7 @@ fn ppp_rtk_epoch_impl(
                                 let si = (sat - 1) as usize;
                                 if si < eng.ssat.len() && fr < eng.ssat[si].vsat.len() {
                                     eng.ssat[si].vsat[fr] = true;
+                                    eng.ssat[si].vs = true;
                                 }
                             }
                             for (si, fr) in pfc.rejected_phase {
@@ -2381,6 +2394,10 @@ mod tests {
         assert_eq!(eng.sol.stat, SOLQ_NONE);
         assert_eq!(eng.sol.ns, 3);
         assert!(
+            eng.ssat.iter().any(|ssat| ssat.vs),
+            "formed PPP-RTK phase DD rows mark the scalar upstream ssat.vs bit"
+        );
+        assert!(
             eng.x.iter().all(|v| *v == 0.0),
             "failed dynamic epoch must reset the persistent state after output write: {:?}",
             &eng.x[..6]
@@ -2503,8 +2520,18 @@ mod tests {
             reassemble: Some(&reasm),
         };
         let mut eng = PppRtkEngine::new(nf, false, 0);
+        /* fidelity: when rtksvr has already propagated the SPP seed geometry
+        into shared ssat, PPP-RTK/AR must consume that upstream pntpos copy;
+        measurement reassembly must not overwrite it with SSR-corrected azel. */
+        eng.ssat[0].az = 0.222;
+        eng.ssat[0].el = 0.111;
         ppp_rtk_epoch(&mut eng, &inp);
         drop(inp);
+        assert_eq!(
+            (eng.ssat[0].az, eng.ssat[0].el),
+            (0.222, 0.111),
+            "SPP-propagated shared ssat geometry remains authoritative"
+        );
         assert_eq!(
             *calls.borrow(),
             2,

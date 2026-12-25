@@ -97,6 +97,9 @@ pub struct RtkSvr {
     /// Rust structural adaptation of upstream rtk.sol: the shared postprocessing
     /// Rtk engine does not own solution output state, so the realtime server does
     pub sol: Sol,
+    /// server-scoped detailed solution-status file lifecycle (upstream
+    /// process-global fp_stat/file_stat/time_stat/statlevel)
+    pub solstat: crate::stat::SolStat,
     /// warm-started rover SPP solver state behind rtkpos' PMODE_SINGLE lane
     pub spp_x: [f64; crate::position::SPP_NX],
     /// pntpos-private previous-carrier memory for the enhanced seed TDCP lane
@@ -260,6 +263,7 @@ impl RtkSvr {
             nsbs: 0,
             nsol: 0,
             sol: Sol::default(),
+            solstat: crate::stat::SolStat::default(),
             spp_x: [0.0; crate::position::SPP_NX],
             spp_tdcp: mrtk_spp::spp::SppTdcpState::default(),
             spp_dtr: [0.0; mrtk_spp::spp::NT],

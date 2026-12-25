@@ -1,5 +1,15 @@
 # mrtk-rs M0+M1 execution ledger
 
+## realtime detailed `.stat` lifecycle/state records（12-24——task86第一刀落地）
+
+- upstream 语义勘察：`rtkopenstat/outsolstat/swapsolstat/rtkclosestat` 是 process-global C state；`INT_SWAP_STAT=86400.0`，按 replay-adjusted `timeget` 的 GPST time-of-week/86400 比较，因此 operational span 上是日切档而非按文件名时分小时切档；`reppath` 在 open/swap 的当前时钟展开；`outsolstat` 在 `rtkpos` positioning branch 内、normal `writesol`/replay-clock adjustment 前调用。`rtkrcv` 只在 CLI `-r` 指定时打开模板 `rtkrcv_%Y%m%d%h%M.stat`；config 的 `solopt.sstat` 不参与 realtime detailed stat lifecycle
+- Rust ownership adaptation：`mrtk-rtksvr::stat::SolStat` server-scoped，未复制 upstream process-global `fp_stat/file_stat/time_stat/statlevel`；公开 open/write/close，`process_positioning` 每次 rover-epoch positioning branch 后、`writesol`/`timeset` 前写。server `start` 把已打开的 writer 随 `Arc<Mutex<RtkSvr>>` 移入 worker；当前没有 start 后 mutable facade，`rtksvrstop/cleanup` 不自动 close detailed stat（close 语义等同 upstream app-level `rtkclosestat`）
+- state-record formatter：PPP-RTK `$POS/$VELACC/$TROP/$TRPG/$ION` 已按 upstream `ppprtk_outstat` 落地；fixed 时 `$POS`/iono state 选 `xa` 但 covariance 仍读 float `P`，velocity/acceleration 恒读 `x`，后半 fixed covariance 字段按 upstream 硬编码零；无 clock states；`sqrt` 负/NaN clamp、`satno2id` slot display（含 QZSS PRN193→J01）由 direct C oracle 锚定
+- shared `ssat` ownership 第一刀：rtksvr SPP seed 把 upstream `pntpos` 的 `vs/az/el` 传入 PPP-RTK engine；formed phase DD rows（reference+member）补 scalar `vs`；measurement assembly 不再用 SSR-corrected azel 覆写 realtime SPP-propagated geometry，仅 direct engine harness 在几何为零时保留 fallback。upstream `pntpos` 还维护 `resp/resc/snr/sph/spt`，其中 `$SAT` residual/SNR 字段属下一刀，当前不计入已收口范围
+- direct oracle/red-green：临时 upstream C probe（MRTKLIB commit `62f07aa`、工作区 compile flags，probe 未入库）固定 float/trop/fixed 三组 exact strings；`golden_outstat_utest` 3 条逐字符串一致。server-owned file exact-output test 从 compile-red 转绿；daily `reppath` swap unit、SPP propagation seam、formed-DD scalar-vs regression、真实 2019239Q PPP-RTK epoch 经 `process_positioning` 写 `$POS/$ION` 均绿
+- conservation：aligned raw replay regression 仍通过（122/122 `(Q,ns)` exact、max3d `0.000111m`）；真实 2ch lane 不受本结构刀影响。`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（160 suites, 504 passed, 0 failed, 4 ignored）
+- boundary：statlevel>1 `$SAT` residual rows 未落地，因此 level1/2 当前输出相同；sat_usage official matrix、PPP/RTK-mode `rtkoutstat` state records、`SOLF_STAT` output stream、extended NMEA 未做。若 `pntpos` estimation failure 使 Rust solver返回 `None`，当前不会传播 partial ssat geometry；upstream 是否仍最终 copy 取决于 failure 发生点，尚未 oracle 定罪，不能声称该 edge parity
+
 ## realtime rt_clas_rtcm3 integration matrix + RTCM measurement fidelity（12-24——task85落地）
 
 - upstream 语义/基线：`rtkrcv_rt_clas_rtcm3` 先用 `make_clas_rtcm3_rover.py`/`mrtk relay` 把 0627239Q.bnx 转为 MSM7 RTCM3 rover，再按 x10 time-tag replay 跑 CLAS L6；upstream commit `62f07aa` 5/5 PASS，输出 3595 GGA rows，official abs p68 0.03109m/p95 0.04652m/fix 98.83%/max 1.924m。fixture/tag/message counts/hash 与 compressed upstream output oracle 入库在 `crates/mrtk-rtksvr/tests/data/clas239_full/rtcm3_upstream_matrix_oracle.txt`

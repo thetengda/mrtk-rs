@@ -9,6 +9,11 @@ use crate::state::StateLayout;
 /// per-satellite tracking inputs for ambiguity resolution
 #[derive(Clone)]
 pub struct SsatAr {
+    /// upstream ssat.vs — the satellite was accepted by the SPP seed or by a
+    /// formed PPP-RTK phase DD row this epoch. Detailed status output keys on it.
+    pub vs: bool,
+    /// upstream ssat.azel[0] in radians; elevation remains the existing el field
+    pub az: f64,
     pub outc: Vec<u32>,
     pub sys: i32,
     pub lock: Vec<i32>,
@@ -465,6 +470,8 @@ mod tests {
         let mut ssat = Vec::new();
         for _ in 0..300 {
             ssat.push(SsatAr {
+                vs: false,
+                az: 0.0,
                 sys: 0,
                 lock: vec![0, 0, 0],
                 slip: vec![0, 0],
