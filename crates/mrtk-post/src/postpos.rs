@@ -126,9 +126,9 @@ fn detect_rinex(path: &Path) -> RnxKind {
             let t = line.as_bytes()[20];
             return match t {
                 b'O' => RnxKind::Obs,
-                b'N' | b'G' | b'H' | b'J' | b'L' | b'C' | b'E' | b'R' | b'I' | b'S' | b'M' => {
-                    RnxKind::Nav
-                }
+                /* fidelity: readrnxfp accepts N/G/H/J/L navigation types only.
+                In particular type C is a RINEX clock file, not BDS nav. */
+                b'N' | b'G' | b'H' | b'J' | b'L' => RnxKind::Nav,
                 _ => RnxKind::Unknown,
             };
         }
@@ -167,98 +167,103 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     let erp = None;
     for f in infile {
         let path = reppath(f, rov, base);
-        let p = Path::new(&path);
-        if mrtk_io::ionex::expand_path(&path).is_empty() {
+        let expanded = mrtk_io::ionex::expand_path(&path);
+        if expanded.is_empty() {
             return None; // missing input or unmatched wildcard — upstream stat<0
         }
         /* fidelity: readpreceph passes every input pattern through readsp3 and
         readrnxc. Those readers expand wildcards themselves; SP3 keeps its
         upstream .sp3/.eph extension filter, while RINEX CLK is content-driven. */
-        let sp3_rows = mrtk_io::sp3::read_sp3_pattern(&path, 0);
-        let clk_rows = mrtk_io::clk::read_clk_pattern(&path);
-        let product_rows = !sp3_rows.is_empty() || !clk_rows.is_empty();
-        sp3.extend(sp3_rows);
-        clk.extend(clk_rows);
-        if product_rows {
-            continue;
-        }
-        // extension-detected correction products — fidelity: upstream file-type dispatch
-        let lower = path.to_lowercase();
-        /* fidelity: postpos input scan — .l6e files are correction streams,
-        never observation/nav inputs; the first match wins exactly as upstream */
-        if lower.ends_with(".l6e") {
-            if l6e_file.is_none() {
-                l6e_file = Some(path.clone());
-            }
-            continue;
-        }
-        if lower.ends_with(".bia") {
-            /* fidelity: damaged-input diagnostics — the strict lane emits the
-            upstream "warning : bias sinex" skip/reject summary on stderr
-            while processing continues with the accepted records */
-            let strict = mrtk_io::bias_sinex::readbsnx(p);
-            for &(k, c, l) in &strict.skips {
-                eprintln!(
-                    "warning : bias sinex {}: {} record{} skipped ({}), first at line {}",
-                    p.display(),
-                    c,
-                    if c == 1 { "" } else { "s" },
-                    mrtk_io::bias_sinex::SKIP_WHY[k],
-                    l
-                );
-            }
-            if strict.n == -1 {
-                eprintln!(
-                    "warning : bias sinex {}: {}",
-                    p.display(),
-                    strict.reject_why
-                );
-            }
-            if let Ok(mut v) = mrtk_io::bias_sinex::read_bias_sinex(p) {
-                bia.append(&mut v);
-            }
-            continue;
-        }
-        match detect_rinex(p) {
-            RnxKind::Obs => {
-                // fidelity: readrnx version dispatch — v2 files parse through the
-                // rinex2 reader into the same Obs stream
-                let prev_len = obs.len();
-                let ver = rinex_version(p);
-                if ver < 3.0 {
-                    let mut o = mrtk_io::rinex2_obs::read_rinex2_obs(p).ok()?;
-                    obs.append(&mut o);
-                } else {
-                    let mut o = read_rinex_obs(p).ok()?;
-                    obs.append(&mut o);
+        sp3.extend(mrtk_io::sp3::read_sp3_pattern(&path, 0));
+        clk.extend(mrtk_io::clk::read_clk_pattern(&path));
+
+        /* fidelity: readrnxt expands each input wildcard and reads every concrete
+        file with the same receiver index. rcv advances only between input
+        patterns, not between files expanded from one pattern. */
+        let obs_before_pattern = obs.len();
+        for p in expanded {
+            let pstr = p.to_string_lossy().into_owned();
+            let lower = pstr.to_lowercase();
+            /* fidelity: postpos input scan — .l6e files are correction streams,
+            never observation/nav inputs; the first match wins exactly as upstream */
+            if lower.ends_with(".l6e") {
+                if l6e_file.is_none() {
+                    l6e_file = Some(pstr.clone());
                 }
-                // fidelity: readobsnav — obs inputs are receiver-tagged in order (rcv 1,2);
-                // readers default rcv=1 so retag the just-appended range explicitly
-                let total = obs.len();
-                for o in obs[prev_len..total].iter_mut() {
-                    o.rcv = rcv;
-                }
-                rcv += 1;
-                nobs_files += 1;
+                continue;
             }
-            RnxKind::Nav => {
-                if rinex_version(p) < 3.0 {
-                    if let Ok(n) = mrtk_io::rinex2_nav::read_rinex2_nav(p) {
+            if lower.ends_with(".bia") {
+                /* fidelity: damaged-input diagnostics — the strict lane emits the
+                upstream "warning : bias sinex" skip/reject summary on stderr
+                while processing continues with the accepted records */
+                let strict = mrtk_io::bias_sinex::readbsnx(&p);
+                for &(k, c, l) in &strict.skips {
+                    eprintln!(
+                        "warning : bias sinex {}: {} record{} skipped ({}), first at line {}",
+                        p.display(),
+                        c,
+                        if c == 1 { "" } else { "s" },
+                        mrtk_io::bias_sinex::SKIP_WHY[k],
+                        l
+                    );
+                }
+                if strict.n == -1 {
+                    eprintln!(
+                        "warning : bias sinex {}: {}",
+                        p.display(),
+                        strict.reject_why
+                    );
+                }
+                if let Ok(mut v) = mrtk_io::bias_sinex::read_bias_sinex(&p) {
+                    bia.append(&mut v);
+                }
+                continue;
+            }
+            match detect_rinex(&p) {
+                RnxKind::Obs => {
+                    // fidelity: readrnx version dispatch — v2 files parse through the
+                    // rinex2 reader into the same Obs stream
+                    let prev_len = obs.len();
+                    let ver = rinex_version(&p);
+                    if ver < 3.0 {
+                        let mut o = mrtk_io::rinex2_obs::read_rinex2_obs(&p).ok()?;
+                        obs.append(&mut o);
+                    } else {
+                        let mut o = read_rinex_obs(&p).ok()?;
+                        obs.append(&mut o);
+                    }
+                    // fidelity: readobsnav — expanded files from one input pattern share
+                    // the current receiver index; readers default rcv=1 so retag explicitly
+                    let total = obs.len();
+                    for o in obs[prev_len..total].iter_mut() {
+                        o.rcv = rcv;
+                    }
+                    if total > prev_len {
+                        nobs_files += 1;
+                    }
+                }
+                RnxKind::Nav => {
+                    if rinex_version(&p) < 3.0 {
+                        if let Ok(n) = mrtk_io::rinex2_nav::read_rinex2_nav(&p) {
+                            nav.eph.extend(n.eph);
+                            if n.ion_gps.iter().any(|&v| v != 0.0) {
+                                nav.ion_gps = n.ion_gps;
+                            }
+                            nav.geph.extend(n.geph);
+                        }
+                    } else if let Ok(n) = read_rinex_nav(&p) {
                         nav.eph.extend(n.eph);
                         if n.ion_gps.iter().any(|&v| v != 0.0) {
                             nav.ion_gps = n.ion_gps;
                         }
                         nav.geph.extend(n.geph);
                     }
-                } else if let Ok(n) = read_rinex_nav(p) {
-                    nav.eph.extend(n.eph);
-                    if n.ion_gps.iter().any(|&v| v != 0.0) {
-                        nav.ion_gps = n.ion_gps;
-                    }
-                    nav.geph.extend(n.geph);
                 }
+                RnxKind::Unknown => {}
             }
-            RnxKind::Unknown => {}
+        }
+        if obs.len() > obs_before_pattern {
+            rcv += 1;
         }
     }
     if nobs_files == 0 {
@@ -1425,6 +1430,34 @@ pub fn postpos(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rinex_obs_input_wildcard_shares_receiver_like_b9bf() {
+        // upstream oracle: readrnxt wildcard over two copies of
+        // 07590920.05o returns n=1896, all rcv=1.
+        let dir = std::env::temp_dir().join(format!("mrtk_post_rnxwild_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05o");
+        std::fs::copy(&src, dir.join("a.obs")).unwrap();
+        std::fs::copy(&src, dir.join("b.obs")).unwrap();
+        let navdir = dir.join("nav");
+        std::fs::create_dir_all(&navdir).unwrap();
+        let navsrc =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05n");
+        std::fs::copy(&navsrc, navdir.join("a.nav")).unwrap();
+        std::fs::copy(&navsrc, navdir.join("b.nav")).unwrap();
+        let pattern = format!("{}/*.obs", dir.display());
+        let nav_pattern = format!("{}/*.nav", navdir.display());
+        let inputs = read_inputs(&[&pattern, &nav_pattern], "", "").unwrap();
+        assert_eq!(inputs.obs.len(), 1896);
+        assert!(inputs.obs.iter().all(|o| o.rcv == 1));
+        assert_eq!(
+            inputs.nav.eph.len(),
+            324,
+            "two expanded nav copies upstream"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn precise_product_inputs_follow_upstream_wildcards_and_extensions() {

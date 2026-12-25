@@ -300,20 +300,30 @@ pub fn read_ionex_data(path: &Path) -> Result<IonexData, MrtkError> {
 }
 
 fn wildcard_match(name: &str, pattern: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    let pattern = pattern.to_ascii_lowercase();
-    let mut rest = name.as_str();
-    for part in pattern.split('*').filter(|part| !part.is_empty()) {
-        let Some(pos) = rest.find(part) else {
-            return false;
-        };
-        rest = &rest[pos + part.len()..];
+    fn rec(name: &[u8], pattern: &[u8]) -> bool {
+        if pattern.is_empty() {
+            return name.is_empty();
+        }
+        if pattern[0] == b'*' {
+            let mut rest = pattern;
+            while rest.first() == Some(&b'*') {
+                rest = &rest[1..];
+            }
+            return (0..=name.len()).any(|skip| rec(&name[skip..], rest));
+        }
+        !name.is_empty() && name[0] == pattern[0] && rec(&name[1..], &pattern[1..])
     }
-    true
+    /* fidelity: upstream expath anchors both the directory entry and pattern
+    with ^...$ before ordered strstr matching. Thus a pattern without '*' is
+    exact, and '*' is the only wildcard metacharacter. */
+    rec(
+        name.to_ascii_lowercase().as_bytes(),
+        pattern.to_ascii_lowercase().as_bytes(),
+    )
 }
 
-/// fidelity: expath for file-name `*` wildcards — case-insensitive ordered
-/// substring matching, hidden files skipped, concrete paths alphabetically sorted
+/// fidelity: expath for file-name `*` wildcards — case-insensitive anchored
+/// glob matching, hidden files skipped, concrete paths alphabetically sorted
 pub fn expand_path(pattern: &str) -> Vec<std::path::PathBuf> {
     let (dir, file) = match pattern.rfind(['/', '\\']) {
         Some(pos) => (&pattern[..pos + 1], &pattern[pos + 1..]),

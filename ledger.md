@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## RINEX input wildcard expansion + anchored expath（12-25——task175落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readrnxt`对每个input pattern调用`expath`并逐一读取展开文件，同一input pattern展开的多个obs文件共享同一个rcv；`expath`把目录项和pattern两侧锚定后只把`*`当通配符，因此无`*`的exact path不会substring-match更长文件名。`readrnxfp`的导航类型只接受N/G/H/J/L，type C是RINEX clock而不是BDS nav。
+- 实现内容：postpos input scan改为逐input pattern展开RINEX obs/nav；同一pattern展开的obs rows共享当前rcv，rcv只在pattern之间前进。修正`expand_path`为anchored glob matching，并修正postpos RINEX type dispatch不再把C/E/R/I/S/M误当nav。
+- oracle/证据：upstream C oracle：两个`07590920.05o`副本经`*.obs`得到`obs n=1896, all rcv1`；两个`.05n`副本经`*.nav`得到`nav n=324`。expath oracle：`o.obs`只匹配自身、`o.obs.gz`只匹配自身、`*.obs`只匹配`o.obs`、`o*`匹配`o.obs+o.obs.gz`。Rust regressions均一致；TDD红证据：修复前obs wildcard返回None，exact `o.obs`错误匹配`o.obs.gz/xo.obsx`。
+- 边界：upstream `index[]`多输入分组语义仍被Rust简化为“每个命令行input item一个pattern组”；`.bia/.l6e` wildcard是Rust eager-scan行为，不代表upstream correction-update loop闭合。混合clock/non-clock单wildcard的upstream `readrnxc` early-abort quirk仍未镜像。gzip regression恢复PASS也证明exact `.gz`不再被plain input误吸进同一pattern。
+- 验证：`cargo test -p mrtk-io` 29 suites / 63 passed / 0 failed；`cargo test -p mrtk-post` 4 suites / 10 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；io/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos precise-product wildcard input chain（12-25——task174落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readpreceph`把每个input pattern分别传给`readsp3`与`readrnxc`；`readsp3`内部expath展开并只接受扩展名中含`.sp3/.SP3/.eph/.EPH`的展开文件，`readrnxc`按RINEX内容接受clock而不看扩展名。
 - 实现内容：postpos input scan不再只识别exact lowercase `.sp3/.clk`；每个输入先检查expath展开，随后按upstream方式用SP3/CLK pattern readers扫描。因此`.eph`产品、uppercase/多文件wildcard pattern和非`.clk`扩展名的RINEX clock都能进入precise-products lane。
