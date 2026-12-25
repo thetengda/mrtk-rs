@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## 外部真实数据测试显式ignored治理（12-25——task194落地）
+- upstream 语义/基线：不新增upstream算法；这是COVERAGE/TASKS中“silent pass”测试治理缺口。
+- 缺陷：`real_data`、`spp_real`、`golden_spp`、`golden_spp_multignss`、`golden_spp_series`、`golden_ppp_series`在外部IGS数据缺失时直接return，默认测试结果显示pass，容易被误读为fidelity证据。
+- 实现内容：9个外部数据依赖测试统一标注`#[ignore]`并写明运行方式（设置`MRTK_TEST_DATA`后`cargo test -- --ignored`）。
+- oracle/证据：非算法红绿；治理证据是修复前这些测试在缺数据环境默认计为passed，修复后`cargo test --workspace`为674 passed/0 failed/29 ignored，ignored数从20增至29且不再静默pass。
+- 边界：这只消除计数误导，不等于补齐这些车道的数据资产或提升upstream oracle fidelity；已有ignored full-hour behavioral gates仍需分别恢复/采集。
+- 验证：`cargo test --workspace` PASS（674/0/29 ignored）；fmt PASS。
+
 ## postpos RTK ref-pos header（12-25——task193落地）
 - upstream 语义/基线：`develop @ b9bf8206` `outheader`在`PMODE_DGPS..PMODE_FIXED`且非MOVEB时输出`% ref pos`，默认LLH格式为`ecef2pos(rb)`的lat/lon/height。
 - 缺陷：Rust postpos RTK solution header没有该行。

@@ -7,7 +7,7 @@
 - 当前兼容性锚：MRTKLIB `develop @ b9bf8206`，即 upstream **448 个 ctest / 114 个 utest** 的矩阵。
 - `main @ 62f07aa` 的 391/79 矩阵不是本项目锚；它只解释 2026-12-24 之前部分审计数字的来源。
 - upstream `develop` 已继续前进到 `3178e55d`（679/122）。这些新增量属于后续 roll-forward，不回溯改写 b9bf 锚，也不能假装已经覆盖。
-- `cargo test --workspace` 绿不等于 upstream matrix 绿。当前默认结果是 **545 pass / 0 fail / 20 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。
+- `cargo test --workspace` 绿不等于 upstream matrix 绿。当前默认结果是 **674 pass / 0 fail / 29 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。
 - 任何 PASS 声明都必须带 upstream commit、输入、命令、host、deterministic/wall-clock 属性和 oracle 位置；否则只能叫 local regression。
 
 ## 当前已确认状态
@@ -37,7 +37,7 @@
 
 ## 队列（价值序）
 
-1. **测试治理残余**——清理 silent-pass golden 与 CI lint 盲区；文档/注释/448/114 基线校正已在 task102 完成。
+1. **测试治理残余**——清理 CI lint 盲区；文档/注释/448/114 基线校正已在 task102 完成。
 2. **raw receiver 剩余 fidelity**——task103/104 已完成 NovAtel canonical `CODE_L*`、signal-plan slots、RANGECMPB 与完整 OEM3 dispatch oracle parity、SBF/BINEX placeholder 清理；OEM4 dispatch surface 已覆盖；剩余是其他 receiver protocol depth；shared raw-length/lock-state ABI、UBX upstream dispatch surface（10 message ids）已覆盖，RXM-RAW/RAWX/SFRB/NAV-time/TRK measurement lanes 与 RXM/TRK-SFRBX multi-GNSS navigation lanes 均有 oracle；Crescent upstream switch surface（bin1/65/66/76/80/94/95/96）、SS2完整 corpus lane、NVS/SkyTraq/RT17 upstream lanes已覆盖且有 oracle；JAVAD navigation/time lane与 measurement families已有真实 full-corpus oracle；下一步是 剩余 receiver/dedicated-format depth 与 shared raw ABI（SBF upstream switch、BINEX record0x01 switch与 RT17 semantic lanes已闭合）。
 3. **rtksvr/stream 剩余广度**——TCP console 功能面、网络 stream 类型、output management、NMEA-GSA/GSV、SOLF_STAT、RTK-mode state records、剩余 rtkrcv integration matrix 广度。现有 full-hour lanes 多已被 ignored，不能把存在当作默认验证。
 4. **ssr2obs/ssr2osr 生成侧**——VRS 全链 self-generation 的最后大缺口；用 upstream committed artifact 做双盲交叉验证。

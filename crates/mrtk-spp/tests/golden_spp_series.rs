@@ -45,6 +45,7 @@ fn parse_reference(path: &Path) -> BTreeMap<i64, (f64, f64, f64)> {
     out
 }
 
+#[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn spp_series_within_tolerance_of_c_reference() {
     let Ok(dir) = std::env::var("MRTK_TEST_DATA") else {

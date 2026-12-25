@@ -11,6 +11,7 @@ use mrtk_spp::{pntpos_with_init, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn golden_multignss_spp() {
     let dir = std::env::var("MRTK_TEST_DATA").unwrap_or_else(|_| "/home/ubuntu/pppwork".into());

@@ -9,6 +9,7 @@ fn data_dir() -> Option<String> {
     std::env::var("MRTK_TEST_DATA").ok()
 }
 
+#[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn real_brdm_nav_parses() {
     let Some(dir) = data_dir() else { return };
@@ -23,6 +24,7 @@ fn real_brdm_nav_parses() {
     assert!(e.e < 0.2, "e={}", e.e);
 }
 
+#[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn real_ecj02_obs_parses() {
     let Some(dir) = data_dir() else { return };
@@ -36,6 +38,7 @@ fn real_ecj02_obs_parses() {
     assert!(valid_p > obs.len() / 2, "valid_p {valid_p}/{}", obs.len());
 }
 
+#[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn real_sp3_parses() {
     let Some(dir) = data_dir() else { return };
@@ -53,6 +56,7 @@ fn real_sp3_parses() {
     assert!(r > 2.0e7 && r < 4.3e7, "r={r}");
 }
 
+#[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn real_clk_and_osb_parse() {
     let Some(dir) = data_dir() else { return };

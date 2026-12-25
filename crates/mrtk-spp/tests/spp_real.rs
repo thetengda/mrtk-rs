@@ -9,6 +9,7 @@ use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn spp_first_epochs_real() {
     let Ok(dir) = std::env::var("MRTK_TEST_DATA") else {

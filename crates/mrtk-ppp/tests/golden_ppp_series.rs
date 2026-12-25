@@ -7,6 +7,7 @@
 //! max 12.8 (first-epoch convergence transient). Margins ~1.6x. See ledger.md.
 use std::process::Command;
 
+#[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn golden_ppp_series_alignment() {
     if !std::path::Path::new("/home/ubuntu/pppwork/ECJ02_26050100_01H.obs").exists() {
