@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## CLK global epoch-grid re-expansion（12-25——task169落地）
+- upstream 语义/基线：`develop @ b9bf8206` `nav->pclk`是epoch-major全局历元数组；某satellite在某global epoch没有记录时仍占槽且clock为0，后续`pephclk`按zero outage失败，而不是把相邻有效记录压缩后直接插值。
+- 实现内容：新增`complete_clk_grid` consumer helper，在postpos与`pppseries`按全部CLK epoch重展开per-satellite flat rows；缺失epoch插入zero-std/`clock=None` hole并重新按时间排序。`None`与upstream numeric zero在现有`pephclk` gates下都失败，数值结果等价。
+- oracle/证据：task163已有upstream interior-gap oracle；本刀用表达结构消除“靠最小间距推断洞”的consumer误差来源。新增grid golden验证缺失epoch被插入且exact/interior evaluation失败。
+- 边界：`pephclk`保留spacing heuristic，服务于未经过`complete_clk_grid`的direct flat-row callers；经过grid的postpos/pppseries主车道不再依赖该heuristic。native irregular products仍只有经过全局epoch grid才能精确表达；手工构造任意subset直接调用`pephclk`不是upstream等价输入。velocity consumer和fixed-ns malformed-row仍未实现。
+- 验证：red-first unresolved import→green；`cargo test -p mrtk-nav` 14 suites / 25 passed / 0 failed；`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed；`cargo test -p mrtk-ppp` 11 suites / 58 passed / 0 failed；nav/post lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## combpeph zero-row overwrite guard（12-25——task168落地）
 - upstream 语义/基线：`develop @ b9bf8206` `combpeph`合并same-time satellite rows时，若later epoch row的`norm(pos,4)<=0`直接`continue`，zero/missing row不会覆盖earlier valid row；非zero则position/std/vel/vst整组覆盖。
 - 实现内容：`combine_sp3_rows`在替换既有satellite slot前计算position+clock 4-norm，zero later row跳过。首row zero仍可先占位，后续valid row可覆盖。

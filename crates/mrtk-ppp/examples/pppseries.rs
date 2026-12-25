@@ -112,6 +112,9 @@ fn main() {
         peps.entry(p.sat).or_default().push(*p);
     }
     // merge CLK records into Peph-like per-sat vectors (clock only)
+    let mut clk_epochs: Vec<_> = clk.iter().map(|c| c.time).collect();
+    clk_epochs.sort_by(|a, b| a.sec.cmp(&b.sec).then_with(|| a.frac.total_cmp(&b.frac)));
+    clk_epochs.dedup();
     let mut pclks: BTreeMap<i32, Vec<Peph>> = BTreeMap::new();
     for c in &clk {
         pclks.entry(c.sat).or_default().push(Peph {
@@ -123,6 +126,9 @@ fn main() {
             vel: [0.0; 4],
             vst: [0.0; 4],
         });
+    }
+    for rows in pclks.values_mut() {
+        mrtk_nav::peph::complete_clk_grid(rows, &clk_epochs);
     }
     // group obs by epoch
     let mut epochs: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();

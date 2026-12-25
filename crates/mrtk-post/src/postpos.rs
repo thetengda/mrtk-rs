@@ -486,6 +486,9 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
     for p in &inputs.sp3 {
         peps.entry(p.sat).or_default().push(*p);
     }
+    let mut clk_epochs: Vec<Gtime> = inputs.clk.iter().map(|c| c.time).collect();
+    clk_epochs.sort_by(|a, b| a.sec.cmp(&b.sec).then_with(|| a.frac.total_cmp(&b.frac)));
+    clk_epochs.dedup();
     let mut pclks: BTreeMap<i32, Vec<Peph>> = BTreeMap::new();
     for c in &inputs.clk {
         pclks.entry(c.sat).or_default().push(Peph {
@@ -497,6 +500,9 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             vel: [0.0; 4],
             vst: [0.0; 4],
         });
+    }
+    for rows in pclks.values_mut() {
+        mrtk_nav::peph::complete_clk_grid(rows, &clk_epochs);
     }
     let mut epochs: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
     for o in obs {

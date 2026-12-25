@@ -218,6 +218,39 @@ pub fn pephclk(
     Some((dts, std * std))
 }
 
+/// Re-expand flat per-satellite clock rows on the global CLK epoch grid.
+/// fidelity adaptation: upstream stores clocks in epoch-major arrays where a
+/// satellite missing from a global epoch is an explicit zero value. Consumers
+/// use this before evaluation so missing rows cannot be compressed away.
+pub fn complete_clk_grid(rows: &mut Vec<Peph>, epochs: &[Gtime]) {
+    let Some(first) = rows.first().copied() else {
+        return;
+    };
+    let mut present = std::collections::HashSet::new();
+    for row in rows.iter() {
+        present.insert((row.time.sec, row.time.frac.to_bits()));
+    }
+    for epoch in epochs {
+        if present.insert((epoch.sec, epoch.frac.to_bits())) {
+            rows.push(Peph {
+                time: *epoch,
+                sat: first.sat,
+                pos: [0.0; 3],
+                clock: None,
+                std: [0.0; 4],
+                vel: [0.0; 4],
+                vst: [0.0; 4],
+            });
+        }
+    }
+    rows.sort_by(|a, b| {
+        a.time
+            .sec
+            .cmp(&b.time.sec)
+            .then_with(|| a.time.frac.total_cmp(&b.time.frac))
+    });
+}
+
 /// unified precise position/clock evaluation. fidelity: peph2pos opt=0 —
 /// position/clock at time and time+1ms, finite-difference velocity and clock
 /// drift, relativistic correction, and combined variance.
