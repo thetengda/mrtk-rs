@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## core smoother lane（12-25——task145落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/core/mrtk_mat.c:smoother`。
+- 实现内容：新增 `core::linalg::smoother` fixed-interval inverse-covariance combination，保留 upstream failure output-write ordering（第一逆失败不写输出；后续失败可留下已写Qs）。
+- oracle/证据：手工2-state correlated covariance case的 upstream C oracle在1e-14内一致；singular-Q failure witness红绿闭合。TDD红证据为 `smoother` unresolved import。
+- 边界：这只是core primitive；post backward/combined driver尚未调用它，不能声称 backward smoothing闭环。
+- 验证：`golden_matrix_utest` 8/8 PASS、`cargo test -p mrtk-core` 8 suites / 48 passed / 0 failed、`cargo clippy -p mrtk-core --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## core matrix dot/filter completion lane（12-25——task144落地）
 - upstream 语义/基线：`develop @ b9bf8206` `tests/utest/t_matrix.c` + `src/core/mrtk_mat.c` embedded non-LAPACK matrix lane。
 - 实现内容：新增 `core::linalg::dot/norm`（dot按 upstream reverse accumulation）、`filter/filter_active` Joseph update：active-state compaction（x非零且P对角为正）、`P H`、`H'P H+R`、inverse失败零提交、inactive row/col原样保留、Joseph `(I-KH')P(I-KH')'+KRK'`。移植 upstream utest2/7/8/9逐断言；既有utest3/4/5保持通过。

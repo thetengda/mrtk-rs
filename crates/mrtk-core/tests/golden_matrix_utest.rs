@@ -1,7 +1,7 @@
 //! fidelity: tests/utest/t_matrix.c — upstream matrix/lsq test vectors, exact numeric parity.
 //! utest1/6 exercise C allocation/matcpy plumbing rather than numerical behavior;
 //! those ownership semantics are not applicable to safe Rust slices/Vecs.
-use mrtk_core::linalg::{dot, filter, matinv, matmul, norm, Mat};
+use mrtk_core::linalg::{dot, filter, matinv, matmul, norm, smoother, Mat};
 
 static A: [f64; 6] = [
     0.935469699107605,
@@ -219,4 +219,34 @@ fn utest9_correlated_filter_with_inactive_state() {
         assert_eq!(p[i + 3 * 4], p0[i + 3 * 4]);
         assert_eq!(p[3 + i * 4], p0[3 + i * 4]);
     }
+}
+
+#[test]
+fn smoother_matches_b9bf_oracle_and_preserves_failure_output() {
+    let xf = [1.0, -2.0];
+    let qf = [4.0, 0.5, 0.5, 9.0];
+    let xb = [1.5, -1.0];
+    let qb = [2.0, -0.2, -0.2, 3.0];
+    let mut xs = [0.0; 2];
+    let mut qs = [0.0; 4];
+    assert!(smoother(&xf, &qf, &xb, &qb, 2, &mut xs, &mut qs).is_ok());
+    let ex = [1.357738840216938, -1.228201919065498];
+    let eq = [
+        1.325823946599916,
+        -5.798915310805172e-2,
+        -5.798915310805172e-2,
+        2.237380058406341,
+    ];
+    for i in 0..2 {
+        assert!((xs[i] - ex[i]).abs() < 1e-14, "xs{i}");
+    }
+    for i in 0..4 {
+        assert!((qs[i] - eq[i]).abs() < 1e-14, "qs{i}");
+    }
+    let qbad = [1.0, 2.0, 2.0, 4.0];
+    xs = [7.0; 2];
+    qs = [8.0; 4];
+    assert!(smoother(&xf, &qbad, &xb, &qb, 2, &mut xs, &mut qs).is_err());
+    assert_eq!(xs, [7.0; 2]);
+    assert_eq!(qs, [8.0; 4]);
 }

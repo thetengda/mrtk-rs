@@ -304,6 +304,35 @@ pub fn filter(
     Ok(())
 }
 
+/// fixed-interval smoother. fidelity: mrtk_mat.c smoother — inverse covariance
+/// combination with upstream output-write ordering on failure paths.
+pub fn smoother(
+    xf: &[f64],
+    qf: &[f64],
+    xb: &[f64],
+    qb: &[f64],
+    n: usize,
+    xs: &mut [f64],
+    qs: &mut [f64],
+) -> Result<(), MrtkError> {
+    let mut invqf = qf.to_vec();
+    let mut invqb = qb.to_vec();
+    if !matinv_slice(&mut invqf, n) || !matinv_slice(&mut invqb, n) {
+        return Err(MrtkError::SingularMatrix);
+    }
+    for i in 0..n * n {
+        qs[i] = invqf[i] + invqb[i];
+    }
+    if !matinv_slice(qs, n) {
+        return Err(MrtkError::SingularMatrix);
+    }
+    let mut xx = vec![0.0; n];
+    matmul("NN", n, 1, n, 1.0, &invqf, xf, 0.0, &mut xx);
+    matmul("NN", n, 1, n, 1.0, &invqb, xb, 1.0, &mut xx);
+    matmul("NN", n, 1, n, 1.0, qs, &xx, 0.0, xs);
+    Ok(())
+}
+
 /// Solve A x = b for x (A square n x n, b n x k).
 pub fn solve(a: &Mat, b: &Mat) -> Result<Mat, MrtkError> {
     let n = a.rows;
