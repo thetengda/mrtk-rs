@@ -2,7 +2,6 @@
 //! BROADCAST ORBIT-4 row and mixed GPS records.
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::sig::satno2sysprn;
-use std::path::Path;
 
 const HDR: &str = "     3.05           N: GNSS NAV DATA    M: MIXED            RINEX VERSION / TYPE\n                                                            END OF HEADER\n";
 

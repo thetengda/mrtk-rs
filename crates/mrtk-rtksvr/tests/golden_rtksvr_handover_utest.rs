@@ -125,7 +125,7 @@ fn manifest_window(case: &str) -> (f64, f64, f64) {
     let ho_key = "\"measured_handover_tow_ms\": ";
     let ho_idx = rest.find(ho_key).expect("handover key");
     let ho_str = rest[ho_idx + ho_key.len()..]
-        .split(|c: char| c == ',' || c == '\n' || c == '}')
+        .split([',', '\n', '}'])
         .next()
         .unwrap()
         .trim()

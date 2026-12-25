@@ -77,7 +77,7 @@ fn sp3_prediction_options_filter_velocity_like_b9bf() {
 {}{}{}{}EOF
 ",
         header,
-        prow(1000.0, 1.0, true).replacen("PG04", "PG04", 1),
+        prow(1000.0, 1.0, true),
         vrow(4, 10.0, 4.0),
         prow(1100.0, 2.0, false).replacen("PG04", "PG05", 1),
         vrow(5, 11.0, 5.0)

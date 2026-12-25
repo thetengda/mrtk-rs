@@ -54,27 +54,27 @@ fn cres_head19932_matches_b9bf_oracle() {
                 ));
                 for d in raw.obs.data.iter().take(raw.obs.n) {
                     events.push_str(&format!(" obs sat={} P=", d.sat));
-                    for v in d.p.iter().take(5).copied() {
+                    for v in d.p.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" L=");
-                    for v in d.l.iter().take(5).copied() {
+                    for v in d.l.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" D=");
-                    for v in d.d.iter().take(5).copied() {
+                    for v in d.d.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" SNR=");
-                    for v in d.snr.iter().take(5).copied() {
+                    for v in d.snr.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push_str(" LLI=");
-                    for v in d.lli.iter().take(5).copied() {
+                    for v in d.lli.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push_str(" code=");
-                    for v in d.code.iter().take(5).copied() {
+                    for v in d.code.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push('\n');
@@ -130,12 +130,12 @@ fn cres_head19932_matches_b9bf_oracle() {
             }
             9 => {
                 events.push_str(&format!("bc={bc} ret=9 ion="));
-                for v in raw.ion_gps.iter().copied() {
-                    events.push_str(&format!(" {}", c_e17(v)));
+                for v in raw.ion_gps.iter() {
+                    events.push_str(&format!(" {}", c_e17(*v)));
                 }
                 events.push_str(" utc=");
-                for v in raw.utc_gps.iter().copied() {
-                    events.push_str(&format!(" {}", c_e17(v)));
+                for v in raw.utc_gps.iter() {
+                    events.push_str(&format!(" {}", c_e17(*v)));
                 }
                 events.push('\n');
             }
@@ -204,27 +204,27 @@ fn cres_bin65_bin66_glonass_matches_b9bf_oracle() {
                 ));
                 for d in raw.obs.data.iter().take(raw.obs.n) {
                     events.push_str(&format!(" obs sat={} P=", d.sat));
-                    for v in d.p.iter().take(5).copied() {
+                    for v in d.p.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" L=");
-                    for v in d.l.iter().take(5).copied() {
+                    for v in d.l.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" D=");
-                    for v in d.d.iter().take(5).copied() {
+                    for v in d.d.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" SNR=");
-                    for v in d.snr.iter().take(5).copied() {
+                    for v in d.snr.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push_str(" LLI=");
-                    for v in d.lli.iter().take(5).copied() {
+                    for v in d.lli.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push_str(" code=");
-                    for v in d.code.iter().take(5).copied() {
+                    for v in d.code.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push('\n');

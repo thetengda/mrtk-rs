@@ -258,8 +258,8 @@ fn feed_dgs(buf: &[u8], mc: &mut Mcssr, ssr: &mut Vec<Ssr>) -> Feed {
             let mut l6e = |fr: &[u8]| -> i32 {
                 mrtk_rcv::mcssr::decode_qzss_l6emsg(mc, fr, ssr.as_mut_slice())
             };
-            let mut hook: Option<&mut mrtk_rcv::l6route::L6eHook> = Some(&mut l6e);
-            inp.input(b, hook.as_deref_mut())
+            let hook: Option<&mut mrtk_rcv::l6route::L6eHook> = Some(&mut l6e);
+            inp.input(b, hook)
         };
         if (10..=17).contains(&ret) {
             r.n[ret as usize] += 1;

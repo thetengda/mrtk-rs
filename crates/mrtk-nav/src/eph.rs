@@ -413,7 +413,7 @@ mod tests {
     fn eph_for_honors_galileo_inav_fnav_selection_like_upstream() {
         let mut nav = Nav::default();
         let time = Gtime::gpst(2000, 100000.0);
-        let mut fnav = Eph {
+        let fnav = Eph {
             sat: 60,
             code: 1 << 8,
             iode: 8,

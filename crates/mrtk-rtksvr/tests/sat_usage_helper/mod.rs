@@ -207,6 +207,7 @@ pub fn compare_rt_stat_with_upstream_post(stat_text: &str) -> (bool, String) {
     )
 }
 
+#[allow(dead_code)] // shared helper is used only by a subset of integration crates
 pub fn compare_rt_stat_with_upstream_post_at(stat_text: &str, rel: &str) -> (bool, String) {
     compare_sat_usage(
         &parse_sat_usage(stat_text),

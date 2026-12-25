@@ -16,7 +16,7 @@ struct BitWriter {
 impl BitWriter {
     fn new() -> Self {
         Self {
-            buf: vec![0u8; (SFBITS + 7) / 8 + 1],
+            buf: vec![0u8; SFBITS.div_ceil(8) + 1],
             pos: 0,
         }
     }

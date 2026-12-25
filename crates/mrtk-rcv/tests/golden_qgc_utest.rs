@@ -3,7 +3,6 @@
 //! (ledger-noted): the RTCM3 ephemeris/station lanes need the RTCM3 ephemeris
 //! decoder chain (1019/1020/1033) not yet ported
 
-use mrtk_core::time::Gtime;
 use mrtk_rcv::mcssr::{satno, SYS_GAL, SYS_QZS};
 use mrtk_rcv::qgc::*;
 
@@ -398,7 +397,7 @@ fn golden_qgc_rtcm3() {
         } else if r == 2 {
             neph += 1;
             let sat = inp.ephsat;
-            if sat >= 33 && sat <= 59 {
+            if (33..=59).contains(&sat) {
                 ephok &=
                     inp.rtcm.nav_geph[0].sat != 0 || inp.rtcm.nav_geph.iter().any(|g| g.sat == sat);
             } else {

@@ -125,7 +125,7 @@ fn golden_has_rs() {
     }
     /* (b) synthetic round-trips */
     fn run_roundtrip(gf: &Gf, k: usize, pids: &[u8], label: &str, seed: u32) {
-        let mut s = seed;
+        let s = seed;
         let mut msg = vec![[0u8; PAGE_OCT]; RS_K];
         for i in 0..k {
             for j in 0..PAGE_OCT {

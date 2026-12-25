@@ -13,8 +13,7 @@ fn main() {
             eprintln!("ret={} n={}", r, raw.obs.n);
         }
         if r == 1 {
-            for i in 0..raw.obs.n {
-                let o = &raw.obs.data[i];
+            for o in raw.obs.data.iter().take(raw.obs.n) {
                 if printed < 8 {
                     let gpst = o.time.time2gpst();
                     println!(

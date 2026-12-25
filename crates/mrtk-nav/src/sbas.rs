@@ -1,4 +1,3 @@
-#![allow(clippy::excessive_precision)]
 // upstream bit-scale constants written with full decimal precision
 //! fidelity: mrtk_sbas.c PVS lanes — SouthPAN DFMC L5 MT32 decode
 //! (sbsupdatepvs), message type dispatch (sbsmsgtype/sbsupdatecorr L5 gate),

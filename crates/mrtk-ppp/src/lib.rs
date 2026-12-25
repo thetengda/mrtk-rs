@@ -1,11 +1,4 @@
-#![allow(
-    clippy::needless_range_loop,
-    clippy::type_complexity,
-    clippy::too_many_arguments,
-    clippy::question_mark,
-    clippy::len_zero,
-    clippy::manual_memcpy
-)]
+#![allow(clippy::question_mark, clippy::len_zero)]
 // index-loop style is deliberate: 1:1 line correspondence with the C source for audit
 //! PPP (precise point positioning) engine.
 //! fidelity: src/pos/mrtk_ppp.c — multi-system dual-frequency, ztd-est,

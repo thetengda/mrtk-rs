@@ -18,7 +18,6 @@ fn utest1_ionmodel() {
     let pos3 = [10.0 * D2R, 30.0 * D2R, 0.0];
     let azel1 = [60.0 * D2R, 75.0 * D2R];
     let azel2 = [190.0 * D2R, 3.0 * D2R];
-    let azel2 = [190.0 * D2R, 3.0 * D2R];
     let azel3 = [350.0 * D2R, 60.0 * D2R];
     let azel4 = [0.0, 90.0 * D2R];
     let cases: [(mrtk_core::time::Gtime, [f64; 3], [f64; 2], f64); 8] = [

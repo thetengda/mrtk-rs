@@ -7915,3 +7915,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 同宿主对照（rust replay vs upstream replay oracle，3637/3637 common epochs）：rust fix 2215 vs upstream 2509——上游固定而 rust 浮动的 329 历元全部 Q6 且 **ns 逐历元完全相同**——非卫星可用性、非几何，纯 AR 行为差；反向（rust fix 上游 float）仅 35。both-fixed 位置 median 差 2.7mm/p95 2.4cm——固定时数值正确。
 - 结构指纹：upstream first fix 11:11:19 vs rust 11:16:45（晚 5.5 分钟）；此后 9 个 14-86 历元的 float 回落段（11:15-11:34 集中）——upstream 持有 fix 而 rust 反复 ratio/validation 失败回落。
 - 归类：PPP-AR fix-rate numerics 深水族——与父会话暂停的 "PPP-AR x/v/H/R/P bitwise 战役" 同族同因，遵守暂停决定不重启；infrastructure（direct oracle probe 链）在案。wall-clock 分量未知但 329 vs 35 的不对称性超出噪声量级。
+
+### 2026-12-25 all-target clippy 治理闭合
+
+- 证据：`cargo clippy --workspace --all-targets -- -D warnings` 零警告；`cargo test --workspace` 677 passed / 0 failed / 29 ignored；`cargo fmt --all -- --check` PASS；`git diff --check` PASS。
+- 性质：工程治理，不声称 upstream 数值对齐变化。主要改动是新增 workspace lint 治理配置、测试/示例 fixture 的显式初始化、upstream oracle 高精度字面值保留、位流/矩阵测试显式索引保留，以及少量无行为变化的冗余 cast/copy/mut/import 清理。
+- 例外在案：为保留 upstream oracle literal、位流布局和测试 fixture 可读性，workspace lint 配置集中允许 `field_reassign_with_default`、`excessive_precision`、`needless_range_loop`、`items_after_test_module` 等风格类 lint；少数特殊 fixture 另保留局部 `allow`（如 bit-position assignment、frame-scan loop shape）。这些不是算法豁免，也不改变生产路径语义；生产算法行为未有意改动。
+- 残余：CI 是否从 lib/bin clippy 升级为 `--all-targets` 尚未接线；局部 allow 的粒度可后续继续收紧，但不得以牺牲 upstream oracle provenance 字面值为代价。

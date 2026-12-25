@@ -12,7 +12,7 @@ fn main() {
     // group epochs
     let mut epochs: std::collections::BTreeMap<i64, Vec<_>> = std::collections::BTreeMap::new();
     for o in &obs {
-        epochs.entry(o.time.sec).or_default().push(o.clone());
+        epochs.entry(o.time.sec).or_default().push(*o);
     }
     let refr = [-3957235.4, 3310368.21, 3737529.73];
     for (k, (sec, ep)) in epochs.iter().enumerate().take(5) {

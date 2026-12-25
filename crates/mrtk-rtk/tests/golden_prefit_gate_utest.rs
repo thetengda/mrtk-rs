@@ -9,7 +9,6 @@ fn run(var2: f64, zero_p: bool) -> usize {
     let mut opt = RtkOptions::default();
     opt.maxinno = 30.0;
     let pos = [-3961904.0, 3348994.0, 3698211.0];
-    let std0 = opt.std[0];
     let mut rtk = Rtk::new(pos, opt);
     let ns = 3;
     let sat: Vec<i32> = vec![1, 2, 3];

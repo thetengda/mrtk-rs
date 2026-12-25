@@ -7,10 +7,10 @@ use qbdata::{NB, QB, Y};
 
 fn main() {
     let y: Vec<f64> = Y.to_vec();
-    let mut qb: Vec<f64> = QB.to_vec();
+    let qb: Vec<f64> = QB.to_vec();
     let mut f_out = vec![0.0f64; NB * 2];
     let mut s_out = vec![0.0f64; 2];
-    let info = lambda(NB, 2, &y, &mut qb, &mut f_out, &mut s_out);
+    let info = lambda(NB, 2, &y, &qb, &mut f_out, &mut s_out);
     let ratio = if s_out[0] > 0.0 {
         s_out[1] / s_out[0]
     } else {

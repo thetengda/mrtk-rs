@@ -123,9 +123,9 @@ fn run() {
             "failure at output stream 3"
         );
         assert_eq!(svr.state(), 0, "state after failed start");
-        for i in 0..8 {
+        for (i, stream) in svr.stream.iter().enumerate().take(8) {
             let expected = if i == 3 { -1 } else { 0 };
-            assert_eq!(svr.stream[i].state, expected, "stream[{i}].state");
+            assert_eq!(stream.state, expected, "stream[{i}].state");
         }
         assert!(svr.stream[3].fp.is_none(), "failed stream holds no file");
         assert!(svr.obsdata.is_empty(), "obsdata released");
@@ -135,8 +135,8 @@ fn run() {
                 "buff/pbuf released"
             );
         }
-        for i in 0..2 {
-            assert!(svr.sbuf[i].is_empty(), "sbuf released");
+        for sbuf in svr.sbuf.iter().take(2) {
+            assert!(sbuf.is_empty(), "sbuf released");
         }
         /* valid restart after the failure */
         strs[0] = 0;

@@ -1,5 +1,4 @@
 // fixed-width binary/text protocol ports: explicit indexing is clearer
-#![allow(clippy::needless_range_loop)]
 
 //! Navigation data structures and ephemeris selection.
 //! fidelity: include/mrtklib/mrtk_eph.h, src/data/mrtk_eph.c (MRTKLIB develop @ b9bf8206)

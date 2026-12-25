@@ -58,8 +58,7 @@ fn rows(path: &std::path::Path) -> Vec<Row> {
                 if date.len() != 3 || hms.len() != 3 {
                     return None;
                 }
-                let tow = gpst_tow(date[0], date[1], date[2], hms[0], hms[1], hms[2]);
-                tow
+                gpst_tow(date[0], date[1], date[2], hms[0], hms[1], hms[2])
             } else {
                 f[1].parse().ok()?
             };

@@ -397,7 +397,7 @@ fn ppp_epoch_consumes_madoca_ssr_bias_and_empty_store_drops_measurements() {
     let reference = synthetic_madoca_epoch(false, mrtk_ppp::ssr_meas::CORR_IGS, true)
         .expect("unbiased reference epoch is solvable");
     for k in 0..4 {
-        let sat = k as i32 + 1;
+        let sat = k + 1;
         let dion = corrected.1.x[mrtk_ppp::ppp::ii(sat)] - reference.1.x[mrtk_ppp::ppp::ii(sat)];
         assert!(
             dion.abs() < 1e-8,
@@ -436,7 +436,7 @@ fn ppp_epoch_consumes_madoca_ssr_bias_and_empty_store_drops_measurements() {
         ]);
         let mut o = Obs {
             time,
-            sat: k as i32 + 1,
+            sat: k + 1,
             ..Obs::default()
         };
         o.p[0] = range;

@@ -1,8 +1,4 @@
-#![allow(
-    clippy::needless_range_loop,
-    clippy::type_complexity,
-    clippy::question_mark
-)]
+#![allow(clippy::question_mark)]
 //! SPP engine. fidelity: src/pos/mrtk_spp.c pntpos/rescode/estpos (MRTKLIB develop @ b9bf8206)
 //! current scope: broadcast ephemeris (+ precise/SSR injection through the
 //! caller-visible extension paths), multi-GNSS single- or dual-frequency

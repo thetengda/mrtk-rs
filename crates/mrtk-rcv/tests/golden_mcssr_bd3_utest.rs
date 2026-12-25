@@ -1,3 +1,4 @@
+#![allow(clippy::eq_op)] // upstream fixture writes satellite-mask indexes as PRN-base arithmetic
 //! fidelity: utest_mcssr_bd3.c — BDS generation tables and the BD2/BD3 signal
 //! table selection of the MADOCA CSSR decoder on a synthetic 5-frame message
 

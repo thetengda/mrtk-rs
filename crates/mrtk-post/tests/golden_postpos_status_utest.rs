@@ -40,6 +40,7 @@ fn llh_rows_file(path: &Path) -> Vec<(f64, f64, f64)> {
     llh_rows_text(&std::fs::read_to_string(path).unwrap())
 }
 
+#[allow(clippy::too_many_arguments)] // fidelity-shaped postpos test harness
 fn run(
     name: &str,
     ep0: [f64; 6],

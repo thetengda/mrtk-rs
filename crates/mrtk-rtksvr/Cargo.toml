@@ -22,3 +22,6 @@ mrtk-models = { path = "../mrtk-models" }
 [dev-dependencies]
 flate2 = "1"
 sha2 = "0.10"
+
+[lints]
+workspace = true

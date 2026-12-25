@@ -1,3 +1,4 @@
+#![allow(unused_assignments)] // bit-position counters mirror upstream encoder layout
 //! fidelity: utest_has_mt1.c — HAS MT1 decode gates: mask structure, duplicate
 //! GNSS, orbit/clock gate pairing, TOH/latency plausibility, NA bias clearing,
 //! MS-change restart, bias signal selection, mask-departure clearing

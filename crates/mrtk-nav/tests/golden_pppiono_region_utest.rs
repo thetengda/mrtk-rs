@@ -4,8 +4,7 @@
 //! search picks the containing area with STEC delay fact*coef.
 use mrtk_core::coord::pos2ecef;
 use mrtk_nav::pppiono::{
-    miono_get_corr, pppiono_set_region, MionoArea, MionoRegion, PppIono, MIONO_MAX_ANUM,
-    MIONO_MAX_RID,
+    miono_get_corr, pppiono_set_region, MionoRegion, PppIono, MIONO_MAX_ANUM, MIONO_MAX_RID,
 };
 
 const FREQ1: f64 = 1.57542e9;

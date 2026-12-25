@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 mrtk-io = { path = "../mrtk-io" }
 mrtk-nav = { path = "../mrtk-nav" }

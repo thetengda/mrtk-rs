@@ -116,7 +116,6 @@ fn golden_sbf_type2_doppler() {
 mod glo_l2_pri {
     use mrtk_rcv::sbf::{
         input_sbf, obs_selcode, raw_glol2code, raw_selglol2, Raw, CODE_L1C, CODE_L2C, CODE_L2P,
-        SYS_GLO,
     };
     use mrtk_rtcm::msm::{sigplan_default, NEXOBS, NFREQ};
 
@@ -147,7 +146,7 @@ mod glo_l2_pri {
         }
         -1
     }
-    fn pr<'a>(raw: &'a Raw, sat: i32, code: u8) -> f64 {
+    fn pr(raw: &Raw, sat: i32, code: u8) -> f64 {
         for i in 0..raw.obs.n {
             if raw.obs.data[i].sat != sat {
                 continue;
@@ -367,7 +366,7 @@ mod glo_l2_pri {
         let sat = glo_sat(7);
         let mut prev = Some([[0u8; NSLOT]; 256]);
         let mut d = mrtk_rtcm::msm::Obsd::default();
-        let mut one = |d: &mut mrtk_rtcm::msm::Obsd, prev: &mut Option<[[u8; NSLOT]; 256]>| {
+        let one = |d: &mut mrtk_rtcm::msm::Obsd, prev: &mut Option<[[u8; NSLOT]; 256]>| {
             let mut arr = vec![*d];
             obs_selcode(&mut arr, 1, 1, "", &plan, prev);
             *d = arr[0];

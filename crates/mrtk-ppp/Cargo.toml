@@ -16,3 +16,6 @@ mrtk-spp = { path = "../mrtk-spp" }
 [features]
 default = ["lapack-ffi"]
 lapack-ffi = []
+
+[lints]
+workspace = true

@@ -61,7 +61,7 @@ fn golden_cssr2rtcm3_sched() {
         "just below boundary counts as boundary"
     );
     /* (5) week rollover */
-    let mut last = t_gps(WEEK, 604799.0);
+    let last = t_gps(WEEK, 604799.0);
     let mut t = Gtime::default();
     assert!(
         c2r_next_epoch(t_gps(WEEK + 1, 0.0), 1.0, last, &mut t),

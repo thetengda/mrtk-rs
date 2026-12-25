@@ -1752,7 +1752,7 @@ mod tests {
 
     #[test]
     fn input_navsys_filter_uses_upstream_canonical_system_bits() {
-        use mrtk_io::sigplan::{SYS_BD2, SYS_CMP, SYS_GLO, SYS_IRN};
+        use mrtk_io::sigplan::{SYS_CMP, SYS_GLO, SYS_IRN};
         assert!(
             input_navsys_allows(NavSys::Glo, 33, SYS_GLO),
             "GLONASS is 0x04"

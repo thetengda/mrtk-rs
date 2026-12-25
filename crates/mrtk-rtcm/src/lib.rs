@@ -1,6 +1,5 @@
 // bit-layout protocol port: index arithmetic (bit positions, slot masks,
 // per-satellite strides) is clearer as explicit indexing than iterator chains
-#![allow(clippy::needless_range_loop)]
 
 //! mrtk-rtcm: RTCM 2/3 wire protocol — fidelity: src/rtcm/mrtk_rtcm*.c.
 //!

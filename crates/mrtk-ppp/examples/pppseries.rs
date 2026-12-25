@@ -188,12 +188,11 @@ fn main() {
                     // plus the listed non-GPS systems
                     let s = mrtk_nav::satpos::satsys(o.sat).0;
                     use mrtk_nav::satpos::NavSys;
-                    let keep = (matches!(s, NavSys::Gps) && mask.contains('G'))
+                    (matches!(s, NavSys::Gps) && mask.contains('G'))
                         || (matches!(s, NavSys::Glo) && mask.contains('R'))
                         || (matches!(s, NavSys::Gal) && mask.contains('E'))
                         || (matches!(s, NavSys::Cmp) && mask.contains('C'))
-                        || (matches!(s, NavSys::Qzs) && mask.contains('J'));
-                    keep
+                        || (matches!(s, NavSys::Qzs) && mask.contains('J'))
                 } else if std::env::var("PPP_GPSONLY").is_ok() {
                     (1..=32).contains(&o.sat)
                 } else {

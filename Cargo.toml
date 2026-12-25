@@ -7,6 +7,23 @@ members = [
     "crates/mrtk-ppprtk",
     "crates/*"]
 
+
+[workspace.lints.clippy]
+# Fidelity ports intentionally retain upstream-shaped APIs, oracle literals,
+# bit/matrix indexing, and test fixtures built incrementally. These are
+# workspace-wide engineering allowances, not upstream behavioral exceptions.
+field_reassign_with_default = "allow"
+excessive_precision = "allow"
+needless_range_loop = "allow"
+items_after_test_module = "allow"
+identity_op = "allow"
+explicit_counter_loop = "allow"
+manual_memcpy = "allow"
+unnecessary_to_owned = "allow"
+unnecessary_cast = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
+
 [workspace.package]
 edition = "2021"
 license = "MIT OR Apache-2.0"

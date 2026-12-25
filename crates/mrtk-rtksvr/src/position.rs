@@ -1497,8 +1497,10 @@ mod tests {
         svr.prcopt.sateph = 0;
         svr.sol.rr = [-3961911.0, 3348999.0, 3698215.0, 0.0, 0.0, 0.0];
         svr.spp_x = [7.0; SPP_NX];
-        let mut obs = mrtk_rtcm::msm::Obs::default();
-        obs.n = 1;
+        let mut obs = mrtk_rtcm::msm::Obs {
+            n: 1,
+            ..Default::default()
+        };
         obs.data[0].time = mrtk_core::time::Gtime {
             sec: 1796365217,
             frac: 0.0,
@@ -1528,8 +1530,10 @@ mod tests {
     fn ppprtk_correction_age_uses_freshest_clock_across_channels() {
         /* fidelity: upstream scans obs times against ssr_ch[ch][sat].t0[1]
         for every active channel and keeps the minimum age. */
-        let mut obs = mrtk_rtcm::msm::Obs::default();
-        obs.n = 2;
+        let mut obs = mrtk_rtcm::msm::Obs {
+            n: 2,
+            ..Default::default()
+        };
         obs.data[0].time = mrtk_core::time::Gtime {
             sec: 1000,
             frac: 0.0,

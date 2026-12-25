@@ -1,3 +1,4 @@
+#![allow(clippy::while_let_loop)] // frame scan keeps explicit cursor bookkeeping close to the fixture generator
 //! golden: upstream `rtkrcv_rt_clas_sf1gap` realtime integration harness.
 //!
 //! The ignored release test reproduces the upstream fixture generation and
@@ -166,7 +167,7 @@ fn evaluate_sf1gap(path: &Path, period: i32) -> (Vec<GapEvent>, usize) {
                 .map(|k| q.get(&(t + k)).copied().unwrap_or('-'))
                 .collect();
             let single_missing = win.iter().filter(|&&c| c == '1' || c == '-').count();
-            let refix = win[31..].iter().any(|&c| c == '4');
+            let refix = win[31..].contains(&'4');
             events.push(GapEvent {
                 tow: t,
                 single_missing,
@@ -187,11 +188,11 @@ fn run_sf1gap_lane(out: &Path) {
     let rover = format!("{}/0627239Q.bnx::T::+2400::x10", dir.to_string_lossy());
     let correction = format!("{}::T::+2400::x10", l6gap.to_string_lossy());
     let text = template
-        .replace("{{WORK349}}", &work349().to_string_lossy().to_string())
+        .replace("{{WORK349}}", work349().to_string_lossy().as_ref())
         .replace("{{FIXTUREFULL}}/0627239Q.bnx::T::x10", &rover)
         .replace("{{FIXTUREFULL}}/2019239Q.l6::T::x10", &correction)
-        .replace("{{FIXTUREFULL}}", &dir.to_string_lossy().to_string())
-        .replace("{{OUT}}", &out.to_string_lossy().to_string());
+        .replace("{{FIXTUREFULL}}", dir.to_string_lossy().as_ref())
+        .replace("{{OUT}}", out.to_string_lossy().as_ref());
     assert!(
         text.contains("::T::+2400::x10"),
         "sf1gap config must use the upstream +2400 time-tag start"

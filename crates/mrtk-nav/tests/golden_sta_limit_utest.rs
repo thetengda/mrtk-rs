@@ -47,10 +47,10 @@ fn check_kept(n: i32) -> Result<(), String> {
                 s.nsta
             ));
         }
-        for i in 0..MAXSTA {
+        for (i, name) in s.sta_name.iter().enumerate().take(MAXSTA) {
             let want = format!("S{i:08}");
-            if s.sta_name[i] != want {
-                return Err(format!("station {i} = {}", s.sta_name[i]));
+            if *name != want {
+                return Err(format!("station {i} = {}", name));
             }
         }
         if s.satcb[0][0].len() != 1 {

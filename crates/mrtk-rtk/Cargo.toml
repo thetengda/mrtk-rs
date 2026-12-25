@@ -12,3 +12,6 @@ mrtk-io = { path = "../mrtk-io" }
 
 [dev-dependencies]
 mrtk-spp = { path = "../mrtk-spp" }
+
+[lints]
+workspace = true

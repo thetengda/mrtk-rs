@@ -42,27 +42,27 @@ fn ss2_corpus_matches_b9bf_oracle() {
                 ));
                 for d in raw.obs.data.iter().take(raw.obs.n) {
                     events.push_str(&format!(" obs sat={} P=", d.sat));
-                    for v in d.p.iter().take(5).copied() {
+                    for v in d.p.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" L=");
-                    for v in d.l.iter().take(5).copied() {
+                    for v in d.l.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" D=");
-                    for v in d.d.iter().take(5).copied() {
+                    for v in d.d.iter().take(5) {
                         events.push_str(&format!(" {v:.6}"));
                     }
                     events.push_str(" SNR=");
-                    for v in d.snr.iter().take(5).copied() {
+                    for v in d.snr.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push_str(" LLI=");
-                    for v in d.lli.iter().take(5).copied() {
+                    for v in d.lli.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push_str(" code=");
-                    for v in d.code.iter().take(5).copied() {
+                    for v in d.code.iter().take(5) {
                         events.push_str(&format!(" {v}"));
                     }
                     events.push('\n');

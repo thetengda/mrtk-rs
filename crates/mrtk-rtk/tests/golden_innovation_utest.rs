@@ -22,7 +22,7 @@ fn run(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64, fresh_bias:
     let mut y = vec![0.0f64; nu * 2 * NFREQ * 2];
     let mut e = vec![0.0f64; nu * 2 * 3];
     let mut azel = vec![0.0f64; nu * 2 * 2];
-    let mut freq = vec![1.57542e9f64; nu * 2 * NFREQ];
+    let freq = vec![1.57542e9f64; nu * 2 * NFREQ];
     for i in 0..ns {
         for r in 0..2 {
             let o = i + r * ns;
@@ -39,7 +39,7 @@ fn run(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64, fresh_bias:
     x[0] = pos[0] + 10.0;
     x[1] = pos[1] + 10.0;
     x[2] = pos[2] + 10.0;
-    let mut p = vec![0.0f64; 512 * 512];
+    let p = vec![0.0f64; 512 * 512];
     let nx = crate::nx_of(&rtk);
     let mut pp = vec![0.0f64; nx * nx];
     for k in 0..3 {

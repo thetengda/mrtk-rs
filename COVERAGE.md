@@ -12,7 +12,7 @@
 - 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
 - ⚪：未系统审计。
 
-`cargo test --workspace` 的 674/0/29 ignored **不是** upstream matrix 通过率。29 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道；另有若干真实数据 golden 在数据缺失时直接 return 并记为 pass。
+`cargo test --workspace` 的 677/0/29 ignored **不是** upstream matrix 通过率。29 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
 
 部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
 
@@ -89,7 +89,7 @@
 
 1. **utest assertion-level parity 未证明**：很多 `golden_*_utest.rs` 是合并 lane、切片、fixture contract 或内部 regression，不是 upstream `utestN` 的逐断言移植。
 2. **silent pass**：主要外部IGS数据依赖 lanes 已改为显式`#[ignore]`；仍须审计其他数据路径条件return是否被误计为pass。
-3. **lint 盲区**：CI 使用 `cargo clippy --workspace -- -D warnings`，未覆盖 `--all-targets`；测试目标当前有 lint 错误。
+3. **lint 盲区已闭合但治理口径需在案**：`cargo clippy --workspace --all-targets -- -D warnings` 当前为零警告；为保留 upstream oracle 字面值、显式位流索引、upstream-shaped API 和测试 fixture 结构，workspace lint 配置集中允许若干风格类 lint，少数特殊 fixture 另有局部 `allow`。这些 allow 是工程治理记录，不是 upstream 行为豁免。
 4. **wall-clock 与 deterministic oracle 不可混用**：realtime replay 的 correction-age/arrival 差可能来自宿主负载和字节到达竞赛；同宿主 upstream replay oracle 是必要对照。
 5. **生成侧缺失导致自我验证闭环不存在**：ssr2obs/ssr2osr 不能用 Rust 生成输入再消费验证。
 

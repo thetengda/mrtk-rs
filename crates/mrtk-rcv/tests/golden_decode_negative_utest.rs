@@ -34,7 +34,7 @@ const FMTS: &[Fmt] = &[
         lenoff: 6,
         lensize: 2,
         cksum: true,
-        sync: &[b'$', b'B', b'I', b'N'],
+        sync: b"$BIN",
         javad_lenfill: false,
     },
     Fmt {

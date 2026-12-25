@@ -76,11 +76,7 @@ fn lli_of(o: &mrtk_io::rinex_obs::Obs, want_l6: bool) -> i32 {
     }
 }
 
-fn find<'a>(
-    obs: &'a [mrtk_io::rinex_obs::Obs],
-    sat: i32,
-    sec: f64,
-) -> Option<&'a mrtk_io::rinex_obs::Obs> {
+fn find(obs: &[mrtk_io::rinex_obs::Obs], sat: i32, sec: f64) -> Option<&mrtk_io::rinex_obs::Obs> {
     let ep = [2026.0, 11.0, 8.0, 10.0, 18.0, 0.0];
     let t = epoch2time(&ep).timeadd(sec);
     obs.iter()

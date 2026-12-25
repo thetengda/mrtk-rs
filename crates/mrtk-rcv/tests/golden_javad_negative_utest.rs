@@ -58,8 +58,10 @@ fn javad_negative_paths_match_b9bf_oracle() {
         "/tests/data/javad_negative_b9bf_oracle.txt"
     ))
     .unwrap();
-    let mut raw = Raw::default();
-    raw.opt = "-EPHALL -NOET".to_string();
+    let mut raw = Raw {
+        opt: "-EPHALL -NOET".to_string(),
+        ..Raw::default()
+    };
     let mut lines = String::new();
     for (i, &byte) in bytes.iter().enumerate() {
         let bc = i + 1;

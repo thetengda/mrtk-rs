@@ -78,6 +78,7 @@ fn put_grid(w: &mut W, net: u64, dt: u64, hs: i64, wet: i64, dstec: i64, last: b
     }
 }
 
+#[allow(clippy::too_many_arguments)] // bit-writer helper mirrors upstream message fields
 fn put_atmos(w: &mut W, net: u64, dt: u64, ct0: i64, resid: i64, ci0: i64, dstec: i64, last: bool) {
     put_head(w, CSSR_TYPE_ATMOS, dt, last);
     w.put(2, 3);

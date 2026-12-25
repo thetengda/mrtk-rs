@@ -1,3 +1,4 @@
+#![allow(clippy::chunks_exact_to_as_chunks)] // fixed 8-byte RTCM3 scheduling chunks are clearer than as_chunks here
 //! golden: upstream full-hour CLAS realtime matrix with an RTCM3 rover.
 //!
 //! This is the Rust counterpart of upstream CTest `rtkrcv_rt_clas_rtcm3` and

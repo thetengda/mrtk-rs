@@ -37,7 +37,7 @@ fn golden_rcvevent() {
     /* publish */
     {
         let mut ring = rcvevent_init(4).unwrap();
-        let message: String = std::iter::repeat('a').take(RCVEVENT_TEXT - 1).collect();
+        let message: String = "a".repeat(RCVEVENT_TEXT - 1);
         assert!(
             publish_log(&mut ring, &message) == 1
                 && publish_solution(&mut ring, 100, SOLQ_FIX) == 2

@@ -184,7 +184,7 @@ fn synthetic_ppp_run(ionocorr: bool) -> SyntheticRun {
     let deltas = [-0.8, -0.2, 0.3, 0.7];
     let f0 = 1.57542e9;
     let f1 = 1.22760e9;
-    let a0 = (f0 / f0) * (f0 / f0);
+    let a0 = 1.0; // (f0/f0)^2
     let a1 = (f0 / f1) * (f0 / f1);
 
     let mut obs_storage = Vec::new();

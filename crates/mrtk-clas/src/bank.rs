@@ -228,9 +228,7 @@ mod tests {
 
     #[test]
     fn ring_wraps_and_reuses() {
-        let mut bank = BankCtrl::default();
         let dec = vec![DecSsr::default(); MAXSAT];
-        let _ = &bank;
         let mut b2 = BankCtrl::default();
         for t in 0..33 {
             set_bank_clock(&mut b2, &dec, t as f64, 0, 194);

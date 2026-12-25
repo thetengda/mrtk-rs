@@ -1,4 +1,3 @@
-#![allow(clippy::excessive_precision)]
 // upstream bit-scale constants are written with full decimal precision
 //! fidelity: mrtk_rtcm3.c ephemeris/station lanes — type 1019 GPS LNAV,
 //! 1020 GLONASS, 1033 receiver+antenna descriptor; bit-level decode semantics
