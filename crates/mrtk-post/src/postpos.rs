@@ -242,6 +242,10 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     if nobs_files == 0 {
         return None;
     }
+    // fidelity: precise products are combined across all inputs before use,
+    // not merely appended; later same-time satellite rows override earlier ones.
+    let sp3 = mrtk_io::sp3::combine_sp3_rows(&sp3, 0);
+    let clk = mrtk_io::clk::combine_clk_rows(&clk);
     Some(Inputs {
         obs,
         nav,

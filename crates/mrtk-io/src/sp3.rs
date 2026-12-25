@@ -161,37 +161,10 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
     Ok(out)
 }
 
-/// fidelity: readsp3 wildcard/multi-file lane. Files are expath-expanded and
-/// filtered by the upstream extension substring test, read in expansion order,
-/// sorted by time with file order as tie order, then same-time satellite rows
-/// are combined unless opt bit 4 is set. Prediction filtering bits 1/2 are not
-/// part of this lane.
-pub fn read_sp3_pattern(pattern: &str, opt: i32) -> Vec<Peph> {
-    let mut rows = Vec::new();
-    for path in crate::ionex::expand_path(pattern) {
-        let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
-            continue;
-        };
-        let Some(dot) = name.rfind('.') else {
-            continue;
-        };
-        let ext = &name[dot..];
-        if !(ext.contains(".sp3")
-            || ext.contains(".SP3")
-            || ext.contains(".eph")
-            || ext.contains(".EPH"))
-        {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let Ok(mut file_rows) = read_sp3_str(&text) else {
-            continue;
-        };
-        rows.append(&mut file_rows);
-    }
+/// combpeph row-level kernel. Input order is the tie order for equal times,
+/// matching the file index order of a single upstream readsp3 call.
+pub fn combine_sp3_rows(rows: &[Peph], opt: i32) -> Vec<Peph> {
+    let mut rows = rows.to_vec();
     rows.sort_by(|a, b| {
         a.time
             .sec
@@ -220,6 +193,39 @@ pub fn read_sp3_pattern(pattern: &str, opt: i32) -> Vec<Peph> {
         }
     }
     out
+}
+
+/// fidelity: readsp3 wildcard/multi-file lane. Files are expath-expanded and
+/// filtered by the upstream extension substring test, read in expansion order,
+/// then passed through combpeph. Prediction filtering bits 1/2 are not part of
+/// this lane.
+pub fn read_sp3_pattern(pattern: &str, opt: i32) -> Vec<Peph> {
+    let mut rows = Vec::new();
+    for path in crate::ionex::expand_path(pattern) {
+        let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
+            continue;
+        };
+        let Some(dot) = name.rfind('.') else {
+            continue;
+        };
+        let ext = &name[dot..];
+        if !(ext.contains(".sp3")
+            || ext.contains(".SP3")
+            || ext.contains(".eph")
+            || ext.contains(".EPH"))
+        {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let Ok(mut file_rows) = read_sp3_str(&text) else {
+            continue;
+        };
+        rows.append(&mut file_rows);
+    }
+    combine_sp3_rows(&rows, opt)
 }
 
 #[cfg(test)]

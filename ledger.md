@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## precise product combine consumer wiring（12-25——task161落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos`输入读取后nav内`combpeph/combpclk`语义。
+- 实现内容：把SP3/CLK合并kernel拆为`combine_sp3_rows/combine_clk_rows`；`postpos::read_inputs`在所有输入读取后统一调用，避免此前多SP3/CLK仅append导致重复历元/覆盖顺序不符合upstream。wildcard API与postpos consumer现在共用同一kernel。
+- oracle/证据：合并kernel本身已有task159/task160 upstream C oracle；本刀是consumer wiring回归验证。`golden_sp3comb_utest`/`golden_clkcomb_utest` PASS，`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed，证明现有无重复输入position lane无回归。
+- 边界：upstream byte-compare技能针对C仓库ctest输出，不适用于该Rust consumer wiring；未做upstream C/Rust端到端重复产品position oracle。`pppseries` probe lane仍手工读取/转换精确产品，未接入该统一输入链。bits1/2 prediction过滤仍缺。
+- 验证：`cargo test -p mrtk-io` 25 suites / 55 passed / 0 failed、io/post lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## RINEX CLK wildcard combine（12-25——task160落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_rinex.c readrnxc/combpclk`。
 - 实现内容：`read_clk_pattern`按upstream `expath`顺序读取wildcard CLK文件，跨文件append后按time稳定排序；同一time+satellite的后文件非零clock/std覆写前文件，clock=0按upstream缺测sentinel不覆写。

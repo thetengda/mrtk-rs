@@ -69,22 +69,9 @@ pub fn read_clk_str(text: &str) -> Result<Vec<Pclk>, MrtkError> {
     Ok(out)
 }
 
-/// fidelity: readrnxc wildcard/combpclk lane. Files are expath-expanded and
-/// read in expansion order, rows sort by time with file order as tie order,
-/// and a later nonzero clock for the same time+satellite replaces the earlier
-/// one. Zero clocks are upstream's missing sentinel and do not replace.
-pub fn read_clk_pattern(pattern: &str) -> Vec<Pclk> {
-    let mut rows = Vec::new();
-    for path in crate::ionex::expand_path(pattern) {
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let Ok(mut file_rows) = read_clk_str(&text) else {
-            continue;
-        };
-        rows.append(&mut file_rows);
-    }
+/// combpclk row-level kernel. Input order is the tie order for equal times.
+pub fn combine_clk_rows(rows: &[Pclk]) -> Vec<Pclk> {
+    let mut rows = rows.to_vec();
     rows.sort_by(|a, b| {
         a.time
             .sec
@@ -112,6 +99,23 @@ pub fn read_clk_pattern(pattern: &str) -> Vec<Pclk> {
         }
     }
     out
+}
+
+/// fidelity: readrnxc wildcard/combpclk lane. Files are expath-expanded and
+/// read in expansion order, then passed through combpclk.
+pub fn read_clk_pattern(pattern: &str) -> Vec<Pclk> {
+    let mut rows = Vec::new();
+    for path in crate::ionex::expand_path(pattern) {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let Ok(mut file_rows) = read_clk_str(&text) else {
+            continue;
+        };
+        rows.append(&mut file_rows);
+    }
+    combine_clk_rows(&rows)
 }
 
 #[cfg(test)]
