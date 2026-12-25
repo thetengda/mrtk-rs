@@ -1,14 +1,20 @@
 //! fidelity: mrtk_rcv_ublox.c — UBX stream lane (minimal: frame sync, checksum,
-//! RXM-RAW legacy observations and RXM-QZSSL6 decode + L6 routing).
-//! RXM-RAWX/SFRB/TRK lanes remain explicit coverage gaps.
+//! RXM-RAW/RAWX observations and RXM-QZSSL6 decode + L6 routing).
+//! RXM-SFRB/TRK lanes remain explicit coverage gaps.
 
 use crate::mcssr::{Mcssr, Ssr, MAXSAT};
 use crate::sbf::Raw;
-use mrtk_rtcm::msm::{satno_of, CLIGHT, CODE_L1C, NEXOBS, NFREQ, SNR_UNIT, SYS_GPS, SYS_SBS};
+use mrtk_rtcm::msm::{
+    code2freq_idx_plan, code2freq_plan, satno_of, CLIGHT, CODE_L1B, CODE_L1C, CODE_L1P, CODE_L1X,
+    CODE_L1Z, CODE_L2C, CODE_L2I, CODE_L2L, CODE_L2S, CODE_L5P, CODE_L5Q, CODE_L6B, CODE_L6I,
+    CODE_L7I, CODE_L7Q, LLI_HALFC, LLI_HALFS, LLI_SLIP, NEXOBS, NFREQ, SNR_UNIT, SYS_CMP, SYS_GAL,
+    SYS_GLO, SYS_GPS, SYS_QZS, SYS_SBS,
+};
 
 pub const UBXSYNC1: u8 = 0xB5;
 pub const UBXSYNC2: u8 = 0x62;
 pub const ID_RXMRAW: u16 = 0x0210;
+pub const ID_RXMRAWX: u16 = 0x0215;
 pub const ID_RXMQZSSL6: u16 = 0x0273;
 pub const MAXRAWLEN: usize = 16384;
 const FREQ1: f64 = 1.57542e9;
@@ -162,6 +168,230 @@ pub fn decode_rxmraw(inp: &mut UbxInput) -> i32 {
     1
 }
 
+fn parse_i32_option(opt: &str, key: &str) -> i32 {
+    opt.find(key)
+        .and_then(|p| opt[p + key.len()..].split_whitespace().next()?.parse().ok())
+        .unwrap_or(0)
+}
+
+fn ubx_sys(gnss: u8) -> i32 {
+    match gnss {
+        0 => SYS_GPS,
+        1 => SYS_SBS,
+        2 => SYS_GAL,
+        3 => SYS_CMP,
+        5 => SYS_QZS,
+        6 => SYS_GLO,
+        _ => 0,
+    }
+}
+
+/// fidelity: ubx_sig — UBX sigId to canonical observation code
+fn ubx_sig(sys: i32, sigid: u8) -> u8 {
+    match sys {
+        x if x == SYS_GPS => match sigid {
+            0 => CODE_L1C,
+            3 => CODE_L2L,
+            4 => CODE_L2S,
+            7 => CODE_L5Q,
+            _ => 0,
+        },
+        x if x == SYS_GLO => match sigid {
+            0 => CODE_L1C,
+            2 => CODE_L2C,
+            _ => 0,
+        },
+        x if x == SYS_GAL => match sigid {
+            0 => CODE_L1C,
+            1 => CODE_L1B,
+            4 => CODE_L5Q,
+            5 => CODE_L7I,
+            6 => CODE_L7Q,
+            8 => CODE_L6B,
+            _ => 0,
+        },
+        x if x == SYS_QZS => match sigid {
+            0 => CODE_L1C,
+            1 => CODE_L1Z,
+            4 => CODE_L2S,
+            5 => CODE_L2L,
+            9 => CODE_L5Q,
+            _ => 0,
+        },
+        x if x == SYS_CMP => match sigid {
+            0 | 1 => CODE_L2I,
+            2 | 3 => CODE_L7I,
+            4 => CODE_L6I,
+            5 => CODE_L1P,
+            7 => CODE_L5P,
+            _ => 0,
+        },
+        x if x == SYS_SBS && sigid == 0 => CODE_L1C,
+        _ => 0,
+    }
+}
+
+/// fidelity: sig_idx — UBX receiver-specific extended-slot collision policy
+fn sig_idx(sys: i32, code: u8, plan: &mrtk_rtcm::msm::SigPlan) -> i32 {
+    let idx = code2freq_idx_plan(sys, code, plan);
+    if sys == SYS_GPS && code == CODE_L2S {
+        return if NEXOBS < 1 { -1 } else { NFREQ as i32 };
+    }
+    if sys == SYS_GAL {
+        if code == CODE_L1B {
+            return if NEXOBS < 1 { -1 } else { NFREQ as i32 };
+        }
+        if code == CODE_L7I {
+            return if NEXOBS < 2 { -1 } else { NFREQ as i32 + 1 };
+        }
+    }
+    if sys == SYS_QZS {
+        if code == CODE_L2S {
+            return if NEXOBS < 1 { -1 } else { NFREQ as i32 };
+        }
+        if code == CODE_L1Z {
+            return if NEXOBS < 2 { -1 } else { NFREQ as i32 + 1 };
+        }
+    }
+    if idx < NFREQ as i32 {
+        idx
+    } else {
+        -1
+    }
+}
+
+/// fidelity: decode_rxmrawx — multi-GNSS raw measurement block (id 0215)
+pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
+    if inp.len < 24 {
+        return -1;
+    }
+    let base = 6usize;
+    let nmeas = u1(&inp.buff[base + 11..]) as usize;
+    if inp.len < 24 + 32 * nmeas {
+        return -1;
+    }
+    let tow = r8l(&inp.buff[base..]);
+    let week = u2l(&inp.buff[base + 8..]) as i32;
+    let ver = u1(&inp.buff[base + 13..]);
+    if week == 0 {
+        return 0;
+    }
+    let mut time = mrtk_core::time::Gtime::gpst(week, tow);
+    let tadj = parse_f64_option(&inp.opt, "-TADJ=");
+    let std_slip = parse_i32_option(&inp.opt, "-STD_SLIP=");
+    let mut toff = 0.0;
+    if tadj > 0.0 {
+        let tn = time.tow() / tadj;
+        toff = (tn - (tn + 0.5).floor()) * tadj;
+        time = time.timeadd(-toff);
+    }
+    let mut n = 0usize;
+    for i in 0..nmeas {
+        if n >= inp.raw.obs.data.len() {
+            break;
+        }
+        let p = base + 16 + i * 32;
+        let mut pr = r8l(&inp.buff[p..]);
+        let mut l = r8l(&inp.buff[p + 8..]);
+        let d = r4l(&inp.buff[p + 16..]) as f64;
+        let gnss = u1(&inp.buff[p + 20..]);
+        let svid = u1(&inp.buff[p + 21..]);
+        let sigid = u1(&inp.buff[p + 22..]);
+        let frqid = u1(&inp.buff[p + 23..]);
+        let lockt = u2l(&inp.buff[p + 24..]);
+        let cn0 = u1(&inp.buff[p + 26..]);
+        let cpstd = u1(&inp.buff[p + 28..]) & 15;
+        let tstat = u1(&inp.buff[p + 30..]);
+        if tstat & 1 == 0 {
+            pr = 0.0;
+        }
+        if tstat & 2 == 0 || l == -0.5 || cpstd > 14 {
+            l = 0.0;
+        }
+        let sys = ubx_sys(gnss);
+        if sys == 0 {
+            continue;
+        }
+        let prn = svid as i32 + if sys == SYS_QZS { 192 } else { 0 };
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        if sys == SYS_GLO && inp.raw.glo_fcn[(prn - 1) as usize] == 0 {
+            inp.raw.glo_fcn[(prn - 1) as usize] = (frqid as i32 - 7 + 8) as u8;
+        }
+        let code = if ver >= 1 {
+            ubx_sig(sys, sigid)
+        } else if sys == SYS_CMP {
+            CODE_L2I
+        } else if sys == SYS_GAL {
+            CODE_L1X
+        } else {
+            CODE_L1C
+        };
+        let idx = sig_idx(sys, code, &inp.raw.sigplan);
+        if idx < 0 {
+            continue;
+        }
+        let idx = idx as usize;
+        if toff != 0.0 {
+            if pr != 0.0 {
+                pr -= toff * CLIGHT;
+            }
+            if l != 0.0 {
+                l -= toff * code2freq_plan(sys, code, frqid as i32 - 7, &inp.raw.sigplan);
+            }
+        }
+        if sys == SYS_CMP && (prn <= 5 || prn >= 59) && l != 0.0 {
+            l += 0.5;
+        }
+        let halfv = tstat & 4 != 0;
+        let halfc = if tstat & 8 != 0 { 1u8 } else { 0u8 };
+        let si = (sat - 1) as usize;
+        let slip = lockt == 0
+            || lockt as f64 * 1e-3 < inp.raw.lockt[si][idx]
+            || halfc != inp.raw.halfc[si][idx]
+            || (std_slip != 0 && cpstd as i32 >= std_slip);
+        inp.raw.lockt[si][idx] = lockt as f64 * 1e-3;
+        inp.raw.halfc[si][idx] = halfc;
+        let lli = (if slip { LLI_SLIP } else { 0 })
+            | (if !halfv { LLI_HALFC } else { 0 })
+            | (if halfc != 0 { LLI_HALFS } else { 0 });
+        let mut j = 0usize;
+        while j < n {
+            if inp.raw.obs.data[j].sat == sat {
+                break;
+            }
+            j += 1;
+        }
+        if j >= n {
+            let e = &mut inp.raw.obs.data[n];
+            e.time = time;
+            e.sat = sat;
+            e.rcv = 0;
+            for k in 0..NFREQ + NEXOBS {
+                e.l[k] = 0.0;
+                e.p[k] = 0.0;
+                e.d[k] = 0.0;
+                e.snr[k] = 0;
+                e.lli[k] = 0;
+                e.code[k] = 0;
+            }
+            n += 1;
+        }
+        let e = &mut inp.raw.obs.data[j];
+        e.l[idx] = l;
+        e.p[idx] = pr;
+        e.d[idx] = d;
+        e.snr[idx] = (cn0 as f64 / SNR_UNIT + 0.5) as u16;
+        e.lli[idx] = lli;
+        e.code[idx] = code;
+    }
+    inp.raw.time = time;
+    inp.raw.obs.n = n;
+    1
+}
+
 /// fidelity: decode_rxmqzssl6 — err-free frames only (stat==1), routed by the
 /// L6 header service rather than the L6D/L6E message bit
 pub fn decode_rxmqzssl6(inp: &mut UbxInput) -> i32 {
@@ -195,7 +425,7 @@ pub fn decode_rxmqzssl6(inp: &mut UbxInput) -> i32 {
     ret
 }
 
-/// fidelity: decode_ubx — checksum gate; only RXM-QZSSL6 is decoded in this lane
+/// fidelity: decode_ubx — checksum gate and message dispatch
 fn decode_ubx(inp: &mut UbxInput) -> i32 {
     let type_ = ((inp.buff[2] as u16) << 8) + inp.buff[3] as u16;
     if !checksum(&inp.buff, inp.len) {
@@ -203,6 +433,7 @@ fn decode_ubx(inp: &mut UbxInput) -> i32 {
     }
     match type_ {
         ID_RXMRAW => decode_rxmraw(inp),
+        ID_RXMRAWX => decode_rxmrawx(inp),
         ID_RXMQZSSL6 => decode_rxmqzssl6(inp),
         _ => 0,
     }

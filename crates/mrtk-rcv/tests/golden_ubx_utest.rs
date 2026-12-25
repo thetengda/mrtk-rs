@@ -80,3 +80,41 @@ fn rxmraw_invcp_and_tadj_options_match_b9bf_oracles() {
         assert_eq!(events, oracle, "opt {opt}");
     }
 }
+
+#[test]
+fn rxmrawx_multignss_slots_match_b9bf_oracle() {
+    let (rets, inp, _) = feed("ubx_rxmrawx_synthetic.ubx");
+    assert_eq!(rets, [1]);
+    let raw = &inp.raw;
+    let mut events = format!(
+        "ret=1 n={} time={} {:.12}\n",
+        raw.obs.n, raw.time.sec, raw.time.frac
+    );
+    for e in &raw.obs.data[..raw.obs.n] {
+        events.push_str(&format!("sat={}", e.sat));
+        for j in 0..mrtk_rtcm::msm::NFREQ + mrtk_rtcm::msm::NEXOBS {
+            if e.code[j] != 0 || e.p[j] != 0.0 || e.l[j] != 0.0 {
+                events.push_str(&format!(
+                    " j{j}:c{}:P{:.6}:L{:.6}:D{:.6}:S{}:I{}",
+                    e.code[j], e.p[j], e.l[j], e.d[j], e.snr[j], e.lli[j]
+                ));
+            }
+        }
+        events.push_str(&format!(
+            " lock={:.6} half={}\n",
+            raw.lockt[(e.sat - 1) as usize][0],
+            raw.halfc[(e.sat - 1) as usize][0]
+        ));
+    }
+    events.push_str("glofcn");
+    for v in raw.glo_fcn {
+        events.push_str(&format!(" {v}"));
+    }
+    events.push('\n');
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_rxmrawx_synthetic_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}

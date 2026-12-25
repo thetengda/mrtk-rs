@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## UBX RXM-RAWX multi-GNSS measurement lane（12-25——task114落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` id0215；`ubx_sys/ubx_sig/sig_idx` receiver-specific signal mapping 与 `raw_t` lock/half-cycle state。
+- 实现内容：UBX RXM-RAWX multi-GNSS observations（GPS/GLO/GAL/QZS/BDS/SBAS system mapping、sigId canonical-code mapping、GPS L2CM/GAL E1B/E5bI/QZS L2CM/L1S extended slots、GLONASS frequency-channel state、tstat validity gates、cpstd validity、BDS GEO half-cycle shift、`-TADJ`/`-STD_SLIP`、lockt/halfc slip/LLI state）；canonical observation-code constants 从 msm 正典表补足并导出。
+- oracle/证据：构造单 frame 合成 RAWX corpus，覆盖同星多记录合并、primary/extended slots、GLONASS fcn、BDS GEO +0.5 cycle、QZS half-cycle subtracted；upstream C harness 在 b9bf/`NFREQ=5/NEXOBS=5` ABI 下采收输出，Rust byte-feed 全文 exact-match。TDD 红证据：实现前 frame 不返回 observation event（left `[]` vs `[1]`）。
+- 边界：合成 frame 不是 receiver capture；只覆盖 measurement lane 的一组 scalar-vector 组合，不代表 RAWX 全部版本/系统/信号矩阵闭合。RXM-SFRB/SFRBX、TRK-*、NAV-* 与 UBX navigation assembly 仍未覆盖。
+- 验证：`golden_ubx_utest` 4/4 PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **174 suites/579 passed/0 failed/20 ignored**。
+
 ## UBX RXM-RAW measurement lane（12-25——task113落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` id0210；upstream rcvraw corpus `ubx_20080526.ubx`。
 - 实现内容：UbxInput 内嵌 upstream-equivalent `Raw` receiver lane；legacy RXM-RAW GPS/SBAS observations、time-tag `-TADJ`、phase polarity `-INVCP`、lockt accumulation/reset、SNR scaling、single-frequency slot clearing；rtksvr STRFMT_UBX ret1 observation mirror。

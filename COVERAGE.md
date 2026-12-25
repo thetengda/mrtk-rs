@@ -55,6 +55,7 @@
 
 - NovAtel OEM4 RANGECMPB corpus frame `140` 与 OEM3 RGEB corpus frame `32` 已按 upstream `develop @ b9bf8206` C harness（`NFREQ=5/NEXOBS=5` ABI）采收 oracle；Rust 输出在 code/slot、P/L/D 六位小数、SNR、LLI、epoch time 上全文 exact match。
 - OEM3 dispatch surface 已补齐 RGEB/RGED/REPB/FRMB/IONB/UTCB：REPB/IONB/UTCB 使用 upstream corpus seeds 14/16/17 的字段级 oracle，FRMB 使用 corpus seed 54 的合法化变体，RGED 使用合成双频帧的 upstream C oracle；RGEB/RGED/RANGECMPB 输出均为显示精度全文 exact match。OEM4 RAWEPHEM/GPSEPHEM/GLOEPHEMERIS/IONUTC/RAWWAASFRAME/RAWSBASFRAME 已有 corpus/synthetic upstream oracle；OEM4 RANGE、完整 Galileo decoded navigation family（EPHEMERIS/INAVEPHEMERIS/CLOCK/IONO）与完整 QZSS navigation family（RAWSUBFRAME/RAWEPHEM/EPHEMERIS/IONUTC）已有 synthetic upstream oracle；BDS/NavIC ephemeris families 也已有 synthetic upstream oracle；upstream OEM4 dispatch surface 已覆盖，不能声称完整 NovAtel receiver parity。
+- UBX RXM-RAW legacy GPS/SBAS lane 已有 upstream rcvraw corpus 前 3 epoch full-row oracle exact-match，`-INVCP/-TADJ` 各有 upstream oracle；RXM-RAWX multi-GNSS lane 已有 synthetic upstream oracle exact-match（含 extended slots、GLONASS fcn、BDS GEO half-cycle、QZS half-cycle/LLI）。RXM-SFRB/SFRBX/TRK/NAV 与 UBX navigation assembly 仍缺失。
 - `checkpri` 的两个 upstream 可疑分支（GPS `-GL2S`/`CODE_L2X`、BDS `-CL7D`/`idx==0`）按原文镜像并在 ledger task103 立案，未擅自修正。
 
 ## PPP-RTK/VRS variant 摘要
