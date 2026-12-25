@@ -69,6 +69,51 @@ pub fn read_clk_str(text: &str) -> Result<Vec<Pclk>, MrtkError> {
     Ok(out)
 }
 
+/// fidelity: readrnxc wildcard/combpclk lane. Files are expath-expanded and
+/// read in expansion order, rows sort by time with file order as tie order,
+/// and a later nonzero clock for the same time+satellite replaces the earlier
+/// one. Zero clocks are upstream's missing sentinel and do not replace.
+pub fn read_clk_pattern(pattern: &str) -> Vec<Pclk> {
+    let mut rows = Vec::new();
+    for path in crate::ionex::expand_path(pattern) {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let Ok(mut file_rows) = read_clk_str(&text) else {
+            continue;
+        };
+        rows.append(&mut file_rows);
+    }
+    rows.sort_by(|a, b| {
+        a.time
+            .sec
+            .cmp(&b.time.sec)
+            .then_with(|| a.time.frac.total_cmp(&b.time.frac))
+    });
+    let mut out: Vec<Pclk> = Vec::new();
+    let mut slots = std::collections::HashMap::new();
+    let mut group_time: Option<Gtime> = None;
+    for row in rows {
+        let same_group = group_time
+            .as_ref()
+            .is_some_and(|t| row.time.timediff(t).abs() < 1e-9);
+        if !same_group {
+            slots.clear();
+            group_time = Some(row.time);
+        }
+        if let Some(index) = slots.get(&row.sat).copied() {
+            if row.clock != 0.0 {
+                out[index] = row;
+            }
+        } else {
+            slots.insert(row.sat, out.len());
+            out.push(row);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

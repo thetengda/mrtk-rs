@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## RINEX CLK wildcard combine（12-25——task160落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_rinex.c readrnxc/combpclk`。
+- 实现内容：`read_clk_pattern`按upstream `expath`顺序读取wildcard CLK文件，跨文件append后按time稳定排序；同一time+satellite的后文件非零clock/std覆写前文件，clock=0按upstream缺测sentinel不覆写。
+- oracle/证据：两份`igs15904.clk`副本中`b.clk`仅首个G04 clock从`...5312e-4`改为`...5313e-4`；upstream C oracle确认`ret=nc=12`历元且首个G04 clock为后文件值，std随之后文件记录。Rust flat-row oracle确认合并后360行、首G04 clock/std匹配。TDD红证据为`read_clk_pattern` unresolved import。
+- 边界：flat-row模型没有upstream每历元MAXSAT数组/file index字段；排序用稳定输入顺序复刻同format文件场景。`readrnxc`的RINEX type检测/非CLK输入拒绝、分配收缩和进程nav存储不在此纯数据lane；nav-level消费者尚未统一调用此合并API。
+- 验证：`golden_clkcomb_utest` PASS、`cargo test -p mrtk-io` 25 suites / 55 passed / 0 failed、io lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## SP3 wildcard combine（12-25——task159落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c readsp3/combpeph`。
 - 实现内容：`read_sp3_pattern`按upstream `expath`顺序展开wildcard，执行`.sp3/.SP3/.eph*/.EPH*`扩展名substring过滤，跨文件append后按time稳定排序；默认把同一time+sat的后文件记录覆写前文件记录，`opt&4`保留重复历元。
