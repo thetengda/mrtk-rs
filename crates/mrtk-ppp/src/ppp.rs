@@ -111,8 +111,11 @@ pub struct PppOptions {
     pub thresdop: f64,
     /// satellite ephemeris/clock option — fidelity: opt.sateph
     pub sateph: i32,
-    /// solid/pole tide receiver displacement — fidelity: opt.tidecorr != 0
+    /// solid/pole tide receiver displacement enable — fidelity: opt.tidecorr != 0
     pub tidecorr: bool,
+    /// upstream integer tidecorr mode; 1=solid only, other nonzero adds OTL+pole
+    /// fidelity: opt.tidecorr (postpos previously flattened this to bool)
+    pub tidecorr_mode: i32,
     /// phase windup correction — fidelity: opt.posopt[2] != 0
     pub phase_windup: bool,
 }
@@ -141,6 +144,7 @@ impl Default for PppOptions {
             thresdop: 0.0,
             sateph: 0,
             tidecorr: false,
+            tidecorr_mode: 0,
             phase_windup: false,
         }
     }
@@ -221,6 +225,9 @@ pub struct Ppp {
     /// previous solution covariance in upstream sol_t::qr order — fidelity:
     /// rtk->prev_qr, copied from the float-precision solution covariance each epoch
     pub prev_qr: [f64; 6],
+    /// ERP table loaded from file-eopfile; upstream stores this in nav->erp
+    /// and passes a non-null object to tidedisp even when the table is empty
+    pub erp: Option<mrtk_io::erp::Erp>,
     /// last AR ratio-test value (fidelity: rtk->sol.ratio)
     pub ratio: f32,
     /// AR iterations used (fidelity: rtk->sol.age)
@@ -274,6 +281,7 @@ impl Ppp {
                 ssat
             },
             prev_qr: [0.0; 6],
+            erp: None,
             ratio: 0.0,
             age: 0.0,
         }
@@ -1094,9 +1102,15 @@ pub fn ppp_epoch(
     // temporal pre-epoch state and passes that fixed dr into every residual pass;
     // it is not recomputed from the post-filter position.
     let tide_dr = if (ppp.opt.tidecorr || std::env::var("PPP_TIDES").is_ok()) && !obs.is_empty() {
-        let erpv = [0.0f64; 3];
         let rr_state = [ppp.x[0], ppp.x[1], ppp.x[2]];
-        mrtk_models::tides::tidedisp(time.gpst2utc(), &rr_state, 1, &erpv, None)
+        let tideopt = if ppp.opt.tidecorr_mode == 1 { 1 } else { 7 };
+        if let Some(erp) = &ppp.erp {
+            mrtk_models::tides::tidedisp_erp(time.gpst2utc(), &rr_state, tideopt, Some(erp), None)
+        } else {
+            /* upstream still passes the non-null nav->erp object when no ERP
+            file was read, so the mean-pole-only zero-erpv lane applies */
+            mrtk_models::tides::tidedisp(time.gpst2utc(), &rr_state, tideopt, &[0.0; 3], None)
+        }
     } else {
         [0.0; 3]
     };

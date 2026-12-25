@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## ERP postpos/PPP tide-consumer lane（12-25——task143落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos` 的 `file-eopfile`/`readerp` 与 `mrtk_ppp.c` 的 `tidedisp(...,&nav->erp,...)`；`tidecorr==1` solid-only，其他非零值 solid+OTL+pole。
+- 实现内容：`postpos` API补上 `FilOpt` 参数并读取 `file-eopfile`；CLI改用 config中的 `sys.filopt`；`Inputs/Ppp`携带 ERP table；PPP tide displacement改用 `tidedisp_erp`；补齐先前被bool扁平化丢失的 `tidecorr` integer mode。无ERP文件时仍走上游非空 `nav->erp` object语义的 zero-erpv/mean-pole lane。
+- oracle/证据：新增 `tidedisp_erp` upstream synthetic oracle exact-match：ERP opt1/opt7、null-ERP opt1/opt7、geterp插值值全一致。TDD红证据为 `tidedisp_erp` unresolved import。
+- upstream defect/边界：上游 `eci2ecef` static cache只按UTC时刻命中、不把erpv纳入key；同一时刻先ERP后null调用会污染null结果。本oracle把null对比移到+1s避免该 cache artifact；Rust当前不镜像time-only static cache（线程安全/可重入例外，记录在案）。真实 IGS ERP end-to-end positioning oracle、OTL odisp联动、RTK/VRS ERP consumer、SAP/DCB consumer仍未闭合。`postpos`签名增加 `fopt` 是向上游13参数ABI靠拢的 breaking API修正。
+- 验证：`golden_tide_erp_utest` 1/1 PASS、`cargo test -p mrtk-models` 12 suites / 24 passed / 0 failed、`cargo test -p mrtk-ppp` 11 suites / 58 passed / 0 failed、`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed、multi-crate clippy/fmt/check PASS。完整workspace `cargo test --workspace -- --test-threads=4`：194 suites / 630 passed / 0 failed / 20 ignored。
+
 ## SAP satellite-antenna selection lane（12-25——task142落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/mrtk_peph.c:readsap`，实际是 `readpcv` 后按 `searchpcv(sat,"",time)` 填 `nav->pcvs`。
 - 实现内容：新增 `mrtk-models::antenna::readsap`：ANTEX读取、MAXSAT-indexed table、每颗卫星首个时间有效PCV选择。Rust用 `Option<Pcv>` 表达 upstream zeroed `pcv0` fallback。

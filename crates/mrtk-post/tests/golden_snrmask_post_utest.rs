@@ -33,6 +33,7 @@ fn run(name: &str, popt: &PrcOpt, tu: f64, infile: &[&str]) -> usize {
         0.0,
         tu,
         popt,
+        &Default::default(),
         infile,
         &out,
         "",

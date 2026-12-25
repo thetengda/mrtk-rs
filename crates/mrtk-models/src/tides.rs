@@ -138,6 +138,28 @@ pub fn tidedisp_solid(tutc: Gtime, rr: &[f64; 3], opt: i32, erpv: &[f64; 3]) -> 
     dr
 }
 
+/// fidelity: mrtk_tides.c tidedisp ERP object lane — interpolate ERP at
+/// utc2gpst(tutc), leave the five-value erpv zero when unavailable, then use
+/// xp/yp/ut1-utc in sun/moon rotation, polar motion and ocean/pole epoch.
+pub fn tidedisp_erp(
+    tutc: Gtime,
+    rr: &[f64; 3],
+    opt: i32,
+    erp: Option<&mrtk_io::erp::Erp>,
+    odisp: Option<&[f64]>,
+) -> [f64; 3] {
+    let mut erpv = [0.0; 3];
+    if let Some(erp) = erp {
+        if let Some(v) = mrtk_io::erp::geterp(erp, tutc.utc2gpst()) {
+            erpv = [v[0], v[1], v[2]];
+        }
+    }
+    /* fidelity: upstream gates pole tide on a non-NULL ERP object, even
+    though solid tides and the time shift use only the zero-padded erpv. */
+    let opt_eff = if erp.is_some() { opt } else { opt & !4 };
+    tidedisp(tutc, rr, opt_eff, &erpv, odisp)
+}
+
 /// full tidal displacement in ecef. fidelity: mrtk_tides.c tidedisp —
 /// opt bits 1=solid, 2=ocean loading, 4=pole, accumulated in upstream order.
 /// `odisp` is the station BLQ harmonic array; grid-interpolated OTL callers

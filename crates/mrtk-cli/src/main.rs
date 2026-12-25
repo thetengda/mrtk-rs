@@ -187,5 +187,16 @@ fn post(args: &[String]) -> i32 {
         return -1;
     }
     let refs: Vec<&str> = infile.iter().map(|s| s.as_str()).collect();
-    postpos(ts, te, tint, 0.0, &popt, &refs, &outfile, "", "")
+    postpos(
+        ts,
+        te,
+        tint,
+        0.0,
+        &popt,
+        &sys.filopt,
+        &refs,
+        &outfile,
+        "",
+        "",
+    )
 }

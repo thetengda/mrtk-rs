@@ -14,7 +14,7 @@ use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_io::sigplan::obs2code;
 use mrtk_io::NavSys;
-use mrtk_opt::types::PrcOpt;
+use mrtk_opt::types::{FilOpt, PrcOpt};
 use mrtk_spp::{pntpos_with_init, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -128,6 +128,8 @@ pub struct Inputs {
     /// first .l6e input — fidelity: qzssl6e_file (MADOCA-PPP L6E, first match
     /// only; CLAS-mode CMA reservation and .l6/.l6d probing are later lanes)
     pub l6e_file: Option<String>,
+    /// ERP table from file-eopfile — fidelity: navs.erp loaded before readobsnav
+    pub erp: Option<mrtk_io::erp::Erp>,
 }
 
 fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
@@ -139,6 +141,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     let mut nobs_files = 0;
     let mut rcv = 1u8;
     let mut l6e_file: Option<String> = None;
+    let erp = None;
     for f in infile {
         let path = reppath(f, rov, base);
         let p = Path::new(&path);
@@ -246,6 +249,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
         clk,
         bia,
         l6e_file,
+        erp,
     })
 }
 
@@ -512,8 +516,11 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         pppopt: pop.pppopt.clone(),
         sateph: pop.sateph,
         thresdop: pop.thresdop,
+        tidecorr: pop.tidecorr != 0,
+        tidecorr_mode: pop.tidecorr,
         ..PppOptions::default()
     });
+    ppp.erp = inputs.erp.clone();
     // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m
     for b in &inputs.bia {
         let bm = -b.bias * CLIGHT / 1e9;
@@ -880,10 +887,12 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
         correction: pop.correction,
         semicodeless_fact: pop.semicodeless_fact,
         tidecorr: pop.tidecorr != 0,
+        tidecorr_mode: pop.tidecorr,
         phase_windup: pop.posopt[2] != 0,
         armaxiter: pop.armaxiter.max(0) as usize,
         ..PppOptions::default()
     });
+    ppp.erp = inputs.erp.clone();
     for b in &inputs.bia {
         let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
         if b.code1[0] == b'C' {
@@ -1108,6 +1117,14 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<S
     out
 }
 
+fn read_erp_file(fopt: &FilOpt, rov: &str, base: &str) -> Option<mrtk_io::erp::Erp> {
+    if fopt.eop.is_empty() {
+        return None;
+    }
+    let path = reppath(&fopt.eop, rov, base);
+    mrtk_io::erp::readerp(Path::new(&path)).ok()
+}
+
 /// fidelity: postpos — returns 0 on success, <0 on error
 #[allow(clippy::too_many_arguments)] // fidelity: upstream postpos takes 13 args
 pub fn postpos(
@@ -1116,6 +1133,7 @@ pub fn postpos(
     _ti: f64,
     tu: f64,
     popt: &PrcOpt,
+    fopt: &FilOpt,
     infile: &[&str],
     outfile: &str,
     rov: &str,
@@ -1169,7 +1187,10 @@ pub fn postpos(
         1
     };
     let tss = tunit * (sow / tunit).floor();
-    let read = read_inputs(infile, rov, base);
+    let mut read = read_inputs(infile, rov, base);
+    if let Some(inp) = &mut read {
+        inp.erp = read_erp_file(fopt, rov, base);
+    }
     if std::env::var("POSTDBG").is_ok() {
         eprintln!("dbg: read_inputs ok={}", read.is_some());
     }
