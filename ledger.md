@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos RINEX signal-priority option wiring（12-25——task181落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readobsnav`把`prcopt->rnxopt[rcv<=1?0:1]`传入每个`readrnxt`；RINEX reader的`-GLss/-RLss/...` exact-match priority决定同一频率多个obs code谁进入engine slot。
+- 实现内容：`mrtk-io`新增gzip-transparent file+opt reader；postpos input scan按当前rcv把`popt.rnxopt`传入RINEX3 obs reader。
+- oracle/证据：upstream C oracle用同一synthetic RINEX（G types `C1C L1C C1W L1W`）：默认slot0=`1C P21000000 L110000000`；`-GL1W`后slot0=`1W P22000000 L120000000`。Rust post regression逐项一致。
+- 边界/过程：RINEX2 reader仍没有opt参数，因此v2 input尚未接signal-priority override； upstream receiver grouping的`index[]`语义也仍是task175边界。实现先在wiring修复后补oracle regression，未保留TDD红run；这不改变 upstream oracle结果，但过程证据弱于前几lane。
+- 验证：`cargo test -p mrtk-io` PASS；`cargo test -p mrtk-post` 4 suites / 13 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；io/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos file-biafile precedence wiring（12-25——task180落地）
 - upstream 语义/基线：`develop @ b9bf8206` `setbiapath`扫描input paths：任一`.bia/.BIA`输入path优先；只有没有input BIA时才使用`file-biafile`。真正的bias product不随readobsnav eager-read，而是在`udbiass`中按epoch `reppath` expansion变化时reread。
 - 实现内容：postpos input scan现在记录`.bia` input presence（即使product没有usable rows也保持 precedence）；`file-biafile`只在无input BIA时加载到现有BiasOsb consumer。

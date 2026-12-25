@@ -249,9 +249,15 @@ pub fn read_rinex_obs_rcv(path: &Path, rcv: u8) -> Result<Vec<Obs>, MrtkError> {
 }
 
 pub fn read_rinex_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
+    read_rinex_obs_file_opt(path, "")
+}
+
+/// fidelity: readrnxfile opt path — file input with the same signal-priority
+/// options as readrnxfp, including gzip-transparent reading.
+pub fn read_rinex_obs_file_opt(path: &Path, opt: &str) -> Result<Vec<Obs>, MrtkError> {
     let bytes = crate::read_file_maybe_gz(path)?;
     let text = String::from_utf8_lossy(&bytes);
-    read_rinex_obs_str(&text)
+    read_rinex_obs_opt(&text, opt, None, None)
 }
 
 pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {

@@ -10,7 +10,6 @@
 use crate::sol::{outsol, solhead, Sol};
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_nav::read_rinex_nav;
-use mrtk_io::rinex_obs::read_rinex_obs;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_io::sigplan::{obs2code, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
 use mrtk_io::NavSys;
@@ -181,7 +180,7 @@ pub struct Inputs {
     pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
 }
 
-fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
+fn read_inputs(infile: &[&str], rov: &str, base: &str, rnxopt: &[String; 2]) -> Option<Inputs> {
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
     let mut sp3: Vec<mrtk_nav::peph::Peph> = Vec::new();
@@ -257,7 +256,8 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
                         let mut o = mrtk_io::rinex2_obs::read_rinex2_obs(&p).ok()?;
                         obs.append(&mut o);
                     } else {
-                        let mut o = read_rinex_obs(&p).ok()?;
+                        let opt = &rnxopt[usize::from(rcv > 1)];
+                        let mut o = mrtk_io::rinex_obs::read_rinex_obs_file_opt(&p, opt).ok()?;
                         obs.append(&mut o);
                     }
                     // fidelity: readobsnav — expanded files from one input pattern share
@@ -1311,7 +1311,7 @@ pub fn postpos(
         1
     };
     let tss = tunit * (sow / tunit).floor();
-    let mut read = read_inputs(infile, rov, base);
+    let mut read = read_inputs(infile, rov, base, &popt.rnxopt);
     if let Some(inp) = &mut read {
         // fidelity: postpos reads file-dcbfile after readobsnav and before setpcv.
         if !fopt.dcb.is_empty() {
@@ -1489,7 +1489,7 @@ mod tests {
         std::fs::copy(&navsrc, navdir.join("b.nav")).unwrap();
         let pattern = format!("{}/*.obs", dir.display());
         let nav_pattern = format!("{}/*.nav", navdir.display());
-        let inputs = read_inputs(&[&pattern, &nav_pattern], "", "").unwrap();
+        let inputs = read_inputs(&[&pattern, &nav_pattern], "", "", &Default::default()).unwrap();
         assert_eq!(
             inputs.obs.len(),
             948,
@@ -1547,6 +1547,45 @@ mod tests {
     }
 
     #[test]
+    fn rnxopt_signal_priority_reaches_rinex_obs_reader_like_b9bf() {
+        // upstream oracle for the same synthetic bytes: default slot0 is
+        // code 1C/P=21000000/L=110000000; -GL1W makes slot0 code 1W/P=22000000/L=120000000.
+        fn hdr(body: &str, label: &str) -> String {
+            format!(
+                "{body:<60}{label:<20}
+"
+            )
+        }
+        fn fld(v: f64) -> String {
+            format!("{v:14.3}  ")
+        }
+        let dir = std::env::temp_dir().join(format!("mrtk_post_rnxopt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let obs_path = dir.join("test.obs");
+        let mut text = hdr(
+            "     3.04           OBSERVATION DATA    M",
+            "RINEX VERSION / TYPE",
+        );
+        text.push_str(&hdr("G    4 C1C L1C C1W L1W", "SYS / # / OBS TYPES"));
+        text.push_str(&hdr("", "END OF HEADER"));
+        text.push_str("> 2026 11 08 10 18  0.0000000  0  1\n");
+        text.push_str("G01");
+        for v in [21_000_000.0, 110_000_000.0, 22_000_000.0, 120_000_000.0] {
+            text.push_str(&fld(v));
+        }
+        text.push('\n');
+        std::fs::write(&obs_path, text).unwrap();
+        let rnxopt = ["-GL1W".to_string(), String::new()];
+        let inputs = read_inputs(&[obs_path.to_str().unwrap()], "", "", &rnxopt).unwrap();
+        let o = &inputs.obs[0];
+        assert_eq!(o.p[0], 22_000_000.0);
+        assert_eq!(o.l[0], 120_000_000.0);
+        assert_eq!(o.code[0] >> 8, u16::from(b'1'));
+        assert_eq!(o.code[0] & 0xff, u16::from(b'W'));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn input_bia_marks_precedence_even_without_rows() {
         let dir = std::env::temp_dir().join(format!("mrtk_post_biainp_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1559,7 +1598,13 @@ mod tests {
 ",
         )
         .unwrap();
-        let inputs = read_inputs(&[obs.to_str().unwrap(), bia.to_str().unwrap()], "", "").unwrap();
+        let inputs = read_inputs(
+            &[obs.to_str().unwrap(), bia.to_str().unwrap()],
+            "",
+            "",
+            &Default::default(),
+        )
+        .unwrap();
         assert!(inputs.bia_input);
         assert!(inputs.bia.is_empty());
         let _ = std::fs::remove_dir_all(dir);
@@ -1600,8 +1645,13 @@ mod tests {
         let obs = srcdir.join("07590920.05o");
         let orb_pattern = format!("{}/*", orbdir.display());
         let clk_pattern = format!("{}/*", clkdir.display());
-        let inputs =
-            read_inputs(&[obs.to_str().unwrap(), &orb_pattern, &clk_pattern], "", "").unwrap();
+        let inputs = read_inputs(
+            &[obs.to_str().unwrap(), &orb_pattern, &clk_pattern],
+            "",
+            "",
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(inputs.sp3.len(), 3072);
         assert!(!inputs.clk.is_empty());
         let _ = std::fs::remove_dir_all(dir);
