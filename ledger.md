@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## freqidx contract completion（12-25——task147落地）
+- upstream 语义/基线：`develop @ b9bf8206` `tests/utest/t_freqidx.c`。
+- 实现内容：补齐现有freqidx golden遗漏断言：GAL `8I`↔`CODE_L8I` roundtrip、GLO G1/G2 slots及G3无obsdef slot返回-1的converter preservation contract。
+- oracle/证据：upstream utest全部门槛现在逐项映射到Rust断言；测试一次通过，无需实现变更，说明既有 signal-plan 已经满足这些行为。
+- 边界：这仍是obs-slot/优先级契约测试，不代表converter/RINEX writer端到端完成；`mrtk-nav::has`暴露`CODE_L8I`常量而io侧没有集中OBS code常量命名空间，属于既存结构债。
+- 验证：`golden_freqidx_utest` PASS、`cargo test -p mrtk-io` 22 suites / 42 passed / 0 failed、`cargo clippy -p mrtk-io --lib -- -D warnings` PASS、`cargo fmt --all --check` PASS。
+
 ## core misc reppaths/bit lane（12-25——task146落地）
 - upstream 语义/基线：`develop @ b9bf8206` `tests/utest/t_misc.c` + `src/core/mrtk_sys.c`/`mrtk_bits.c`。
 - 实现内容：新增 `core::misc::reppaths`：GPST tow对齐、按 `%S/%M/%t`→900s、`%h/%H`→3600s、否则86400s、区间/nmax/逆序无效、连续重复路径去重。新增 `core::bits::{getbitu,getbits,setbitu,setbits}` MSB-first bit surface。

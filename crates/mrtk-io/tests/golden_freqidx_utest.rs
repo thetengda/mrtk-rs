@@ -1,5 +1,6 @@
 //! fidelity: tests/utest/t_freqidx.c — code2freq_idx slot mapping + getcodepri orders.
 use mrtk_io::sigplan::*;
+use mrtk_nav::has::CODE_L8I;
 
 fn idx(sys: u32, obs: &str) -> i32 {
     code2freq_idx(sys, obs2code(obs), None)
@@ -51,4 +52,10 @@ fn freqidx_vectors() {
     assert_eq!(idx(SYS_CMP, "7I"), 2, "BDS B2b -> 2");
     assert_eq!(idx(SYS_CMP, "1P"), 3, "BDS B1C -> 3");
     assert_eq!(idx(SYS_CMP, "5P"), 4, "BDS B2a -> 4");
+    // Galileo E5a+b obs-code roundtrip and GLONASS slots/no-G3 contract
+    assert_eq!(obs2code("8I"), CODE_L8I);
+    assert_eq!(code2obs(CODE_L8I), "8I");
+    assert_eq!(idx(SYS_GLO, "1C"), 0, "GLO G1 -> 0");
+    assert_eq!(idx(SYS_GLO, "2C"), 1, "GLO G2 -> 1");
+    assert_eq!(idx(SYS_GLO, "3Q"), -1, "GLO G3 has no obsdef slot");
 }
