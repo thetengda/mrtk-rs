@@ -1,0 +1,11 @@
+upstream oracle capture, rtkrcv_lg290p_has lane
+
+source: /home/ubuntu/repos/MRTKLIB build/mrtk @ 62f07aa, 2026-12-25
+command: mrtk run -s -p 52027 -o conf.toml (conf = conf/has/run_gal_has.toml with
+  the CMake _lg290p_rt substitutions: rover -> LG29338g_10m.qgc::T::x10,
+  format sbf -> qgc, output path patched)
+result: 590 epochs, qbad 0, last-4min h95 0.676 / v95 0.766, mean_ns 11.65 —
+  reproduces the upstream CMakeLists comment ("Measured: MADOCA 584 of 600
+  epochs, HAS 590") exactly.
+note: informational only — RT replay not bit-reproducible (upstream).
+sha256: 27fed4708698e826baae0db38777ae36ac44a0209751a3204762ab935410be08

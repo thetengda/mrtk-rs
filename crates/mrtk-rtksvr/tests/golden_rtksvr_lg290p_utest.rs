@@ -79,9 +79,9 @@ fn lg290p_fixture_matches_upstream_release_contract() {
     }
 }
 
-fn run_lane(out: &Path) {
+fn run_lane_template(out: &Path, template_name: &str) {
     let dir = data_dir();
-    let template = std::fs::read_to_string(dir.join("rtkrcv_lg290p_madoca.template.toml")).unwrap();
+    let template = std::fs::read_to_string(dir.join(template_name)).unwrap();
     let rover = dir.join("LG29338g_10m.qgc");
     let text = template
         .replace("{{ROVER}}", rover.to_str().unwrap())
@@ -108,6 +108,97 @@ fn run_lane(out: &Path) {
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
     svr.stop();
+}
+
+fn run_lane(out: &Path) {
+    run_lane_template(out, "rtkrcv_lg290p_madoca.template.toml");
+}
+
+/* shared official gates of the lg290p lanes (check_has_ppp.py):
+availability >= 0.90 of 600, all Q=6, last-4min h95/v95 vs ref, mean ns. */
+fn check_lg290p_gates(tag: &str, rows: &[PosRow], min_ns: f64) {
+    let ratio = rows.len() as f64 / 600.0;
+    let qbad = rows.iter().filter(|r| r.q != 6).count();
+    let refpos = mrtk_core::coord::ecef2pos(&REF_XYZ);
+    let nwin = 240usize.min(rows.len());
+    let win = &rows[rows.len() - nwin..];
+    let mut herrs = Vec::new();
+    let mut verrs = Vec::new();
+    for r in win {
+        let xyz = mrtk_core::coord::pos2ecef(&[r.lat.to_radians(), r.lon.to_radians(), r.h]);
+        let dxyz = [
+            xyz[0] - REF_XYZ[0],
+            xyz[1] - REF_XYZ[1],
+            xyz[2] - REF_XYZ[2],
+        ];
+        let enu = mrtk_core::coord::ecef2enu(&refpos, &dxyz);
+        herrs.push((enu[0] * enu[0] + enu[1] * enu[1]).sqrt());
+        verrs.push(enu[2].abs());
+    }
+    herrs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    verrs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let p95 = |v: &[f64]| v[((v.len() as f64 * 0.95).ceil() as usize).min(v.len()) - 1];
+    let h95 = p95(&herrs);
+    let v95 = p95(&verrs);
+    let mean_ns = rows.iter().map(|r| r.ns as f64).sum::<f64>() / rows.len() as f64;
+    eprintln!(
+        "{tag}: epochs {} ratio {:.3} qbad {} h95 {:.3} v95 {:.3} mean_ns {:.1}",
+        rows.len(),
+        ratio,
+        qbad,
+        h95,
+        v95,
+        mean_ns
+    );
+    let mut fails = Vec::new();
+    if ratio < 0.90 {
+        fails.push(format!("availability {ratio:.3} < 0.90"));
+    }
+    if qbad > 0 {
+        fails.push(format!("{qbad} epochs not Q=6"));
+    }
+    if h95 > 2.0 {
+        fails.push(format!("h95 {h95:.3} > 2.0"));
+    }
+    if v95 > 3.0 {
+        fails.push(format!("v95 {v95:.3} > 3.0"));
+    }
+    if mean_ns < min_ns {
+        fails.push(format!("mean ns {mean_ns:.1} < {min_ns}"));
+    }
+    assert!(fails.is_empty(), "official gates failed: {fails:?}");
+}
+
+/// golden: upstream `rtkrcv_lg290p_has` — same lg290p 10-minute port stream,
+/// but the gal-has configuration (conf/has/run_gal_has.toml). The HAS
+/// corrections are receiver-recovered QGC-RAW-HASE6 frames taking the ret18
+/// path (bypassing server-side Reed-Solomon page collection, exactly as
+/// upstream). Gates identical to the madoca lane except min mean ns 9.
+#[test]
+#[ignore]
+fn lg290p_has_lane_passes_upstream_behavioral_gates() {
+    let out = std::env::temp_dir().join("rtksvr_lg290p_has_out.pos");
+    let _ = std::fs::remove_file(&out);
+    run_lane_template(&out, "rtkrcv_lg290p_has.template.toml");
+    let rows = read_pos(&out);
+    assert!(!rows.is_empty(), "lane produced no solution rows");
+    check_lg290p_gates("lg290p_has", &rows, 9.0);
+
+    /* informational oracle comparison (non-bit-reproducible class, see
+    upstream_oracle_has.provenance) */
+    let oracle = read_pos(&data_dir().join("upstream_oracle_has.pos"));
+    /* tail-aligned: the Rust run can emit one extra first epoch (06:20:09)
+    before the oracle start — pacing artifact, not a behavioural difference */
+    let qn = rows
+        .iter()
+        .skip(rows.len().saturating_sub(oracle.len()))
+        .zip(oracle.iter())
+        .filter(|(a, b)| a.q != b.q || a.ns != b.ns)
+        .count();
+    eprintln!(
+        "oracle comparison: oracle epochs {} (Q,ns) mismatches {qn}",
+        oracle.len()
+    );
 }
 
 #[test]

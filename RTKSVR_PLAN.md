@@ -49,7 +49,8 @@
 - upstream `rtkrcv_has`（#473）fixture/gate semantics 已移植：has-v2 一小时 SBF hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_has/`）；`check_has_ppp.py` 四门（availability/Q=6/h95-v95/mean-ns）在 `golden_rtksvr_has_utest.rs` 复现；upstream oracle（3538 epochs、h95 0.153、v95 0.273、mean_ns 11.85——精确复现 upstream CMakeLists 记载值）入库
 - 前置 decode 缺口已修：SBF GALRawCNAV(4024) HAS page staging（decode_galrawcnav 移植）+ rtksvr ret13 Reed-Solomon 页收集 wiring——mosaic raw SBF 流的 HAS 端到端贯通
 - lane 结果：official gates 全 PASS——epochs 3538/3538 exact、qbad 0、mean_ns 11.85 exact、h95 0.148 vs upstream 0.153、v95 0.407 vs 0.273（门内）；(Q,ns) mismatch 仅 8/3538 集中 20:52 小窗口（race 类）；位置 tail300 mean3d 0.137m 非逐位——wall-clock correction-vintage 类登记
-- remainder：rtkrcv_lg290p_has（QGC receiver-recovered ret18 lane——基础设施已备）、B2B positioning consumption、PVS
+- rtkrcv_lg290p_has 已落地（12-25）：同一 lg290p fixture+run_gal_has.toml conf 变体（QGC receiver-recovered ret18 path）——official gates PASS：591 epochs ratio 0.985、qbad 0、h95 1.049、v95 0.495、mean_ns 11.7
+- remainder：B2B positioning consumption、PVS
 
 **dgs_clas integration matrix 状态（12-25 落地）**：
 - upstream fixture/gate semantics 已移植：dataset ma10p_dgs-v1 五分钟切片 `D203329g_5m.{rtcm3,dgs}` 与 upstream-generated replay time tags hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_dgs/`，tarball/payload sha256 在 `.provenance`）；`check_dgs_replay.py` 三门（min-epochs 270/first-fix 60/min-fix 200）在 `golden_rtksvr_dgs_clas_utest.rs` 复现，并加 captured upstream oracle（committed `upstream_oracle.pos`）epoch-set、`(Q,ns)` 序列与 quality histogram 钉扎
