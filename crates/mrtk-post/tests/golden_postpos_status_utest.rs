@@ -339,6 +339,44 @@ fn golden_postpos_rtk_backward_order() {
 }
 
 #[test]
+fn golden_postpos_rtk_combined_smoothing() {
+    let dir = rinex_dir();
+    let rov = format!("{}/07590920.05o", dir.display());
+    let bas = format!("{}/30400920.05o", dir.display());
+    let nav = format!("{}/07590920.05n", dir.display());
+    let mut popt = PrcOpt::default();
+    popt.mode = 2; // PMODE_KINEMA
+    popt.soltype = 2; // combined forward/backward
+    popt.navsys = 0x01;
+    std::env::set_current_dir("/tmp").ok();
+    let _ = std::fs::remove_file("status_comb.pos");
+    let stat = postpos(
+        mrtk_core::time::Gtime::default(),
+        mrtk_core::time::Gtime::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[&rov, &bas, &nav],
+        "status_comb.pos",
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string("status_comb.pos").unwrap();
+    let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("2005/")).collect();
+    assert_eq!(rows.len(), 120);
+    assert_eq!(
+        rows[0],
+        "2005/04/02 00:00:00.000   35.160875019  139.613838551    70.2724   1   7   0.0041   0.0031   0.0096   0.0016  -0.0033  -0.0039   0.00   24.9"
+    );
+    assert_eq!(
+        rows[1],
+        "2005/04/02 00:00:30.000   35.160875013  139.613838581    70.2657   1   7   0.0041   0.0031   0.0096   0.0016  -0.0033  -0.0039   0.00   40.6"
+    );
+}
+
+#[test]
 fn golden_postpos_interval_screening() {
     // upstream C oracle harness on the same input: ti=0 writes 120 solution
     // epochs, ti=60 writes 60 (the receiver clock drift in the RINEX epochs is

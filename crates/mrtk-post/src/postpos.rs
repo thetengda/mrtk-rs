@@ -432,6 +432,101 @@ fn procpos_single(
 /// pairs rover(rcv1)/base(rcv2) epochs by sequence (receiver clock drift crosses
 /// integer-second boundaries), per-epoch spp seed, continuous rtk filter
 #[allow(clippy::too_many_arguments)]
+fn combine_forward_backward(forward: &[Sol], backward: &[Sol], mode: i32) -> Vec<Sol> {
+    const DTTOL: f64 = INPUT_DTTOL;
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let mut j = backward.len() as isize - 1;
+    while i < forward.len() && j >= 0 {
+        let b = &backward[j as usize];
+        let tt = forward[i].time.timediff(&b.time);
+        if tt < -DTTOL {
+            out.push(forward[i]);
+            i += 1;
+            continue;
+        }
+        if tt > DTTOL {
+            out.push(*b);
+            j -= 1;
+            continue;
+        }
+        let f = &forward[i];
+        let mut sols = if f.stat < b.stat {
+            *f
+        } else if f.stat > b.stat {
+            *b
+        } else {
+            let mut s = *f;
+            s.time = s.time.timeadd(-tt / 2.0);
+            if (mode == 2 || mode == 4) && s.stat == 1 {
+                let mut degrade = false;
+                for k in 0..3 {
+                    let dr = f.rr[k] - b.rr[k];
+                    let var = f.qr[k] + b.qr[k];
+                    if dr * dr > 16.0 * var {
+                        degrade = true;
+                        break;
+                    }
+                }
+                if degrade {
+                    s.stat = 2;
+                }
+            }
+            let mut qf = [0.0; 9];
+            let mut qb = [0.0; 9];
+            for k in 0..3 {
+                qf[k + k * 3] = f.qr[k];
+                qb[k + k * 3] = b.qr[k];
+            }
+            qf[1] = f.qr[3];
+            qf[3] = f.qr[3];
+            qf[5] = f.qr[4];
+            qf[7] = f.qr[4];
+            qf[2] = f.qr[5];
+            qf[6] = f.qr[5];
+            qb[1] = b.qr[3];
+            qb[3] = b.qr[3];
+            qb[5] = b.qr[4];
+            qb[7] = b.qr[4];
+            qb[2] = b.qr[5];
+            qb[6] = b.qr[5];
+            let mut qs = [0.0; 9];
+            if mrtk_core::linalg::smoother(
+                &f.rr[..3],
+                &qf,
+                &b.rr[..3],
+                &qb,
+                3,
+                &mut s.rr[..3],
+                &mut qs,
+            )
+            .is_err()
+            {
+                i += 1;
+                j -= 1;
+                continue;
+            }
+            s.qr = [
+                qs[0] as f32 as f64,
+                qs[4] as f32 as f64,
+                qs[8] as f32 as f64,
+                qs[1] as f32 as f64,
+                qs[5] as f32 as f64,
+                qs[2] as f32 as f64,
+            ];
+            s
+        };
+        // static-base lanes carry no receiver-dependent baseline adjustment in
+        // this port; moving-base rbs subtraction is still unimplemented.
+        sols.refid = f.refid;
+        out.push(sols);
+        i += 1;
+        j -= 1;
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)] // fidelity-shaped rover/base processing driver
 fn procpos_rtk(
     obs: &[mrtk_io::rinex_obs::Obs],
     nav: &mrtk_nav::eph::Nav,
@@ -1504,7 +1599,17 @@ pub fn postpos_with_solopt(
                     }
                 }
             }
-            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, popt, ti)
+            if popt.soltype == 2 {
+                let mut fopt = popt.clone();
+                fopt.soltype = 0;
+                let mut bopt = popt.clone();
+                bopt.soltype = 1;
+                let forward = procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &fopt, ti);
+                let backward = procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &bopt, ti);
+                combine_forward_backward(&forward, &backward, popt.mode)
+            } else {
+                procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, popt, ti)
+            }
         };
         if tu > 0.0 && sols.is_empty() {
             any_err = true; // a unit without data — upstream reports failure

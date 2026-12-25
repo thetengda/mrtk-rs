@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTK combined forward/backward smoothing（12-25——task198落地）
+- upstream 语义/基线：`develop @ b9bf8206` `execses`在`soltype=combined`时分别独立跑forward/backward filter，`combres`按时间对齐；同stat时`valcomb`后调用`smoother`融合ECEF position与3x3 covariance，`qr`再经float量化。
+- 缺陷：Rust postpos忽略`soltype=2`，只输出forward filter， covariance没有backward信息。
+- 实现内容：relative lane对combined模式分别执行forward/backward `procpos_rtk`；实现upstream时间归并、stat择优、fix validation degrade、3x3 covariance smoothing和float量化输出。
+- oracle/证据：upstream C oracle由`/tmp/comb_oracle.c`在`b9bf8206`生成（同0759/3040 RINEX2 RTK lane，`soltype=combined`）。TDD红证据首行covariance仍为forward `0.0058/0.0044/0.0136`，upstream combined为`0.0041/0.0031/0.0096`。修复后120/120历元position、Q、ns、covariance、age均显示精度一致，108/120 solution rows全文一致；唯一差异字段仍是forward LAMBDA ratio残余12行。
+- 边界：moving-base `rbs`相对量平滑仍未实现；SPP/PPP combined未接；multi-tu sessions边界未闭合。combined使用Rust forward/backward引擎输出，因此继承forward ratio数值残余。
+- 验证：`golden_postpos_rtk_combined_smoothing` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-rtk` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## RTK backward solution ordering/filter lane（12-25——task197落地）
 - upstream 语义/基线：`develop @ b9bf8206` `execses`在`soltype=backward`时把input index设到末尾并反向处理；solution rows保持反向时间顺序，滤波器`tt`为负。
 - 缺陷：Rust postpos完全忽略`popt.soltype`，backward配置仍输出forward ascending rows。
