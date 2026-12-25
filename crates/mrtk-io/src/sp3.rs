@@ -231,7 +231,16 @@ pub fn combine_sp3_rows(rows: &[Peph], opt: i32) -> Vec<Peph> {
             group_time = Some(row.time);
         }
         if let Some(index) = slots.get(&row.sat).copied() {
-            out[index] = row;
+            /* fidelity: combpeph skips a later row whose position+clock 4-norm
+            is zero instead of letting it erase an earlier valid row. */
+            let clock = row.clock.unwrap_or(0.0);
+            let norm4 = row.pos[0] * row.pos[0]
+                + row.pos[1] * row.pos[1]
+                + row.pos[2] * row.pos[2]
+                + clock * clock;
+            if norm4 > 0.0 {
+                out[index] = row;
+            }
         } else {
             slots.insert(row.sat, out.len());
             out.push(row);

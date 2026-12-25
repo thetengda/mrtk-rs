@@ -36,3 +36,47 @@ fn sp3_wildcard_combines_like_b9bf() {
     assert_eq!(direct.len(), 3072);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn sp3_combine_skips_zero_later_row_like_b9bf() {
+    let dir = std::env::temp_dir().join(format!("mrtk_sp3comb_zero_test_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/igs15904.sp3");
+    let text = std::fs::read_to_string(&src).unwrap();
+    std::fs::write(dir.join("a.sp3"), &text).unwrap();
+    let mut first = true;
+    let zeroed = text
+        .lines()
+        .map(|line| {
+            if first && line.starts_with("PG04") {
+                first = false;
+                format!(
+                    "PG04{:14.6}{:14.6}{:14.6}{:14.6}{}",
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    &line[60..]
+                )
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    std::fs::write(dir.join("b.sp3"), zeroed).unwrap();
+    let rows = read_sp3_pattern(&format!("{}/*.sp3", dir.display()), 0);
+    let row = rows
+        .iter()
+        .filter(|row| row.sat == 4)
+        .min_by_key(|row| row.time.sec)
+        .unwrap();
+    assert!(
+        (row.pos[0] + 8.56404477e6).abs() < 1e-5,
+        "zero later row must not erase earlier valid row: {}",
+        row.pos[0]
+    );
+    assert!((row.clock.unwrap() - 115.249518e-6).abs() < 1e-15);
+    let _ = std::fs::remove_dir_all(dir);
+}

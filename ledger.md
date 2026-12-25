@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## combpeph zero-row overwrite guard（12-25——task168落地）
+- upstream 语义/基线：`develop @ b9bf8206` `combpeph`合并same-time satellite rows时，若later epoch row的`norm(pos,4)<=0`直接`continue`，zero/missing row不会覆盖earlier valid row；非zero则position/std/vel/vst整组覆盖。
+- 实现内容：`combine_sp3_rows`在替换既有satellite slot前计算position+clock 4-norm，zero later row跳过。首row zero仍可先占位，后续valid row可覆盖。
+- oracle/证据：upstream C用真实`igs15904.sp3`双文件：b.sp3第一历元G04四个value列全0，合并后G04仍保留a.sp3 `x=-8564044.770`、`clock=115.249518us`、`stdx=0.00745058059692`；Rust wildcard golden同值。测试先因x被覆盖成0而红，修后绿。
+- 边界：upstream epoch-array语义中zero satellite row仍存在于valid epoch；flat-row结果同样保留首次zero row（若没有任何valid row覆盖），但consumer interpolation会拒绝zero position。fixed-ns malformed-row和velocity consumer仍未实现。
+- 验证：red-first overwritten zero→green；`golden_sp3comb_utest` 2/2 PASS；`cargo test -p mrtk-io` 27 suites / 60 passed / 0 failed；`cargo test -p mrtk-post` PASS；io lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## precise CLK endpoint zero outage（12-25——task167落地）
 - upstream 语义/基线：`develop @ b9bf8206` `pephclk` endpoint branches先赋值再检查`if ((dts[0]=c[k])==0.0) return 0`；精确endpoint上的数值0 clock是outage，不是合法零钟差。
 - 实现内容：Rust `pephclk`两个endpoint分支补充zero rejection；interior已有nonzero gate，sentinel/missing row行为不变。
