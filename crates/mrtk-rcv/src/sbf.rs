@@ -141,6 +141,11 @@ pub struct Raw {
     /// fidelity: raw->subfrm — upstream 380-byte assembly capacity per satellite;
     /// the LNAV lane currently uses five 30-byte slots
     pub subfrm: [[u8; 380]; 256],
+    /// fidelity: raw->has_page/has_prn/has_time — staged Galileo HAS page
+    /// of the last decoded GALRAWCNAV block (56 bytes MSB-first)
+    pub has_page: [u8; 56],
+    pub has_prn: i32,
+    pub has_time: Gtime,
     pub ephset: i32,
     /// crescent $BIN sync shift window (input_cres lane)
     pub cres_win: [u8; 4],
@@ -191,6 +196,9 @@ impl Default for Raw {
             nav_geph: vec![geph0; 27 * 2],
             glo_fcn: [0; 27],
             subfrm: [[0; 380]; 256],
+            has_page: [0; 56],
+            has_prn: 0,
+            has_time: Gtime::default(),
             ephset: 0,
             cres_win: [0; 4],
             icpc: 0.0,
@@ -835,6 +843,53 @@ fn setbitu32(buff: &mut [u8], pos: usize, len: usize, data: u32) {
     }
 }
 
+/// fidelity: decode_galrawcnav — SBF GALRAWCNAV(4024) stages a 448-bit Galileo
+/// HAS page (bits 14..461 of the C/NAV navigation bits, MSB-first). Dummy
+/// pages (24-bit header 0xAF3BC3) are skipped. Returns 13 with the staged
+/// page in raw->has_page/has_prn/has_time when a valid page arrives.
+fn decode_galrawcnav(raw: &mut Raw) -> i32 {
+    if raw.len < 84 {
+        return -1;
+    }
+    let b = raw.buff;
+    let svid = u1(&b, 14) as i32;
+    let crc_ok = u1(&b, 14 + 1) as i32;
+    let prn = svid - 70; /* GAL PRN = SVID - 70 */
+    if !(1..=40).contains(&prn) {
+        return 0;
+    }
+    if crc_ok == 0 {
+        return 0;
+    }
+    /* concatenate 16 NAVBits words MSB-first into a 512-bit buffer */
+    let mut bits = [0u8; 64];
+    for i in 0..16 {
+        let w = u4(&b, 20 + i * 4);
+        bits[i * 4] = (w >> 24) as u8;
+        bits[i * 4 + 1] = (w >> 16) as u8;
+        bits[i * 4 + 2] = (w >> 8) as u8;
+        bits[i * 4 + 3] = w as u8;
+    }
+    /* HAS page = bits 14..461 (448 bits = 56 bytes), MSB-first */
+    let mut page = [0u8; 56];
+    for i in 0..56 * 8 {
+        let srcbit = 14 + i;
+        let bit = (bits[srcbit >> 3] >> (7 - (srcbit & 7))) & 1;
+        if bit != 0 {
+            page[i >> 3] |= 1 << (7 - (i & 7));
+        }
+    }
+    /* skip dummy pages (24-bit HAS header == 0xAF3BC3) */
+    let hdr24 = ((page[0] as u32) << 16) | ((page[1] as u32) << 8) | page[2] as u32;
+    if hdr24 == 0xAF3BC3 {
+        return 0;
+    }
+    raw.has_page = page;
+    raw.has_prn = prn;
+    raw.has_time = raw.time;
+    13
+}
+
 /// fidelity: decode_sbf — frame sync on 0x24 0x40, length check, crc16, dispatch
 pub fn input_sbf(raw: &mut Raw, data: u8) -> i32 {
     if raw.nbyte == 0 {
@@ -944,6 +999,7 @@ fn decode_sbf(raw: &mut Raw) -> i32 {
         5891 => decode_gpsnav(raw),
         4022 => decode_galrawfnav(raw),
         4023 => decode_galrawinav(raw),
+        4024 => decode_galrawcnav(raw),
         4069 | 4270 | 4271 => decode_qzsrawl6(raw),
         4095 => decode_qzssnav(raw),
         _ => 0,

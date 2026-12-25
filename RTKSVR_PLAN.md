@@ -45,6 +45,11 @@
 - upstream fixture/gate semantics 已移植：handover-v1 五窗口切片+manifest hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_handover/`，sha256 pinning 在 `.provenance`+fixture contract test）；`check_handover.py` 行为判据全套（pre-fix-rate/recovery/nonfix/nsat/max-gap/first/herr）在 `golden_rtksvr_handover_utest.rs` 复现；upstream oracle（informational non-bit-reproducible）入库
 - 六案例全部 PASS 且形状与 upstream exact：epochs 890/884/885/867/864/867、first 10/16/15/33/36/33、nsat 15/16/15/14/13/14 全 exact；mcla_a recovery 29s vs upstream 115s（均在门内，non-bit-reproducible 容差）
 - 红绿实证修复三个 decode fidelity 缺口：SBF 4022/4023 Galileo F/NAV+I/NAV raw-page decode 全新移植（`mrtk-nav/galinav.rs`+sbf wrappers）、gst2time 1024-week offset、MeasEpoch type-2 LLI/lockt+SNR 存储
+**has integration matrix 状态（12-25 落地）**：
+- upstream `rtkrcv_has`（#473）fixture/gate semantics 已移植：has-v2 一小时 SBF hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_has/`）；`check_has_ppp.py` 四门（availability/Q=6/h95-v95/mean-ns）在 `golden_rtksvr_has_utest.rs` 复现；upstream oracle（3538 epochs、h95 0.153、v95 0.273、mean_ns 11.85——精确复现 upstream CMakeLists 记载值）入库
+- 前置 decode 缺口已修：SBF GALRawCNAV(4024) HAS page staging（decode_galrawcnav 移植）+ rtksvr ret13 Reed-Solomon 页收集 wiring——mosaic raw SBF 流的 HAS 端到端贯通
+- lane 结果：official gates 全 PASS——epochs 3538/3538 exact、qbad 0、mean_ns 11.85 exact、h95 0.148 vs upstream 0.153、v95 0.407 vs 0.273（门内）；(Q,ns) mismatch 仅 8/3538 集中 20:52 小窗口（race 类）；位置 tail300 mean3d 0.137m 非逐位——wall-clock correction-vintage 类登记
+- remainder：rtkrcv_lg290p_has（QGC receiver-recovered ret18 lane——基础设施已备）、B2B positioning consumption、PVS
 
 **dgs_clas integration matrix 状态（12-25 落地）**：
 - upstream fixture/gate semantics 已移植：dataset ma10p_dgs-v1 五分钟切片 `D203329g_5m.{rtcm3,dgs}` 与 upstream-generated replay time tags hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_dgs/`，tarball/payload sha256 在 `.provenance`）；`check_dgs_replay.py` 三门（min-epochs 270/first-fix 60/min-fix 200）在 `golden_rtksvr_dgs_clas_utest.rs` 复现，并加 captured upstream oracle（committed `upstream_oracle.pos`）epoch-set、`(Q,ns)` 序列与 quality histogram 钉扎

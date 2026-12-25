@@ -904,6 +904,22 @@ impl RtkSvr {
         }
     }
 
+    /// fidelity: rtksvrthread HAS ret13 redirection. A staged GALRAWCNAV page
+    /// enters the Reed-Solomon page collection; a completed MT1 copies
+    /// corrections into the SSR channel with the same gating as ret18.
+    fn redirect_sbf_has(&mut self, index: usize) {
+        if self.has.is_none() {
+            return;
+        }
+        let prn = self.raw[index].has_prn;
+        let time = self.raw[index].has_time;
+        let page = self.raw[index].has_page;
+        let has = self.has.as_mut().unwrap();
+        if mrtk_nav::has::has_input_page(has, prn, &page, time) == 10 {
+            Self::copy_service_ssr(&mut self.nav_ssr_ch, &mut has.ssr, time);
+        }
+    }
+
     /// fidelity: rtksvrthread receiver-recovered HAS ret18 redirection. A
     /// QGC-RAW-HASE6 frame already contains the Reed-Solomon recovered MT1
     /// bytes, so it bypasses page collection exactly as upstream does.
@@ -1128,6 +1144,9 @@ impl RtkSvr {
             }
             if ret == 14 && format == STRFMT_QGC {
                 self.redirect_qgc_b2b(index);
+            }
+            if ret == 13 {
+                self.redirect_sbf_has(index);
             }
             if ret == 18 && format == STRFMT_QGC {
                 self.redirect_qgc_has(index);
