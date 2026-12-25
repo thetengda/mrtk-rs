@@ -1,6 +1,6 @@
 //! fidelity: mrtk_rcv_ublox.c — UBX stream lane (minimal: frame sync, checksum,
-//! RXM-RAW/RAWX observations and RXM-QZSSL6 decode + L6 routing).
-//! RXM-SFRB/TRK lanes remain explicit coverage gaps.
+//! RXM-RAW/RAWX observations, RXM-SFRB GPS/SBAS navigation and RXM-QZSSL6
+//! decode + L6 routing). RXM-SFRBX/TRK/NAV lanes remain explicit coverage gaps.
 
 use crate::mcssr::{Mcssr, Ssr, MAXSAT};
 use crate::sbf::Raw;
@@ -15,6 +15,7 @@ pub const UBXSYNC1: u8 = 0xB5;
 pub const UBXSYNC2: u8 = 0x62;
 pub const ID_RXMRAW: u16 = 0x0210;
 pub const ID_RXMRAWX: u16 = 0x0215;
+pub const ID_RXMSFRB: u16 = 0x0211;
 pub const ID_RXMQZSSL6: u16 = 0x0273;
 pub const MAXRAWLEN: usize = 16384;
 const FREQ1: f64 = 1.57542e9;
@@ -166,6 +167,27 @@ pub fn decode_rxmraw(inp: &mut UbxInput) -> i32 {
     inp.raw.time = time;
     inp.raw.obs.n = n;
     1
+}
+
+fn setbitu(buff: &mut [u8], pos: usize, len: usize, data: u32) {
+    for i in 0..len {
+        let bit = (data >> (len - 1 - i)) & 1;
+        let idx = (pos + i) / 8;
+        let shift = 7 - (pos + i) % 8;
+        if bit != 0 {
+            buff[idx] |= 1 << shift;
+        } else {
+            buff[idx] &= !(1 << shift);
+        }
+    }
+}
+
+fn getbitu(buff: &[u8], pos: usize, len: usize) -> u32 {
+    let mut bits = 0u32;
+    for i in pos..pos + len {
+        bits = (bits << 1) | (((buff[i / 8] >> (7 - i % 8)) & 1) as u32);
+    }
+    bits
 }
 
 fn parse_i32_option(opt: &str, key: &str) -> i32 {
@@ -392,6 +414,52 @@ pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
     1
 }
 
+/// fidelity: decode_rxmsfrb — legacy GPS/SBAS subframe buffer (id 0211)
+pub fn decode_rxmsfrb(inp: &mut UbxInput) -> i32 {
+    if inp.len < 42 {
+        return -1;
+    }
+    let base = 6usize;
+    let prn = u1(&inp.buff[base + 1..]) as i32;
+    let sys = if prn >= 120 { SYS_SBS } else { SYS_GPS };
+    let sat = satno_of(sys, prn);
+    if sat == 0 {
+        return -1;
+    }
+    if sys == SYS_GPS {
+        let mut buff = [0u8; 30];
+        for i in 0..10 {
+            setbitu(&mut buff, 24 * i, 24, u4l(&inp.buff[base + 2 + i * 4..]));
+        }
+        let id = getbitu(&buff, 43, 3) as usize;
+        if (1..=5).contains(&id) {
+            let idx = (sat - 1) as usize;
+            inp.raw.subfrm[idx][(id - 1) * 30..id * 30].copy_from_slice(&buff);
+            if id == 3 {
+                return crate::sbf::decode_eph(&mut inp.raw, sat);
+            }
+            if id == 4 {
+                return crate::sbf::decode_ionutc_lnav(&mut inp.raw, sat, SYS_GPS);
+            }
+        }
+    } else {
+        let mut words = [0u32; 10];
+        for (i, w) in words.iter_mut().enumerate() {
+            *w = u4l(&inp.buff[base + 2 + i * 4..]);
+        }
+        let Some(msg) = mrtk_nav::sbas::sbsdecodemsg(inp.raw.time, prn, &words) else {
+            return 0;
+        };
+        inp.raw.sbs_week = msg.week;
+        inp.raw.sbs_tow = msg.tow;
+        inp.raw.sbs_prn = msg.prn;
+        inp.raw.sbs_band = msg.band as i32;
+        inp.raw.sbs_msg = msg.msg;
+        return 3;
+    }
+    0
+}
+
 /// fidelity: decode_rxmqzssl6 — err-free frames only (stat==1), routed by the
 /// L6 header service rather than the L6D/L6E message bit
 pub fn decode_rxmqzssl6(inp: &mut UbxInput) -> i32 {
@@ -431,9 +499,11 @@ fn decode_ubx(inp: &mut UbxInput) -> i32 {
     if !checksum(&inp.buff, inp.len) {
         return -1;
     }
+    inp.raw.opt = inp.opt.clone();
     match type_ {
         ID_RXMRAW => decode_rxmraw(inp),
         ID_RXMRAWX => decode_rxmrawx(inp),
+        ID_RXMSFRB => decode_rxmsfrb(inp),
         ID_RXMQZSSL6 => decode_rxmqzssl6(inp),
         _ => 0,
     }

@@ -1242,7 +1242,7 @@ fn getbitu24(buff: &[u8], pos: usize, len: usize) -> u32 {
 
 /// fidelity: decode_eph — LNAV assembly completion -> ephemeris store with
 /// unchanged-message suppression
-fn decode_eph(raw: &mut Raw, sat: i32) -> i32 {
+pub(crate) fn decode_eph(raw: &mut Raw, sat: i32) -> i32 {
     /* adjgpsweek against system time — the fixture lanes are insensitive:
     the ±302400 s toe rollover dominates */
     let eph = mrtk_nav::lnav::decode_frame_eph(&raw.subfrm[(sat - 1) as usize], |week| {
@@ -1267,7 +1267,7 @@ fn decode_eph(raw: &mut Raw, sat: i32) -> i32 {
 }
 
 /// fidelity: decode_ionutc — completed LNAV page-18 ionosphere/UTC transfer
-fn decode_ionutc_lnav(raw: &mut Raw, sat: i32, sys: i32) -> i32 {
+pub(crate) fn decode_ionutc_lnav(raw: &mut Raw, sat: i32, sys: i32) -> i32 {
     let Some((ion, mut utc)) = mrtk_nav::lnav::decode_frame_ionutc(&raw.subfrm[(sat - 1) as usize])
     else {
         return 0;

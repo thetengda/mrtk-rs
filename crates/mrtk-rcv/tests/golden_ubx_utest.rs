@@ -118,3 +118,82 @@ fn rxmrawx_multignss_slots_match_b9bf_oracle() {
     .unwrap();
     assert_eq!(events, oracle);
 }
+
+fn c_e15(v: f64) -> String {
+    let s = format!("{v:.15e}");
+    let (mantissa, exp) = s.split_once('e').unwrap();
+    let exp: i32 = exp.parse().unwrap();
+    format!(
+        "{}e{}{:02}",
+        mantissa,
+        if exp < 0 { "-" } else { "+" },
+        exp.abs()
+    )
+}
+
+struct TimeGuard;
+impl Drop for TimeGuard {
+    fn drop(&mut self) {
+        mrtk_core::time::timereset();
+    }
+}
+
+#[test]
+fn rxmsfrb_gps_lnav_and_sbas_match_b9bf_oracle() {
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_sfrb_first.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let _time_guard = TimeGuard;
+    mrtk_core::time::timeset(mrtk_core::time::Gtime::gpst(1481, 108000.0).gpst2utc());
+    let mut inp = UbxInput::default();
+    let mut events = String::new();
+    for &b in &bytes {
+        let ret = input_ubx(&mut inp, b);
+        if ret == 2 {
+            let idx = (inp.raw.ephsat - 1) as usize;
+            let e = &inp.raw.nav_eph[idx];
+            events.push_str(&format!(
+                "ret=2 sat={} set={} iode={} iodc={} svh={} sva={} week={} toe={:.12} toc={:.12} af0={} af1={} af2={}\n",
+                e.sat,
+                inp.raw.ephset,
+                e.iode,
+                e.iodc,
+                e.svh,
+                e.sva,
+                e.week,
+                e.toe.sec as f64 + e.toe.frac,
+                e.toc.sec as f64 + e.toc.frac,
+                c_e15(e.f0),
+                c_e15(e.f1),
+                c_e15(e.f2)
+            ));
+        } else if ret == 3 {
+            events.push_str(&format!(
+                "ret=3 prn={} week={} tow={} msg=",
+                inp.raw.sbs_prn, inp.raw.sbs_week, inp.raw.sbs_tow
+            ));
+            for v in inp.raw.sbs_msg {
+                events.push_str(&format!("{v:02x}"));
+            }
+            events.push('\n');
+        } else if ret == 9 {
+            events.push_str("ret=9 ion=");
+            for v in inp.raw.ion_gps {
+                events.push_str(&format!(" {v:.17e}"));
+            }
+            events.push_str(" utc=");
+            for v in inp.raw.utc_gps {
+                events.push_str(&format!(" {v:.17e}"));
+            }
+            events.push('\n');
+        }
+    }
+    let oracle = std::fs::read_to_string(format!(
+        "{}/tests/data/ubx_sfrb_first_b9bf_oracle.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert_eq!(events, oracle);
+}

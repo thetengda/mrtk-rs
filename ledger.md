@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## UBX RXM-SFRB GPS LNAV/SBAS lane（12-25——task115落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` id0211 + `src/data/mrtk_sbas.c` `sbsdecodemsg`；upstream rcvraw corpus `ubx_20080526.ubx`。
+- 实现内容：UBX RXM-SFRB legacy GPS/SBAS subframe lane；GPS 24bit×10 LNAV subframe assembly、id3 ephemeris completion/dedupe、id4 ion/UTC hook；SBAS 24bit×10 unpack、zero-time gate、CRC-24Q validation、week/tow/prn/msg transfer；rtksvr STRFMT_UBX ret2/ret3/ret9 mirror。共享 LNAV completion helpers 从 SBF module 提升为 crate-internal reuse。`UbxInput.opt` 在 frame dispatch 同步进 embedded `Raw.opt`，消除 receiver option 双源漂移。
+- oracle/证据：截取 upstream corpus 前 25880 bytes（frame boundary），upstream C harness在 b9bf/`NFREQ=5/NEXOBS=5` ABI 采收 oracle；为避免 upstream `adjgpsweek` 依赖 CPU wall-clock 的日期漂移，harness 和 Rust tests 均用 `timeset` pin 到 corpus epoch。输出含 48 个 ret3 SBAS frames（week/tow/prn/29-byte msg exact）和 9 个 ret2 GPS ephemerides（sat/iode/iodc/svh/sva/week/toe/toc/af0-af2 exact），顺序全文 exact-match。rtksvr lane验证 48 个 ret3 counter、sat18 ephemeris shared-nav transfer 与 last-SBAS raw mirror。TDD 红证据：实现前 events 为空而 oracle 57 lines。
+- 边界：RXM-SFRB 是 legacy GPS/SBAS lane，不是 RXM-SFRBX multi-GNSS assembly；本 slice 未实现 SFRBX 的 Galileo/BDS/GLONASS raw navigation lanes。`adjgpsweek` 的 upstream CPU-time/nonreentrant语义未改，测试通过 timeset pin 保持 hermetic；真实 replay路径 upstream 本来就非纯 deterministic。SBAS decode 只完成 frame unpack/CRC/event transfer，不代表 L1 SBAS MT1-26 correction semantics已落地。
+- 验证：`golden_ubx_utest` 5/5 PASS、`golden_rtksvr_ubx_sfrb_mirrors_ephemeris_and_sbas` PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **174 suites/581 passed/0 failed/20 ignored**。
+
 ## UBX RXM-RAWX multi-GNSS measurement lane（12-25——task114落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ublox.c` id0215；`ubx_sys/ubx_sig/sig_idx` receiver-specific signal mapping 与 `raw_t` lock/half-cycle state。
 - 实现内容：UBX RXM-RAWX multi-GNSS observations（GPS/GLO/GAL/QZS/BDS/SBAS system mapping、sigId canonical-code mapping、GPS L2CM/GAL E1B/E5bI/QZS L2CM/L1S extended slots、GLONASS frequency-channel state、tstat validity gates、cpstd validity、BDS GEO half-cycle shift、`-TADJ`/`-STD_SLIP`、lockt/halfc slip/LLI state）；canonical observation-code constants 从 msm 正典表补足并导出。

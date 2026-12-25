@@ -38,7 +38,7 @@
 ## 队列（价值序）
 
 1. **测试治理残余**——清理 silent-pass golden 与 CI lint 盲区；文档/注释/448/114 基线校正已在 task102 完成。
-2. **raw receiver 剩余 fidelity**——task103/104 已完成 NovAtel canonical `CODE_L*`、signal-plan slots、RANGECMPB 与完整 OEM3 dispatch oracle parity、SBF/BINEX placeholder 清理；OEM4 dispatch surface 已覆盖；剩余是 UBX RXM-SFRB/SFRBX/TRK/NAV 与其他 receiver protocol depth；shared raw-length/lock-state ABI 与 UBX RXM-RAW/RAWX measurement lanes 已对齐。
+2. **raw receiver 剩余 fidelity**——task103/104 已完成 NovAtel canonical `CODE_L*`、signal-plan slots、RANGECMPB 与完整 OEM3 dispatch oracle parity、SBF/BINEX placeholder 清理；OEM4 dispatch surface 已覆盖；剩余是 UBX RXM-SFRBX/TRK/NAV 与其他 receiver protocol depth；shared raw-length/lock-state ABI 与 UBX RXM-RAW/RAWX/SFRB legacy lanes 已对齐。
 3. **rtksvr/stream 剩余广度**——TCP console 功能面、网络 stream 类型、output management、NMEA-GSA/GSV、SOLF_STAT、RTK-mode state records、剩余 rtkrcv integration matrix 广度。现有 full-hour lanes 多已被 ignored，不能把存在当作默认验证。
 4. **ssr2obs/ssr2osr 生成侧**——VRS 全链 self-generation 的最后大缺口；用 upstream committed artifact 做双盲交叉验证。
 5. **改正服务 positioning consumption 收口**——B2B、HAS、PVS、MADOCA L6D/L6E 的 post/realtime input path 与 behavioral oracle；重点先 B2B C33/count 缺口。

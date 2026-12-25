@@ -67,6 +67,37 @@ fn getbits(buff: &[u8], pos: usize, len: usize) -> i32 {
     }
 }
 
+/// fidelity: sbsdecodemsg — unpack 24bit x 10 SBAS frame words and validate
+/// the CRC-24Q trailer. Returns None on zero reception time or CRC failure.
+pub fn sbsdecodemsg(time: Gtime, prn: i32, words: &[u32; 10]) -> Option<SbsMsg> {
+    if time.sec == 0 {
+        return None;
+    }
+    let (week, tow) = time.time2gpst();
+    let mut msg = [0u8; 29];
+    for i in 0..7 {
+        for j in 0..4 {
+            msg[i * 4 + j] = (words[i] >> ((3 - j) * 8)) as u8;
+        }
+    }
+    msg[28] = ((words[7] >> 18) as u8) & 0xC0;
+    let mut f = [0u8; 29];
+    for i in (1..=28).rev() {
+        f[i] = (msg[i] >> 6).wrapping_add(msg[i - 1] << 2);
+    }
+    f[0] = msg[0] >> 6;
+    if crate::b2b::b2b_crc24q(&f, 29 * 8) != words[7] & 0xFFFFFF {
+        return None;
+    }
+    Some(SbsMsg {
+        week,
+        tow: (tow + 0.025) as i32,
+        prn,
+        band: SBS_BAND_L1,
+        msg,
+    })
+}
+
 /// fidelity: sbsmsgtype — L5 DFMC reads the type at bit 4, L1 at bit 8
 pub fn sbsmsgtype(msg: &SbsMsg) -> i32 {
     if msg.band == SBS_BAND_L5 {

@@ -3,7 +3,7 @@
 //! second keeps the byte-fragment decoder-state contract directly inspectable.
 
 use mrtk_opt::types::PrcOpt;
-use mrtk_rcv::{STRFMT_OEM3, STRFMT_SEPT};
+use mrtk_rcv::{STRFMT_OEM3, STRFMT_SEPT, STRFMT_UBX};
 use mrtk_rtksvr::svr::{RtkSvr, MAXOBSBUF};
 use mrtk_stream::stream::STR_FILE;
 
@@ -11,6 +11,13 @@ fn sbf_fixture() -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mrtk-rcv/tests/data/sbfqzs_g5.sbf");
     std::fs::read(path).unwrap()
+}
+
+struct TimeGuard;
+impl Drop for TimeGuard {
+    fn drop(&mut self) {
+        mrtk_core::time::timereset();
+    }
 }
 
 #[test]
@@ -200,4 +207,32 @@ fn golden_rtksvr_oem3_ionb_updates_nav_ionutc() {
 
     assert_eq!(gated.nmsg[0][2], 1);
     assert_eq!(gated.nav.ion_gps[0], 0.0, "non-selected nav input is gated");
+}
+
+#[test]
+fn golden_rtksvr_ubx_sfrb_mirrors_ephemeris_and_sbas() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mrtk-rcv/tests/data/ubx_sfrb_first.ubx");
+    let bytes = std::fs::read(path).unwrap();
+
+    let _time_guard = TimeGuard;
+    mrtk_core::time::timeset(mrtk_core::time::Gtime::gpst(1481, 108000.0).gpst2utc());
+    let mut svr = RtkSvr::new();
+    svr.format = [STRFMT_UBX, 0, 0];
+    svr.buff[0] = vec![0u8; bytes.len()];
+    svr.buff[0][..bytes.len()].copy_from_slice(&bytes);
+    svr.nb[0] = bytes.len() as i32;
+    svr.decoderaw(0);
+
+    assert_eq!(
+        svr.nmsg[0][3], 48,
+        "ret=3 SBAS counter follows upstream events"
+    );
+    assert_eq!(svr.nav_eph[17].iode, 58, "GPS sat18 ephemeris transferred");
+    assert_eq!(svr.nav_eph[17].iodc, 58);
+    assert_eq!(
+        svr.raw[0].sbs_prn, 137,
+        "last SBAS frame mirrored to raw lane"
+    );
+    assert_eq!(svr.raw[0].sbs_week, 1481);
 }
