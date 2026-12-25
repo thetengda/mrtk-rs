@@ -33,6 +33,48 @@ pub struct Obs {
     pub facility: u8,
 }
 
+/// sort and unique observation rows. fidelity: upstream sortobs — rows sort by
+/// time (within DTTOL ties), receiver, satellite; exact duplicate
+/// sat+rcv+time rows keep the first sorted row. Returns the DTTOL epoch count.
+pub fn sortobs(obs: &mut Vec<Obs>) -> usize {
+    const DTTOL: f64 = 0.025;
+    if obs.is_empty() {
+        return 0;
+    }
+    obs.sort_by(|a, b| {
+        let tt = a.time.timediff(&b.time);
+        if tt.abs() > DTTOL {
+            return if tt < 0.0 {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+        }
+        a.rcv.cmp(&b.rcv).then_with(|| a.sat.cmp(&b.sat))
+    });
+    let mut out: Vec<Obs> = Vec::with_capacity(obs.len());
+    for row in obs.drain(..) {
+        let duplicate = out.last().is_some_and(|last| {
+            last.sat == row.sat && last.rcv == row.rcv && row.time.timediff(&last.time) == 0.0
+        });
+        if !duplicate {
+            out.push(row);
+        }
+    }
+    *obs = out;
+    let mut epochs = 0usize;
+    let mut i = 0usize;
+    while i < obs.len() {
+        epochs += 1;
+        let mut j = i + 1;
+        while j < obs.len() && obs[j].time.timediff(&obs[i].time) <= DTTOL {
+            j += 1;
+        }
+        i = j;
+    }
+    epochs
+}
+
 impl Default for Obs {
     fn default() -> Self {
         Obs {

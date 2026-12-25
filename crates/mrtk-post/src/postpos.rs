@@ -269,6 +269,9 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str) -> Option<Inputs> {
     if nobs_files == 0 {
         return None;
     }
+    // fidelity: readobsnav sortobs before uniqnav — exact duplicate
+    // observations from multi-file or wildcard inputs are removed first.
+    mrtk_io::rinex_obs::sortobs(&mut obs);
     // fidelity: readobsnav uniqnav — duplicate ephemerides from multi-file or
     // wildcard inputs are removed before positioning.
     mrtk_nav::eph::uniqnav(&mut nav);
@@ -1452,7 +1455,11 @@ mod tests {
         let pattern = format!("{}/*.obs", dir.display());
         let nav_pattern = format!("{}/*.nav", navdir.display());
         let inputs = read_inputs(&[&pattern, &nav_pattern], "", "").unwrap();
-        assert_eq!(inputs.obs.len(), 1896);
+        assert_eq!(
+            inputs.obs.len(),
+            948,
+            "sortobs after two expanded obs copies upstream"
+        );
         assert!(inputs.obs.iter().all(|o| o.rcv == 1));
         assert_eq!(
             inputs.nav.eph.len(),

@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos `sortobs` observation dedup（12-25——task177落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readobsnav`在nav存在性检查后先`sortobs(obs)`再`uniqnav(nav)`。`sortobs`按time（DTTOL=0.025s内视为同刻排序tie）、rcv、sat排序，并删除`sat+rcv+time`完全相同的重复rows，返回DTTOL epoch count。
+- 实现内容：`mrtk_io::rinex_obs::sortobs`补齐排序/精确重复删除/epoch count；postpos input scan在`uniqnav`前调用。
+- oracle/证据：upstream C oracle：两个相同`07590920.05o`副本经`readrnxt`产生1896 rows，`sortobs`后948 rows/120 epochs。Rust wildcard regression现断言948且所有rows rcv1。TDD红证据：实现前left1896/right948。
+- 边界：upstream用qsort的非传递DTTOL comparator；Rust sort在亚DTTOL乱序输入上的tie排列不承诺逐bit复现某次C qsort。常规定期观测历元间距远大于DTTOL时语义一致。sortobs返回值暂未被postpos消费为全局`nepoch`进度计数。
+- 验证：`cargo test -p mrtk-io` 29 suites / 63 passed / 0 failed；`cargo test -p mrtk-post` 4 suites / 10 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；io/post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos `uniqnav` ephemeris dedup（12-25——task176落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readobsnav`在读取obs/nav后调用`uniqnav`；`uniqeph`按`ttr,toe,sat`排序后按`sat+iode+type`去重，但Galileo I/NAV/F/NAV在`code&0x300`不同的情况下保留为不同ephemeris；`uniqgeph`按`tof,toe,sat`排序后按`sat+toe+svh`去重。
 - 实现内容：`mrtk_nav::eph::uniqnav`补齐eph/geph排序去重，postpos input scan在obs/nav完成后调用；RINEX wildcard nav regression改为upstream `readobsnav`终态oracle。
@@ -10,7 +17,7 @@
 ## RINEX input wildcard expansion + anchored expath（12-25——task175落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readrnxt`对每个input pattern调用`expath`并逐一读取展开文件，同一input pattern展开的多个obs文件共享同一个rcv；`expath`把目录项和pattern两侧锚定后只把`*`当通配符，因此无`*`的exact path不会substring-match更长文件名。`readrnxfp`的导航类型只接受N/G/H/J/L，type C是RINEX clock而不是BDS nav。
 - 实现内容：postpos input scan改为逐input pattern展开RINEX obs/nav；同一pattern展开的obs rows共享当前rcv，rcv只在pattern之间前进。修正`expand_path`为anchored glob matching，并修正postpos RINEX type dispatch不再把C/E/R/I/S/M误当nav。
-- oracle/证据：upstream C oracle：两个`07590920.05o`副本经`*.obs`得到`obs n=1896, all rcv1`；两个`.05n`副本经`*.nav`得到`nav n=324`。expath oracle：`o.obs`只匹配自身、`o.obs.gz`只匹配自身、`*.obs`只匹配`o.obs`、`o*`匹配`o.obs+o.obs.gz`。Rust regressions均一致；TDD红证据：修复前obs wildcard返回None，exact `o.obs`错误匹配`o.obs.gz/xo.obsx`。
+- oracle/证据：upstream C oracle：两个`07590920.05o`副本经`readrnxt *.obs`先得到`obs n=1896, all rcv1`（readobsnav随后sortobs去重为948）；两个`.05n`副本经`*.nav`得到`nav n=324`。expath oracle：`o.obs`只匹配自身、`o.obs.gz`只匹配自身、`*.obs`只匹配`o.obs`、`o*`匹配`o.obs+o.obs.gz`。Rust regressions均一致；TDD红证据：修复前obs wildcard返回None，exact `o.obs`错误匹配`o.obs.gz/xo.obsx`。
 - 边界：upstream `index[]`多输入分组语义仍被Rust简化为“每个命令行input item一个pattern组”；`.bia/.l6e` wildcard是Rust eager-scan行为，不代表upstream correction-update loop闭合。混合clock/non-clock单wildcard的upstream `readrnxc` early-abort quirk仍未镜像。gzip regression恢复PASS也证明exact `.gz`不再被plain input误吸进同一pattern。
 - 验证：`cargo test -p mrtk-io` 29 suites / 63 passed / 0 failed；`cargo test -p mrtk-post` 4 suites / 10 passed / 0 failed；`cargo test -p mrtk-cli` PASS；`cargo check --workspace` PASS；io/post lib clippy `-D warnings` PASS；fmt PASS。
 
