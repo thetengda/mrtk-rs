@@ -1,26 +1,42 @@
 //! fidelity: mrtk_rcv_javad.c — JAVAD receiver protocol. Current slice:
 //! upstream byte-class frame machine, receiver date/time priming, explicit ephemeris lanes,
-//! GPS UTC and ionosphere. Measurement families remain corpus-driven gaps.
+//! GPS UTC and ionosphere, and measurement-slot assembly. Raw navigation-data
+//! families remain corpus-driven gaps.
 
-use crate::sbf::Raw;
+use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_core::time::{epoch2time, Gtime};
 use mrtk_rtcm::ephdec::{adjgpsweek, timeget};
-use mrtk_rtcm::msm::{satno_of, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
+use mrtk_rtcm::msm::{
+    code2freq_idx_plan, code2freq_plan, satno_of, Obs, CLIGHT, CODE_L1C, CODE_L1P, CODE_L1W,
+    CODE_L1X, CODE_L1Z, CODE_L2C, CODE_L2I, CODE_L2P, CODE_L2W, CODE_L2X, CODE_L3X, CODE_L5X,
+    CODE_L6I, CODE_L6X, CODE_L7I, CODE_L7X, CODE_L8X, MAXOBS, MAXSAT, NEXOBS, NFREQ, SNR_UNIT,
+    SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS,
+};
 
 pub const MAXRAWLEN: usize = 16384;
 #[allow(clippy::approx_constant)]
 const SC2RAD: f64 = 3.1415926535898;
 
-/// fidelity: JAVAD receiver-private time/measurement state. Measurement
-/// arrays are added with the measurement-family slice.
+/// fidelity: JAVAD receiver-private measurement assembly state
 #[derive(Clone)]
 pub struct JavadState {
     pub tod: i32,
     pub tbase: i32,
+    pub obuf: Obs,
+    pub prca: [f64; MAXSAT],
+    pub dpca: [f64; MAXSAT],
+    pub freqn: [i8; MAXOBS],
 }
 impl Default for JavadState {
     fn default() -> Self {
-        Self { tod: -1, tbase: 0 }
+        Self {
+            tod: -1,
+            tbase: 0,
+            obuf: Obs::default(),
+            prca: [0.0; MAXSAT],
+            dpca: [0.0; MAXSAT],
+            freqn: [0; MAXOBS],
+        }
     }
 }
 
@@ -118,8 +134,782 @@ fn adjday(time: Gtime, mut tod: f64) -> Gtime {
     epoch2time(&ep).timeadd(tod)
 }
 
-/// fidelity: decode_RT — receiver time-of-day priming. The observation flush
-/// itself is part of the later measurement slice, so an empty buffer is ret0.
+fn is_meas(sig: u8) -> bool {
+    matches!(sig, b'c' | b'C' | b'1' | b'2' | b'3' | b'5' | b'l')
+}
+
+fn satsys(sat: i32) -> i32 {
+    match sat {
+        1..=32 => SYS_GPS,
+        33..=59 => SYS_GLO,
+        60..=95 => SYS_GAL,
+        96..=105 => SYS_QZS,
+        106..=168 => SYS_CMP,
+        169..=182 => SYS_IRN,
+        183..=221 => SYS_SBS,
+        _ => 0,
+    }
+}
+
+/// fidelity: sig2idx — compact two-character signal class to canonical code
+/// and primary frequency index, gated by the receiver signal plan
+fn sig2idx(raw: &Raw, sys: i32, sig: u8) -> Option<(u8, i32)> {
+    let col = match sig {
+        b'c' | b'C' => 0,
+        b'1' => 1,
+        b'2' => 2,
+        b'3' => 3,
+        b'5' => 4,
+        b'l' => 5,
+        _ => return None,
+    };
+    let row = match sys {
+        SYS_GPS => 0,
+        SYS_QZS => 1,
+        SYS_SBS => 2,
+        SYS_GAL => 3,
+        SYS_GLO => 4,
+        SYS_CMP => 5,
+        SYS_IRN => 6,
+        _ => return None,
+    };
+    let codes: [[u8; 6]; 7] = [
+        [CODE_L1C, CODE_L1W, CODE_L2W, CODE_L2X, CODE_L5X, CODE_L1X],
+        [CODE_L1C, CODE_L1Z, CODE_L6X, CODE_L2X, CODE_L5X, CODE_L1X],
+        [CODE_L1C, 0, 0, 0, CODE_L5X, 0],
+        [CODE_L1X, CODE_L8X, CODE_L7X, CODE_L6X, CODE_L5X, 0],
+        [CODE_L1C, CODE_L1P, CODE_L2P, CODE_L2C, CODE_L3X, 0],
+        [CODE_L2I, 0, CODE_L7I, CODE_L6I, CODE_L5X, CODE_L1X],
+        [0, 0, 0, 0, CODE_L5X, 0],
+    ];
+    let code = codes[row][col];
+    if code == 0 {
+        return None;
+    }
+    let idx = code2freq_idx_plan(sys, code, &raw.sigplan);
+    if (0..NFREQ as i32).contains(&idx) {
+        Some((code, idx))
+    } else {
+        None
+    }
+}
+
+/// fidelity: checkpri — JAVAD primary/extended slot arbitration
+fn checkpri(raw: &Raw, sys: i32, code: u8, idx: i32) -> i32 {
+    let nex = NEXOBS as i32;
+    let nfreq = NFREQ as i32;
+    if sys == SYS_GPS {
+        if raw.opt.contains("-GL1W") && idx == 0 {
+            return if code == CODE_L1W { 0 } else { -1 };
+        }
+        if raw.opt.contains("-GL1X") && idx == 0 {
+            return if code == CODE_L1X { 0 } else { -1 };
+        }
+        if raw.opt.contains("-GL2X") && idx == 1 {
+            return if code == CODE_L2X { 1 } else { -1 };
+        }
+        if code == CODE_L1W {
+            return if nex < 1 { -1 } else { nfreq };
+        }
+        if code == CODE_L2X {
+            return if nex < 2 { -1 } else { nfreq + 1 };
+        }
+        if code == CODE_L1X {
+            return if nex < 3 { -1 } else { nfreq + 2 };
+        }
+    } else if sys == SYS_GLO {
+        if raw.opt.contains("-RL1P") && idx == 0 {
+            return if code == CODE_L1P { 0 } else { -1 };
+        }
+        if raw.opt.contains("-RL2C") && idx == 1 && raw_glol2code(raw) == 0 {
+            return if code == CODE_L2C { 1 } else { -1 };
+        }
+        if code == CODE_L1P {
+            return if nex < 1 { -1 } else { nfreq };
+        }
+        if code == CODE_L2C {
+            return if nex < 2 { -1 } else { nfreq + 1 };
+        }
+    } else if sys == SYS_QZS {
+        if raw.opt.contains("-JL1Z") && idx == 0 {
+            return if code == CODE_L1Z { 0 } else { -1 };
+        }
+        if raw.opt.contains("-JL1X") && idx == 0 {
+            return if code == CODE_L1X { 0 } else { -1 };
+        }
+        if code == CODE_L1Z {
+            return if nex < 1 { -1 } else { nfreq };
+        }
+        if code == CODE_L1X {
+            return if nex < 2 { -1 } else { nfreq + 1 };
+        }
+    }
+    idx
+}
+
+fn settag(data: &mut mrtk_rtcm::msm::Obsd, time: Gtime) -> bool {
+    if data.time.sec != 0 && data.time.timediff(&time).abs() > 5e-4 {
+        return false;
+    }
+    data.time = time;
+    true
+}
+
+/// fidelity: flushobuf — copy complete satellite slots then clear the buffer
+fn flushobuf(raw: &mut Raw) -> i32 {
+    let mut n = 0usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        if satsys(raw.javad.obuf.data[i].sat) == 0 {
+            continue;
+        }
+        if raw.javad.obuf.data[i].time.sec == 0 {
+            continue;
+        }
+        raw.obs.data[n] = raw.javad.obuf.data[i];
+        n += 1;
+    }
+    raw.obs.n = n;
+    raw_selglol2(raw);
+    for i in 0..MAXOBS {
+        raw.javad.obuf.data[i].time = Gtime::default();
+        for j in 0..NFREQ + NEXOBS {
+            raw.javad.obuf.data[i].l[j] = 0.0;
+            raw.javad.obuf.data[i].p[j] = 0.0;
+            raw.javad.obuf.data[i].d[j] = 0.0;
+            raw.javad.obuf.data[i].snr[j] = 0;
+            raw.javad.obuf.data[i].lli[j] = 0;
+            raw.javad.obuf.data[i].code[j] = 0;
+        }
+    }
+    raw.javad.prca.fill(0.0);
+    raw.javad.dpca.fill(0.0);
+    if n > 0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// fidelity: decode_ET — receiver time event, using the observation buffer
+fn decode_et(raw: &mut Raw) -> i32 {
+    if !checksum(&raw.buff, raw.len) || raw.len < 10 {
+        return -1;
+    }
+    if raw.javad.tod != u4l(&raw.buff[5..]) as i32 {
+        return -1;
+    }
+    raw.javad.tod = -1;
+    flushobuf(raw)
+}
+
+/// fidelity: decode_SI — measurement-slot satellite indices and GLONASS slot sentinels
+fn decode_si(raw: &mut Raw) -> i32 {
+    if !checksum(&raw.buff, raw.len) {
+        return -1;
+    }
+    raw.javad.obuf.n = raw.len.saturating_sub(6);
+    let n = raw.len.saturating_sub(6);
+    for i in 0..n.min(MAXOBS) {
+        let usi = u1l(&raw.buff[5 + i..]) as i32;
+        let sat = if usi <= 0 {
+            0
+        } else if usi <= 37 {
+            satno_of(SYS_GPS, usi)
+        } else if usi <= 70 {
+            255
+        } else if usi <= 119 {
+            satno_of(SYS_GAL, usi - 70)
+        } else if usi <= 142 {
+            satno_of(SYS_SBS, usi)
+        } else if usi <= 192 {
+            0
+        } else if usi <= 197 {
+            satno_of(SYS_QZS, usi)
+        } else if usi <= 210 {
+            0
+        } else if usi <= 240 {
+            satno_of(SYS_CMP, usi - 210)
+        } else if usi <= 247 {
+            satno_of(SYS_IRN, usi - 240)
+        } else {
+            0
+        };
+        raw.javad.obuf.data[i] = mrtk_rtcm::msm::Obsd {
+            time: raw.time,
+            sat,
+            ..Default::default()
+        };
+        if sat == 255 {
+            raw.javad.freqn[i] = (usi - 45) as i8;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_NN — ordered GLONASS satellite numbers for SI placeholder slots
+fn decode_nn(raw: &mut Raw) -> i32 {
+    if !checksum(&raw.buff, raw.len) {
+        return -1;
+    }
+    let mut index = [0usize; MAXOBS];
+    let mut n = 0usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        if raw.javad.obuf.data[i].sat == 255 {
+            index[n] = i;
+            n += 1;
+        }
+    }
+    let ns = raw.len.saturating_sub(6);
+    for i in 0..ns.min(n) {
+        let slot = u1l(&raw.buff[5 + i..]) as i32;
+        raw.javad.obuf.data[index[i]].sat = satno_of(SYS_GLO, slot);
+    }
+    0
+}
+
+/// fidelity: decode_Rx — absolute pseudoranges in seconds
+fn decode_rx_long(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 8 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let pr = r8l(&raw.buff[p..]);
+        p += 8;
+        if pr == 0.0 {
+            continue;
+        }
+        let sat = raw.javad.obuf.data[i].sat;
+        let sys = satsys(sat);
+        if sys == 0 || (sat - 1) as usize >= MAXSAT {
+            continue;
+        }
+        let prm = pr * CLIGHT;
+        if sig == b'C' {
+            raw.javad.prca[(sat - 1) as usize] = prm;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.p[idx as usize] = prm;
+            d.code[idx as usize] = code;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_rx — compact absolute pseudoranges with constellation offsets
+fn decode_rx_short(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 4 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let pr = i4l(&raw.buff[p..]);
+        p += 4;
+        let sat = raw.javad.obuf.data[i].sat;
+        let sys = satsys(sat);
+        if sys == 0 || (sat - 1) as usize >= MAXSAT {
+            continue;
+        }
+        if pr == 0x7fff_ffffu32 as i32 {
+            continue;
+        }
+        let prm = if sys == SYS_SBS {
+            (pr as f64 * 1e-11 + 0.125) * CLIGHT
+        } else if sys == SYS_QZS {
+            (pr as f64 * 2e-11 + 0.125) * CLIGHT
+        } else if sys == SYS_CMP {
+            (pr as f64 * 2e-11 + 0.105) * CLIGHT
+        } else if sys == SYS_GAL {
+            (pr as f64 * 2e-11 + 0.085) * CLIGHT
+        } else if sys == SYS_IRN {
+            (pr as f64 * 2e-11 + 0.105) * CLIGHT
+        } else {
+            (pr as f64 * 1e-11 + 0.075) * CLIGHT
+        };
+        if sig == b'c' {
+            raw.javad.prca[(sat - 1) as usize] = prm;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.p[idx as usize] = prm;
+            d.code[idx as usize] = code;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_xR — long relative pseudoranges anchored on C/A
+fn decode_xr_long(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 4 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let pr = r4l(&raw.buff[p..]);
+        p += 4;
+        if pr == 0.0 {
+            continue;
+        }
+        let sat = raw.javad.obuf.data[i].sat;
+        let sys = satsys(sat);
+        let sati = (sat - 1) as usize;
+        if sys == 0 || sati >= MAXSAT || raw.javad.prca[sati] == 0.0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let prca = raw.javad.prca[sati];
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.p[idx as usize] = pr as f64 * CLIGHT + prca;
+            d.code[idx as usize] = code;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_xr — short relative pseudoranges anchored on C/A
+fn decode_xr_short(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 2 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let pr = i2l(&raw.buff[p..]) as i16;
+        p += 2;
+        if pr == 0x7fffu16 as i16 {
+            continue;
+        }
+        let sat = raw.javad.obuf.data[i].sat;
+        let sys = satsys(sat);
+        let sati = (sat - 1) as usize;
+        if sys == 0 || sati >= MAXSAT || raw.javad.prca[sati] == 0.0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let prm = (pr as f64 * 1e-11 + 2e-7) * CLIGHT + raw.javad.prca[sati];
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.p[idx as usize] = prm;
+            d.code[idx as usize] = code;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_Px — absolute carrier phases
+fn decode_px_long(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 8 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let cp = r8l(&raw.buff[p..]);
+        p += 8;
+        if cp == 0.0 {
+            continue;
+        }
+        let sys = satsys(raw.javad.obuf.data[i].sat);
+        if sys == 0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.l[idx as usize] = cp;
+            d.code[idx as usize] = code;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_px — short absolute carrier phases in 1/1024 cycles
+fn decode_px_short(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 4 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let cp = u4l(&raw.buff[p..]);
+        p += 4;
+        if cp == 0xffff_ffff {
+            continue;
+        }
+        let sys = satsys(raw.javad.obuf.data[i].sat);
+        if sys == 0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.l[idx as usize] = cp as f64 / 1024.0;
+            d.code[idx as usize] = code;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_xP — long relative carrier phases anchored on C/A
+fn decode_xp_long(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 4 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let rcp = r4l(&raw.buff[p..]);
+        p += 4;
+        if rcp == 0.0 {
+            continue;
+        }
+        let sat = raw.javad.obuf.data[i].sat;
+        let sys = satsys(sat);
+        let sati = (sat - 1) as usize;
+        if sys == 0 || sati >= MAXSAT || raw.javad.prca[sati] == 0.0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let freq = code2freq_plan(sys, code, raw.javad.freqn[i] as i32, &raw.sigplan);
+            let prca = raw.javad.prca[sati];
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.l[idx as usize] = (rcp as f64 + prca / CLIGHT) * freq;
+            d.code[idx as usize] = code;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_xp — short relative carrier phases anchored on C/A
+fn decode_xp_short(raw: &mut Raw, sig: u8) -> i32 {
+    const P2_40: f64 = 9.094_947_017_729_28e-13;
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 4 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let rcp = i4l(&raw.buff[p..]);
+        p += 4;
+        if rcp == 0x7fff_ffffu32 as i32 {
+            continue;
+        }
+        let sat = raw.javad.obuf.data[i].sat;
+        let sys = satsys(sat);
+        let sati = (sat - 1) as usize;
+        if sys == 0 || sati >= MAXSAT || raw.javad.prca[sati] == 0.0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let freq = code2freq_plan(sys, code, raw.javad.freqn[i] as i32, &raw.sigplan);
+            let prca = raw.javad.prca[sati];
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.l[idx as usize] = (rcp as f64 * P2_40 + prca / CLIGHT) * freq;
+            d.code[idx as usize] = code;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_Dx — absolute Doppler, with C/A Doppler anchor capture
+fn decode_dx(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 4 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let dp = i4l(&raw.buff[p..]);
+        p += 4;
+        if dp == 0x7fff_ffffu32 as i32 {
+            continue;
+        }
+        let sat = raw.javad.obuf.data[i].sat;
+        let sys = satsys(sat);
+        if sys == 0 || (sat - 1) as usize >= MAXSAT {
+            continue;
+        }
+        let dop = -(dp as f64) * 1e-4;
+        if sig == b'C' {
+            raw.javad.dpca[(sat - 1) as usize] = dop;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.d[idx as usize] = dop as f32 as f64;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_xd — short relative Doppler anchored on C/A Doppler
+fn decode_xd(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 2 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let rdp = i2l(&raw.buff[p..]) as i16;
+        p += 2;
+        if rdp == 0x7fffu16 as i16 {
+            continue;
+        }
+        let sat = raw.javad.obuf.data[i].sat;
+        let sys = satsys(sat);
+        let sati = (sat - 1) as usize;
+        if sys == 0 || sati >= MAXSAT || raw.javad.dpca[sati] == 0.0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let f1 = code2freq_plan(sys, CODE_L1X, raw.javad.freqn[i] as i32, &raw.sigplan);
+            let fn_ = code2freq_plan(sys, code, raw.javad.freqn[i] as i32, &raw.sigplan);
+            let dpca = raw.javad.dpca[sati];
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.d[idx as usize] = ((-(rdp as f64) + dpca * 1e4) * fn_ / f1 * 1e-4) as f32 as f64;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_Ex — carrier-to-noise in one byte units
+#[allow(clippy::explicit_counter_loop)]
+fn decode_ex(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let cnr = u1l(&raw.buff[p..]);
+        p += 1;
+        if cnr == 255 {
+            continue;
+        }
+        let sys = satsys(raw.javad.obuf.data[i].sat);
+        if sys == 0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.snr[idx as usize] = (cnr as f64 / SNR_UNIT + 0.5) as u16;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_xE — carrier-to-noise in quarter-dBHz bytes
+#[allow(clippy::explicit_counter_loop)]
+fn decode_xe(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let cnr = u1l(&raw.buff[p..]);
+        p += 1;
+        if cnr == 255 {
+            continue;
+        }
+        let sys = satsys(raw.javad.obuf.data[i].sat);
+        if sys == 0 {
+            continue;
+        }
+        let Some((code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let d = &mut raw.javad.obuf.data[i];
+            if !settag(d, time) {
+                continue;
+            }
+            d.snr[idx as usize] = (cnr as f64 * 0.25 / SNR_UNIT + 0.5) as u16;
+        }
+    }
+    0
+}
+
+/// fidelity: decode_Fx — upstream parses flags but has all LLI writes disabled
+#[allow(clippy::explicit_counter_loop)]
+fn decode_fx(raw: &mut Raw, sig: u8) -> i32 {
+    if !is_meas(sig) || raw.javad.tod < 0 || raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 2 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let flags = u2l(&raw.buff[p..]);
+        p += 1; /* fidelity: upstream advances one byte despite reading two */
+        if flags == 0xffff {
+            continue;
+        }
+        let sys = satsys(raw.javad.obuf.data[i].sat);
+        if sys == 0 {
+            continue;
+        }
+        let Some((_code, idx0)) = sig2idx(raw, sys, sig) else {
+            continue;
+        };
+        let idx = checkpri(raw, sys, _code, idx0);
+        if idx >= 0 && idx < (NFREQ + NEXOBS) as i32 {
+            let time = raw.time;
+            let d = &mut raw.javad.obuf.data[i];
+            let _ = settag(d, time);
+        }
+    }
+    0
+}
+
+/// fidelity: decode_TC — C/A continuous-tracking lock-time counter
+fn decode_tc(raw: &mut Raw) -> i32 {
+    if raw.javad.obuf.n == 0 {
+        return 0;
+    }
+    if !checksum(&raw.buff, raw.len) || raw.len != raw.javad.obuf.n * 2 + 6 {
+        return -1;
+    }
+    let mut p = 5usize;
+    for i in 0..raw.javad.obuf.n.min(MAXOBS) {
+        let tt = u2l(&raw.buff[p..]) as u16;
+        p += 2;
+        if tt == 0xffff {
+            continue;
+        }
+        let time = raw.time;
+        if !settag(&mut raw.javad.obuf.data[i], time) {
+            continue;
+        }
+        let sat = raw.javad.obuf.data[i].sat;
+        if satsys(sat) == 0 {
+            continue;
+        }
+        let tt_p = raw.lockt[(sat - 1) as usize][0] as u16;
+        if tt == 0 || tt < tt_p {
+            raw.javad.obuf.data[i].lli[0] |= 1;
+        }
+        raw.lockt[(sat - 1) as usize][0] = tt as f64;
+    }
+    0
+}
+
+/// fidelity: decode_RT — receiver time-of-day priming and observation flush
 fn decode_rt(raw: &mut Raw) -> i32 {
     if !checksum(&raw.buff, raw.len) || raw.len < 10 {
         return -1;
@@ -137,7 +927,7 @@ fn decode_rt(raw: &mut Raw) -> i32 {
         time = time.utc2gpst();
     }
     raw.time = time;
-    0
+    flushobuf(raw)
 }
 
 /// fidelity: decode_RD — date combines with preceding RT time-of-day
@@ -494,19 +1284,56 @@ fn checked_eph(raw: &mut Raw, sys: i32, min_len: usize) -> i32 {
 pub fn decode_javad(raw: &mut Raw) -> i32 {
     let id = [raw.buff[0], raw.buff[1]];
     match &id {
-        b"~~" => decode_rt(raw),
-        b"RD" => decode_rd(raw),
-        b"GA" | b"NA" | b"EA" | b"WA" | b"QA" | b"CA" | b"IA" | b"NU" | b"EU" | b"WU" | b"QU" => 0,
-        b"GE" => checked_eph(raw, SYS_GPS, 128),
-        b"NE" => decode_ne(raw),
-        b"EN" => checked_eph(raw, SYS_GAL, 150),
-        b"WE" => decode_we(raw),
-        b"QE" => checked_eph(raw, SYS_QZS, 128),
-        b"CN" => checked_eph(raw, SYS_CMP, 133),
-        b"IE" => checked_eph(raw, SYS_IRN, 129),
-        b"UO" => decode_uo(raw),
-        b"IO" => decode_io(raw),
-        _ => 0,
+        b"~~" => return decode_rt(raw),
+        b"::" => return decode_et(raw),
+        b"RD" => return decode_rd(raw),
+        b"SI" => return decode_si(raw),
+        b"NN" => return decode_nn(raw),
+        b"TC" => return decode_tc(raw),
+        b"GA" | b"NA" | b"EA" | b"WA" | b"QA" | b"CA" | b"IA" | b"NU" | b"EU" | b"WU" | b"QU" => {
+            return 0;
+        }
+        b"GE" => return checked_eph(raw, SYS_GPS, 128),
+        b"NE" => return decode_ne(raw),
+        b"EN" => return checked_eph(raw, SYS_GAL, 150),
+        b"WE" => return decode_we(raw),
+        b"QE" => return checked_eph(raw, SYS_QZS, 128),
+        b"CN" => return checked_eph(raw, SYS_CMP, 133),
+        b"IE" => return checked_eph(raw, SYS_IRN, 129),
+        b"UO" => return decode_uo(raw),
+        b"IO" => return decode_io(raw),
+        _ => {}
+    }
+    let a = id[0];
+    let b = id[1];
+    if a == b'R' {
+        decode_rx_long(raw, b)
+    } else if a == b'r' {
+        decode_rx_short(raw, b)
+    } else if b == b'R' {
+        decode_xr_long(raw, a)
+    } else if b == b'r' {
+        decode_xr_short(raw, a)
+    } else if a == b'P' {
+        decode_px_long(raw, b)
+    } else if a == b'p' {
+        decode_px_short(raw, b)
+    } else if b == b'P' {
+        decode_xp_long(raw, a)
+    } else if b == b'p' {
+        decode_xp_short(raw, a)
+    } else if a == b'D' {
+        decode_dx(raw, b)
+    } else if b == b'd' {
+        decode_xd(raw, a)
+    } else if a == b'E' {
+        decode_ex(raw, b)
+    } else if b == b'E' {
+        decode_xe(raw, a)
+    } else if a == b'F' {
+        decode_fx(raw, b)
+    } else {
+        0
     }
 }
 
