@@ -41,6 +41,7 @@ pub const CODE_L1X: u8 = 12;
 pub const CODE_L2S: u8 = 16;
 pub const CODE_L2L: u8 = 17;
 pub const CODE_L2X: u8 = 18;
+pub const CODE_L2P: u8 = 19;
 pub const CODE_L2W: u8 = 20;
 pub const CODE_L5Q: u8 = 25;
 pub const CODE_L5X: u8 = 26;

@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## Trimble RT17 receiver protocol lane（12-25——task132落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_rt17.c`；26个 upstream fuzz corpus seeds在 scan中均无 nonzero event，因此不能作为正向覆盖证据，只说明 negative/corpus witness弱。
+- 实现内容：新增 Trimble RT17 shared-Raw decoder：STX/ETX packet framing、length/checksum、RETSVDATA immediate decode、RAWDATA/GENOUT multi-page accumulation/order/reply drop semantics、`UnwrapRawdata/UnwrapGenout` in-place page stripping、Type17 concise/expanded/enhanced GPS measurements、Type29 week priming、GSOF1/3/15/16/26/41 switch、RETSVDATA GPS ephemeris subtype1与ION/UTC subtype3；`input_raw(STRFMT_RT17)`接入。
+- oracle/证据：synthetic positive stream由 upstream C生成 oracle并逐字段 exact-match：GPS Eph全部打印字段、ion8项/utc8项、concise Type17 measurement、expanded+enhanced Type17 measurement、GSOF ECEF receiver position ret5、以及一个跨2个 RAWDATA pages的 Type17 measurement。事件流覆盖 frame sync、checksum-valid positive、RETSVDATA immediate lane、RAWDATA multi-page unwrap与 GENOUT page unwrap。
+- upstream quirks/边界：RETSVDATA subtype9 GLONASS、subtype11 Galileo、subtype14 QZSS、subtype21 BDS在 upstream本身均为 `return0` unimplemented stubs（部分 dead `#if0` code），Rust显式映射同语义，不能声称这些星座 ephemeris parity。Type17 upstream用同一 `FLAGS1 bit5`同时判定 L2 phase与range validity，且 concise/extended格式与 enhanced字段布局不同，均已镜像。RT17 GLONASS/Galileo/BDS/QZSS ephemeris缺口是 upstream缺口而非 Rust simplification。GSOF15 upstream只写 `sta.recsno`且 ret0；shared Raw尚无 receiver-serial string ABI，因此该内部状态 depth仍未闭合，但不影响已验证事件 surface。coverage还不含 Type29正向 witness、multi-page GENOUT witness、week rollover/`-WEEK=` matrix、malformed/checksum-negative matrix、真实 Trimble receiver corpus或 downstream base-station consumer parity。
+- 验证：TDD红证据为 `mrtk_rcv::rt17` 不存在导致 positive oracle测试编译失败；`golden_rt17_positive_utest` 1/1 PASS。`cargo test -p mrtk-rcv -- --test-threads=4` 26 suites / 99 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 184 suites / 616 passed / 0 failed / 20 ignored。
+
+
 ## SkyTraq receiver protocol lane（12-25——task131落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_skytraq.c`；upstream fuzz corpus seeds `tests/fuzz/corpus/stq/{5c,83,84,dc,dd,de,df,e0,e1,e2,e3,e5}`。
 - 实现内容：新增 SkyTraq shared-Raw decoder：big-endian `a0 a1` frame machine、payload-length+7、xor checksum+CRLF、measurement epoch iod、legacy raw measurement、extended rawx measurement、GPS/QZSS LNAV subframe assembly与 ephemeris/page18 ion-UTC、GLONASS strings1-4与 frequency response、BDS D1/D2 parity-stripped subframe expansion、ACK/NACK length gates；`input_raw(STRFMT_STQ)`接入。upstream switch没有 STQSVCH/STQSTAT cases，因此这两个 fuzz seed只代表 unknown/type surface。
