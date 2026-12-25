@@ -1,4 +1,6 @@
-//! fidelity: tests/utest/t_ionex.c utest1 — ionex parse epoch-count parity.
+//! partial fidelity: tests/utest/t_ionex.c utest1 parse-count slice.
+//! This is not the complete upstream utest: iontec() interpolation and the
+//! upstream error paths are still unported/untested.
 use mrtk_io::ionex::read_ionex;
 use std::path::Path;
 

@@ -1,7 +1,7 @@
 //! Internal CLI regression lane: mrtk post with a damaged Bias-SINEX keeps
-//! running (exit 0) and reports on stderr. Audit correction (2026-12-24):
-//! referenced utest_bias_incoherent.c is absent in current upstream MRTKLIB,
-//! so this is not official golden coverage.
+//! running (exit 0) and reports on stderr. This is the CLI-facing slice of
+//! upstream `develop @ b9bf8206` `tests/utest/utest_bias_incoherent.c`; the
+//! reader/fingerprint assertions live in mrtk-io.
 
 use std::process::Command;
 

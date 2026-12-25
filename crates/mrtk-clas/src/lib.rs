@@ -1,5 +1,10 @@
-//! mrtk-clas: CLAS (centimeter-level augmentation service) subsystem — v1 scope:
-//! the L6 frame routing/demux state machine.
+//! mrtk-clas: CLAS (centimeter-level augmentation service) subsystem.
+//!
+//! Current scope: L6 frame routing/demux plus message decode, correction banks,
+//! grid definition/selection/interpolation, satellite and atmospheric correction
+//! reconstruction, ISB handling, compensated measurements, and OSR utility
+//! primitives used by the PPP-RTK/VRS lanes. The SSR-to-observation generation
+//! side (`ssr2obs`/`ssr2osr`) is still incomplete; see COVERAGE.md.
 pub mod atmos;
 pub mod bank;
 pub mod bytestream;

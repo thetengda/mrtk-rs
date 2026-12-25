@@ -169,7 +169,7 @@ fn parse_header(lines: &mut std::str::Lines, opt: &str) -> Result<(Header, f64),
     }
     if ver < 3.0 {
         return Err(MrtkError::Parse(format!(
-            "rinex obs ver {ver} unsupported (v1 scope: 3.x)"
+            "rinex obs ver {ver} unsupported (this parser starts at RINEX 3)"
         )));
     }
     Ok((Header { obs_types }, ver))

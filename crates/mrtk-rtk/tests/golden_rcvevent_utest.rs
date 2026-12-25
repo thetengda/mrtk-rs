@@ -1,6 +1,8 @@
-//! Regression tests for the internal event ring. Audit correction
-//! (2026-12-24): current upstream MRTKLIB has no utest_rcvevent.c
-//! counterpart; this test does not count as upstream golden coverage.
+//! Partial behavioral port of upstream `develop @ b9bf8206`
+//! `tests/utest/utest_rcvevent.c`: publication order, sequence lookup,
+//! overflow, and newest-solution copying. This file should not be cited as
+//! complete upstream coverage until the remaining finite-validation and API
+//! edge cases are mapped one-to-one.
 
 use mrtk_rtk::rcvevent::*;
 

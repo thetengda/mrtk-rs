@@ -1,82 +1,90 @@
-# COVERAGE — upstream 391-ctest reproduction matrix（2026-12-24 按 commit `62f07aa` 校正）
+# COVERAGE — upstream reproduction matrix
 
-upstream `ctest -N` 全量分类（391 项，含 fixture setup/cleanup/selftest）与本仓复现状态对照。判据：upstream 官方 check 语义等价物在本仓可执行并通过。12-24 校正：此前 448/t_* 114 等数字属于过时侦察，不应继续引用。
+校正日期：2026-12-25
+兼容性锚：MRTKLIB `develop @ b9bf8206`（448 个 ctest，其中 114 个 `utest_*`）。
 
-## 总览
+> 2026-12-24 版误把 `main @ 62f07aa` 的 391/79 矩阵当成项目锚，并称 448/114 为“过时侦察”。该说法已撤销：448/114 才是 README/design 以来使用的 develop 锚。upstream 当前 `develop` 已继续前进；新增量见文末 roll-forward 节，不计入本锚。
 
-| 类别 | upstream 数量 | 复现状态 |
+## 判据定义
+
+- ✅：upstream 官方语义等价物在当前仓库可执行并有证据通过。
+- 🟡：有实质 lane 或主干证据，但不是完整 upstream 矩阵；或关键车道被 `#[ignore]`/依赖本机数据，默认 CI 不验证。
+- 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
+- ⚪：未系统审计。
+
+`cargo test --workspace` 的 545/0/20 ignored **不是** upstream matrix 通过率。20 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道；另有若干真实数据 golden 在数据缺失时直接 return 并记为 pass。
+
+部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
+
+## b9bf 448-test matrix 总览
+
+| upstream 类别 | 数量 | 当前状态 | 摘要 |
+|---|---:|---|---|
+| `utest_*` | 114 | 🟡 | 许多名称有 grouped/partial lane，但尚未做逐 `utestN`/逐断言一对一审计。`rcvcmd_events` 仅 base/reader-exclusion 切片；errbuf/holds/collector/edge cases 未对齐。`t_time`、`t_ionex` 等存在显式切片省略。 |
+| `claslib_ppp_rtk*` | 44 | 🟡 | 主干与多变体已有证据：base、30s、alpha、qzs_ar_off、regularly、snrmask、st12、022Q/157U 有 PASS 记录；sf、f9p 垂直、l1cl5 稳态、bnx 双链互差、2023/ma10p、post 2ch/l6mrg 未闭合。 |
+| `claslib_vrs_rtk*` | 38 | 🟡 | 消费侧 baseline 强：skip-90 RMS 0.048、fixed 3575/3580、fix delta -0.11% 的记录在案；但变体矩阵、完整生成侧和 upstream 全矩阵未闭合。 |
+| `claslib_ssr2obs/ssr2osr*` | 11 | 🔴 | 生成侧主体未移植；当前消费侧使用 upstream artifact，不能 self-generate/self-verify。 |
+| 其他 `claslib_*` setup/null-drop/misc | 8 | ⚪/🟡 | fixture/null-drop 局部有 lane；未逐项映射。 |
+| `rtkrcv*` | 60 | 🟡 | realtime shell、aligned replay、CLAS/MADOCA/HAS/PVS/B2B/handover/l6gap 多条 oracle lane 已建；多数 full-hour behavioral gates ignored。console/TCP、output management、SOLF_STAT、RTK-mode stat、scheduler parity 未闭合。 |
+| `igs_*` + `igsrts_*` | 36 | 🟡 | SP3/CLK/OSB 与 PPP/PPP-AR 主干有实质验证；ERP/DCB/FCB/SAP、peph degraded/gap status、IFLC/antenna-missing variants 未完整。 |
+| `madocalib_*` | 26 | 🟡 | L6E/L6D decode、rtksvr ingress、post SSR chain 已有实质进展，LG290P canonical lane 有 byte-level 记录；upstream 26-test harness/持久 oracle 未一一复现，local combined/station correction链缺。 |
+| `post_*` | 25 | 🟡 | forward single/relative/PPP/MADOCA SSR drivers 存在；backward/combined smoothing、static aggregation、完整 correction-update loop、mode 9/12 真 PPP-RTK/VRS dispatch 未对齐。 |
+| `fuzz_replay_*` | 23 | 🟡 | 有 deterministic decode-negative corpus regression；不是 upstream sanitizer/fuzz matrix 的同构复现。 |
+| `has_*` + `has296_*` | 11 | 🟡 | extract/convert/keys 与部分 sat_usage lane 有 PASS 记录；position parity 仍有 correction-vintage 残余，HAS-BNC 是 post-anchor roll-forward 新增。 |
+| `b2b_*` | 5 | 🟡/🔴 | extract/convert/staging 有进展；positioning consumption 仍有 C33/count 缺口，behavioral gate ignored。 |
+| `pvs_*` | 10 | 🟡 | SBF GEORawL5/PVS realtime lane 和 sat_usage 有 PASS 记录；position parity 与完整 SBAS/PVS post consumption 未闭合。 |
+| 其余 benchmark/regression/rinex/rnx2rtkp/recvbias/compare/clas/cssr2rtcm3/stream/stat/malib/ma10p/handover/lg290p/southpan/misc | 37 | ⚪/🔴 | 未系统审计或对象缺失。RINEX writer/converter、完整 stream/server、多个应用面和 exact oracle 是主要空白。 |
+| **合计** | **448** | — | 分类计数与 `b9bf8206` 的 `ctest -N` 一致。 |
+
+## realtime/rtkrcv 当前证据边界
+
+已有实质 lane，不代表默认 CI 全覆盖：
+
+- `rtkrcv_rt_clas_2ch` full-hour official matrix：PASS 记录（3594 rows/lane、merge `(Q,ns)` 3594/3594 exact、fix 约 98.69%）。
+- `rtkrcv_rt_clas` 2019 full-hour：PASS 记录（fix 约 98.83%，abs p68/p95 与 upstream 判据一致）。
+- `rtkrcv_rt_clas_sf1gap`、`rtkrcv_rt_clas_rtcm3`：PASS 记录；个别 one-epoch correction-age/arrival boundary 未声称 scheduler parity。
+- `rtkrcv_rt_clas_sat_usage_check`：PASS 记录。
+- `rtkrcv_handover` 六案例：oracle 已采，6 个 macro lane 全部 ignored。
+- `rtkrcv_lg290p_madoca`：canonical realtime PPP 584/584 data rows 曾与 upstream oracle byte-for-byte 一致；behavioral gate ignored。
+- `rtkrcv_rt`：GLORawCA 修复后 R coverage 0.929、rms3d 0.0431、fix 72.72%；fix-rate residual 归入 PPP-AR numerics deep-water。
+- `rtkrcv_clas_l6gap`：first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838；83s 主体已消解，残余不独立列大深水。
+
+默认 ignored 的 14 个显式重车道：`rt`、`empty_epoch`、`dgs_clas`、`l6gap` 双变体、`has296`、`pvs296`、`b2b296`、`lg290p` 双车道、`clas239`、`clas2ch`、`clas_rtcm3`、`sf1gap`；另有 6 个 macro handover lanes。它们需要显式 release 运行，不能用普通 `cargo test` 结果背书。
+
+## PPP-RTK/VRS variant 摘要
+
+| 变体 | 状态 | 备注 |
 |---|---|---|
-| utest 单元 | 79 | 🟡 textual audit：79/79 upstream utest source names 均至少有一个 Rust lane/reference；该审计不证明断言级一对一完备，别名/合并 lane 与断言粒度仍需逐项复核 |
-| claslib_ppp_rtk 集成 | 44 | 🟡 主干四数据集判据过+**变体矩阵 6/9 PASS**（30s/alpha/qzs_ar_off/regularly/snrmask 全过——sf 深水区在案） |
-| claslib_vrs_rtk 集成 | 38 | ✅ 基线 upstream 级复现（99.9% fixed/RMS 0.048/TTFF epoch1）——变体矩阵未启动（生成侧语义前提在案） |
-| claslib_ssr2obs/ssr2osr | 11 | ❌ 生成侧未移植（规格在 NFREQ3_PLAN.md） |
-| rtkrcv/rtkrcv_rt 实时 | 55 | 🟡 realtime shell 多刀落地（MALIB/CLAS/MADOCA 局部 oracle；NMEA RMC/GGA primary 已落地）——2ch measurement-merge fixed-nsat oracle+use_ch+facility+OR retrieval+pbreset reassembly+phase-discontinuity+pbslip persistent lifecycle+union row ordering 已落地；`rtkrcv_rt_clas_2ch` full-hour official matrix PASS（375.12s、3594 rows/lane、3547 fixed/lane、merge `(Q,ns)` 3594/3594 exact、abs p68 6.332cm/p95 7.174cm/fix 98.69%）；`rtkrcv_rt_clas` 2019 full-hour official matrix PASS（375.11s、fix 98.83%、abs p68 3.128cm/p95 4.668cm）；同 lane transient/nsat 已收口（quality/nsat/RMC speed 3595/3595 exact，160030-160137 display-position 67/67 zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）；`rtkrcv_rt_clas_sf1gap` full-hour official matrix PASS（135.12s、3594 rows、3 events/0 failed/max single+missing 0、RMC speed 3594/3594 exact；164130-164207 +2400 catch-up transition 是 scheduling boundary）；`rtkrcv_rt_clas_rtcm3` full-hour official matrix PASS（375.23s、3595 rows、official abs p68 3.109cm/p95 4.652cm/fix 98.83%/max 1.924m 与 upstream display 相同；quality/nsat/refid/RMC speed 3595/3595 exact，GGA ordered exact 3572/3595/RMC 3575/3595；162122/164717 相反方向 correction-age boundary 属 wall-clock byte-arrival race 类）；console/NMEA-GSA-GSV/SOLF_STAT 未落地；realtime PPP-mode no-dynamics `.stat` `$POS/$CLK/$TROP/$ION`+supported statlevel>1 `$SAT` first slice 已落地（PPP dynamics/TRPG/IFLC-positioning `$SAT` generation 未做）；`rtkrcv_rt_clas_sat_usage_check` official matrix PASS（common epochs 3576/3580=0.999、coverage E/G/J=0.994/0.939/1.000、六个 signal keys count diff 均在 ±1% 内）；PPP-RTK detailed `.stat` state-record lifecycle、statlevel>1 `$SAT` residual-status first slice 与 `ssat.code` observation-code ownership 已落地；其余 upstream 55-test integration matrix 未全建 |
-| igs/igsrts | 26 | 🟡 主干复现——变体未逐项 |
-| madocalib | 26 | 🟡 解码器+rtksvr L6D/L6E correction ingress 在——positioning consumption 的 const_iono_corr core+prefit integration、generic satpos_ssr/SSR corr_meas primitives、realtime code conversion+minimal persistent shell 已落地；LG290P realtime PPP 584/584 data rows 已与 canonical upstream oracle byte-for-byte 一致（position/Q/ns/covariance zero-diff）；upstream 26-test 集成 harness/持久化 oracle 未建 |
-| has/has296 postprocessing | 10 | ❌ 同上 |
-| b2b | 5 | ❌ 同上 |
-| pvs | 10 | ❌ 未启动 |
-| post_handover/fuzz/helper/fixture misc | 87 | ⚪ 未系统审计（post_handover 22、fuzz_replay 23、其余 fixture/helper/benchmark/tooling 42） |
+| base 239Q | ✅ | rinex/binex 双车道 abs+rel PASS 记录；RMS 0.066304、fixed 3515/3599。 |
+| st12 / 022Q / 157U | ✅ | 主判据 PASS 记录在案。 |
+| 30s | ✅ | 116/120 fixed，gate ≥100。 |
+| alpha | ✅ | nb/thres 序列逐字 PASS 记录。 |
+| qzs_ar_off | ✅ | freq3=0 等四项逐字 PASS 记录。 |
+| regularly | ✅ | 5 resets，3570 recovered，upstream script 判据 PASS。 |
+| snrmask | ✅ | upstream script 判据 PASS。 |
+| vrs baseline | ✅ | skip-90 RMS 0.048、fixed 3575/3580、fix delta -0.11%。 |
+| l1cl5 | 🟡 | skip-90 一致性 PASS，残余稳态/收敛瞬态未闭合。 |
+| sf | 🔴 | 17.8 m 垂直系统差，独立机理未定。 |
+| f9p | 🟡 | 水平 cm 级，垂直约 +25 cm 深水。 |
+| bnx | 🟡 | 端到端可跑，binex/rinex 双链互差未闭合。 |
+| 2ch / l6mrg_1file post | 🔴 | realtime sibling 有证据，但 postprocessing oracle/harness 未建，不能混用。 |
+| 2023 / ma10p | 🔴 | 数据/采集或 harness 未完成。 |
 
-以上类别计数合计 391，与 upstream commit `62f07aa` 的 `ctest -N` 总数一致；fixture setup/cleanup 计入对应或 misc 桶，因此该行数是官方测试面而不是独立行为断言数。
+## 当前主要测试语义缺口
 
-## claslib_ppp_rtk 变体矩阵（239Q 主干已 PASS）
+1. **utest assertion-level parity 未证明**：很多 `golden_*_utest.rs` 是合并 lane、切片、fixture contract 或内部 regression，不是 upstream `utestN` 的逐断言移植。
+2. **silent pass**：`golden_spp`、`spp_real`、`golden_spp_series`、`real_data`、`golden_rtk`、`golden_ppp_series` 等依赖外部路径；缺数据时 return 并显示 passed。
+3. **lint 盲区**：CI 使用 `cargo clippy --workspace -- -D warnings`，未覆盖 `--all-targets`；测试目标当前有 lint 错误。
+4. **wall-clock 与 deterministic oracle 不可混用**：realtime replay 的 correction-age/arrival 差可能来自宿主负载和字节到达竞赛；同宿主 upstream replay oracle 是必要对照。
+5. **生成侧缺失导致自我验证闭环不存在**：ssr2obs/ssr2osr 不能用 Rust 生成输入再消费验证。
 
-| 变体 | upstream 定义 | 复现机制 | 状态 |
-|---|---|---|---|
-| ppp_rtk (base) | rnx2rtkp.toml 1h | rinex/binex 双车道 | ✅ 双 PASS（abs+rel） |
-| 30s | 同配置 -ti 30 | TSTEP=30 门 | ✅ **PASS 116/120 fixed**（gate ≥100）——filter2_ 语义验证 |
-| alpha | +alpha_0p1.toml 4min 窗 | ALPHAAR=0+TRACEAR | ✅ **逐字 PASS**——nb 序列与 upstream 一致（14/16·thres 5.93/5.20 逐值符 QF[0]）——selfreqpair 移植后闭合 |
-| qzs_ar_off | +qzs_ar_off.toml 10min | .stat 落地+NO_QZSAR 门 | ✅ **全四项逐字 PASS**——freq3 归零·check 脚本原样——ddres qzs-skip 错植修复+selfreqpair 双闭合 |
-| sf | rnx2rtkp_sf.toml signals L1-only | NF=1 门 | 🔴 FAIL——17.8m 垂直系统差——TCONST 假说终亡（对照实证 decay 非根因）——独立机理深水区 |
-| snrmask | +snrmask_45.toml | SNRMIN 逐频率屏蔽+nsat 列 | ✅ **PASS**——upstream 脚本原样过（drop 2.17≥2.00·600 历元） |
-| slip0 | （上游 ctest 列表在——CMakeLists 版本差） | — | ⚪ 待考证 |
-| regularly | +rnx2rtkp_regularly.toml reset_interval=600 | REGULARLY=600 env 门移植 | ✅ **PASS**——5 resets·3570 恢复·check 脚本原样 |
-| l1cl5 | rnx2rtkp_L1CL5.toml 频率选择 | 频率对可配置化+E5b 修复 | 🟡 分层——skip-90 PASS 0.110·abs 1σ PASS 7.42cm——残余收敛瞬态+稳态 0.108 |
-| l1cl5_iono_ssr | +iono_comp_ssr.toml 2025 数据 | 同上+数据缺 | 🔴 |
-| bnx | 0627239Q.bnx 直接输入 | binex 车道已在 | 🟡 端到端通——双链互差 0.182（upstream 1mm）——引擎/信号语义层深水区（输入链已平反） |
-| 2023 | 0627044J.bnx 2023 数据 | 数据未采 | 🔴 |
-| 2ch | 2025 双通道 -l6msg 1 | postprocessing `claslib_ppp_rtk_2ch` harness/判据未建；realtime sibling `rtkrcv_rt_clas_2ch` full-hour matrix 已 PASS（见 rtkrcv 行），不能冒充本 postprocessing variant | 🔴 |
-| l6mrg_1file | 合并 L6 单文件 | 同上 | 🔴 |
-| ma10p | MA-10P 接收机数据 | 数据未采 | 🔴 |
-| st12 | ref_ST12 | — | ✅ 双 PASS |
-| 022Q/157U | — | — | ✅ 主判据 PASS |
-| f9p | ref_F9P0121a | f9p 车道 | 🟡 水平 cm 决胜——垂直深水区在案 |
+## upstream roll-forward（不属于 b9bf 锚）
 
-## vrs_rtk 变体矩阵（基线已 PASS——变体未启动）
+截至 2026-12-25，upstream `origin/develop @ 3178e55d` 为 679 ctest/122 utest，相对 `b9bf8206` 新增 231 个测试、删除 0 个：
 
-slip0/snrmask/st12/2ch(+empty+nsat)/l1cl5(+freq)/l1l2l5/nf5/gps_l1l5/qzs_l1l5(+gps)/interval_backward/slip_backward/refsat_retry(+obs)/resets_obs_facility/resets_obs_slip/facility——全部 🔴 未启动。基线双判据 PASS 系复现地基。
+- 169 个 `sim_*`：`mrtk sim` 观测模拟器，Rust 完全缺失。
+- 39 个 `consumer_*`：C 构建系统/FetchContent/LAPACK ABI/package embedding 矩阵；是否适用需显式豁免或定义 Rust 等价物。
+- 8 个新 utest：`utest_t_correction`、`utest_t_peph_status`、`utest_has_bnc`、`utest_has_bnc_data`、`utest_vt`、`utest_vt_stop`、`utest_t_sim_gmf`、`utest_t_sim_rng`。
+- 15 个其他 integration/selftest/trace：`check_blob_size_selftest`、`convert_trace`、`cssr2rtcm3_trace`、`dump_has_bnc_trace`、`dump_trace`、`gate_diff_selftest`、`has_bnc`、`has_bnc_write_error`、`igs_iflc_satant_no_file/no_glo/no_sat/rtk`、`post_correction_sateph_exit`、`rtkrcv_sbf_signals`、`ssr2obs_trace`。
 
-## 下一窗口价值序（12-24 持续校正——详 TASKS.md 队列）
-1. 收敛瞬态跨引擎公共病+9 状态动力学手术（规格全档 NFREQ3_PLAN.md）
-2. rtksvr/stream 子系统（55 个 upstream rtkrcv CTest 中目前 2ch、rt_clas+sat_usage、sf1gap、rtcm3 official matrix 已复现；aligned raw replay exact sequence/valsol+RAIM+robust seed/container L6 redirection-demux/weekref rollover-anchor/raw CLAS non-PPP decode/QGC embedded RTCM mirror/MADOCA L6D ret16 redirection/MADOCA L6E SSR ownership-update/QGC HAS-B2B correction redirection 已收口；剩余 `.stat` dynamics-TRPG/PPP-IFLC-positioning-`$SAT`/RTK-mode-state/SOLF_STAT、NMEA-GSA-GSV/output management、baseline/CLAS/handover/MADOCA/HAS/B2B/PVS integration matrix 广度、MADOCA upstream-test harness+持久化 oracle、HAS-B2B positioning consumption、SBF HAS-B2B receiver staging/PVS、TCP console 功能面）
-3. ssr2obs 生成侧移植
-4. sf/f9p 垂直/l1cl5 稳态深水区
-
-- [x] **claslib_ppp_rtk_qzs_ar_off PASS（逐字·全四项）**（12-23）：J valid L1 1773·freq2 ratio 1.000·**freq3=0**·fix=0——check_vrs_qzs_freq.py --freqs 1,2 --no-fix 原样全过——selfreqpair 后 freq3 分歧闭合（原 1780→0 恰合 upstream）。复跑：`TE=600 NO_QZSAR=1`
-- [~] **claslib_ppp_rtk_l1cl5——E5a 复活后分层判决**（12-23）：**E5b 覆写真凶修复**（`5|7→2` 合并映射——2025 多信号数据 E5b 鸠占鹊巢——upstream band7/8 无 CLAS 用途应弃）——E freq3 valid 0→**17087**·fixed 3488→3514·fix delta **PASS -2.00%**·abs 1σ **PASS 7.42cm**·TTFF 86s——**skip-90 一致性 PASS 0.110**——残余：全窗 RMS 0.181（收敛瞬态差——upstream 判据无 skip 含瞬态）+稳态 0.108（整形混沌族在案）+abs95 9.53 vs 9.0 咫尺——binex 绕行否决实证：**022 分歧在引擎/信号语义层非输入链**（binex 深水区降级）
-- [~] **claslib_ppp_rtk_l1cl5（2025/022 首复现）**（12-23 binex 直链）：fixed 3488/3600（96.9%）·abs F5 1σ **PASS 8.54cm**/95% FAIL 11.0·consistency RMS 0.203 FAIL——量级与 binex 输入链常值偏移一致——**binex 深水区升格为 2025 家族关键路径**（022 无 rinex 原生数据）——绕行道：upstream convbin 转换+rinex 已验证车道（复跑在跑）
-- [x] **vrs 车道 fixhold 启用后终审**（12-23 午）：RMS 0.0513·fix delta -0.92%·missing 0——三判据全 PASS——upstream 默认配置（fixhold minfix=1）启用下守恒实证
-- [x] **master 终态终审**（12-23 收官——含 selfreqpair+E5b+TS/regularly+TCONST 全链）：RMS **0.066304** 逐位复现·fixed 3515·三判据全 PASS——确定性复现+全链回归净实证
-- [x] **base 车道 selfreqpair 终审**（12-23 全小时）：RMS **0.0663** vs ref_L6（原 0.0686——改善 2mm）·fixed 3515 一致·fix delta +0.00%——fidelity 修复非但守恒且向上游参考收敛——TSTEP=30 探针 107-vs-116 差系小窗噪声（全小时无差异实证）
-- [x] **claslib_ppp_rtk_alpha PASS（逐字）**（12-23）：selfreqpair 移植后 nb 序列与 upstream 地面真相完全一致（14/16·thres 5.93/5.20 逐值符 QF[0] 行）——`grep -c "nb=14 thres=5.93"` = 55 ≥1——upstream 检查原样通过。复跑：`TS=2260 TE=2500 ALPHAAR=0 TRACEAR=1`，upstream 对照 `.nmea.trace` 同窗口 nb=14/16 实证
-- [x] **claslib_ppp_rtk_regularly PASS**（12-23）：5 resets fired·29 Single→3570 Float/Fixed recovered——check_regularly_reset.py 原样 PASS——REGULARLY=600 env 门移植（upstream opt->regularly 语义：全状态清零+Single 历元+跳测量更新+重收敛）
-- [~] **claslib_ppp_rtk_bnx——binex 输入链深水区立案**（12-23）：upstream 双参考互差 **1mm**（ref_L6 vs ref_L6_bnx——双链语义同一）——我方 rinex 0.066 vs binex 0.162·**双链互差 0.182**——binex 直解器引入系统差定罪。嫌疑面：信号槽位映射/码选择偏好/SNR 尺度/小数秒语义/相位处理。fixed 3515 一致——精度链非可用性
-
-剖析进展（12-23）：分歧指纹=**近常值 3D 平移**（E+11/N-10/U-14cm·std 2-16mm·缓漂）——整形模糊度锁定差族。已平反：测量值逐位一致（G16 P/L 双源同一）·时间戳整数·GLONASS 虽多出 8 星但 vsat 全 0（不入滤波）。在案嫌疑：**SNR 舍入差**（binex 37.20 vs rinex 37.25——加权微差→收敛路径分歧→边界模糊度不同整数锁定——混沌放大非 bug 族——upstream 双链输入逐位一致故 1mm）
-
-深化（12-23）：upstream binex 解码与我方逐位同构（U1×0.4+bits×0.1——0.1 步进）——**37.25 不可能由该解码器产出**——rinex 的 0.25 步进值必另有来源（记录子型/convbin 路径差）——SNR_UNIT=0.001 无量化——疑链转向 convbin 转换层数据源。pragmatic 绕行已验：upstream convert 产 rinex→已验证车道承载 2025 家族：binex 车道端到端 3514/3599 fixed——vs ref_L6_bnx RMS 0.142 FAIL（fix delta -0.03% PASS）——lane-vs-reference 分歧待隔离（base 车道同法对照在跑）
-- [x] **sf 深水区 TCONST 假说终亡**：TCONST=10 半窗 RMS 17.8m 不变——Gauss-Markov decay 系 fidelity 必要非 sf 根因——sf 深水区独立机理在案
-
-## [归档] QZSS L5 分歧——已破案已修复（selfreqpair，见 alpha 条目）；原始调查记录：
-- 实证：我方 freq3（L2 槽）valid 记录 1780——upstream 判据期望 0
-- 数据侧：rinex J 含 L2X 观测——数据存在
-- 机理疑链：sf-doc 2.1——CLAS 偏差无效的频率被丢弃（upstream L2 或无匹配偏差）——我方或错误应用偏差/或偏差匹配语义分歧——**影响 base 车道测量内容**——高优先调查项
-- qzs_ar_off 行为断言（--no-fix）PASS——freq3 系唯一 FAIL 项
-
-## [归档] QZSS L5 fidelity 分歧——地面真相采收（12-23 upstream qzs_ar_off 直跑）——已结案：selfreqpair 机制移植
-- upstream $SAT 实证：QZSS valid = freq1(1C)+freq2(2X)——**L5(5X) vsat=0 被弃**——尽管 SNR 47.5 强信号
-- 我方：freq1+freq2+freq3 三频全用——**L5 测量内容分歧**（fidelity violation 无论精度影响大小）
-- freq 索引语义=频段索引（L1/L2/L5=1/2/3）——Galileo 实证 freq2 空槽（rinex 仅 L1+L5）
-- 疑链：CLAS QZSS 改正掩码 [1,18,26]——L5 偏差或无效/或匹配链分歧——待查：rinex 5X→内部码映射+exact/fallback 有效性门差异
-- 影响界：base 车道 cm 级 PASS——有界但须修复
+这些新增面只在 b9bf 锚闭合后进入主矩阵；在此之前不得在覆盖率中混淆计数。

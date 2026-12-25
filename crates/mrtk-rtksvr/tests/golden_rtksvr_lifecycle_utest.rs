@@ -1,7 +1,8 @@
 //! Internal rtksvr lifecycle regression lane: six cases, with start/stop
-//! repeated 200x to hunt thread races. Audit correction (2026-12-24):
-//! referenced utest_rtksvr_lifecycle.c is absent in current upstream MRTKLIB,
-//! so this is not official golden coverage. The allocation-size lane
+//! repeated 200x to hunt thread races. Upstream `develop @ b9bf8206` contains
+//! `tests/utest/utest_rtksvr_lifecycle.c`; the earlier absence note came from
+//! the older `main @ 62f07aa` matrix. This is a grouped partial equivalent,
+//! not an assertion-by-assertion port. The allocation-size lane
 //! (malloc_usable_size) is glibc-internal — documented exception
 //! (category 1); the effective-size semantics (4096 floor + buffer presence)
 //! is reproduced

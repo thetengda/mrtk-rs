@@ -1,5 +1,6 @@
 //! fidelity: mrtk_rtcm3_local_corr.c — local tropospheric/ionospheric correction
-//! grid messages (types 2001-2016). v1: full trop grid path, iono null-guarded.
+//! grid messages (types 2001-2016). The tropospheric grid path is implemented;
+//! ionospheric correction consumption is currently a null-guarded no-op.
 
 use crate::frame::{getbitu, setbitu};
 use crate::rtcm::{rtcm_lclblk, Rtcm};
@@ -147,7 +148,7 @@ fn decode_lclhead(rtcm: &mut Rtcm, type_: i32, blkinf: &mut BlkInf) -> usize {
     let (mut wn, _) = rtcm.time.time2gpst();
     let mut ntime = Gtime::gpst(wn, tow);
     // week-rollover guard against the previous message time is upstream-static;
-    // v1 uses the stream time only
+    // current simplification: use the stream time only
     let _ = &mut wn;
     let _ = &mut ntime;
     rtcm.time = Gtime::gpst(wn, tow);
@@ -342,7 +343,7 @@ pub fn encode_lcltrop(rtcm: &mut Rtcm, type_: i32) -> i32 {
     1
 }
 
-/// v1: iono path — null-guarded no-op until the consumers land
+/// ionospheric correction path — currently a null-guarded no-op
 pub fn decode_lcliono(_rtcm: &mut Rtcm, _type: i32) -> i32 {
     0
 }

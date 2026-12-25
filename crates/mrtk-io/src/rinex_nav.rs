@@ -335,7 +335,7 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
     }
     if ver < 3.0 {
         return Err(MrtkError::Parse(format!(
-            "rinex nav ver {ver} unsupported (v1 scope: 3.x)"
+            "rinex nav ver {ver} unsupported (this parser starts at RINEX 3)"
         )));
     }
     if ver >= 4.0 {
@@ -385,7 +385,7 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
                 }
             }
         }
-        // SBAS records have a different layout — v1 scope: skip them
+        // SBAS records use a different layout and are not decoded here yet.
         if matches!(sys, NavSys::Sbs) {
             continue;
         }

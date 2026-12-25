@@ -136,7 +136,8 @@ pub fn input_rtcm3(rtcm: &mut Rtcm, data: u8) -> i32 {
     decode_rtcm3(rtcm)
 }
 
-/// fidelity: decode_rtcm3 message-type dispatch — v1: local correction family
+/// fidelity: decode_rtcm3 message-type dispatch for the implemented MSM,
+/// ephemeris, legacy, and local-correction families
 fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
     let type_ = getbitu(&rtcm.buff, 24, 12) as i32;
     use crate::msm::*;

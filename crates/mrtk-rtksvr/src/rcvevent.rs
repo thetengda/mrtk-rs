@@ -1,6 +1,6 @@
-//! Internal sequence-numbered event ring used by the rcvcmd scaffold. Audit
-//! correction (2026-12-24): current upstream MRTKLIB has no rcvevent.c
-//! counterpart, so this is not upstream parity evidence.
+//! Partial Rust port of upstream `apps/rtkrcv/rcvevent.c`: sequence-numbered
+//! event ring used by the rcvcmd layer. Coverage is incomplete; see the
+//! companion utest lane and COVERAGE.md before treating it as parity.
 
 use mrtk_post::sol::Sol;
 

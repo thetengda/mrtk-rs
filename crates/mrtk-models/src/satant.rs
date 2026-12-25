@@ -53,7 +53,7 @@ pub fn sat_body_frame(time: Gtime, rs: &[f64; 3]) -> Option<([f64; 3], [f64; 3],
 /// iono-free LC satellite PCO correction in ecef. fidelity: satantoff —
 /// dant = C1*(off[a1] in frame) + C2*(off[a2] in frame), added to the CoM position
 /// by peph2pos when the antenna-phase-center reference is requested.
-/// GLO per-satellite FDMA frequencies are not yet threaded (v1: base frequencies).
+/// GLO per-satellite FDMA frequencies are not yet threaded; base frequencies are used.
 pub fn satantoff(
     time: Gtime,
     rs: &[f64; 3],

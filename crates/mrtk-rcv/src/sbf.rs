@@ -1,6 +1,7 @@
-//! fidelity: mrtk_rcv_septentrio.c — SBF frame sync + MeasEpoch (4027) decode.
-//! v1 lane: observation path with signal-plan slot arbitration; ephemeris and
-//! auxiliary blocks land with their consumers.
+//! fidelity: mrtk_rcv_septentrio.c — SBF frame sync, MeasEpoch observation
+//! decode with signal-plan slot arbitration, and the navigation/correction
+//! blocks used by the implemented realtime lanes. This is not complete SBF
+//! block coverage; unimplemented message families remain coverage gaps.
 
 use mrtk_core::time::Gtime;
 use mrtk_rtcm::msm::{

@@ -675,7 +675,8 @@ fn detslp_dop(ppp: &mut Ppp, obs: &[&Obs]) {
     }
 }
 
-/// fidelity: udbias_ppp core — process noise + init bias as L-P difference (IFLC v1: per freq non-iflc)
+/// fidelity: udbias_ppp core — process noise + init bias as L-P difference.
+/// The current implementation keeps per-frequency non-IFLC bias states.
 fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has::Ssr]>) {
     let tt = ppp.tt.abs();
     // fidelity: udbias_ppp — the outage counter increments for EVERY satellite each epoch

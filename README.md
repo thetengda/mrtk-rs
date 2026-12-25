@@ -2,8 +2,8 @@
 
 A faithful Rust evolution of MRTKLIB/RTKLIB GNSS positioning algorithms: SPP, RTK, PPP and PPP-AR.
 
-Core numeric algorithms are fidelity ports of [MRTKLIB](https://github.com/h-shiono/MRTKLIB) (`develop @ b9bf8206`), validated numerically against the C reference implementation. MRTKLIB descends from RTKLIB (T. Takasu), MALIB (JAXA), MADOCALIB, CLASLIB and RTKLIB demo5; upstream copyright lines are retained in ported modules per the BSD 2-Clause license.
+Core numeric algorithms are fidelity ports of [MRTKLIB](https://github.com/h-shiono/MRTKLIB), numerically checked against the C reference implementation. The active compatibility anchor is `develop @ b9bf8206` (the 448-test upstream matrix); newer upstream `develop` changes are tracked as roll-forward work rather than silently mixed into the baseline. MRTKLIB descends from RTKLIB (T. Takasu), MALIB (JAXA), MADOCALIB, CLASLIB and RTKLIB demo5; upstream copyright lines are retained in ported modules per the BSD 2-Clause license.
 
 Licensed under either of MIT or Apache-2.0 at your option.
 
-**Status: early development — workspace skeleton and data layer (M0/M1). Positioning engines land in M2–M4.**
+**Status: active fidelity port.** Implemented areas include the data/products layer, SPP, RTK, PPP/PPP-AR, substantial PPP-RTK/VRS consumption lanes, post-processing drivers, receiver/protocol fragments, and realtime rtksvr replay lanes. This is not yet a complete MRTKLIB replacement: application subcommands, SSR generation, backward/combined post-processing, several correction/data products, full raw/RTCM/network coverage, and parts of the upstream test matrix remain unaligned. See `COVERAGE.md` for the authoritative gap matrix and `ledger.md` for evidence and exceptions.

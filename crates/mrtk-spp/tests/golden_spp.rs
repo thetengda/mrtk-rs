@@ -61,11 +61,12 @@ fn compare_first_epoch_vs_c_reference() {
         + (sol.rr[2] - cref[2]).powi(2))
     .sqrt();
     println!("distance vs C multi-gnss ref: {d:.3} m");
-    // cross-config comparison: C reference is full multi-GNSS incl. GLONASS (ns=56),
-    // Rust v1 lacks GLONASS ephemeris (geph) parsing, so the satellite sets differ and
-    // a few metres of solution difference is EXPECTED, not a fidelity failure.
-    // The hard bound catches gross errors (wrong frame, sign flips, km-scale bugs).
-    // TODO(M2 completion): implement geph parsing + GLO clocks, then tighten to <1.0 m
-    // with same-config comparison.
+    // cross-config comparison: the archived C reference is full multi-GNSS
+    // (ns=56), while this lane builds its own observation subset. GLONASS
+    // ephemeris parsing and GLO clocks do exist in the current crate; the loose
+    // bound remains only because the reference was generated under a different
+    // configuration. It catches gross frame/sign/km-scale errors, but must not
+    // be cited as display-precision fidelity. Tightening requires regenerating
+    // a same-config reference rather than merely widening assertions here.
     assert!(d < 30.0, "d={d}");
 }

@@ -1,7 +1,7 @@
 # mrtk-rs — MRTKLIB Rust 重写设计文档
 
 日期：2026-12-18
-状态：待批准
+状态：历史设计文档（2026-12-25 标注）——早期 v1 范围和里程碑已被后续实施超越；保留本文作为架构动机和设计约束参考，不再作为当前任务清单或覆盖率依据。当前状态以 `COVERAGE.md`、`TASKS.md` 和 `ledger.md` 为准。
 
 ## 意图与动机
 
@@ -17,12 +17,12 @@
 - idiomatic Rust 外围 API：`no_std`-possible 核心 + 标准库外围分离；无 unsafe（除 LAPACK 绑定可选）；编译期类型区分状态机
 - crate 分层发布到 crates.io，文档齐全（docs.rs）
 
-### 非目标（v1）
-- CLAS/MADOCA L6、PPP-RTK/VRS 引擎（v2）
-- 实时流服务/NTRIP（v3）
-- Galileo HAS / BeiDou B2b（v2+）
-- 接收机原始格式解码器全部（v1 只做 u-blox UBX + RTCM3 输入，其余按需）
-- GUI、可视化
+### 初始 v1 非目标（历史范围，已不再代表现状）
+- CLAS/MADOCA L6、PPP-RTK/VRS 引擎（当时计划 v2；现已部分实现）
+- 实时流服务/NTRIP（当时计划 v3；现已部分实现）
+- Galileo HAS / BeiDou B2b（当时计划 v2+；现已部分实现）
+- 接收机原始格式解码器全部（当前仍为按需/corpus-driven partial port）
+- GUI、可视化（仍非目标）
 
 ### 反目标（即使技术可行也算失败）
 - 精度回归：同输入下输出偏离 MRTKLIB 参考超过容差
@@ -32,7 +32,7 @@
 ## 约束
 
 - 上游 license BSD 2-Clause：逐行移植部分保留全部版权行；新项目 MIT OR Apache-2.0 双许可
-- MRTKLIB 参考版本固定：`develop @ b9bf8206`，作为验证锚
+- MRTKLIB 兼容性验证锚固定：`develop @ b9bf8206`（448-test matrix）。`b9bf8206` 之后的 upstream develop 变动单列为 roll-forward 工作，不回溯改写该锚
 - 验证数据：MRTKLIB 测试套件的数据集（`~/.cache/mrtklib-data`，EuRoC 式本地复现）+ IGS 站日数据抽样
 - Rust edition 2021/2024，MSRV 待定（建议 1.85+）
 - 不复制上游缺陷：审计发现的算法缺陷（CLAS 引擎 GF 无速率补偿等）不移植到 v1 范围，但 RTK 引擎的兄弟副本分叉需逐案决策

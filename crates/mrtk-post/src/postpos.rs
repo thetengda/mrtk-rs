@@ -1,6 +1,11 @@
-//! postpos — fidelity: src/pos/mrtk_postpos.c. v1 scope: PMODE_SINGLE forward,
-//! the tu-unit period loop, %-keyword path expansion, error semantics of the
-//! upstream test (missing data → stat<0).
+//! postpos — fidelity: src/pos/mrtk_postpos.c.
+//!
+//! Implemented scope: forward processing for single-point, relative-positioning,
+//! precise-product PPP, and the MADOCA SSR PPP path, plus tu-unit period
+//! splitting, %-keyword expansion, and upstream-style failure semantics for
+//! missing inputs. Not yet aligned: backward/combined smoothing, static
+//! solution aggregation, most per-epoch correction-file update paths, and full
+//! postprocessing PPP-RTK/VRS dispatch.
 
 use crate::sol::{outsol, solhead, Sol};
 use mrtk_core::time::Gtime;

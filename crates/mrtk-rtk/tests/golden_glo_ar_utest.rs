@@ -5,8 +5,8 @@
 use mrtk_rtk::rtk::{ddidx_entry, ib, resamb_lambda_entry, Rtk, RtkOptions, MAXSAT, NR};
 
 fn add_sat(rtk: &mut Rtk, sys: u8, slot: i32) {
-    // v1 MAXSAT=32 — constellation membership lives in ssat.sys (test_sys exact-match),
-    // so GLONASS test satellites occupy free slots; pairing logic keys on sys only
+    // this synthetic fixture writes arbitrary slots and keeps constellation
+    // membership in ssat.sys; pairing logic keys on sys, not canonical GLO slot ranges
     rtk.x[ib(slot, 0)] = 1.0;
     let s = &mut rtk.ssat[(slot - 1) as usize];
     s.sys = sys;

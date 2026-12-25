@@ -1,6 +1,6 @@
 //! fidelity: mrtk_rtcm3.c/mrtk_rtcm3e.c MSM 4-7 encode/decode — full pseudorange,
 //! phaserange, phaserangerate (5/7) and CNR. GPS-complete; other systems share
-//! the machinery with their own signal tables (GLO fcn handling v1 minimal).
+//! the machinery with their own signal tables; GLONASS frequency-channel handling is still minimal.
 
 use crate::frame::{getbitu, setbitu};
 use crate::rtcm::Rtcm;
@@ -159,7 +159,7 @@ pub fn freq_num2freq_idx(sys: i32, freq_num: i32, plan: &SigPlan) -> i32 {
     -1
 }
 
-/// fidelity: code2freq_num — frequency number of an obs code (v1 subset)
+/// fidelity: code2freq_num — frequency number of an obs code for the implemented subset
 /// fidelity: mrtk_obs.c code2freq_num — the frequency number is the first
 /// character of the obs code string (obscodes layout canonical with mrtk-io)
 pub const OBSCODES: [&str; 71] = [
@@ -386,7 +386,7 @@ pub fn obsindex(obs: &mut Obs, time: Gtime, sat: i32) -> i32 {
 /// fidelity: adjweek — weekly rollover resolution against rtcm.time
 pub fn adjweek(rtcm: &mut Rtcm, mut tow: f64) {
     if rtcm.time.sec == 0 {
-        // upstream falls back to cpu time; v1 tests always seed the time
+        // upstream falls back to cpu time; the currently exercised tests seed the time
     }
     let (week, tow_p) = rtcm.time.time2gpst();
     if tow < tow_p - 302400.0 {
@@ -611,8 +611,8 @@ pub fn decode_msm_head(rtcm: &mut Rtcm, sys: i32) -> Option<(MsmH, i32, i32, usi
     Some((h, sync, iod, i, ncell))
 }
 
-/// fidelity: adjday_glot — daily rollover of GLONASS time (v1 simplified to
-/// the same week machinery; GLO lanes land with their consumers)
+/// fidelity: adjday_glot — daily rollover of GLONASS time. Current simplification:
+/// it uses the same week machinery pending broader GLONASS lanes
 fn adjday_glot(rtcm: &mut Rtcm, mut tod: f64) {
     if rtcm.time.sec == 0 {
         // upstream falls back to cpu time; realtime input seeds NAV-TIME here

@@ -1,4 +1,13 @@
-# mrtk-rs M0+M1 execution ledger
+# mrtk-rs execution ledger
+
+## 文档/注释基线治理（12-25——task102落地）
+- 基线校正：2026-12-24 版 COVERAGE 误把 `main @ 62f07aa` 的 391/79 矩阵当项目锚并反称 448/114 过时；经 upstream `ctest -N` 实测复核，`develop @ b9bf8206` 是 **448 ctest/114 utest**，current `origin/develop @ 3178e55d` 是 **679/122**（b9bf 后新增 231、删除 0）。README/design/TASKS/COVERAGE 已统一为 b9bf 锚；`3178e55d` 增量单列为 roll-forward，不回溯混入锚。
+- oracle 纪律补强：多个 rtksvr/post/stat oracle 的 provenance 仍是 `main @ 62f07aa`。在按 b9bf 重采或证明输出一致前，COVERAGE/RTKSVR_PLAN 明确将其降为 **provisional oracle**，不得再作为 b9bf 锚的最终证据。
+- 文档纠偏：README 删除“early development/M0-M1”过期状态；AUDIT 与 NFREQ3_PLAN 加归档警告，防止把 MADOCA/HAS/B2B/VRS 空白、A3 缺失、future-dated 12-27 中间态当当前事实；upstream_replay README 改为 historical golden-generation 说明；ledger 标题去掉 M0+M1。
+- rtksvr 文档纠偏：b9bf 下 rtkrcv 族为 **60 tests**（console/control 5 + rt baseline 3 + CLAS 22 + MADOCA/HAS/B2B/PVS 13 + handover 17），不是 55；l6gap 83s 旧红灯、rt lane “完全不 fix” 旧红灯、empty_epoch LNAV-ion 假说均按最新证据改写。
+- 代码/测试注释纠偏：clas/ppprtk/spp/stream/rtcm/cli/postpos/rtk crate header 改为当前 scope+明确缺口；bias/gzip/ntrip/sta_limit/stream_ftp/rcvevent/rcvcmd/trace_sink/rtksvr_lifecycle 的“upstream absent/internal-only”错误陈述撤回——这些 upstream utest/源码在 b9bf 中实际存在，Rust lanes 按 direct/partial behavioral port 重新标注；v1-scope 类历史措辞改为具体当前限制。
+- 验证：`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **166 suites/545 passed/0 failed/20 ignored**。visible behavior delta 仅 RINEX 版本错误的用户可见文本从“v1 scope”改为“parser starts at RINEX 3”；其余为文档/注释。
+- 新发现登记（未在本刀修）：`mrtk-rcv/src/novatel.rs` 自称 canonical obs-code indices，但多个值与 upstream `mrtk_foundation.h` 不一致（例：CODE_L2S Rust 17 vs upstream 16、CODE_L5P 50 vs 58、CODE_L6B 33 vs 31、CODE_L6C 34 vs 32、CODE_L8Q 41 vs 38，CODE_L3Q 甚至用 0xFE placeholder 而 upstream=45）；`sbf.rs` 有未使用且错误的 `CODE_L1Z=13-4`；`binex.rs` 有未使用且自述 placeholder 的 `CODES_GPS` 表。该族归入下一刀 raw receiver fidelity，不得把当前 novatel lane 当 upstream parity。
 
 ## realtime rtkrcv_lg290p_has integration harness（12-25落地）
 - upstream 语义/基线：`rtkrcv_lg290p_has`（#571）——与 madoca lane 相同的 lg290p-v1 单端口 10min stream，但配置为 `conf/has/run_gal_has.toml`（gal-has correction、GPS+Galileo、ppp-kine）——QGC-RAW-HASE6 receiver-recovered HAS frames 走 ret18 path（跳过 server-side Reed-Solomon 页收集，与 upstream 一致）。official gates 与 madoca lane 相同唯 min mean ns 9。upstream oracle（commit `62f07aa` 本机 captured 入库 `upstream_oracle_has.pos`+`.provenance`）：590 epochs——**精确复现 upstream CMakeLists 记载值 "HAS 590"**、qbad 0、last-4min h95 0.676、v95 0.766、mean_ns 11.65

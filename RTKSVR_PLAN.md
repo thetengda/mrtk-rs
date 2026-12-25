@@ -1,15 +1,18 @@
-# rtksvr/stream 子系统实施规格（2026-12-23 侦察定稿，12-24 持续校正）
+# rtksvr/stream 子系统实施规格与执行日志（2026-12-23 侦察定稿，2026-12-25 校正）
 
-## upstream 测试面（commit `62f07aa` 精确 55 个 rtkrcv 族 CTest——最大剩余面）
+> 本文混合了实施规格、车道执行日志和历史残余。若与 `TASKS.md`/`COVERAGE.md` 冲突，以这两份当前快照为准；若与 `ledger.md` 最新条目冲突，以 ledger 为准。注意：多个已入库 oracle 的 provenance 是 `main @ 62f07aa`，在按 develop 锚 `b9bf8206` 重采或证明一致前均为 provisional oracle。
+
+## upstream 测试面（锚 `develop @ b9bf8206`：60 个 rtkrcv 族 CTest）
 
 | 族 | 测试数 | 数据/配置 | 判据 |
 |---|---:|---|---|
+| console/control | 5 | TCP console/status/reset/stop 等控制面 | upstream 行为测试 |
 | rtkrcv_rt 基线 | 3 | MALIB SBF 回放 x10·conf/malib/rtkrcv.toml | 行数 ≥90% 参考+fix/位置+sat_usage |
 | CLAS realtime 族 | 22 | 2019/2025 CLAS L6 回放·2ch/merge/sf1gap/rtcm3/empty/dgs/l6gap | tag_sync/abs/sat_usage/nsat/fix-recovery/empty-epoch 多判据 |
 | MADOCA/HAS/B2B/PVS realtime 族 | 13 | LG290P/G5P3/SBF 改正流回放 | position/fix+sat_usage 多判据 |
 | handover 族 | 17 | 2026 DOY286 五个 15min CLAS handover 窗口+merge lane | position/fix+sat_usage 多判据 |
 
-校正：upstream 当前没有名为 `status_rtcm/console_slots/reset/stop` 的四个 console CTest；TCP console 是 `rtkrcv.c` 的功能面，不是独立官方 matrix 族。`run_rtkrcv_test.sh` 以 SIGTERM 收束 replay，不用 console 停止。
+校正：2026-12-24 版曾按 `main @ 62f07aa` 误认为没有 console CTest；在 develop 锚 `b9bf8206` 下，`rtkrcv_console`、`rtkrcv_status_rtcm`、`rtkrcv_console_slots`、`rtkrcv_console_reset`、`rtkrcv_console_stop` 均在 60-test matrix 内。`run_rtkrcv_test.sh` 的 replay 收束仍主要用 SIGTERM，不用 console 停止。
 
 ## 关键机理（upstream run_rtkrcv_test.sh+rtkrcv.c 采收）
 1. **文件流回放**：speed=x10 wall-clock pacing——观测/改正流按时间戳乘以速率回放——引擎消费系真实实时调度（非 post 预加载）
@@ -21,7 +24,7 @@
 ## 我方现状（12-24 校正）
 - mrtk-rtksvr 已非骨架：time-tag file replay、多流同步、server-thread 输入 decode、SBF/BINEX/RTCM 导航与观测消费、realtime SPP/PPP/PPP-RTK persistent shell、CLAS/MADOCA correction ingress 与 NMEA RMC/GGA primary output 已落地
 - 已有 high-value oracle：MALIB realtime SPP token parity、CLAS aligned 122/122 `(Q,ns)` exact、LG290P realtime MADOCA PPP `.pos` 整文件 byte-identical、2025 2ch full-hour official matrix PASS、2019 `rtkrcv_rt_clas` full-hour official matrix PASS（quality/nsat/RMC speed 3595/3595 exact，early transient display-position zero-diff，ordered exact GGA 3582/3595/RMC 3585/3595；唯一 161742 correction-age one-epoch arrival-phase mismatch 是 realtime scheduling boundary）、`rtkrcv_rt_clas_sf1gap` full-hour official matrix PASS（3 events/0 failed；164130-164207 catch-up transition 是 scheduling boundary）、`rtkrcv_rt_clas_rtcm3` full-hour official matrix PASS（official absolute display metrics 与 upstream 相同；quality/nsat/refid/RMC speed 3595/3595 exact，GGA ordered exact 3572/3595/RMC 3575/3595；162122/164717 相反方向 correction-age boundary）
-- 主要缺口转为输出管理残余（`.stat` dynamics-TRPG/RTK-mode state/SOLF_STAT、extended NMEA/XYZ/ENU）、upstream 55-test integration matrix 广度、HAS/B2B positioning consumption、handover/l6gap 等数据车道
+- 主要缺口转为输出管理残余（`.stat` dynamics-TRPG/RTK-mode state/SOLF_STAT、extended NMEA/XYZ/ENU）、upstream 60-test integration matrix 广度、B2B positioning consumption、网络 stream/console 功能面与 correction-input scheduling parity
 
 
 **rtkrcv_rt_clas_sat_usage official matrix 状态（12-25 落地）**：
@@ -41,8 +44,8 @@
 
 **l6gap integration matrix 状态（12-25 落地，convergence divergence 登记）**：
 - upstream fixture/gate semantics 已移植：dataset clas_l6gap-v1 live mosaic-G5 capture hash-lock 入库，`check_clas_l6gap.py` 行为精度五门在 `golden_rtksvr_l6gap_utest.rs` 复现；upstream oracle（informational，upstream 明示 non-bit-reproducible 无 RMS gate）入库
-- 两变体（l6_merge 0/1）均 PASS 全部 official gates：epochs 1166 与 upstream 相同、fix_rate 0.9836、max_herr 0.124、misfix 0、max_gap 2.0
-- boundary：first_fix 83.0s vs upstream 5.0s convergence-timing divergence 已按证据收窄登记（ledger task97 条目）——前 5 历元数值一致、分歧精确在 epoch-6 AR 点、稳态连续 fix 结构一致；属 correction-availability timing 或 AR validation numerics deep-water 未定罪类
+- GLORawCA(4026) 修复后复跑：first_fix **83.0s→14.0s**（upstream 5.0s）、fix_rate **0.9837 vs upstream 0.9838**、max_herr 0.042 vs 0.052、misfix 0、max_gap 2.0；official gates PASS 且精度面实质对齐
+- boundary：残余 14s vs 5s 是 correction-availability/lock-counting startup timing 量级，不再作为独立 83s convergence deep-water；详见 ledger 2026-12-25 GLORawCA/l6gap 条目
 
 **lg290p integration matrix 状态（12-25 落地）**：
 - upstream fixture/gate semantics 已移植：lg290p-v1 单端口 stream hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_lg290p/`）；`check_has_ppp.py` 四门在 `golden_rtksvr_lg290p_utest.rs` 复现；upstream oracle（informational）入库
@@ -58,9 +61,9 @@
 - lane 结果：official gates 全 PASS——epochs 3538/3538 exact、qbad 0、mean_ns 11.85 exact、h95 0.148 vs upstream 0.153、v95 0.407 vs 0.273（门内）；(Q,ns) mismatch 仅 8/3538 集中 20:52 小窗口（race 类）；位置 tail300 mean3d 0.137m 非逐位——wall-clock correction-vintage 类登记
 - rtkrcv_b2b 已落地 harness+oracle+fixture（12-25）：SBF BDSRawB2b(4242) staging/redirect、BDSCNav1(4251) B-CNAV1 decode、upstream fresh oracle（3451 epochs 精确复现 documented replay）入库；**lane RED 登记**：C33 categorical-exclusion deep-water——证据链见 ledger（输入/星历/改正流/改正应用全 bit-identical，分歧隔离于 PPP engine per-satellite bookkeeping）；seleph CMP sel==1 type-2/3 unconditional filter fidelity fix 随刀落地
 - rtkrcv_pvs 已落地并 **GREEN**（12-25）：SBF GEORawL5(4021) decode 移植（`decode_georaw` band L1/L5、226-bit DFMC frame 提取）+ rtksvr ret==3 SBAS 消费接线（band L5 + correction==southpan-pvs → `sbsupdatepvs` 直写 nav_ssr_ch）+ PPP corr_meas PVS 分支（无 bias、测量直通、float ambiguity 吸收）+ fixture/oracle 入库。**红绿实证修复 svid2sat SBS canonical numbering bug**（旧 `sbs_satno` 用 GLO 24-slot 且漏 IRN band——svid122 得 sat168=CMP63 而非 sat185=SBS122——导致全部 GEO frame 静默丢弃）；upstream oracle（3498 epochs 全 Q6）入库。lane 结果：3498 epochs 与 upstream exact、ratio 0.983、qbad 0、mean horiz 0.086/3d 0.283（门 0.30/0.60）、**(Q,ns) zero mismatches vs oracle**；位置 tail300 mean 0.137m 属 wall-clock correction-vintage 类（float PPP 不逐位）
-- rtkrcv_rt 已落地 harness+oracle+fixture（12-25）：MALIB 一小时双 SBF replay（obsnav 37MB + L6E correction 1MB）、upstream post-twin oracle（3646 epochs Q1 2550）+ replay oracle（3637 epochs Q1 2513）入库；**lane RED 登记**：realtime PPP-AR 完全不 fix（rust Q1 0/3637 vs upstream 2513/3637）——证据链见 ledger；随刀落地两个 fidelity fix：SOLQ_FIX output quality（NL-validated AR → Q1，upstream mrtk_ppp.c:1973 mirror）与 get_wavelength observed-code frequency（wl na 2→4-8 实证改善）
+- rtkrcv_rt 已落地 harness+oracle+fixture（12-25）：MALIB 一小时双 SBF replay、upstream post-twin oracle 与 replay oracle 入库。早期“完全不 fix”红灯已被后续修复推翻：GLORawCA 后 rt lane sat_usage PASS、rms3d 0.0431、fix 72.72%；同宿主 upstream replay 约 69%。残余是同宿主 rust fix 2215 vs upstream 2509 的 PPP-AR numerics deep-water，不是卫星可用性或总体位置精度缺陷；详见 ledger task98/task101
 - rtkrcv_lg290p_has 已落地（12-25）：同一 lg290p fixture+run_gal_has.toml conf 变体（QGC receiver-recovered ret18 path）——official gates PASS：591 epochs ratio 0.985、qbad 0、h95 1.049、v95 0.495、mean_ns 11.7
-- remainder：B2B positioning consumption、PVS
+- remainder：B2B positioning consumption（C33/count 缺口）、HAS/PVS position parity 的 correction-vintage 残余、network stream/console 功能面与 output management。
 
 **dgs_clas integration matrix 状态（12-25 落地）**：
 - upstream fixture/gate semantics 已移植：dataset ma10p_dgs-v1 五分钟切片 `D203329g_5m.{rtcm3,dgs}` 与 upstream-generated replay time tags hash-lock 入库（`crates/mrtk-rtksvr/tests/data/rtksvr_dgs/`，tarball/payload sha256 在 `.provenance`）；`check_dgs_replay.py` 三门（min-epochs 270/first-fix 60/min-fix 200）在 `golden_rtksvr_dgs_clas_utest.rs` 复现，并加 captured upstream oracle（committed `upstream_oracle.pos`）epoch-set、`(Q,ns)` 序列与 quality histogram 钉扎
@@ -71,7 +74,7 @@
 **empty_epoch integration matrix 状态（12-25 落地）**：
 - upstream fixture/gate semantics 已移植：dataset `rtksvr_empty-v1` mosaic-G5 SBF rover-only slice hash-lock 入库，`check_rtksvr_empty_epoch.py` 四门（strictly increasing/no-inside/min-before-30/min-after-30）在 `golden_rtksvr_empty_epoch_utest.rs` 复现，并加 upstream oracle epoch count 133 钉扎
 - 红绿实证：Rust SBF decoder 缺 4017 GPSRawCA wire 导致零解（0 GGA）；补一行后 lane 133/84/49/0/0 与 upstream oracle 完全一致，输出句型构成（798 行、6 句/历元含 extended GSA/GSV）也一致
-- boundary：GGA 位置不 exact（mean3d 1.763m）——LNAV ion/utc subframe 提取与 `update_ionutc` wiring 缺口已定罪转 task95；official gates 行为面已 exact
+- boundary：GGA 位置不 exact（mean3d 1.763m）。早先 LNAV ion/utc 假说已被证伪；当前嫌疑收窄到 RAIM/valsol numeric chain，official gates 行为面已 exact
 
 **rtcm3 integration matrix 状态（12-24 落地）**：
 - upstream-generated `0627239Q.rtcm3/.tag` 与 compressed upstream output oracle 已 hash-lock 入库；fixture unit coverage 固定 message counts/tag monotonicity/hash，full-hour lane 用 separate child process 复现 upstream x10 official line-count+F5 absolute gates

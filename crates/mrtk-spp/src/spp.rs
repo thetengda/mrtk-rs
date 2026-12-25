@@ -600,7 +600,7 @@ fn rescode(
 }
 
 /// primary-frequency (slot-0) carrier per system. fidelity: code2freq for the
-/// v1 signal plan (L1 C/A-family and B1I)
+/// current signal plan (L1 C/A-family and B1I)
 fn freq2_of(sys: NavSys) -> f64 {
     match sys {
         NavSys::Gps => 1.22760e9, // L2

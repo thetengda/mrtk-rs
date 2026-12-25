@@ -1,6 +1,6 @@
-//! Internal sequence-numbered event ring. Audit correction (2026-12-24):
-//! current upstream MRTKLIB has no apps/rtkrcv/rcvevent.c counterpart, so
-//! this module must not be cited as upstream parity evidence.
+//! Partial Rust port of upstream `apps/rtkrcv/rcvevent.c`: sequence-numbered
+//! event ring used by the rtk receiver command layer. Do not treat this as a
+//! complete port of upstream rcvevent/rtkrcv console behavior.
 
 use mrtk_core::time::Gtime;
 

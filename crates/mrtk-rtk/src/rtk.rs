@@ -1,7 +1,11 @@
 //! RTK relative positioning engine core.
 //! fidelity: src/pos/mrtk_rtkpos.c — kinematic L1+L2 non-IFLC GPS chain:
 //! zdres/selsat/udpos/udbias/ddres/filter/restamb/resamb_LAMBDA.
-//! v1 scope: GPS only, nf=2, no iono/trop estimation, continuous AR.
+//! current scope: the kinematic non-IFLC chain with continuous AR, optional
+//! dynamics states, per-satellite ionosphere states, and partial multi-GNSS
+//! selection logic. Hard limits remain: NFREQ=2 while upstream builds NFREQ=3,
+//! BDS is outside MAXSAT, non-GPS/QZSS frequency-slot semantics are incomplete,
+//! and tropospheric-gradient/complete validation coverage is not claimed.
 //! Column-major covariance matrices matching upstream layout.
 
 use crate::lambda::lambda;
@@ -14,7 +18,7 @@ use mrtk_nav::Nav;
 
 pub const NFREQ: usize = 2;
 pub const MAXSAT: usize = 105; // through QZSS — Galileo deferred (E5b frequency machinery distinct)
-/// highest GPS sat number — the v1 lane processes GPS+QZSS only
+/// highest GPS sat number in the currently indexed GPS/QZSS lane
 pub const MAXSATGPS: usize = 32;
 pub const NP: usize = 9;
 // fidelity: upstream NP(opt) is 9 with dynamics, 3 without (mrtk_rtkpos.c:96).
@@ -32,7 +36,7 @@ pub const NP: usize = 9;
 pub fn ii(sat: i32) -> usize {
     NP + (sat as usize - 1)
 }
-pub const NR: usize = NP + MAXSAT; // pos/vel/acc + per-satellite ionosphere (no trop in v1)
+pub const NR: usize = NP + MAXSAT; // pos/vel/acc + per-satellite ionosphere states
 pub const NX: usize = NR + MAXSAT * NFREQ;
 
 const VAR_POS: f64 = 30.0 * 30.0;
@@ -296,7 +300,7 @@ pub fn varerr_nf(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions, nf: usiz
 /// UD residuals per satellite per frequency. fidelity: zdres_sat (non-IFLC path)
 fn zdres_sat(r: f64, obs: &Obs, dant: &[f64; NFREQ], y: &mut [f64], freq: &mut [f64]) {
     // fidelity: per-satellite slot frequencies via the sigplan obsdef —
-    // the v1 hardcode (slot0=L1/slot1=L2 for all sats) misconverted QZSS slot1,
+    // the earlier hardcode (slot0=L1/slot1=L2 for all sats) misconverted QZSS slot1,
     // whose default band order is L1/L5/L2/L6 (upstream obsdef_t): the L5 phase
     // was scaled at the L2 wavelength, a ~1.55e6 m residual per epoch that
     // poisoned every QZSS double difference (12-23)
@@ -842,14 +846,15 @@ fn detslp_gf(rtk: &mut Rtk, obs: &Obs, sat: i32) {
     let gf = l1 - l2 * f1 / f2; // cycles-of-L1 scaled GF combination
     let idx = sat as usize - 1;
     // simple jump detector against stored previous value in lock[0] slot reuse — use dedicated storage
-    // v1 simplification: threshold on GF rate between epochs kept in rejc-free static per solver
+    // current simplification: the upstream GF-rate memory chain is not implemented
     let prev = rtk.ssat[idx].half[0];
     let _ = prev;
-    // skip full GF memory chain for v1 baseline: LLI-driven detection dominates on this dataset
+    // LLI-driven detection dominates on the currently exercised datasets
     let _ = gf;
 }
 
-/// fidelity: ddres — DD measurement rows, noise covariance, outlier rejection (GPS-only v1)
+/// fidelity: ddres — DD measurement rows, noise covariance, outlier rejection
+/// for the currently indexed GPS/QZSS lane
 #[allow(clippy::too_many_arguments)]
 pub fn ddres_x(
     rtk: &mut Rtk,
@@ -878,7 +883,7 @@ pub fn ddres_x(
     let mut nb = vec![0usize; nf * 2];
 
     // fidelity: upstream per-constellation pairing (m-loop) — each system forms
-    // double differences against its OWN reference satellite; the v1 single-group
+    // double differences against its OWN reference satellite; the earlier single-group
     // construction differenced QZSS against the GPS reference, injecting the
     // inter-system bias into every QZSS measurement and corrupting the shared
     // position/ambiguity states (12-23 conviction chain)
@@ -1090,7 +1095,7 @@ fn restamb(rtk: &Rtk, bias: &[f64], xa: &mut [f64]) {
 /// (m=0 GPS/SBS, 1 GLO, 2 GAL, 3 BDS, 4 QZS, 5 IRN)
 fn test_sys(sys: u8, m: usize) -> bool {
     // fidelity: upstream bitmasks SYS_QZS=0x10 SYS_CMP=0x20 (mrtk_const.h) —
-    // the lane historically had CMP/QZS swapped (latent under the GPS-only v1)
+    // the lane historically had CMP/QZS swapped (latent while only GPS was exercised)
     match sys {
         1 | 2 => m == 0, // SYS_GPS / SYS_SBS
         4 => m == 1,     // SYS_GLO
@@ -1408,7 +1413,8 @@ fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
     }
 }
 
-/// per-epoch RTK processing. fidelity: rtkpos core chain (GPS L1+L2 kinematic v1)
+/// per-epoch RTK processing. fidelity: rtkpos core chain for the current
+/// GPS/QZSS dual-frequency kinematic lane
 /// rover/base: epoch observations. returns (position, is_fixed)
 pub fn process_epoch(
     rtk: &mut Rtk,
@@ -1426,7 +1432,7 @@ pub fn process_epoch(
     // the selsat merge-join requires ascending order; file-order input silently
     // dropped every satellite after the first descent (vrs lane kept only
     // 26/29/32 of 6 valid GPS sats, 12-23)
-    // v1 lane processes GPS+QZSS (identical L1/L2 frequencies); Galileo needs
+    // the current lane processes GPS+QZSS (identical L1/L2 frequencies); Galileo needs
     // the E5b frequency machinery — deferred to the Galileo expansion ticket.
     // beyond-range sats would corrupt the ssat/state indexing
     // QZSS expansion scaffolding landed but is opt-in: converged float

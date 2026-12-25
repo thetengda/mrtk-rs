@@ -1,6 +1,6 @@
 //! fidelity: prange (mrtk_spp.c) — pseudorange with TGD/DCB corrections.
 //! The sigplan layer resolves engine slots to observation entries (identity
-//! for slot < NFREQ upstream); v1 lane: obs carries per-slot code/P arrays in
+//! for slot < NFREQ upstream); in the current lane obs carries per-slot code/P arrays in
 //! the rtcm layout and the plan governs band presence.
 
 use mrtk_rtcm::msm::{code2freq, sigplan_default, SigPlan, NEXOBS, NFREQ};

@@ -1,6 +1,8 @@
 //! mrtk unified CLI — fidelity: apps/mrtk/mrtk_main.c + apps/rnx2rtkp/rnx2rtkp.c.
-//! v1 scope: the `post` subcommand over PMODE_SINGLE/PMODE_KINEMA+DGPS-family
-//! inputs through the mrtk-post pipeline, with conf-file option loading.
+//! current scope: only the `post` subcommand is exposed. It drives the
+//! mrtk-post pipeline for the implemented single/relative/PPP families with
+//! conf-file option loading. `run`, `relay`, `convert`, `ssr2obs`, `ssr2osr`,
+//! `bias`, `dump`, `cssr2rtcm3`, `l6extract`, and `sim` are not implemented.
 
 use mrtk_core::time::epoch2time;
 use mrtk_opt::conf::loadopts_str;
@@ -9,7 +11,7 @@ use mrtk_post::postpos::postpos;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: mrtk [COMMAND] [OPTIONS]  (post|run|...) — v1: post only");
+        eprintln!("usage: mrtk [COMMAND] [OPTIONS]  (implemented: post only)");
         std::process::exit(1);
     }
     match args[1].as_str() {
@@ -119,9 +121,11 @@ fn post(args: &[String]) -> i32 {
                 i += 1;
             }
             "-x" | "-s" | "-d" | "-y" | "-v" => {
-                i += 1; // consumed but unapplied in v1 — solopt/trace lane
+                i += 1; // accepted but not applied yet; see the comment below
             }
             "-b" | "-c" | "-i" | "-h" | "-t" | "-u" | "-e" | "-a" | "-n" | "-g" | "-ign_chierr" => {
+                // Accepted for command-line compatibility but intentionally not
+                // applied yet. Do not read this as upstream feature parity.
             }
             _ => {
                 if !a.starts_with('-') {

@@ -1,6 +1,6 @@
 //! Embedded EGM96 geoid heights (1x1 deg grid). fidelity: mrtk_geoid.c geoidh_emb —
 //! bilinear interpolation over the 361x181 grid (lon x lat). egm96 file models and the
-//! gsi japan grid are not ported (v1 embedded only, matching upstream default).
+//! gsi japan grid are not ported; the embedded model matches upstream's default.
 static GEOID: &[u8] = include_bytes!("data/geoid_emb.bin");
 
 fn grid(i: usize, j: usize) -> f64 {

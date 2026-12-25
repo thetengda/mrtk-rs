@@ -1,6 +1,7 @@
-//! fidelity: utest_stream_bytes.c plus internal FTP-path regression coverage.
-//! Audit correction (2026-12-24): utest_stream_ftp_path.c is absent in current
-//! upstream MRTKLIB, so that portion is not official golden coverage.
+//! fidelity: upstream `develop @ b9bf8206` `utest_stream_bytes.c` plus the
+//! behavioral slice of `utest_stream_ftp_path.c`. The Rust API returns the
+//! decoded fields as a tuple, so C's optional-null-output case has no direct
+//! Rust equivalent here.
 
 use mrtk_stream::stream::{
     decodeftppath, strclose, strinit, stropen, strread, strsum, strsync, strwrite, tickget, Stream,

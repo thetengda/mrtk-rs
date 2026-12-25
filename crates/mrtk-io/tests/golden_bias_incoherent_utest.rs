@@ -1,8 +1,7 @@
 //! Internal Bias-SINEX robustness regression lane: healthy fingerprint lock,
 //! damaged-file rejection, per-reason skip accounting, structural rejection
-//! (-1). CLI lanes in mrtk-cli tests. Audit correction (2026-12-24):
-//! referenced utest_bias_incoherent.c is absent in current upstream MRTKLIB,
-//! so this is not official golden coverage.
+//! (-1). CLI lanes in mrtk-cli tests. This is the reader/fingerprint slice
+//! of upstream `develop @ b9bf8206` `tests/utest/utest_bias_incoherent.c`.
 //! (the `mrtk bias` subcommand lane is deferred with the bias-estimation CLI)
 
 use mrtk_io::bias_sinex::*;

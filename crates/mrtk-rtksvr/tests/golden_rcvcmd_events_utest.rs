@@ -1,7 +1,9 @@
-//! Regression tests for the internal rcvcmd lifecycle scaffold. Audit
-//! correction (2026-12-24): current upstream MRTKLIB has no
-//! utest_rcvcmd_events.c counterpart; these tests do not count as upstream
-//! golden coverage.
+//! Regression tests for the internal rcvcmd lifecycle scaffold. Upstream
+//! `develop @ b9bf8206` contains `tests/utest/utest_rcvcmd_events.c`; the
+//! earlier absence note came from the older `main @ 62f07aa` matrix. Only the
+//! base lifecycle and reader-exclusion slices are represented here; errbuf,
+//! holds, collector failure/bounds, and initialize/destroy edge cases remain
+//! unaligned.
 
 use mrtk_rtksvr::rcvcmd::*;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -30,7 +30,7 @@ fn spp_first_epochs_real() {
             continue;
         };
         if sys != NavSys::Gps {
-            continue; // v1 sanity: GPS only
+            continue; // this fixture sanity lane intentionally uses GPS only
         }
         let p = o.p[0];
         if p == 0.0 {

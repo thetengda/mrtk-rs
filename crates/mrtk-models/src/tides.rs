@@ -116,7 +116,7 @@ fn tide_solid(
 }
 
 /// solid earth tide displacement (m) in ecef. fidelity: tidedisp opt&1 path —
-/// erp/odisp unhandled bits are the caller's responsibility (v1: opt bit 1/8 only)
+/// erp/odisp unhandled bits are the caller's responsibility; this implementation handles opt bits 1/8
 pub fn tidedisp_solid(tutc: Gtime, rr: &[f64; 3], opt: i32, erpv: &[f64; 3]) -> [f64; 3] {
     let r = norm3_upstream(rr);
     if r <= 0.0 {

@@ -1,7 +1,6 @@
-//! Internal command/event lifecycle scaffold. Audit correction (2026-12-24):
-//! current upstream MRTKLIB has no apps/rtkrcv/rcvcmd.c counterpart, so this
-//! module must not be cited as upstream parity evidence. It is kept only as
-//! internal scaffolding until the real rtkrcv.c console lane is implemented.
+//! Partial Rust port of upstream `apps/rtkrcv/rcvcmd.c` command/event
+//! lifecycle machinery. The real TCP console and full rtkrcv command surface
+//! are not implemented, so this module is not yet upstream console parity.
 
 use crate::rcvevent::*;
 use crate::svr::RtkSvr;

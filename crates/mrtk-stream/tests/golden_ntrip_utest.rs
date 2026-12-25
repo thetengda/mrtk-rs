@@ -49,9 +49,9 @@ fn golden_ntrip_server_response() {
     check("HTTP/1.1 200 OK\r\n\r\n", 0, 1, NTRIP_VER_1, 2);
 }
 
-/// Internal request-classification regression lane (referenced
-/// utest_ntripc_request.c is absent in current upstream MRTKLIB): never leak
-/// credentials into the level-2 trace
+/// Behavioral port of upstream `develop @ b9bf8206`
+/// `tests/utest/utest_ntripc_request.c`: never leak credentials into the
+/// level-2 trace
 mod ntripc_request {
     use mrtk_stream::ntripc::{rsp_ntripc, Ntripc};
 
