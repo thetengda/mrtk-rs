@@ -9,6 +9,9 @@ use mrtk_rtcm::msm::{
     SNR_UNIT,
 };
 
+#[allow(clippy::approx_constant)]
+const SC2RAD: f64 = 3.1415926535898;
+
 pub const SBF_MAXSIG: i32 = 40;
 pub const SYS_GPS: i32 = 1;
 pub const SYS_GLO: i32 = 4;
@@ -1037,15 +1040,15 @@ fn decode_bdscnav1(raw: &mut Raw) -> i32 {
         ..Default::default()
     };
     eph.adot = r8(&b, 28);
-    eph.deln = r4(&b, 36) as f64 * std::f64::consts::PI;
-    eph.ndot = r4(&b, 40) as f64 * std::f64::consts::PI;
-    eph.m0 = r8(&b, 44) * std::f64::consts::PI;
+    eph.deln = r4(&b, 36) as f64 * SC2RAD;
+    eph.ndot = r4(&b, 40) as f64 * SC2RAD;
+    eph.m0 = r8(&b, 44) * SC2RAD;
     eph.e = r8(&b, 52);
-    eph.omg = r8(&b, 60) * std::f64::consts::PI;
-    eph.omg0 = r8(&b, 68) * std::f64::consts::PI;
-    eph.omgd = r4(&b, 76) as f64 * std::f64::consts::PI;
-    eph.i0 = r8(&b, 80) * std::f64::consts::PI;
-    eph.idot = r4(&b, 88) as f64 * std::f64::consts::PI;
+    eph.omg = r8(&b, 60) * SC2RAD;
+    eph.omg0 = r8(&b, 68) * SC2RAD;
+    eph.omgd = r4(&b, 76) as f64 * SC2RAD;
+    eph.i0 = r8(&b, 80) * SC2RAD;
+    eph.idot = r4(&b, 88) as f64 * SC2RAD;
     eph.cis = r4(&b, 92) as f64;
     eph.cic = r4(&b, 96) as f64;
     eph.crs = r4(&b, 100) as f64;
@@ -1362,21 +1365,21 @@ fn decode_gpsnav(raw: &mut Raw) -> i32 {
     eph.f1 = r4(&b, 40) as f64;
     eph.f0 = r4(&b, 44) as f64;
     eph.crs = r4(&b, 48) as f64;
-    eph.deln = r4(&b, 52) as f64 * std::f64::consts::PI;
-    eph.m0 = r8(&b, 56) * std::f64::consts::PI;
+    eph.deln = r4(&b, 52) as f64 * SC2RAD;
+    eph.m0 = r8(&b, 56) * SC2RAD;
     eph.cuc = r4(&b, 64) as f64;
     eph.e = r8(&b, 68);
     eph.cus = r4(&b, 76) as f64;
     eph.a = r8(&b, 80).powi(2);
     eph.toes = u4(&b, 88) as f64;
     eph.cic = r4(&b, 92) as f64;
-    eph.omg0 = r8(&b, 96) * std::f64::consts::PI;
+    eph.omg0 = r8(&b, 96) * SC2RAD;
     eph.cis = r4(&b, 104) as f64;
-    eph.i0 = r8(&b, 108) * std::f64::consts::PI;
+    eph.i0 = r8(&b, 108) * SC2RAD;
     eph.crc = r4(&b, 116) as f64;
-    eph.omg = r8(&b, 120) * std::f64::consts::PI;
-    eph.omgd = r4(&b, 128) as f64 * std::f64::consts::PI;
-    eph.idot = r4(&b, 132) as f64 * std::f64::consts::PI;
+    eph.omg = r8(&b, 120) * SC2RAD;
+    eph.omgd = r4(&b, 128) as f64 * SC2RAD;
+    eph.idot = r4(&b, 132) as f64 * SC2RAD;
     let now = mrtk_rtcm::ephdec::timeget();
     eph.week = mrtk_rtcm::ephdec::adjgpsweek(week, now);
     eph.toe = Gtime::gpst(
@@ -1541,14 +1544,14 @@ fn decode_galnav(raw: &mut Raw) -> i32 {
         (1 << 1) | (1 << 8)
     };
     eph.a = r8(&b, 16).powi(2);
-    eph.m0 = r8(&b, 24) * std::f64::consts::PI;
+    eph.m0 = r8(&b, 24) * SC2RAD;
     eph.e = r8(&b, 32);
-    eph.i0 = r8(&b, 40) * std::f64::consts::PI;
-    eph.omg = r8(&b, 48) * std::f64::consts::PI;
-    eph.omg0 = r8(&b, 56) * std::f64::consts::PI;
-    eph.omgd = r4(&b, 64) as f64 * std::f64::consts::PI;
-    eph.idot = r4(&b, 68) as f64 * std::f64::consts::PI;
-    eph.deln = r4(&b, 72) as f64 * std::f64::consts::PI;
+    eph.i0 = r8(&b, 40) * SC2RAD;
+    eph.omg = r8(&b, 48) * SC2RAD;
+    eph.omg0 = r8(&b, 56) * SC2RAD;
+    eph.omgd = r4(&b, 64) as f64 * SC2RAD;
+    eph.idot = r4(&b, 68) as f64 * SC2RAD;
+    eph.deln = r4(&b, 72) as f64 * SC2RAD;
     eph.cuc = r4(&b, 76) as f64;
     eph.cus = r4(&b, 80) as f64;
     eph.crc = r4(&b, 84) as f64;
@@ -1628,21 +1631,21 @@ fn decode_bdsnav(raw: &mut Raw) -> i32 {
     eph.f1 = r4(&b, 40) as f64;
     eph.f0 = r4(&b, 44) as f64;
     eph.crs = r4(&b, 48) as f64;
-    eph.deln = r4(&b, 52) as f64 * std::f64::consts::PI;
-    eph.m0 = r8(&b, 56) * std::f64::consts::PI;
+    eph.deln = r4(&b, 52) as f64 * SC2RAD;
+    eph.m0 = r8(&b, 56) * SC2RAD;
     eph.cuc = r4(&b, 64) as f64;
     eph.e = r8(&b, 68);
     eph.cus = r4(&b, 76) as f64;
     eph.a = r8(&b, 80).powi(2);
     eph.toes = u4(&b, 88) as f64;
     eph.cic = r4(&b, 92) as f64;
-    eph.omg0 = r8(&b, 96) * std::f64::consts::PI;
+    eph.omg0 = r8(&b, 96) * SC2RAD;
     eph.cis = r4(&b, 104) as f64;
-    eph.i0 = r8(&b, 108) * std::f64::consts::PI;
+    eph.i0 = r8(&b, 108) * SC2RAD;
     eph.crc = r4(&b, 116) as f64;
-    eph.omg = r8(&b, 120) * std::f64::consts::PI;
-    eph.omgd = r4(&b, 128) as f64 * std::f64::consts::PI;
-    eph.idot = r4(&b, 132) as f64 * std::f64::consts::PI;
+    eph.omg = r8(&b, 120) * SC2RAD;
+    eph.omgd = r4(&b, 128) as f64 * SC2RAD;
+    eph.idot = r4(&b, 132) as f64 * SC2RAD;
     let week = u2(&b, 12) as i32 - 1356; /* GPS week -> approx BDS week */
     let week_toc = adjust_wn14(week, u2(&b, 136) as i32);
     let week_toe = adjust_wn14(week, u2(&b, 138) as i32);
@@ -1689,21 +1692,21 @@ fn decode_qzssnav(raw: &mut Raw) -> i32 {
     eph.f1 = r4(&b, 40) as f64;
     eph.f0 = r4(&b, 44) as f64;
     eph.crs = r4(&b, 48) as f64;
-    eph.deln = r4(&b, 52) as f64 * std::f64::consts::PI;
-    eph.m0 = r8(&b, 56) * std::f64::consts::PI;
+    eph.deln = r4(&b, 52) as f64 * SC2RAD;
+    eph.m0 = r8(&b, 56) * SC2RAD;
     eph.cuc = r4(&b, 64) as f64;
     eph.e = r8(&b, 68);
     eph.cus = r4(&b, 76) as f64;
     eph.a = r8(&b, 80).powi(2);
     eph.toes = u4(&b, 88) as f64;
     eph.cic = r4(&b, 92) as f64;
-    eph.omg0 = r8(&b, 96) * std::f64::consts::PI;
+    eph.omg0 = r8(&b, 96) * SC2RAD;
     eph.cis = r4(&b, 104) as f64;
-    eph.i0 = r8(&b, 108) * std::f64::consts::PI;
+    eph.i0 = r8(&b, 108) * SC2RAD;
     eph.crc = r4(&b, 116) as f64;
-    eph.omg = r8(&b, 120) * std::f64::consts::PI;
-    eph.omgd = r4(&b, 128) as f64 * std::f64::consts::PI;
-    eph.idot = r4(&b, 132) as f64 * std::f64::consts::PI;
+    eph.omg = r8(&b, 120) * SC2RAD;
+    eph.omgd = r4(&b, 128) as f64 * SC2RAD;
+    eph.idot = r4(&b, 132) as f64 * SC2RAD;
     eph.week = adjust_wn10(week, u2(&b, 136) as i32);
     eph.toe = Gtime::gpst(adjust_wn10(week, u2(&b, 138) as i32), eph.toes);
     eph.toc = Gtime::gpst(eph.week, toc);

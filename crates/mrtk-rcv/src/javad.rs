@@ -6,7 +6,8 @@ use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
 
 pub const MAXRAWLEN: usize = 16384;
-const SC2RAD: f64 = std::f64::consts::PI;
+#[allow(clippy::approx_constant)]
+const SC2RAD: f64 = 3.1415926535898;
 const SYS_GPS: i32 = 1;
 
 fn is_txt(b: u8) -> bool {

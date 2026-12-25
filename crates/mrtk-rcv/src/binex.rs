@@ -8,7 +8,8 @@ use mrtk_core::time::Gtime;
 use mrtk_io::sig::satno;
 use mrtk_io::NavSys;
 
-const SC2RAD: f64 = std::f64::consts::PI;
+#[allow(clippy::approx_constant)]
+const SC2RAD: f64 = 3.1415926535898;
 
 fn u1(p: &[u8]) -> u32 {
     p[0] as u32

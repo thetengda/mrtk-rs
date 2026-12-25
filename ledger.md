@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## Receiver decoded-navigation SC2RAD literal fidelity sweep（12-25——task123落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_rcv_binex.c`/`mrtk_rcv_javad.c`/`mrtk_rcv_septentrio.c`/`mrtk_rcvraw.c` 均定义 `SC2RAD=3.1415926535898` truncated literal，而非 exact PI。
+- 实现内容：修正 BINEX decoded ephemeris、JAVAD decoded ephemeris、SBF decoded GPS/Galileo/BDS/QZSS navigation、shared Galileo F/NAV/I/NAV bit decoder中 semi-circle→radian conversions，全部使用 upstream truncated literal。SBF原先散落 exact `std::f64::consts::PI` direct multiplication，统一为 single crate constant，避免后续 drift。
+- oracle/证据：上游 source-level witness是各 receiver file line-local `SC2RAD` definition；此前 Crescent/LNAV oracle已证明 exact PI会造成 angular ephemeris末位 mismatch，truncated literal后 exact-match。本 sweep后既有 receiver/nav oracle regression全部保持 PASS，说明修正不破坏已闭合的显示精度 evidence；尚未新增 SBF/BINEX/JAVAD decoded-navigation angular-field high-precision oracle，因此本 entry证据级别是 upstream source parity + regression non-break，不声称新 oracle闭合。
+- upstream quirk/边界：`pppiono` 等 geodetic degree-radian常数不属于 IS-GPS semi-circle decode lane，未改动。clippy `approx_constant`在三个 constants处显式 allow，因为 upstream literal fidelity优先于 Rust canonical PI lint。
+- 验证：`cargo test -p mrtk-rcv -- --test-threads=4` 18 suites / 87 passed / 0 failed、`cargo test -p mrtk-nav -- --test-threads=4` 12 suites / 23 passed / 0 failed、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS；workspace `cargo test --workspace -- --test-threads=4` 176 suites / 604 passed / 0 failed / 20 ignored。
+
 ## Superstar II complete corpus measurement/ephemeris parity（12-25——task122落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_ss2.c`；upstream rcvraw corpus `ss2_20080517.log` 完整262144 bytes；upstream C harness在 b9bf/`NFREQ=5/NEXOBS=5` ABI。
 - 实现内容：为既有 SS2 frame machine/id20/id21/id22/id23/id67 lanes建立完整 corpus oracle。修正真实 fidelity defects：id23 SNR移除错误的额外1000除数；LLI counter difference恢复 C integer-promotion subtraction；observation slots1..NFREQ按 upstream清零避免 stale data；id20 UTC→GPST从固定18秒 simplification改为 core leap-second table；id22 LNAV week expansion从 identity改为 upstream `adjgpsweek` CPU-time语义。
