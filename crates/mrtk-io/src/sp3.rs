@@ -161,6 +161,67 @@ pub fn read_sp3_str(text: &str) -> Result<Vec<Peph>, MrtkError> {
     Ok(out)
 }
 
+/// fidelity: readsp3 wildcard/multi-file lane. Files are expath-expanded and
+/// filtered by the upstream extension substring test, read in expansion order,
+/// sorted by time with file order as tie order, then same-time satellite rows
+/// are combined unless opt bit 4 is set. Prediction filtering bits 1/2 are not
+/// part of this lane.
+pub fn read_sp3_pattern(pattern: &str, opt: i32) -> Vec<Peph> {
+    let mut rows = Vec::new();
+    for path in crate::ionex::expand_path(pattern) {
+        let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
+            continue;
+        };
+        let Some(dot) = name.rfind('.') else {
+            continue;
+        };
+        let ext = &name[dot..];
+        if !(ext.contains(".sp3")
+            || ext.contains(".SP3")
+            || ext.contains(".eph")
+            || ext.contains(".EPH"))
+        {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let Ok(mut file_rows) = read_sp3_str(&text) else {
+            continue;
+        };
+        rows.append(&mut file_rows);
+    }
+    rows.sort_by(|a, b| {
+        a.time
+            .sec
+            .cmp(&b.time.sec)
+            .then_with(|| a.time.frac.total_cmp(&b.time.frac))
+    });
+    if opt & 4 != 0 {
+        return rows;
+    }
+    let mut out: Vec<Peph> = Vec::new();
+    let mut slots = std::collections::HashMap::new();
+    let mut group_time: Option<Gtime> = None;
+    for row in rows {
+        let same_group = group_time
+            .as_ref()
+            .is_some_and(|t| row.time.timediff(t).abs() < 1e-9);
+        if !same_group {
+            slots.clear();
+            group_time = Some(row.time);
+        }
+        if let Some(index) = slots.get(&row.sat).copied() {
+            out[index] = row;
+        } else {
+            slots.insert(row.sat, out.len());
+            out.push(row);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

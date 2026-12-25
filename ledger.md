@@ -1,8 +1,15 @@
 # mrtk-rs execution ledger
 
+## SP3 wildcard combine（12-25——task159落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c readsp3/combpeph`。
+- 实现内容：`read_sp3_pattern`按upstream `expath`顺序展开wildcard，执行`.sp3/.SP3/.eph*/.EPH*`扩展名substring过滤，跨文件append后按time稳定排序；默认把同一time+sat的后文件记录覆写前文件记录，`opt&4`保留重复历元。
+- oracle/证据：两份`igs15904.sp3`副本中`b.sp3`仅首个PG04 x坐标偏移1km；upstream C oracle确认默认`ne=96`且position为后文件`-8.563044770000000e6`，`opt=4`时`ne=192`。Rust flat-row oracle确认合并后3072行、PG04首位置匹配，opt=4为6144行。TDD红证据为`read_sp3_pattern` unresolved import。
+- 边界：flat-row模型没有upstream每历元MAXSAT数组和file index字段；排序用稳定输入顺序复刻同format文件场景。upstream跨文件会继承首文件`bfact`且忽略后续`%f`（实现变量在循环外），当前Rust逐文件解析自己的`%f`；该异常仅影响base值不同的混合产品。prediction flag过滤bits1/2、upstream固定`ns`行数错位行为、SP3 covariance字段仍缺；nav-level消费者尚未统一调用此合并API。
+- 验证：`golden_sp3comb_utest` PASS、`cargo test -p mrtk-io` 24 suites / 54 passed / 0 failed、io lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## FCB time-window aggregation（12-25——task158落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_fcb.c udfcb_sat`。
-- 实现内容：`FcbOsb`复刻upstream satellite phase-bias子集形状，`udfcbf_sat`语义由纯函数`udfcb_sat(rows,gt,mode)`提供：先清空slot，`mode=0`只选`t0<=gt<=t1`，`mode=1`全选，重复匹配递增ret且后者覆写前者。
+- 实现内容：`FcbOsb`复刻upstream satellite phase-bias子集形状，`udfcb_sat`语义由纯函数`udfcb_sat(rows,gt,mode)`提供：先清空slot，`mode=0`只选`t0<=gt<=t1`，`mode=1`全选，重复匹配递增ret且后者覆写前者。
 - oracle/证据：synthetic FCB upstream C oracle确认当前窗45条、过期窗mode0为0、过期窗mode1为45，且当前窗G01/L1C值`1.902936727983649e-2`。TDD红证据为`udfcb_sat` unresolved import。
 - 边界：该函数仍只作用于reader返回的纯数据Vec，不接入nav/osb consumer或PPP/RTK correction chain；station/system code bias、UD bias slope等`osb_t`其他成员不在此子集。
 - 验证：`golden_fcb_utest` 4/4 PASS、`cargo test -p mrtk-io` 23 suites / 53 passed / 0 failed、io lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
