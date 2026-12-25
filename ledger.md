@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## precise ephemeris/clock variance fidelity（12-25——task154落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_peph.c pephpos/pephclk` + `igs15904.sp3/clk` upstream C oracle。
+- 实现内容：修正embedded SP3 clock variance：endpoint分支std乘CLIGHT并加extrapolation；interior分支选择较近端点并加extrapolation，同时保留upstream只在interior漏乘CLIGHT的量纲不一致缺陷。修正RINEX CLK `pephclk` interior分支std端点选择与extrapolation；CLK转Peph-like rows时std保持秒，不再错误除以CLIGHT。
+- oracle/证据：sat4在0/1/450/899.999/900s五个witness上，position、relativity-corrected clock与total variance均匹配upstream C oracle；embedded oracle含450s large-variance case `0.2026337596865897`，CLK override oracle含450s `0.0243718223193234`。TDD红证据：embedded off0 var `1.3475967e-4` vs upstream `1.7905522e-4`；CLK off1 var `1.7905043e-4` vs upstream `1.9351011e-4`。
+- 边界：Rust仍把`pephpos/pephclk/relativistic correction/velocity finite difference`分散在driver中，未形成单一`peph2pos` API；satellite APC opt、peph status/gap细化、nav-level multi-file combination未闭合。embedded interior漏乘CLIGHT是upstream defect而非Rust修正，必须保留直到明确选择偏离。
+- 验证：`golden_preceph_utest` 8/8 PASS、`cargo test -p mrtk-nav` 12 suites / 23 passed / 0 failed、`cargo test -p mrtk-post` 4 suites / 8 passed / 0 failed、`cargo test -p mrtk-ppp` 11 suites / 58 passed / 0 failed、`cargo clippy -p mrtk-nav --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## SP3 velocity rows（12-25——task153落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readsp3b` type-V velocity lane。
 - 实现内容：`Peph`新增 `vel[4]/vst[4]`；`V`行不再被丢弃，匹配同epoch/sat的flat position row后按upstream scaling写入速度（dm/s→m/s）、clock rate与velocity std。CLK合成的Peph-like rows显式填零。

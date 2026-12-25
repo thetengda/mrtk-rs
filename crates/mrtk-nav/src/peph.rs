@@ -103,33 +103,46 @@ pub fn pephpos(time: Gtime, ephems: &[Peph]) -> Option<([f64; 3], f64, f64, f64)
     }
     let vare = s3 * s3;
     // clock interpolation linear (fidelity: embedded clock branch in pephpos)
-    let mut varc = 0.0;
-    let dts = pephclk_lin(time, ephems, index, &mut varc);
-    dts.map(|d| (rs, d, vare, varc))
+    let (dts, varc) = pephclk_lin(time, ephems, index);
+    Some((rs, dts, vare, varc))
 }
 
-/// linear clock interpolation from SP3 embedded clocks. fidelity: pephclk linear part
-fn pephclk_lin(time: Gtime, ephems: &[Peph], index: usize, varc: &mut f64) -> Option<f64> {
+/// linear clock interpolation from SP3 embedded clocks. fidelity: pephpos clock
+/// branch, including the upstream unit inconsistency that the interior branch
+/// does not multiply clock std by CLIGHT while endpoint branches do.
+fn pephclk_lin(time: Gtime, ephems: &[Peph], index: usize) -> (f64, f64) {
     let t0 = tdiff(time, ephems[index].time);
     let t1 = if index + 1 < ephems.len() {
         tdiff(time, ephems[index + 1].time)
     } else {
-        return None;
+        0.0
     };
-    let c0 = ephems[index].clock;
-    let c1 = ephems[index + 1].clock;
+    let c0 = ephems[index].clock.unwrap_or(0.0);
+    let c1 = ephems
+        .get(index + 1)
+        .and_then(|row| row.clock)
+        .unwrap_or(0.0);
+    let mut dts = 0.0;
+    let mut std = 0.0;
     if t0 <= 0.0 {
-        let c = c0?;
-        *varc = (ephems[index].std[3] as f64).powi(2);
-        Some(c)
+        dts = c0;
+        if dts != 0.0 {
+            std = ephems[index].std[3] as f64 * CLIGHT - EXTERR_CLK * t0;
+        }
     } else if t1 >= 0.0 {
-        let c = c1?;
-        Some(c)
-    } else if let (Some(cc0), Some(cc1)) = (c0, c1) {
-        Some((t1 * cc0 - t0 * cc1) / (t1 - t0))
-    } else {
-        None
+        dts = c1;
+        if dts != 0.0 {
+            std = ephems[index + 1].std[3] as f64 * CLIGHT + EXTERR_CLK * t1;
+        }
+    } else if c0 != 0.0 && c1 != 0.0 {
+        dts = (c1 * t0 - c0 * t1) / (t0 - t1);
+        let i = if t0 < -t1 { 0 } else { 1 };
+        let ti = if i == 0 { t0 } else { t1 };
+        /* fidelity: upstream omits CLIGHT only in this interior branch. This is
+        a dimensionally inconsistent upstream defect, retained for oracle parity. */
+        std = ephems[index + i].std[3] as f64 + EXTERR_CLK * ti.abs();
     }
+    (dts, std * std)
 }
 
 /// precise clock from RINEX CLK records (takes priority over SP3 clocks upstream).
@@ -174,9 +187,11 @@ pub fn pephclk(
         std = pclks[index + 1].std[3] as f64 * CLIGHT + EXTERR_CLK * t1;
     } else {
         match (c0, c1) {
-            (Some(cc0), Some(cc1)) => {
+            (Some(cc0), Some(cc1)) if cc0 != 0.0 && cc1 != 0.0 => {
                 dts = (t1 * cc0 - t0 * cc1) / (t1 - t0);
-                std = pclks[index].std[3] as f64 * CLIGHT;
+                let i = if t0 < -t1 { 0 } else { 1 };
+                let ti = if i == 0 { t0 } else { t1 };
+                std = pclks[index + i].std[3] as f64 * CLIGHT + EXTERR_CLK * ti.abs();
             }
             _ => return None,
         }

@@ -119,7 +119,7 @@ fn main() {
             sat: c.sat,
             pos: [0.0; 3],
             clock: Some(c.clock),
-            std: [0.0, 0.0, 0.0, (c.std / mrtk_core::coord::CLIGHT) as f32],
+            std: [0.0, 0.0, 0.0, c.std as f32],
             vel: [0.0; 4],
             vst: [0.0; 4],
         });

@@ -200,3 +200,165 @@ fn sp3_velocity_rows_match_b9bf_oracle() {
         );
     }
 }
+
+#[test]
+fn pephpos_positions_clock_and_variance_match_b9bf_oracle() {
+    use mrtk_core::coord::CLIGHT;
+    use mrtk_nav::peph::pephpos;
+    let peph = read_sp3(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.sp3")
+            .as_path(),
+    )
+    .unwrap();
+    let mut sat4: Vec<_> = peph.iter().copied().filter(|p| p.sat == 4).collect();
+    sat4.sort_by_key(|p| (p.time.sec, (p.time.frac * 1e9) as i64));
+    let t0 = sat4[0].time;
+    let cases = [
+        (
+            0.0,
+            [-8.564044770000000e6, -1.8176750564e7, -1.7362471382e7],
+            1.152702838843585e-4,
+            1.790552174111277e-4,
+        ),
+        (
+            1.0,
+            [
+                -8.563295603458315e6,
+                -1.817882272931559e7,
+                -1.736061757628402e7,
+            ],
+            1.152702920549031e-4,
+            1.347596700517379e-4,
+        ),
+        (
+            450.0,
+            [
+                -8.243390036165461e6,
+                -1.909006289915137e7,
+                -1.649151121548845e7,
+            ],
+            1.152739128488335e-4,
+            2.026337596865897e-1,
+        ),
+        (
+            899.999,
+            [
+                -7.954606992761331e6,
+                -1.996150571373285e7,
+                -1.554936327090130e7,
+            ],
+            1.152774531290817e-4,
+            1.337596710068757e-4,
+        ),
+        (
+            900.0,
+            [
+                -7.954606385000000e6,
+                -1.996150760000000e7,
+                -1.554936110100000e7,
+            ],
+            1.152774531346814e-4,
+            1.642718771720347e-4,
+        ),
+    ];
+    for (off, ers, edts, evar) in cases {
+        let t = t0.timeadd(off);
+        let (r, d, vare, varc) = pephpos(t, &sat4).unwrap();
+        let (_, d2, ..) = pephpos(t.timeadd(1e-3), &sat4).unwrap();
+        let (r2, ..) = {
+            let out = pephpos(t.timeadd(1e-3), &sat4).unwrap();
+            (out.0, out.1, out.2, out.3)
+        };
+        let vel = [
+            (r2[0] - r[0]) / 1e-3,
+            (r2[1] - r[1]) / 1e-3,
+            (r2[2] - r[2]) / 1e-3,
+        ];
+        let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
+        let dcorr = d - relcorr;
+        for i in 0..3 {
+            assert!(
+                (r[i] - ers[i]).abs() < 2e-5,
+                "off{off} rs{i} {} vs {}",
+                r[i],
+                ers[i]
+            );
+        }
+        assert!(
+            (dcorr - edts).abs() < 2e-10,
+            "off{off} dts {dcorr} vs {edts}"
+        );
+        assert!(
+            (vare + varc - evar).abs() < 1e-10,
+            "off{off} var {} vs {evar}",
+            vare + varc
+        );
+        let _ = d2;
+    }
+}
+
+#[test]
+fn pephclk_override_and_variance_match_b9bf_oracle() {
+    use mrtk_core::coord::CLIGHT;
+    use mrtk_nav::peph::{pephclk, pephpos, Peph};
+    let peph = read_sp3(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.sp3")
+            .as_path(),
+    )
+    .unwrap();
+    let clk = read_clk(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/igs15904.clk")
+            .as_path(),
+    )
+    .unwrap();
+    let mut sat4: Vec<_> = peph.iter().copied().filter(|p| p.sat == 4).collect();
+    sat4.sort_by_key(|p| (p.time.sec, (p.time.frac * 1e9) as i64));
+    let mut clk4: Vec<Peph> = clk
+        .iter()
+        .filter(|c| c.sat == 4)
+        .map(|c| Peph {
+            time: c.time,
+            sat: c.sat,
+            pos: [0.0; 3],
+            clock: Some(c.clock),
+            std: [0.0, 0.0, 0.0, c.std as f32],
+            vel: [0.0; 4],
+            vst: [0.0; 4],
+        })
+        .collect();
+    clk4.sort_by_key(|p| (p.time.sec, (p.time.frac * 1e9) as i64));
+    let t0 = sat4[0].time;
+    let cases = [
+        (0.0, 1.152702834155585e-4, 1.790504294200204e-4),
+        (1.0, 1.152702919371924e-4, 1.935101113498702e-4),
+        (450.0, 1.152739855874335e-4, 2.437182231932340e-2),
+        (899.999, 1.152774534888159e-4, 1.647980512323853e-4),
+        (900.0, 1.152774534942814e-4, 1.647869098123207e-4),
+    ];
+    for (off, edts, evar) in cases {
+        let t = t0.timeadd(off);
+        let (r, _d, vare, _embedded) = pephpos(t, &sat4).unwrap();
+        let (dclk, varc) = pephclk(t, &clk4, 0.0).unwrap();
+        let out2 = pephpos(t.timeadd(1e-3), &sat4).unwrap();
+        let r2 = out2.0;
+        let vel = [
+            (r2[0] - r[0]) / 1e-3,
+            (r2[1] - r[1]) / 1e-3,
+            (r2[2] - r[2]) / 1e-3,
+        ];
+        let relcorr = 2.0 * (r[0] * vel[0] + r[1] * vel[1] + r[2] * vel[2]) / (CLIGHT * CLIGHT);
+        let dcorr = dclk - relcorr;
+        assert!(
+            (dcorr - edts).abs() < 2e-10,
+            "off{off} dts {dcorr} vs {edts}"
+        );
+        assert!(
+            (vare + varc - evar).abs() < 1e-10,
+            "off{off} var {} vs {evar}",
+            vare + varc
+        );
+    }
+}

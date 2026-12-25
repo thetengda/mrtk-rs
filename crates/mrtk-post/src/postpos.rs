@@ -474,7 +474,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
             sat: c.sat,
             pos: [0.0; 3],
             clock: Some(c.clock),
-            std: [0.0, 0.0, 0.0, (c.std / CLIGHT) as f32],
+            std: [0.0, 0.0, 0.0, c.std as f32],
             vel: [0.0; 4],
             vst: [0.0; 4],
         });
