@@ -191,9 +191,15 @@ pub fn pephclk(
     let dts;
     if t0 <= 0.0 {
         dts = c0?;
+        if dts == 0.0 {
+            return None;
+        }
         std = pclks[index].std[3] as f64 * CLIGHT - EXTERR_CLK * t0;
     } else if t1 >= 0.0 {
         dts = c1?;
+        if dts == 0.0 {
+            return None;
+        }
         std = pclks[index + 1].std[3] as f64 * CLIGHT + EXTERR_CLK * t1;
     } else {
         if step.is_finite() && tdiff(pclks[index + 1].time, pclks[index].time) > step * 1.5 + 1e-6 {

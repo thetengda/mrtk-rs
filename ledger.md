@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## precise CLK endpoint zero outage（12-25——task167落地）
+- upstream 语义/基线：`develop @ b9bf8206` `pephclk` endpoint branches先赋值再检查`if ((dts[0]=c[k])==0.0) return 0`；精确endpoint上的数值0 clock是outage，不是合法零钟差。
+- 实现内容：Rust `pephclk`两个endpoint分支补充zero rejection；interior已有nonzero gate，sentinel/missing row行为不变。
+- oracle/证据：upstream C 12-epoch synthetic nav中G04第一历元pclk=0、后续1e-4：`peph2pos(t0)=0`、`peph2pos(t1)=1`；Rust direct endpoint golden同语义。测试先因左端点被接受而红，修后绿。
+- 边界：这只修正endpoint zero；flat-row missing satellite与普通数值zero在upstream arrays中本来不可区分。CLK irregular native spacing仍无法用flat rows精确区分。
+- 验证：red-first endpoint accepted→green；`cargo test -p mrtk-nav` 13 suites / 24 passed / 0 failed；`cargo test -p mrtk-io/post/ppp`均PASS；nav lib clippy `-D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## SP3 cross-file bfact/tsys state（12-25——task166落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readsp3`把`bfact`/`tsys`声明在expanded-file loop之外；`readsp3h`只在`bfact[0]==0`时接受`%f`，因此第一个非零`%f`对同一`readsp3`调用内的全部后续文件生效，缺`%c`文件继承前一时间系统。
 - 实现内容：`read_sp3_pattern`在expanded-file loop外维护parser state，单文件`read_sp3*`仍使用fresh state。
