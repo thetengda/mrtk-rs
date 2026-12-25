@@ -44,6 +44,20 @@ impl Mat {
     }
 }
 
+/// dot product with upstream reverse accumulation order. fidelity: mrtk_mat.c dot
+pub fn dot(a: &[f64], b: &[f64], n: usize) -> f64 {
+    let mut c = 0.0;
+    for i in (0..n).rev() {
+        c += a[i] * b[i];
+    }
+    c
+}
+
+/// Euclidean norm. fidelity: mrtk_mat.c norm
+pub fn norm(a: &[f64], n: usize) -> f64 {
+    dot(a, a, n).sqrt()
+}
+
 /// C = alpha*op(A)*op(B) + beta*C where op is N (none) or T (transpose).
 /// fidelity: matmul embedded variant — same accumulation order as the C loops.
 /// The arity is upstream's BLAS-shaped signature, kept 1:1 for port fidelity.
@@ -195,6 +209,96 @@ pub fn matinv(a: &mut Mat) -> Result<(), MrtkError> {
         lubksb(&lu, n, &indx, &mut col);
         for i in 0..n {
             a.data[i + j * n] = col[i];
+        }
+    }
+    Ok(())
+}
+
+fn matinv_slice(a: &mut [f64], n: usize) -> bool {
+    let mut mat = Mat::from_col_major(n, n, a.to_vec());
+    if matinv(&mut mat).is_err() {
+        return false;
+    }
+    a.copy_from_slice(&mat.data);
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn filter_active(
+    x: &[f64],
+    p: &[f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    n: usize,
+    m: usize,
+    xp: &mut [f64],
+    pp: &mut [f64],
+) -> bool {
+    let mut f = vec![0.0; n * m];
+    let mut q = r.to_vec();
+    let mut k = vec![0.0; n * m];
+    let mut a = vec![0.0; n * n];
+    for i in 0..n {
+        a[i + i * n] = 1.0;
+    }
+    let mut ap = vec![0.0; n * n];
+    xp.copy_from_slice(x);
+    matmul("NN", n, m, n, 1.0, p, h, 0.0, &mut f);
+    matmul("TN", m, m, n, 1.0, h, &f, 1.0, &mut q);
+    if !matinv_slice(&mut q, m) {
+        return false;
+    }
+    matmul("NN", n, m, m, 1.0, &f, &q, 0.0, &mut k);
+    matmul("NN", n, 1, m, 1.0, &k, v, 1.0, xp);
+    matmul("NT", n, n, m, -1.0, &k, h, 1.0, &mut a);
+    matmul("NN", n, n, n, 1.0, &a, p, 0.0, &mut ap);
+    matmul("NT", n, n, n, 1.0, &ap, &a, 0.0, pp);
+    matmul("NN", n, m, m, 1.0, &k, r, 0.0, &mut f);
+    matmul("NT", n, n, m, 1.0, &f, &k, 1.0, pp);
+    true
+}
+
+/// Joseph-form Kalman measurement update over states whose x and variance are
+/// nonzero. fidelity: mrtk_mat.c filter/filter_ — failed inversion commits no
+/// posterior state or covariance; inactive rows/columns are untouched.
+pub fn filter(
+    x: &mut [f64],
+    p: &mut [f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    n: usize,
+    m: usize,
+) -> Result<(), MrtkError> {
+    let ix: Vec<usize> = (0..n)
+        .filter(|&i| x[i] != 0.0 && p[i + i * n] > 0.0)
+        .collect();
+    let k = ix.len();
+    if k == 0 {
+        return Err(MrtkError::SingularMatrix);
+    }
+    let mut xa = vec![0.0; k];
+    let mut xpa = vec![0.0; k];
+    let mut pa = vec![0.0; k * k];
+    let mut ppa = vec![0.0; k * k];
+    let mut ha = vec![0.0; k * m];
+    for (i, &ii) in ix.iter().enumerate() {
+        xa[i] = x[ii];
+        for (j, &jj) in ix.iter().enumerate() {
+            pa[i + j * k] = p[ii + jj * n];
+        }
+        for j in 0..m {
+            ha[i + j * k] = h[ii + j * n];
+        }
+    }
+    if !filter_active(&xa, &pa, &ha, v, r, k, m, &mut xpa, &mut ppa) {
+        return Err(MrtkError::SingularMatrix);
+    }
+    for (i, &ii) in ix.iter().enumerate() {
+        x[ii] = xpa[i];
+        for (j, &jj) in ix.iter().enumerate() {
+            p[ii + jj * n] = ppa[i + j * k];
         }
     }
     Ok(())

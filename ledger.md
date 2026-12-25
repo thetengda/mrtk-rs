@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## core matrix dot/filter completion lane（12-25——task144落地）
+- upstream 语义/基线：`develop @ b9bf8206` `tests/utest/t_matrix.c` + `src/core/mrtk_mat.c` embedded non-LAPACK matrix lane。
+- 实现内容：新增 `core::linalg::dot/norm`（dot按 upstream reverse accumulation）、`filter/filter_active` Joseph update：active-state compaction（x非零且P对角为正）、`P H`、`H'P H+R`、inverse失败零提交、inactive row/col原样保留、Joseph `(I-KH')P(I-KH')'+KRK'`。移植 upstream utest2/7/8/9逐断言；既有utest3/4/5保持通过。
+- oracle/证据：upstream测试向量数值判据全PASS。TDD红证据为 `core::linalg::filter` unresolved import。`utest9` correlated/nondiagonal-R/inactive-state case验证了上游“失败后不散布未初始化 posterior covariance”的语义。
+- 边界：utest1/6主要是 C allocation/matcpy ownership plumbing，safe Rust Vec/slice无一一同构对象，未逐字移植；LSV/QR以外的 LAPACK-backed filter duplicates尚未统一改用 core filter，避免无证据 numerics churn。`smoother`仍未实现。
+- 验证：`golden_matrix_utest` 7/7 PASS、`cargo test -p mrtk-core` 8 suites / 46 passed / 0 failed、`cargo clippy -p mrtk-core --lib -- -D warnings` PASS、`cargo check --workspace` PASS、`cargo fmt --all --check` PASS。
+
 ## ERP postpos/PPP tide-consumer lane（12-25——task143落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos` 的 `file-eopfile`/`readerp` 与 `mrtk_ppp.c` 的 `tidedisp(...,&nav->erp,...)`；`tidecorr==1` solid-only，其他非零值 solid+OTL+pole。
 - 实现内容：`postpos` API补上 `FilOpt` 参数并读取 `file-eopfile`；CLI改用 config中的 `sys.filopt`；`Inputs/Ppp`携带 ERP table；PPP tide displacement改用 `tidedisp_erp`；补齐先前被bool扁平化丢失的 `tidecorr` integer mode。无ERP文件时仍走上游非空 `nav->erp` object语义的 zero-erpv/mean-pole lane。

@@ -1,6 +1,7 @@
 //! fidelity: tests/utest/t_matrix.c — upstream matrix/lsq test vectors, exact numeric parity.
-//! utest1/2/6 are C memory-management trivia, not applicable to Rust.
-use mrtk_core::linalg::{matinv, matmul, Mat};
+//! utest1/6 exercise C allocation/matcpy plumbing rather than numerical behavior;
+//! those ownership semantics are not applicable to safe Rust slices/Vecs.
+use mrtk_core::linalg::{dot, filter, matinv, matmul, norm, Mat};
 
 static A: [f64; 6] = [
     0.935469699107605,
@@ -38,6 +39,19 @@ static INVB: [f64; 4] = [
     -0.0603092514252338,
     4.97312316323555,
 ];
+
+#[test]
+fn utest2_dot_norm() {
+    let a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let b = [7.0, 8.0, 9.0, 1.4, 1.6, 7.8];
+    assert_eq!(dot(&a, &b, 0), 0.0);
+    let d: f64 = (0..6).map(|i| a[i] * b[i]).sum();
+    assert!((dot(&a, &b, 6) - d).abs() < 1e-14);
+    let da: f64 = (0..6).map(|i| a[i] * a[i]).sum::<f64>().sqrt();
+    let db: f64 = (0..6).map(|i| b[i] * b[i]).sum::<f64>().sqrt();
+    assert!((norm(&a, 6) - da).abs() < 1e-14);
+    assert!((norm(&b, 6) - db).abs() < 1e-14);
+}
 
 #[test]
 fn utest3_matmul() {
@@ -141,5 +155,68 @@ fn utest5_lsq() {
             x += qm.get(i, j) * hy[j];
         }
         assert!((x - XS[i]).abs() < 1e-7, "x[{}] {} vs {}", i, x, XS[i]);
+    }
+}
+
+#[test]
+fn utest7_failed_filter_preserves_inputs() {
+    let x0 = [2.0, 0.0];
+    let p0 = [4.0, 0.5, 0.5, 9.0];
+    let mut x = x0;
+    let mut p = p0;
+    assert!(filter(&mut x, &mut p, &[0.0, 0.0], &[2.0], &[0.0], 2, 1).is_err());
+    assert_eq!(x, x0);
+    assert_eq!(p, p0);
+    assert!(filter(&mut x, &mut p, &[1.0, 0.0], &[2.0], &[1.0], 2, 1).is_ok());
+    assert!((x[0] - 3.6).abs() <= 1e-14);
+    assert!((p[0] - 0.8).abs() <= 1e-14);
+    assert_eq!(x[1], x0[1]);
+    assert_eq!(p[1], p0[1]);
+    assert_eq!(p[2], p0[2]);
+    assert_eq!(p[3], p0[3]);
+}
+
+#[test]
+fn utest8_near_noiseless_filter_keeps_joseph_variance() {
+    let mut x = [1.0];
+    let mut p = [1.0];
+    assert!(filter(&mut x, &mut p, &[1.0], &[0.0], &[1e-20], 1, 1).is_ok());
+    assert_eq!(x[0], 1.0);
+    assert!((p[0] - 1e-20).abs() <= 1e-26);
+}
+
+#[test]
+fn utest9_correlated_filter_with_inactive_state() {
+    let mut x = [1.0, -2.0, 3.0, 0.0];
+    let mut p = [
+        4.0, 1.0, 0.5, 0.3, 1.0, 9.0, -2.0, 0.2, 0.5, -2.0, 16.0, -0.1, 0.3, 0.2, -0.1, 2.0,
+    ];
+    let p0 = p;
+    let h = [1.0, 2.0, -1.0, 0.5, 0.0, -1.0, 3.0, -1.0];
+    let v = [0.5, -0.75];
+    let r = [0.25, 0.1, 0.1, 0.5];
+    let xs = [1.0253301979166991, -1.8656594166632992, 2.7949907937287524];
+    let ps = [
+        2.8685378659065406,
+        -1.6720619457197832,
+        -0.53454760787190592,
+        -1.6720619457197832,
+        1.1055576451425393,
+        0.4070487813217864,
+        -0.53454760787190592,
+        0.4070487813217864,
+        0.20347361887798504,
+    ];
+    assert!(filter(&mut x, &mut p, &h, &v, &r, 4, 2).is_ok());
+    for i in 0..3 {
+        assert!((x[i] - xs[i]).abs() < 1e-12, "x{i}");
+        for j in 0..3 {
+            assert!((p[i + j * 4] - ps[i + j * 3]).abs() < 1e-12, "p{i},{j}");
+        }
+    }
+    assert_eq!(x[3], 0.0);
+    for i in 0..4 {
+        assert_eq!(p[i + 3 * 4], p0[i + 3 * 4]);
+        assert_eq!(p[3 + i * 4], p0[3 + i * 4]);
     }
 }

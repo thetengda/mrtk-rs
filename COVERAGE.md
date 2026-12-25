@@ -20,7 +20,7 @@
 
 | upstream 类别 | 数量 | 当前状态 | 摘要 |
 |---|---:|---|---|
-| `utest_*` | 114 | 🟡 | 许多名称有 grouped/partial lane，但尚未做逐 `utestN`/逐断言一对一审计。`rcvcmd_events` 仅 base/reader-exclusion 切片；errbuf/holds/collector/edge cases 未对齐。`t_time` upstream utest1-11 assertions已闭合；`t_ionex` interpolation/error-path/wildcard/DCB dense oracle已闭合。 |
+| `utest_*` | 114 | 🟡 | 许多名称有 grouped/partial lane，但尚未做逐 `utestN`/逐断言一对一审计。`rcvcmd_events` 仅 base/reader-exclusion 切片；errbuf/holds/collector/edge cases 未对齐。`t_time` upstream utest1-11 assertions已闭合；`t_matrix` upstream numerical utest2-5/7-9 assertions已闭合（utest1/6为C allocation/copy plumbing）；`t_ionex` interpolation/error-path/wildcard/DCB dense oracle已闭合。 |
 | `claslib_ppp_rtk*` | 44 | 🟡 | 主干与多变体已有证据：base、30s、alpha、qzs_ar_off、regularly、snrmask、st12、022Q/157U 有 PASS 记录；sf、f9p 垂直、l1cl5 稳态、bnx 双链互差、2023/ma10p、post 2ch/l6mrg 未闭合。 |
 | `claslib_vrs_rtk*` | 38 | 🟡 | 消费侧 baseline 强：skip-90 RMS 0.048、fixed 3575/3580、fix delta -0.11% 的记录在案；但变体矩阵、完整生成侧和 upstream 全矩阵未闭合。 |
 | `claslib_ssr2obs/ssr2osr*` | 11 | 🔴 | 生成侧主体未移植；当前消费侧使用 upstream artifact，不能 self-generate/self-verify。 |
