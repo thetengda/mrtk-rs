@@ -7190,3 +7190,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 残余 deep-water 更新：rt lane fix-rate drop -11.00%（gate -5%）仍未闭合——rms3d 已入门，差距集中在 fix 率；候选方向 correction-vintage/到达时序与 upstream replay 自身 wall-clock 非确定性（upstream x1 vs x10 自身亦有差）。已采收 upstream REPLAY stat oracle（/tmp/upstrt/oracle.stat，含 GLO 使用的真值对照）备用——比 post twin 更正确的 realtime 对照面，oracle 切换登记为独立 harness 改进项。
 - micro-gap 登记：GLONASS UTC 参数（utc_glo tau_C/tau_GPS）decode 已出但未入 nav——upstream 消费面仅限 RINEX output writing，positioning 不用，不影响定位 fidelity。
 - **fix-rate 残余的 oracle-artifact 定量**（同宿主对照）：upstream realtime replay 在本 VM 两次独立运行 Q1 68.99%/69.10%（provenance 文档值 82.5% 是 8-core Mac 测量；官方注释明示 replay 在 loaded host 掉历元/失 fix）；rust 修后 72.72% **已高于同宿主 upstream replay**。upstream 官方 rtkrcv_rt_check 的 --max-fix-drop 5 门按 fast-host 校准，本 VM 上 upstream 自己亦会 fail（-14.6pt）。结论：rt lane position 残余不再是 rust 缺陷主导，正确对照面应切换为同宿主 upstream-replay oracle（已采 /tmp/upstrt/oracle.{pos,stat}，备用入库登记为 harness 改进项）。
+### 2026-12-25 task99 范围校正（计划再审）
+
+- `.stat` 残余三项的真实成本结构：PPP dynamics `$VELACC` 需要 PPP engine 9-state dynamics 状态布局（非输出格式工作）；TROPOPT_ESTG `$TRPG` 需要 NT=3 梯度状态；RTK-mode `rtkoutstat` 需要完整 realtime RTK relative-positioning engine。现有全部 integration lanes 均为 no-dynamics NT=1 PPP 族——已核实 has/malib 两方 upstream oracle 均零 `$VELACC`/`$TRPG` 行——即该工作对当前任何 lane 零验收价值。`SOLF_STAT` 为小众输出格式。结论：task99 降级为 engine-feature-blocked 积压项（PPP dynamics engine / RTK engine 落地后自然解锁），不再占据队列前排；队列重排向 deep-water 定罪（l6gap convergence、empty_epoch RAIM numeric、rt fix-rate residual、B2B consumption）倾斜。
+### 2026-12-25 l6gap convergence-timing deep-water 主体消解——GLORawCA 连锁治愈
+
+- task100 开案即获决定性证据：GLORawCA(4026) 移植后复跑两变体——first_fix **83.0s→14.0s**（upstream 5.0s）、fix_rate **0.9837 vs upstream 0.9838**、max_herr 0.042 vs 0.052、misfix 0、max_gap 2.0——全部 official 行为判据 PASS 且精度面与 upstream oracle 实质对齐。"~80s of Float" 签名真凶并非 #389 gap-bridge lifecycle（restore_outc 早已移植），而是 GLONASS 星历缺失导致的可用星几何/AR 候选集贫乏：mosaic-G5 流同样只以 raw-string 帧下发 GLONASS 星历。
+- 残余：14s vs 5s 的 9 秒差——correction-availability/lock-counting startup timing 量级，与 wall-clock correction-vintage 类同族，不再作为独立 deep-water 登记；如后续 oracle 证明 upstream 在同宿主亦 5s 级可复现再开案。
