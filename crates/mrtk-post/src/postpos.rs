@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const MAXPRCDAYS: f64 = 30.0;
+const INPUT_DTTOL: f64 = 0.025; // default non-OBS_100HZ DTTOL
 
 fn unpack_obscode(packed: u16) -> u8 {
     if packed == 0 {
@@ -321,6 +322,15 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str, rnxopt: &[String; 2]) -> 
     })
 }
 
+fn screent_input(time: Gtime, ts: Gtime, te: Gtime, tint: f64) -> bool {
+    // fidelity: screent with the default (non-OBS_100HZ) DTTOL=0.025 s.
+    const DTTOL: f64 = INPUT_DTTOL;
+    let (_, tow) = time.time2gpst();
+    (tint <= 0.0 || (tow + DTTOL) % tint <= DTTOL * 2.0)
+        && (ts.sec == 0 || time.timediff(&ts) >= -DTTOL)
+        && (te.sec == 0 || time.timediff(&te) < DTTOL)
+}
+
 fn input_navsys_allows(sys: NavSys, sat: i32, navsys: u32) -> bool {
     // fidelity: upstream input filtering is exactly `(satsys(sat) & navsys)`.
     // MRTKLIB's dynamic satsys reports BDS-2 as SYS_BD2 rather than SYS_CMP.
@@ -338,14 +348,14 @@ fn procpos_single(
     seed: Option<[f64; 3]>,
     nf: i32,
     elmin: f64,
+    tint: f64,
 ) -> Vec<Sol> {
     // group epochs in-window — fidelity: inputobs sorting + exsats/navsys filter
     let mut epochs: BTreeMap<(i64, i64), Vec<SppObs>> = BTreeMap::new();
-    let bounded = ts.sec != 0 && te.sec != 0;
     for o in obs {
-        // fidelity: units tile half-open [ts,te) so a boundary epoch belongs to exactly
-        // one unit; zero ts/te means no time clipping (upstream readobsnav semantics)
-        if bounded && (o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005) {
+        // fidelity: input-side screent; upstream readrnxt applies independent
+        // ts/te bounds and the absolute-GPS processing interval while reading.
+        if !screent_input(o.time, ts, te, tint) {
             continue;
         }
         let Some((sys, _)) = satno2sysprn(o.sat) else {
@@ -417,11 +427,11 @@ fn procpos_rtk(
     navsys: u32,
     base_pos: [f64; 3],
     pop: &PrcOpt,
+    tint: f64,
 ) -> Vec<Sol> {
     use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
     use std::collections::BTreeMap;
-    let bounded = ts.sec != 0 && te.sec != 0;
-    let inwin = |t: &Gtime| !bounded || (t.timediff(&ts) >= -0.0005 && t.timediff(&te) < -0.0005);
+    let inwin = |t: &Gtime| screent_input(*t, ts, te, tint);
     let mut re: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
     let mut be: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
     for o in obs {
@@ -517,7 +527,7 @@ fn procpos_rtk(
 /// ppp pass — fidelity: procpos for PMODE_PPP-family; precise orbits/clocks per
 /// epoch (pephpos/pephclk on sp3+clk), precise-spp seed (pntpos_ext), continuous
 /// ppp filter. driver pattern ported from crates/mrtk-ppp/examples/pppseries.rs
-fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> {
+fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -> Vec<Sol> {
     use mrtk_core::coord::CLIGHT;
     use mrtk_nav::peph::Peph;
     use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
@@ -525,7 +535,6 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
     use std::collections::BTreeMap;
     let obs = &inputs.obs;
     let nav = &inputs.nav;
-    let bounded = ts.sec != 0 && te.sec != 0;
     let mut peps: BTreeMap<i32, Vec<Peph>> = BTreeMap::new();
     for p in &inputs.sp3 {
         peps.entry(p.sat).or_default().push(*p);
@@ -553,7 +562,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> 
         if o.rcv != 1 && o.rcv != 0 {
             continue; // rover only — fidelity: ppp has no base
         }
-        if bounded && (o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005) {
+        if !screent_input(o.time, ts, te, tint) {
             continue;
         }
         // fidelity: navsys mask — upstream procpos excludes systems outside the mask;
@@ -924,18 +933,17 @@ fn update_qzssl6e(
 /// persistent ppp filter, mirroring the realtime rtkpos_ppp driver whose
 /// display parity is proven on the LG290P lane. The precise-products driver
 /// above remains the sp3/clk lane.
-fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, pop: &PrcOpt) -> Vec<Sol> {
+fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -> Vec<Sol> {
     use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
     use mrtk_spp::{pntpos_ext, SatData};
     let obs = &inputs.obs;
     let nav = &inputs.nav;
-    let bounded = ts.sec != 0 && te.sec != 0;
     let mut epochs: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
     for o in obs {
         if o.rcv != 1 && o.rcv != 0 {
             continue;
         }
-        if bounded && (o.time.timediff(&ts) < -0.0005 || o.time.timediff(&te) >= -0.0005) {
+        if !screent_input(o.time, ts, te, tint) {
             continue;
         }
         if let Some((sys, _)) = satno2sysprn(o.sat) {
@@ -1233,7 +1241,7 @@ fn read_erp_file(fopt: &FilOpt, rov: &str, base: &str) -> Option<mrtk_io::erp::E
 pub fn postpos(
     ts: Gtime,
     te: Gtime,
-    _ti: f64,
+    ti: f64,
     tu: f64,
     popt: &PrcOpt,
     fopt: &FilOpt,
@@ -1366,9 +1374,9 @@ pub fn postpos(
             ts
         };
         let unit_end = if tu > 0.0 {
-            unit_start.timeadd(tu)
+            unit_start.timeadd(tu - INPUT_DTTOL)
         } else {
-            te.timeadd(0.001)
+            te
         };
         // clip to requested span
         let us = if unit_start.timediff(&ts) < 0.0 {
@@ -1377,7 +1385,7 @@ pub fn postpos(
             unit_start
         };
         let ue = if unit_end.timediff(&te) > 0.0 {
-            te.timeadd(0.001)
+            te
         } else {
             unit_end
         };
@@ -1396,9 +1404,9 @@ pub fn postpos(
         RTK mode and must not enter the PPP driver chain */
         let sols = if (6..=8).contains(&popt.mode) {
             if inputs.l6e_file.is_some() {
-                procpos_ppp_ssr(&inputs, us, ue, popt)
+                procpos_ppp_ssr(&inputs, us, ue, ti, popt)
             } else {
-                procpos_ppp(&inputs, us, ue, popt)
+                procpos_ppp(&inputs, us, ue, ti, popt)
             }
         } else if popt.mode == 0 {
             procpos_single(
@@ -1410,6 +1418,7 @@ pub fn postpos(
                 seed,
                 popt.nf,
                 popt.elmin,
+                ti,
             )
         } else {
             // relative modes — base position from the base rinex header (fidelity:
@@ -1426,7 +1435,7 @@ pub fn postpos(
                     }
                 }
             }
-            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, popt)
+            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, popt, ti)
         };
         if tu > 0.0 && sols.is_empty() {
             any_err = true; // a unit without data — upstream reports failure
@@ -1450,6 +1459,76 @@ pub fn postpos(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screent_input_matches_upstream_independent_bounds_tolerance_and_interval() {
+        let ts = Gtime::gpst(2000, 1000.0);
+        let te = Gtime::gpst(2000, 2000.0);
+        let zero = Gtime::default();
+        assert!(
+            !screent_input(Gtime::gpst(2000, 999.0), ts, zero, 0.0),
+            "ts-only lower bound"
+        );
+        assert!(screent_input(Gtime::gpst(2000, 1500.0), ts, zero, 0.0));
+        assert!(
+            screent_input(Gtime::gpst(2000, 2000.0), zero, te, 0.0),
+            "upstream DTTOL admits exact te"
+        );
+        assert!(screent_input(Gtime::gpst(2000, 1999.0), zero, te, 0.0));
+        assert!(screent_input(Gtime::gpst(2000, 2000.024), zero, te, 0.0));
+        assert!(!screent_input(Gtime::gpst(2000, 2000.026), zero, te, 0.0));
+        assert!(
+            screent_input(Gtime::gpst(2000, 999.976), ts, te, 0.0),
+            "DTTOL lower edge"
+        );
+        assert!(!screent_input(Gtime::gpst(2000, 999.974), ts, te, 0.0));
+        assert!(
+            screent_input(Gtime::gpst(2000, 1999.996), ts, te, 0.0),
+            "DTTOL upper edge"
+        );
+        assert!(
+            screent_input(Gtime::gpst(2000, 1020.0), zero, zero, 30.0),
+            "absolute GPS interval grid"
+        );
+        assert!(
+            screent_input(Gtime::gpst(2000, 1050.0), zero, zero, 30.0),
+            "interval grid multiple"
+        );
+        assert!(
+            !screent_input(Gtime::gpst(2000, 1015.0), zero, zero, 30.0),
+            "off-grid interval"
+        );
+    }
+
+    #[test]
+    fn screent_input_selects_upstream_epoch_count_for_real_rinex() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/rinex3/07590920.05o");
+        let obs = mrtk_io::rinex2_obs::read_rinex2_obs(&path).unwrap();
+        let mut epochs: Vec<Gtime> = Vec::new();
+        for o in &obs {
+            if epochs
+                .last()
+                .is_none_or(|last| last.timediff(&o.time).abs() > 0.001)
+            {
+                epochs.push(o.time);
+            }
+        }
+        let zero = Gtime::default();
+        let all = epochs
+            .iter()
+            .filter(|t| screent_input(**t, zero, zero, 0.0))
+            .count();
+        let minute = epochs
+            .iter()
+            .filter(|t| screent_input(**t, zero, zero, 60.0))
+            .count();
+        assert_eq!(all, 120);
+        assert_eq!(
+            minute, 60,
+            "upstream C postpos oracle: ti=60 reads 60 of 120 epochs"
+        );
+    }
 
     #[test]
     fn input_navsys_filter_uses_upstream_canonical_system_bits() {

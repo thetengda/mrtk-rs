@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## postpos screent ts/te/ti input screening（12-25——task185落地）
+- upstream 语义/基线：`develop @ b9bf8206` `readobsnav→readrnxt`用`screent`筛输入历元：ts/te独立生效、默认非OBS_100HZ `DTTOL=0.025s`、`te`边界带正 tolerance、`ti>0`按绝对GPS time-of-week网格取历元；tu unit end本身是`tu-DTTOL`。
+- 实现内容：新增并接线`screent_input`到PMODE_SINGLE、RTK、PPP、MADOCA SSR四类postpos input grouping；`postpos`的`ti`不再是死参数。修正先前错误的双端同时非零才裁剪、`0.0005s` tolerance、unit end手工`+0.001` hack，unit end改为upstream `tu-DTTOL`并由screent自身处理边界。
+- oracle/证据：编译b9bf C harness对`07590920.05o/n`同参数运行：`st0=0 n0=120 st60=0 n60=60`。该RINEX历元本身有1-5ms receiver-clock drift；用错误`DTTOL=0.005`时Rust只选57/60（浮点边界实证），改为upstream默认0.025后unit selection与端到端postpos输出均为120/60。
+- 边界/简化：upstream按每个session/unit重新read输入并在reader内筛；Rust仍先一次性read全部输入，再在processing grouping阶段筛选。输出语义对本oracle一致，但内存/IO行为和reader-level side effects仍不同。OBS_100HZ构建分支不存在，Rust固定默认0.025。
+- 验证：`golden_postpos_status_utest`2/2 PASS（含120/60 upstream-count regression）；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-ppp` PASS；`cargo check --workspace` PASS；post lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos SPP navsys canonical mask（12-25——task184落地）
 - upstream 语义/基线：`develop @ b9bf8206` `inputobs/procpos`按`(satsys(sat)&navsys)`过滤；canonical bits为GPS0x01/SBS0x02/GLO0x04/GAL0x08/QZS0x10/CMP0x20/IRN0x40，MRTKLIB动态BDS generation可让BDS-2报`SYS_BD2=0x100`。
 - 实现内容：`procpos_single`不再使用手写错误bit表（GLO误写0x02且完全没有IRN bit），改复用`navsys_bits(sys,sat)`。后续同lane sweep发现PPP与MADOCA SSR input grouping还各有一份手写mask（GLO数值对但IRN/SBS/dynamic BDS缺失），也已统一为同一`input_navsys_allows`。同时移除IRN/SBS blanket exclusion，过滤语义回到upstream mask；SBAS仍可能因Rust缺少`seph`容器而在后续星历阶段无解，但不再被input filter伪造排除。

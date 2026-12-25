@@ -184,3 +184,50 @@ fn golden_postpos_status() {
         true,
     );
 }
+
+#[test]
+fn golden_postpos_interval_screening() {
+    // upstream C oracle harness on the same input: ti=0 writes 120 solution
+    // epochs, ti=60 writes 60 (the receiver clock drift in the RINEX epochs is
+    // inside the non-OBS_100HZ DTTOL=0.025 screening tolerance).
+    let dir = rinex_dir();
+    let obs = format!("{}/07590920.05o", dir.display());
+    let nav = format!("{}/07590920.05n", dir.display());
+    let d0 = [2005.0, 4.0, 2.0, 0.0, 0.0, 0.0];
+    let d1 = [2005.0, 4.0, 2.0, 0.0, 59.0, 30.0];
+    std::env::set_current_dir("/tmp").ok();
+    let mut popt = PrcOpt::default();
+    popt.mode = 0;
+    popt.navsys = 0x01;
+    for out in ["status_ti0.pos", "status_ti60.pos"] {
+        let _ = std::fs::remove_file(out);
+    }
+    let st0 = postpos(
+        epoch2time(&d0),
+        epoch2time(&d1),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[&obs, &nav],
+        "status_ti0.pos",
+        "",
+        "",
+    );
+    let st60 = postpos(
+        epoch2time(&d0),
+        epoch2time(&d1),
+        60.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[&obs, &nav],
+        "status_ti60.pos",
+        "",
+        "",
+    );
+    assert_eq!(st0, 0);
+    assert_eq!(st60, 0);
+    assert_eq!(count_sol(Path::new("status_ti0.pos")), 120);
+    assert_eq!(count_sol(Path::new("status_ti60.pos")), 60);
+}
