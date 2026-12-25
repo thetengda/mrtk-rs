@@ -1,7 +1,8 @@
-//! Source-derived NovAtel OEM4 behavioral lane for upstream `develop @ b9bf8206`
-//! `src/data/rcv/mrtk_rcv_novatel.c`: canonical obs-code indices, signal-plan
-//! slot placement, extended-slot arbitration, and OEM4 header time extraction.
-//! There is no separate upstream utest binary for this decoder slice.
+//! Source-derived NovAtel OEM3/OEM4 behavioral lanes for upstream
+//! `develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c`: canonical obs-code
+//! indices, signal-plan slot placement, measurement decode, OEM3 navigation
+//! messages, and ionosphere/UTC tables. There is no separate upstream utest
+//! binary for these decoder slices.
 
 use mrtk_core::time::Gtime;
 use mrtk_rcv::novatel::*;
@@ -63,6 +64,22 @@ fn feed_oem4(raw: &mut Raw, frame: &[u8]) -> i32 {
         ret = input_oem4(raw, b);
     }
     ret
+}
+
+fn feed_oem3(raw: &mut Raw, frame: &[u8]) -> i32 {
+    let mut ret = 0;
+    for &b in frame {
+        ret = input_oem3(raw, b);
+    }
+    ret
+}
+
+fn corpus(path: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/tests/data/corpus/{path}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
 }
 
 fn format_raw_obs(ret: i32, raw: &Raw) -> String {
@@ -187,5 +204,97 @@ fn corpus_rgeb_matches_b9bf_oracle_at_display_precision() {
     assert_eq!(
         format_raw_obs(ret, &raw),
         include_str!("data/novatel_oem3_rgeb_32_b9bf_oracle.txt")
+    );
+}
+
+#[test]
+fn corpus_repb_decodes_gps_lnav_ephemeris() {
+    let frame = corpus("oem3/14");
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem3(&mut raw, &frame), 2);
+    assert_eq!(raw.ephsat, 14);
+    let eph = raw.nav_eph[13];
+    assert_eq!(eph.sat, 14);
+    assert_eq!(eph.iode, 46);
+    assert_eq!(eph.iodc, 46);
+    assert_eq!(eph.week, 1526);
+    assert_eq!(eph.toes, 482400.0);
+    assert_eq!(eph.toe.sec, 1239372000);
+    assert_eq!(eph.toc.sec, 1239372000);
+    assert_eq!(eph.ttr.sec, 1239369966);
+    assert!((eph.a - 26559537.524385616).abs() < 1e-5);
+    assert!((eph.e - 0.004358303151).abs() < 1e-12);
+    assert!((eph.m0 - 0.035531155352).abs() < 1e-12);
+    assert!((eph.omg0 - 2.611025922133).abs() < 1e-12);
+    assert!((eph.i0 - 0.988654637891).abs() < 1e-12);
+    assert!((eph.crc - 260.875).abs() < 1e-9);
+    assert!((eph.crs + 126.8125).abs() < 1e-9);
+    assert!((eph.f0 + 1.279269345105e-4).abs() < 1e-15);
+    assert!((eph.f1 - 5.684341886081e-12).abs() < 1e-18);
+    assert!((eph.tgd[0] + 9.313225746155e-9).abs() < 1e-18);
+    assert_eq!(eph.sva, 0);
+    assert_eq!(eph.svh, 0);
+    assert_eq!(eph.flag, 0);
+    assert_eq!(eph.code, 1);
+    assert_eq!(eph.fit, 4.0);
+}
+
+#[test]
+fn corpus_ionb_utcb_decode_gps_ionosphere_and_utc() {
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem3(&mut raw, &corpus("oem3/16")), 9);
+    assert_eq!(
+        raw.ion_gps,
+        [
+            1.1175870895385742e-8,
+            1.4901161193847655e-8,
+            -5.9604644775390605e-8,
+            -5.9604644775390605e-8,
+            8.8064e4,
+            1.6384e4,
+            -1.96608e5,
+            -1.31072e5,
+        ]
+    );
+
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem3(&mut raw, &corpus("oem3/17")), 9);
+    assert_eq!(raw.utc_gps[0], 9.3132257461547852e-10);
+    assert_eq!(raw.utc_gps[1], -3.5527136788005017e-15);
+    assert_eq!(raw.utc_gps[2], 49152.0);
+    assert_eq!(raw.utc_gps[3], 1527.0);
+    assert_eq!(raw.utc_gps[4], 15.0);
+}
+
+#[test]
+fn frmb_valid_sbas_frame_decodes_after_nbit_prn_repair() {
+    let mut frame = corpus("oem3/54");
+    frame[12 + 12..12 + 16].copy_from_slice(&120u32.to_le_bytes());
+    frame[12 + 20..12 + 24].copy_from_slice(&250u32.to_le_bytes());
+    let n = frame.len();
+    frame[n - 1] = 0;
+    frame[n - 1] = frame.iter().fold(0u8, |acc, b| acc ^ b);
+
+    let mut raw = Raw::default();
+    assert_eq!(feed_oem3(&mut raw, &frame), 3);
+    assert_eq!(raw.sbs_week, 1526);
+    assert_eq!(raw.sbs_tow, 487380);
+    assert_eq!(raw.sbs_prn, 120);
+    assert_eq!(
+        raw.sbs_msg[..8],
+        [0x8B, 0x07, 0xD8, 0x4D, 0x85, 0x61, 0x61, 0x07]
+    );
+    assert_eq!(&raw.sbs_msg[27..], &[0xDD, 0xE2]);
+}
+
+#[test]
+fn synthetic_rged_matches_b9bf_oracle_at_display_precision() {
+    let frame = corpus("oem3/65");
+    let mut raw = Raw::default();
+    let ret = feed_oem3(&mut raw, &frame);
+
+    assert_eq!(
+        format_raw_obs(ret, &raw),
+        include_str!("data/novatel_oem3_rged_65_b9bf_oracle.txt")
     );
 }

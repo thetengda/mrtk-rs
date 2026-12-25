@@ -3,7 +3,7 @@
 //! second keeps the byte-fragment decoder-state contract directly inspectable.
 
 use mrtk_opt::types::PrcOpt;
-use mrtk_rcv::STRFMT_SEPT;
+use mrtk_rcv::{STRFMT_OEM3, STRFMT_SEPT};
 use mrtk_rtksvr::svr::{RtkSvr, MAXOBSBUF};
 use mrtk_stream::stream::STR_FILE;
 
@@ -171,4 +171,33 @@ fn golden_rtksvr_decoder_state_survives_partial_reads() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn golden_rtksvr_oem3_ionb_updates_nav_ionutc() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mrtk-rcv/tests/data/corpus/oem3/16");
+    let bytes = std::fs::read(path).unwrap();
+
+    let mut svr = RtkSvr::new();
+    svr.format = [STRFMT_OEM3, 0, 0];
+    svr.buff[0] = vec![0u8; 4096];
+    svr.buff[0][..bytes.len()].copy_from_slice(&bytes);
+    svr.nb[0] = bytes.len() as i32;
+    svr.decoderaw(0);
+
+    assert_eq!(svr.nmsg[0][2], 1, "ret=9 increments ion/utc counter");
+    assert_eq!(svr.nav.ion_gps[0], 1.1175870895385742e-8);
+    assert_eq!(svr.nav.ion_gps[4], 8.8064e4);
+
+    let mut gated = RtkSvr::new();
+    gated.format = [STRFMT_OEM3, 0, 0];
+    gated.navsel = 2;
+    gated.buff[0] = vec![0u8; 4096];
+    gated.buff[0][..bytes.len()].copy_from_slice(&bytes);
+    gated.nb[0] = bytes.len() as i32;
+    gated.decoderaw(0);
+
+    assert_eq!(gated.nmsg[0][2], 1);
+    assert_eq!(gated.nav.ion_gps[0], 0.0, "non-selected nav input is gated");
 }

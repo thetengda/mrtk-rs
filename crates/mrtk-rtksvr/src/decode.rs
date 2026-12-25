@@ -1155,6 +1155,26 @@ impl RtkSvr {
                         }
                         self.nmsg[index][3] += 1;
                     }
+                    9 => {
+                        /* fidelity: update_ionutc — receiver-decoded ionosphere/UTC
+                        parameter tables transfer only from the selected nav input */
+                        if self.navsel == 0 || self.navsel == index as i32 + 1 {
+                            let raw = &self.raw[index];
+                            self.nav.ion_gps = raw.ion_gps;
+                            self.nav.ion_gal = raw.ion_gal;
+                            self.nav.ion_qzs = raw.ion_qzs;
+                            self.nav.ion_cmp = raw.ion_cmp;
+                            self.nav.ion_irn = raw.ion_irn;
+                            self.nav.utc_gps = raw.utc_gps;
+                            self.nav.utc_glo = raw.utc_glo;
+                            self.nav.utc_gal = raw.utc_gal;
+                            self.nav.utc_qzs = raw.utc_qzs;
+                            self.nav.utc_cmp = raw.utc_cmp;
+                            self.nav.utc_irn = raw.utc_irn;
+                            self.nav.utc_sbs = raw.utc_sbs;
+                        }
+                        self.nmsg[index][2] += 1;
+                    }
                     7 => self.nmsg[index][5] += 1,
                     10 | 15 => {
                         if self.rtksvr_ssr_applicable(index, ret) {

@@ -54,7 +54,7 @@
 ## raw receiver 当前证据边界
 
 - NovAtel OEM4 RANGECMPB corpus frame `140` 与 OEM3 RGEB corpus frame `32` 已按 upstream `develop @ b9bf8206` C harness（`NFREQ=5/NEXOBS=5` ABI）采收 oracle；Rust 输出在 code/slot、P/L/D 六位小数、SNR、LLI、epoch time 上全文 exact match。
-- 该证据只覆盖两条 measurement lane、canonical obs-code indices、signal-plan/extended-slot arbitration、frame/checksum gates 与 lock/slip state。OEM3 REPB/FRMB/IONB/UTCB/RGED 以及 OEM4 ephemeris/raw-navigation/iono/UTC 等 message families 仍缺失，不能声称完整 NovAtel receiver parity。
+- OEM3 dispatch surface 已补齐 RGEB/RGED/REPB/FRMB/IONB/UTCB：REPB/IONB/UTCB 使用 upstream corpus seeds 14/16/17 的字段级 oracle，FRMB 使用 corpus seed 54 的合法化变体，RGED 使用合成双频帧的 upstream C oracle；RGEB/RGED/RANGECMPB 输出均为显示精度全文 exact match。OEM4 ephemeris/raw-navigation/iono/UTC/RANGE 等 message families 仍缺失，不能声称完整 NovAtel receiver parity。
 - `checkpri` 的两个 upstream 可疑分支（GPS `-GL2S`/`CODE_L2X`、BDS `-CL7D`/`idx==0`）按原文镜像并在 ledger task103 立案，未擅自修正。
 
 ## PPP-RTK/VRS variant 摘要

@@ -1,8 +1,8 @@
 //! fidelity: mrtk_rcv_novatel.c — OEM3/OEM4 frame machines and checksum gates,
-//! OEM4 RANGECMPB and OEM3 RGEB measurement lanes, canonical obs-code indices,
-//! signal-plan slot arbitration, and receiver lock-state handling. Remaining
-//! OEM3/OEM4 ephemeris, raw-navigation, iono/UTC, and compressed measurement
-//! message families are explicit coverage gaps.
+//! OEM4 RANGECMPB plus the full OEM3 dispatch surface (RGEB/RGED/REPB/FRMB/
+//! IONB/UTCB), canonical obs-code indices, signal-plan slot arbitration, and
+//! receiver lock-state handling. OEM4 ephemeris, raw-navigation, iono/UTC, and
+//! uncompressed RANGE message families remain explicit coverage gaps.
 
 use crate::sbf::{raw_glol2code, raw_selglol2, Raw};
 use mrtk_rtcm::msm::{code2freq_idx_plan, code2freq_plan, NEXOBS, NFREQ};
@@ -635,6 +635,180 @@ pub fn decode_rgeb(raw: &mut Raw) -> i32 {
     1
 }
 
+/// fidelity: decode_rged — OEM3 compressed range measurement (id 65)
+pub fn decode_rged(raw: &mut Raw) -> i32 {
+    const WL1: f64 = 0.1902936727984;
+    const WL2: f64 = 0.2442102134246;
+    let base = OEM3HLEN;
+    if raw.len < base + 12 {
+        return -1;
+    }
+    let nobs = u16::from_le_bytes([raw.buff[base], raw.buff[base + 1]]) as usize;
+    let week = mrtk_rtcm::ephdec::adjgpsweek(
+        u16::from_le_bytes([raw.buff[base + 2], raw.buff[base + 3]]) as i32,
+        mrtk_rtcm::ephdec::timeget(),
+    );
+    let tow = u4l(&raw.buff[base + 4..]) as f64 / 100.0;
+    raw.time = mrtk_core::time::Gtime::gpst(week, tow);
+    if raw.len != base + 12 + nobs * 20 {
+        return -1;
+    }
+    for i in 0..nobs {
+        let p = base + 12 + i * 20;
+        let b = raw.buff[p..p + 20].to_vec();
+        let word = u4l(&b);
+        let prn = (word & 0x3F) as i32;
+        let snr = (((word >> 6) & 0x1F) + 20) as f64;
+        let lockt = (word >> 11) as f64 / 32.0;
+        let mut adr = -(i4l(&b[4..]) as f64) / 256.0;
+        let word = u4l(&b[8..]);
+        let psrh = (word & 0xF) as f64;
+        let dop = exsign(word >> 4, 28) as f64 / 256.0;
+        let psrl = u4l(&b[12..]) as f64;
+        let stat = u4l(&b[16..]) >> 8;
+        let freq = ((stat >> 20) & 1) as usize;
+        let sysn = (stat >> 15) & 7;
+        let parity = (stat >> 10) & 1;
+        let sys = if sysn == 1 {
+            SYS_GLO
+        } else if sysn == 2 {
+            SYS_SBS
+        } else {
+            SYS_GPS
+        };
+        let sat = satno_nov(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let psr = (psrh * 4294967296.0 + psrl) / 128.0;
+        let adr_rolls = ((psr / if freq == 0 { WL1 } else { WL2 } - adr) / MAXVAL + 0.5).floor();
+        adr += MAXVAL * adr_rolls;
+
+        let si = (sat - 1) as usize;
+        let mut lli = 0u8;
+        if raw.tobs[si][freq].sec != 0 {
+            let tt = raw.time.timediff(&raw.tobs[si][freq]);
+            if lockt - raw.lockt_sec[si][freq] + 0.05 < tt || parity as u8 != raw.halfc[si][freq] {
+                lli |= 1;
+            }
+        }
+        if parity == 0 {
+            lli |= 2;
+        }
+        raw.tobs[si][freq] = raw.time;
+        raw.lockt_sec[si][freq] = lockt;
+        raw.halfc[si][freq] = parity as u8;
+
+        if raw.obs.data[0].time.sec != 0 && raw.obs.data[0].time.timediff(&raw.time).abs() > 1e-9 {
+            raw.obs.n = 0;
+        }
+        let code = if freq == 0 { CODE_L1C } else { CODE_L2P };
+        let f = code2freq_idx_plan(sys, code, &raw.sigplan);
+        let mut index = raw.obs.data[..raw.obs.n].iter().position(|e| e.sat == sat);
+        if index.is_none() && raw.obs.n < raw.obs.data.len() {
+            let e = &mut raw.obs.data[raw.obs.n];
+            e.time = raw.time;
+            e.sat = sat;
+            index = Some(raw.obs.n);
+            raw.obs.n += 1;
+        }
+        if let (Some(ix), true) = (index, f >= 0) {
+            let slot = f as usize;
+            let e = &mut raw.obs.data[ix];
+            e.l[slot] = adr;
+            e.p[slot] = psr;
+            e.d[slot] = dop;
+            e.snr[slot] = (snr / SNR_UNIT + 0.5) as u16;
+            e.lli[slot] = lli;
+            e.code[slot] = code;
+        }
+    }
+    1
+}
+
+/// fidelity: decode_repb — OEM3 GPS raw ephemeris (id 14)
+pub fn decode_repb(raw: &mut Raw) -> i32 {
+    let base = OEM3HLEN;
+    if raw.len != base + 96 {
+        return -1;
+    }
+    let prn = u4l(&raw.buff[base..]) as i32;
+    let sat = satno_nov(SYS_GPS, prn);
+    if sat == 0 {
+        return -1;
+    }
+    let frame_end = (base + 4 + 90).min(raw.buff.len());
+    let Some(mut eph) = mrtk_nav::lnav::decode_frame_eph(&raw.buff[base + 4..frame_end], |week| {
+        mrtk_rtcm::ephdec::adjgpsweek(week, mrtk_rtcm::ephdec::timeget())
+    }) else {
+        return -1;
+    };
+    let idx = (sat - 1) as usize;
+    if !raw.opt.contains("-EPHALL") && eph.iode == raw.nav_eph[idx].iode {
+        return 0;
+    }
+    eph.sat = sat;
+    raw.nav_eph[idx] = eph;
+    raw.ephsat = sat;
+    raw.ephset = 0;
+    2
+}
+
+/// fidelity: decode_frmb — OEM3 framed SBAS navigation data (id 54)
+pub fn decode_frmb(raw: &mut Raw) -> i32 {
+    let base = OEM3HLEN;
+    if raw.len < base + 53 {
+        return -1;
+    }
+    let week =
+        mrtk_rtcm::ephdec::adjgpsweek(u4l(&raw.buff[base..]) as i32, mrtk_rtcm::ephdec::timeget());
+    let tow = r8l(&raw.buff[base + 4..]);
+    let prn = u4l(&raw.buff[base + 12..]) as i32;
+    let nbit = u4l(&raw.buff[base + 20..]) as i32;
+    raw.time = mrtk_core::time::Gtime::gpst(week, tow);
+    if nbit != 250 {
+        return 0;
+    }
+    if !(120..=158).contains(&prn) {
+        return -1;
+    }
+    raw.sbs_week = week;
+    raw.sbs_tow = tow as i32;
+    raw.sbs_prn = prn;
+    raw.sbs_band = 0;
+    raw.sbs_msg[..29].copy_from_slice(&raw.buff[base + 24..base + 53]);
+    3
+}
+
+/// fidelity: decode_ionb — OEM3 GPS ionosphere parameters (id 16)
+pub fn decode_ionb(raw: &mut Raw) -> i32 {
+    let base = OEM3HLEN;
+    if raw.len != base + 64 {
+        return -1;
+    }
+    for i in 0..8 {
+        raw.ion_gps[i] = r8l(&raw.buff[base + i * 8..]);
+    }
+    9
+}
+
+/// fidelity: decode_utcb — OEM3 GPS UTC parameters (id 17)
+pub fn decode_utcb(raw: &mut Raw) -> i32 {
+    let base = OEM3HLEN;
+    if raw.len != base + 40 {
+        return -1;
+    }
+    raw.utc_gps[0] = r8l(&raw.buff[base..]);
+    raw.utc_gps[1] = r8l(&raw.buff[base + 8..]);
+    raw.utc_gps[2] = u4l(&raw.buff[base + 16..]) as f64;
+    raw.utc_gps[3] = mrtk_rtcm::ephdec::adjgpsweek(
+        u4l(&raw.buff[base + 20..]) as i32,
+        mrtk_rtcm::ephdec::timeget(),
+    ) as f64;
+    raw.utc_gps[4] = i4l(&raw.buff[base + 28..]) as f64;
+    9
+}
+
 /// fidelity: decode_oem3 — xor checksum gate then dispatch
 pub fn decode_oem3(raw: &mut Raw) -> i32 {
     let type_ = u32::from_le_bytes(raw.buff[4..8].try_into().unwrap());
@@ -642,7 +816,12 @@ pub fn decode_oem3(raw: &mut Raw) -> i32 {
         return -1;
     }
     match type_ {
+        14 => decode_repb(raw),
+        16 => decode_ionb(raw),
+        17 => decode_utcb(raw),
         32 => decode_rgeb(raw),
+        54 => decode_frmb(raw),
+        65 => decode_rged(raw),
         _ => 0,
     }
 }

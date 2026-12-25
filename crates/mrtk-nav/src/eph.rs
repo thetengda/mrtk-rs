@@ -75,6 +75,17 @@ pub struct Geph {
 #[derive(Debug, Default)]
 pub struct Nav {
     pub ion_gps: [f64; 8],
+    pub ion_gal: [f64; 4],
+    pub ion_qzs: [f64; 8],
+    pub ion_cmp: [f64; 8],
+    pub ion_irn: [f64; 8],
+    pub utc_gps: [f64; 8],
+    pub utc_glo: [f64; 8],
+    pub utc_gal: [f64; 8],
+    pub utc_qzs: [f64; 8],
+    pub utc_cmp: [f64; 8],
+    pub utc_irn: [f64; 9],
+    pub utc_sbs: [f64; 4],
     pub eph: Vec<Eph>,
     pub geph: Vec<Geph>,
     /// ephemeris selection mode per system — fidelity: nav->eph_sel (getseleph/setseleph);

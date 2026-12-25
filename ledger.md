@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## NovAtel OEM3 dispatch completion + ion/UTC realtime wiring（12-25——task104落地）
+- upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` OEM3 ids 14/16/17/54/65 与 `src/stream/mrtk_rtksvr.c` `update_ionutc`。upstream OEM3 checksum/length 语义延续 task103：`len` 是包含 XOR tail 的完整 frame length，固定长度 payload 的最后 byte 可由 checksum 占用且不参与有效字段。
+- 实现内容：OEM3 REPB GPS LNAV ephemeris、FRMB SBAS raw frame、IONB/UTCB ionosphere/UTC tables、RGED compressed measurement lane 全部按 upstream 移植并接入 dispatch；`Raw`/`Nav` 增加 upstream `ion_*`/`utc_*` 表；rtksvr decoderaw ret=9 按 `update_ionutc` 的 `navsel` 门复制全部 ion/UTC arrays，并递增 `nmsg[index][2]`。
+- oracle/证据：REPB/IONB/UTCB 使用 upstream corpus seeds `oem3/14/16/17` 字段级断言；FRMB 使用 upstream corpus negative seed `oem3/54` 的合法化变体（只修 PRN 120 与 nbit 250、重算 XOR tail，upstream C harness 返回 3）；RGED 新增合成双频 frame `corpus/oem3/65` 并经 upstream C harness 采收 `novatel_oem3_rged_65_b9bf_oracle.txt`，Rust 输出 P/L/D、SNR、LLI、slot、epoch time 全文 exact match。rtksvr IONB wiring 有 selected/navsel-gated 双路径测试。
+- 边界：OEM3 upstream dispatch surface 已无 known message-family gap；OEM4 除 RANGECMPB 外的 ephemeris/raw-navigation/iono/UTC/RANGE/compressed measurement families 仍未移植，不能声称完整 NovAtel receiver parity。FRMB/RGED 使用合法化/合成 frame 是因为公开 corpus 没有正样本；其 oracle 均由 b9bf C harness 采收，不是 Rust 自证。
+- 验证：`golden_novatel_utest` 8/8 PASS、`golden_rtksvr_decode_utest::golden_rtksvr_oem3_ionb_updates_nav_ionutc` PASS、`cargo fmt --all -- --check` PASS、`cargo clippy --workspace -- -D warnings` PASS、`cargo test --workspace -- --test-threads=4` **172 suites/554 passed/0 failed/20 ignored**。
+
 ## NovAtel OEM3/OEM4 raw receiver fidelity slice（12-25——task103落地）
 - upstream 语义/基线：`develop @ b9bf8206` `src/data/rcv/mrtk_rcv_novatel.c` + `mrtk_foundation.h`。upstream CMake 以 `NFREQ=5/NEXOBS=5` 编译；直接链接 upstream 静态库时 harness 也必须带同样宏，否则 `raw_t` ABI/struct layout 不一致（本刀用该口径采收 oracle）。
 - 修复内容：NovAtel canonical `CODE_L*` 全部按 upstream OBSCODES 表校正；`decode_track_stat` 改为 signal-plan slot resolution；移植 `checkpri` primary/extended-slot arbitration、`sat2freq` GLONASS FDMA channel lookup、OEM4 header time extraction、RANGECMPB `-GLOBIAS`、SNR 0.001 dB-Hz scaling、phase-unlock ADR/Doppler 清零、half-cycle `LLI_HALFA`、time-based lock/slip state（新增 `Raw::tobs/lockt_sec/halfc`）与 `raw_selglol2`；OEM3 frame length semantics改为 upstream length-field-total-length，并为 RGEB 恢复 `adjgpsweek` 与 lock/slip state。附带修正 `sbf.rs` public `SYS_SBS` 8→2、`CODE_L1Z` placeholder→13，删除 `binex.rs` 未使用且错误的 `CODES_GPS` placeholder 表并改正 crate header。
