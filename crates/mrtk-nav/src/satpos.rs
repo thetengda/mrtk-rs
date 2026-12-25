@@ -37,8 +37,8 @@ fn upstream_sin_cos(x: f64) -> (f64, f64) {
     x.sin_cos()
 }
 
-/// constellation of a satellite number (simplified upstream satsys bands;
-/// exact numbering lands with the io layer).
+/// constellation of a satellite number. fidelity: canonical upstream satsys
+/// numbering for the multi-GNSS-enabled b9bf build.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum NavSys {
     Gps,
@@ -52,7 +52,7 @@ pub enum NavSys {
 
 pub fn satsys(sat: i32) -> (NavSys, i32) {
     // canonical upstream satno() band layout: GPS 1-32, GLO 33-59, GAL 60-95,
-    // QZS 96-105, CMP 106-168, IRN 169-182, SBS 183+ (see mrtk-io sig::satno)
+    // QZS 96-105, CMP 106-168, IRN 169-182, SBS 183-221
     match sat {
         1..=32 => (NavSys::Gps, sat),
         33..=59 => (NavSys::Glo, sat - 32),

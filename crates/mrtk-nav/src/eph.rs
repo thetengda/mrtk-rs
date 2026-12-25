@@ -199,15 +199,17 @@ fn eph_last_geph(rows: &[Geph]) -> Option<&Geph> {
 }
 
 impl Nav {
-    /// Max time difference to toe by constellation. fidelity: maxdtoe selection in seleph
+    /// Max time difference to toe by constellation. fidelity: the tmax switch
+    /// in upstream seleph; GPS/QZSS/IRN/default include upstream's +1 s pad,
+    /// Galileo/BDS use their longer product-specific windows.
     fn maxdtoe_for(sat: i32) -> f64 {
-        // simplified system bands of upstream satno(): GPS 1-32, GLO, GAL, QZS, BDS ranges.
-        // selection tolerance only; exact satno logic lives in mrtk-io (Task 8).
-        match sat {
-            41..=71 => MAXDTOE_GLO,   // GLONASS band (approximate upstream numbering)
-            201..=236 => MAXDTOE_GAL, // Galileo
-            237..=300 => MAXDTOE_CMP, // BDS (rough band, refined with sigplan in io task)
-            _ => MAXDTOE,
+        match crate::satpos::satsys(sat).0 {
+            crate::satpos::NavSys::Glo => MAXDTOE_GLO,
+            crate::satpos::NavSys::Gal => MAXDTOE_GAL,
+            crate::satpos::NavSys::Cmp => MAXDTOE_CMP + 1.0,
+            crate::satpos::NavSys::Qzs => MAXDTOE_QZS + 1.0,
+            crate::satpos::NavSys::Irn => MAXDTOE_IRN + 1.0,
+            _ => MAXDTOE + 1.0,
         }
     }
 
@@ -412,9 +414,38 @@ mod tests {
         nav.eph = vec![e1, e2];
         let t = Gtime::gpst(2000, 103900.0);
         assert_eq!(nav.eph_for(1, t).unwrap().iode, 7);
-        // beyond MAXDTOE (7200) of both: latest toe 104000 + 7200 = 111200
-        let far = Gtime::gpst(2000, 111201.0);
+        // upstream GPS tmax is MAXDTOE+1: latest toe 104000 + 7201 = 111201
+        // is still selectable; 111202 is beyond tolerance.
+        assert!(nav.eph_for(1, Gtime::gpst(2000, 111201.0)).is_some());
+        let far = Gtime::gpst(2000, 111202.0);
         assert!(nav.eph_for(1, far).is_none());
+    }
+
+    #[test]
+    fn seleph_uses_system_specific_maxdtoe_like_upstream() {
+        let mut nav = Nav::default();
+        let gal = Eph {
+            sat: 60, // E01 in canonical upstream numbering
+            code: 1 << 9,
+            toe: Gtime::gpst(2000, 100000.0),
+            ..Default::default()
+        };
+        let bds = Eph {
+            sat: 106, // C01
+            toe: Gtime::gpst(2000, 100000.0),
+            ..Default::default()
+        };
+        nav.eph = vec![gal, bds];
+        assert!(
+            nav.eph_for(60, Gtime::gpst(2000, 114400.0)).is_some(),
+            "GAL exactly 14400 s"
+        );
+        assert!(nav.eph_for(60, Gtime::gpst(2000, 114401.0)).is_none());
+        assert!(
+            nav.eph_for(106, Gtime::gpst(2000, 121600.0)).is_some(),
+            "BDS within 21601 s"
+        );
+        assert!(nav.eph_for(106, Gtime::gpst(2000, 121602.0)).is_none());
     }
 
     #[test]

@@ -1,5 +1,12 @@
 # mrtk-rs execution ledger
 
+## seleph system-specific MAXDTOE（12-25——task182落地）
+- upstream 语义/基线：`develop @ b9bf8206` `seleph`的`tmax`按system选择：GPS/default `MAXDTOE+1=7201s`、GAL `14400s`（无+1）、QZS `7201s`、BDS `21601s`、IRN `7201s`；GLONASS走`selgeph`独立`1800s`。
+- 实现内容：修正`Nav::eph_for` tolerance分派，改用canonical `satsys`系统而不是错误的硬编码sat range。顺手修正`NavSys`注释：这些band本来就是canonical upstream numbering，不是“近似/待io落地”。
+- oracle/证据：TDD红证据：E01 toe+14400s upstream应可选，Rust修复前返回None。 regression锁GAL `+14400` accepted/`+14401` rejected，BDS `+21600` accepted/`+21602` rejected，并修正旧GPS单测错误假设：GPS `+7201`仍可选、`+7202`拒绝。
+- 边界：`eph_for`仍是closest-toe无iode API；upstream `seleph`的iode/`ssr_navtype`、BDS B-CNAV selection、`eph_prev` fallback等完整分支不在本lane。GAL selection目前固定I/NAV semantics，`eph_sel` F/NAV分支另行对齐。
+- 验证：`cargo test -p mrtk-nav` 14 suites / 27 passed / 0 failed；`cargo test -p mrtk-spp` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-ppp` PASS；`cargo check --workspace` PASS；nav lib clippy `-D warnings` PASS；fmt PASS。
+
 ## postpos RINEX signal-priority option wiring（12-25——task181落地）
 - upstream 语义/基线：`develop @ b9bf8206` `readobsnav`把`prcopt->rnxopt[rcv<=1?0:1]`传入每个`readrnxt`；RINEX reader的`-GLss/-RLss/...` exact-match priority决定同一频率多个obs code谁进入engine slot。
 - 实现内容：`mrtk-io`新增gzip-transparent file+opt reader；postpos input scan按当前rcv把`popt.rnxopt`传入RINEX3 obs reader。
