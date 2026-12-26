@@ -569,6 +569,7 @@ fn read_inputs_span(
     rov: &str,
     base: &str,
     rnxopt: &[String; 2],
+    plan: &mrtk_io::sigplan::SigPlan,
 ) -> Option<Inputs> {
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
@@ -700,7 +701,12 @@ fn read_inputs_span(
                         obs.append(&mut o);
                     } else {
                         let opt = &rnxopt[usize::from(rcv > 1)];
-                        let mut o = mrtk_io::rinex_obs::read_rinex_obs_file_opt(&p, opt).ok()?;
+                        let mut o = mrtk_io::rinex_obs::read_rinex_obs_file_opt_plan(
+                            &p,
+                            opt,
+                            Some(plan),
+                        )
+                        .ok()?;
                         obs.append(&mut o);
                     }
                     // fidelity: readobsnav — expanded files from one input pattern share
@@ -783,7 +789,15 @@ fn read_inputs_at(
     base: &str,
     rnxopt: &[String; 2],
 ) -> Option<Inputs> {
-    read_inputs_span(infile, time, time, rov, base, rnxopt)
+    read_inputs_span(
+        infile,
+        time,
+        time,
+        rov,
+        base,
+        rnxopt,
+        &mrtk_io::sigplan::SigPlan::default_layout(),
+    )
 }
 
 fn screent_input(time: Gtime, ts: Gtime, te: Gtime, tint: f64) -> bool {
@@ -2340,7 +2354,7 @@ pub fn postpos_with_solopt(
             output_header_flag = false;
         }
         let write_unit_header = output_header_flag;
-        let Some(inputs) = read_inputs_span(infile, us, ue, rov, base, &popt.rnxopt)
+        let Some(inputs) = read_inputs_span(infile, us, ue, rov, base, &popt.rnxopt, &popt.sigplan)
             .map(|inp| prepare_inputs(inp, input_time, rov, base, popt, fopt))
         else {
             any_err = true;

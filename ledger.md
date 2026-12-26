@@ -8377,3 +8377,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 记录在案：Rust Bias-SINEX仍在`read_inputs_span`静态读取，而不是upstream `udbiass`逐epoch time-keyword reread；本ts-only fixture的静态`.BIA`路径已足够使oracle闭合，不能据此声称dynamic reread对齐。
 - 附带清理：删除上一slice遗留的无条件stderr `GF slip`调试输出；upstream-style slip诊断仅写trace level2。
 - 验证：`cargo test -p mrtk-post --test golden_postpos_igs_pppar_utest --release tsonly -- --ignored` PASS（252/252、bytediffs=0）；`cargo test -p mrtk-post --lib --quiet` 22/22 PASS。
+
+
+### 2026-12-26 IGS IFLC signals/slot-plan plumbing 与 QZSS残余定位
+
+- upstream evidence：b9bf `rnx2rtkp` 在 `postpos` 前调用 `mrtk_apply_obsdef`；`readrnxobs` 使用 `nav->sigplan` 决定RINEX观测类型落入哪个slot；`igs_iflc_ppp*` 使用 `signals=[G1C,G2L,E1C,E7Q,J1C,J2L,C2I,C7I]`，覆盖 `#135` IFLC frequency fallback、`#476` Galileo-only clock seed与`#141` GLONASS。dataset `igs_iflc-v1` sha256 `7dc70f850c117cf69dd4a11102cd036610e74ae872685805c7a4e902430fd71c`。
+- 落地：Rust RINEX3 reader新增plan-aware入口并按run signal plan进行`set_index`/priority竞争；postpos把`popt.sigplan`传入reader；CLI在config/CLI overrides后调用`apply_obsdef`（`-f`设置`MRTK_OBSDEF_NF_SET`）。
+- oracle结果：新增自包含 ignored release matrix。base/gal/glo均119/119 rows且q/ns序列一致；Galileo-only从修复前0 rows变为119 rows，仅1行0.1mm末位差，直接覆盖upstream `#476` 症状。base/glo目前每行有sub-mm/mm positional propagation residual（combined RMS约0.0010/0.0009m），暂未声称byte parity。
+- 隔离证据：forward system matrix中GPS-only 119/119 rows byte-equal，GPS+BDS byte-equal，GPS+Gal+BDS仅1个0.1mm row；凡加入QZSS（GQ/EQ/GEJ）即出现cm-to-mm residual且q/ns/covariance一致。首历元upstream trace对照显示QZSS geometric distance差约1.1m而`dtsm`一致，指向QZSS satellite antenna/position correction而非PPP measurement weighting或clock-state layout。
+- 记录在案残余：base/glo oracle regression ceilings暂为119 byte-diff rows；这不是接受终态，只是为了防止修复前退化。upstream `$CLK` stat checks、IFLC第五slot宽度、antenna-missing variants仍未闭合。
+- 验证：`cargo test -p mrtk-post --test golden_postpos_igs_iflc_utest --release -- --ignored --nocapture` PASS；`cargo test -p mrtk-io -p mrtk-post -p mrtk-cli --quiet` PASS；package all-target clippy PASS。

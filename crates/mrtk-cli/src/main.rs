@@ -190,6 +190,17 @@ fn post(args: &[String]) -> i32 {
         popt.elmin = el;
     }
 
+    /* fidelity: rnx2rtkp builds the run signal plan after config/CLI overrides.
+    An explicit -f is MRTK_OBSDEF_NF_SET; otherwise the pppsig fallback remains
+    enabled for non-IGS lanes. */
+    let mut obsdef_flags = mrtk_opt::legacy::MRTK_OBSDEF_PPPSIG;
+    if nf.is_some() {
+        obsdef_flags |= mrtk_opt::legacy::MRTK_OBSDEF_NF_SET;
+    }
+    for info in mrtk_opt::legacy::apply_obsdef(&mut popt, obsdef_flags) {
+        eprintln!("{info}");
+    }
+
     if infile.is_empty() {
         eprintln!("error : no input files");
         return -1;

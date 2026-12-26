@@ -131,7 +131,12 @@ fn sys_bits(sys: NavSys) -> u32 {
 /// storage slot the highest-priority type wins and all types sharing its code are
 /// read into that slot, losers keep pos -1. upstream phase-shift options are not
 /// part of this port (no -xLnn=shift config path exists yet).
-fn assign_slots(sys: NavSys, types: &[String], opt: &str) -> Vec<i32> {
+fn assign_slots(
+    sys: NavSys,
+    types: &[String],
+    opt: &str,
+    plan: Option<&crate::sigplan::SigPlan>,
+) -> Vec<i32> {
     use crate::sigplan::{code2freq_idx, getcodepri, obs2code};
     let bits = sys_bits(sys);
     let n = types.len();
@@ -147,8 +152,8 @@ fn assign_slots(sys: NavSys, types: &[String], opt: &str) -> Vec<i32> {
             t.as_str()
         };
         code[i] = obs2code(label);
-        idx[i] = code2freq_idx(bits, code[i], None);
-        pri[i] = getcodepri(bits, code[i], opt, None);
+        idx[i] = code2freq_idx(bits, code[i], plan);
+        pri[i] = getcodepri(bits, code[i], opt, plan);
     }
     for slot in 0..NOBSSLOT as i32 {
         let mut k: i32 = -1;
@@ -169,7 +174,11 @@ fn assign_slots(sys: NavSys, types: &[String], opt: &str) -> Vec<i32> {
     pos
 }
 
-fn parse_header(lines: &mut std::str::Lines, opt: &str) -> Result<(Header, f64), MrtkError> {
+fn parse_header(
+    lines: &mut std::str::Lines,
+    opt: &str,
+    plan: Option<&crate::sigplan::SigPlan>,
+) -> Result<(Header, f64), MrtkError> {
     let mut obs_types: Vec<(NavSys, Vec<String>, Vec<i32>)> = Vec::new();
     let mut ver = 0.0;
     while let Some(raw) = lines.next() {
@@ -202,7 +211,7 @@ fn parse_header(lines: &mut std::str::Lines, opt: &str) -> Result<(Header, f64),
                         _ => break,
                     }
                 }
-                let pos = assign_slots(sys, &types, opt);
+                let pos = assign_slots(sys, &types, opt, plan);
                 obs_types.push((sys, types, pos));
             }
         } else if line.contains("END OF HEADER") {
@@ -255,13 +264,23 @@ pub fn read_rinex_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
 /// fidelity: readrnxfile opt path — file input with the same signal-priority
 /// options as readrnxfp, including gzip-transparent reading.
 pub fn read_rinex_obs_file_opt(path: &Path, opt: &str) -> Result<Vec<Obs>, MrtkError> {
+    read_rinex_obs_file_opt_plan(path, opt, None)
+}
+
+/// fidelity: readrnxfp with nav->sigplan — the run's signal plan chooses the
+/// band stored in each observation slot before priority competition.
+pub fn read_rinex_obs_file_opt_plan(
+    path: &Path,
+    opt: &str,
+    plan: Option<&crate::sigplan::SigPlan>,
+) -> Result<Vec<Obs>, MrtkError> {
     let bytes = crate::read_file_maybe_gz(path)?;
     let text = String::from_utf8_lossy(&bytes);
-    read_rinex_obs_opt(&text, opt, None, None)
+    read_rinex_obs_opt_plan(&text, opt, None, None, plan)
 }
 
 pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
-    read_impl(text, "", None, None)
+    read_impl(text, "", None, None, None)
 }
 
 /// fidelity: readrnx opt + readrnxt time window — opt carries the -xLnn signal
@@ -272,7 +291,19 @@ pub fn read_rinex_obs_opt(
     ts: Option<mrtk_core::time::Gtime>,
     te: Option<mrtk_core::time::Gtime>,
 ) -> Result<Vec<Obs>, MrtkError> {
-    read_impl(text, opt, ts, te)
+    read_impl(text, opt, ts, te, None)
+}
+
+/// fidelity: readrnxobs with the caller-owned signal plan. `None` is the
+/// default layout used by legacy direct-reader call sites.
+pub fn read_rinex_obs_opt_plan(
+    text: &str,
+    opt: &str,
+    ts: Option<mrtk_core::time::Gtime>,
+    te: Option<mrtk_core::time::Gtime>,
+    plan: Option<&crate::sigplan::SigPlan>,
+) -> Result<Vec<Obs>, MrtkError> {
+    read_impl(text, opt, ts, te, plan)
 }
 
 fn read_impl(
@@ -280,9 +311,10 @@ fn read_impl(
     opt: &str,
     ts: Option<mrtk_core::time::Gtime>,
     te: Option<mrtk_core::time::Gtime>,
+    plan: Option<&crate::sigplan::SigPlan>,
 ) -> Result<Vec<Obs>, MrtkError> {
     let mut lines = text.lines();
-    let (header, _ver) = parse_header(&mut lines, opt)?;
+    let (header, _ver) = parse_header(&mut lines, opt, plan)?;
     let mut out = Vec::new();
     // fidelity: saveslips/restslips — per-(sat,slot) pending-slip cache (#504):
     // a slip flagged on a BLANK phase stays pending until the first valid phase
