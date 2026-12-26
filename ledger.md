@@ -8420,3 +8420,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red/green：新增 `sbf_measepoch_accepts_more_than_64_satellites`，先红（64/66），将shared `MAXOBS`从64改为96并把SBF循环hardcoded64替换为常量后转绿。
 - 影响边界：该常量同时扩大RTCM/observation working vectors，符合upstream容量语义；本slice不声称所有>64卫星协议的完整oracle，只闭合容量截断本身。
 - 验证：`cargo test -p mrtk-rcv --test golden_sbf_utest sbf_measepoch_accepts_more_than_64_satellites` red→green PASS；`cargo test -p mrtk-rtcm -p mrtk-rcv --quiet` PASS；`cargo clippy -p mrtk-rtcm -p mrtk-rcv --all-targets -- -D warnings` PASS。
+
+
+### 2026-12-26 PPP `$CLK` seven-system solution-status record alignment
+
+- upstream evidence：b9bf `pppoutstat` 在PPP modes（`mode<=PMODE_PPP_FIXED`）输出7个receiver clock states（GPS/GLO/GAL/BDS-3/IRN/QZSS/BDS-2）后再输出7个std；`clk_used`由`ssat.vsat`驱动，未使用系统写0。直接linked-C probe（GPS sat7+Galileo sat61+QZSS sat97）输出：`$CLK,...,0.003,0.000,0.010,0.000,0.000,0.020,0.000,0.003,0.000,0.010,0.000,0.000,0.020,0.000`。
+- 文档/测试纠错：此前Rust oracle误把`mode>PMODE_PPP_FIXED`的legacy two-clock branch当成 realtime PPP-kine 输出；相关测试期望已更正。mode>fixed legacy branch仍保留给上游SSR2OSR/VRS-style layout。
+- red/green：新增 `ppp_outstat_writes_all_seven_receiver_clocks_for_ppp_modes` 先红（legacy两行clock），实现`clk_used`和7+7 fields后转绿；rtksvr output-management oracle同步更正。
+- 记录在案残余：`$TRPG`、dynamics `$VELACC`、RTK-mode `rtkoutstat`与full-hour `.stat` exact oracle仍未闭合；本slice只闭合PPP `$CLK` formatting/visibility semantics，不改变filter numerics。
+- 验证：`cargo test -p mrtk-ppp --test golden_ppp_outstat_utest` 6/6 PASS；`cargo test -p mrtk-rtksvr --test golden_solstat_utest` 4/4 PASS；`cargo test -p mrtk-ppp -p mrtk-rtksvr --quiet` PASS；`cargo clippy -p mrtk-ppp -p mrtk-rtksvr --all-targets -- -D warnings` PASS。

@@ -11,7 +11,7 @@
 //! trailing-field formatter is implemented because outsolstat owns it
 //! independently of the positioning layout.
 
-use crate::ppp::{ic, ii, it, Ppp};
+use crate::ppp::{clk_index, ic, ii, it, Ppp, NFREQ, PMODE_PPP_FIXED};
 use mrtk_core::coord::CLIGHT;
 use mrtk_core::time::Gtime;
 use mrtk_io::sig::satno2sysprn;
@@ -93,17 +93,42 @@ pub fn ppp_outstat(
     let _ = dynamics;
 
     let c0 = ic(0);
-    out.push_str(&format!(
-        "$CLK,{},{:.3},{},{},{:.3},{:.3},{:.3},{:.3}\n",
-        week,
-        tow,
-        sol_stat,
-        1,
-        x[c0] * 1e9 / CLIGHT,
-        x[c0 + 1] * 1e9 / CLIGHT,
-        std_state(ppp, sol_stat, c0) * 1e9 / CLIGHT,
-        std_state(ppp, sol_stat, c0 + 1) * 1e9 / CLIGHT
-    ));
+    if ppp.opt.mode > PMODE_PPP_FIXED {
+        /* SSR2OSR/VRS-style layouts have no per-system PPP clock block; upstream
+        keeps the historical two-clock record in that branch. */
+        out.push_str(&format!(
+            "$CLK,{},{:.3},{},{},{:.3},{:.3},{:.3},{:.3}\n",
+            week,
+            tow,
+            sol_stat,
+            1,
+            x[c0] * 1e9 / CLIGHT,
+            x[c0 + 1] * 1e9 / CLIGHT,
+            std_state(ppp, sol_stat, c0) * 1e9 / CLIGHT,
+            std_state(ppp, sol_stat, c0 + 1) * 1e9 / CLIGHT
+        ));
+    } else {
+        let mut clk_used = [false; 7];
+        for (sat0, ssat) in ppp.ssat.iter().enumerate() {
+            if ssat.vsat.iter().take(NFREQ).any(|&v| v != 0) {
+                clk_used[clk_index(sat0 as i32 + 1)] = true;
+            }
+        }
+        out.push_str(&format!("$CLK,{},{:.3},{},{}", week, tow, sol_stat, 1));
+        for (k, used) in clk_used.iter().enumerate() {
+            let v = if *used { x[ic(k)] * 1e9 / CLIGHT } else { 0.0 };
+            out.push_str(&format!(",{v:.3}"));
+        }
+        for (k, used) in clk_used.iter().enumerate() {
+            let v = if *used {
+                std_state(ppp, sol_stat, ic(k)) * 1e9 / CLIGHT
+            } else {
+                0.0
+            };
+            out.push_str(&format!(",{v:.3}"));
+        }
+        out.push('\n');
+    }
 
     if tropopt == TROPOPT_EST || tropopt == TROPOPT_ESTG {
         let i = it();

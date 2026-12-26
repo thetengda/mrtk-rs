@@ -1,6 +1,6 @@
 //! Direct upstream pppoutstat oracles for the realtime MADOCA PPP layout.
-//! fidelity oracle: /tmp/pppoutstatprobe*.c and /tmp/pppstatsatprobe.c linked
-//! against upstream MRTKLIB 62f07aa.
+//! fidelity oracle: upstream MRTKLIB b9bf pppoutstat harnesses; the seven-clock
+//! PPP-mode record is anchored to a direct linked-C probe.
 
 use mrtk_core::time::Gtime;
 use mrtk_ppp::outstat::{ppp_outstat, ppp_satstat, IONOOPT_EST, IONOOPT_IFLC, TROPOPT_EST};
@@ -45,9 +45,38 @@ fn ppp_outstat_matches_upstream_nonfixed_state_records() {
         ),
         concat!(
             "$POS,2068,230523.250,6,-3957235.1234,3310368.5678,3737529.9876,0.0100,0.0200,0.0300\n",
-            "$CLK,2068,230523.250,6,1,0.003,0.007,0.003,0.005\n",
+            "$CLK,2068,230523.250,6,1,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000\n",
             "$TROP,2068,230523.250,6,1,0.2234,0.0500\n"
         )
+    );
+}
+
+#[test]
+fn ppp_outstat_writes_all_seven_receiver_clocks_for_ppp_modes() {
+    let (mut ppp, time) = fixture();
+    let c0 = ic(0);
+    for k in 0..7 {
+        ppp.x[c0 + k] = 0.001 * (k + 1) as f64;
+        let sigma = 0.001 * (k + 1) as f64;
+        ppp.p[(c0 + k) + (c0 + k) * NX] = sigma * sigma;
+    }
+    /* upstream clk_used is driven by vsat: GPS sat7, Galileo sat61, QZSS sat97 */
+    ppp.ssat[6].vsat[0] = 1;
+    ppp.ssat[60].vsat[0] = 1;
+    ppp.ssat[96].vsat[0] = 1;
+    let out = ppp_outstat(
+        &ppp,
+        time,
+        SOLQ_PPP,
+        [0.0; 6],
+        false,
+        TROPOPT_EST,
+        IONOOPT_EST,
+    );
+    let clk = out.lines().find(|line| line.starts_with("$CLK,")).unwrap();
+    assert_eq!(
+        clk,
+        "$CLK,2068,230523.250,6,1,0.003,0.000,0.010,0.000,0.000,0.020,0.000,0.003,0.000,0.010,0.000,0.000,0.020,0.000"
     );
 }
 
@@ -79,7 +108,7 @@ fn ppp_outstat_fixed_uses_xa_and_pa_like_upstream() {
         ),
         concat!(
             "$POS,2068,230523.250,1,-3957225.1234,3310388.5678,3737559.9876,0.1000,0.2000,0.3000\n",
-            "$CLK,2068,230523.250,1,1,0.007,0.013,0.334,0.472\n",
+            "$CLK,2068,230523.250,1,1,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000\n",
             "$TROP,2068,230523.250,1,1,0.2334,0.2000\n"
         )
     );
@@ -107,7 +136,7 @@ fn ppp_outstat_matches_upstream_ionosphere_state_record() {
         ),
         concat!(
             "$POS,2068,230523.250,6,-3957235.1234,3310368.5678,3737529.9876,0.0100,0.0200,0.0300\n",
-            "$CLK,2068,230523.250,6,1,0.003,0.007,0.003,0.005\n",
+            "$CLK,2068,230523.250,6,1,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000,0.000\n",
             "$TROP,2068,230523.250,6,1,0.2234,0.0500\n",
             "$ION,2068,230523.250,6,G07,28.6,34.4,0.1234,0.0500\n"
         )
