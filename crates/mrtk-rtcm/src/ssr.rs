@@ -263,6 +263,96 @@ pub fn decode_ssr2(rtcm: &mut Rtcm, sys: i32) -> i32 {
     }
 }
 
+static SSR_SIG_GPS: [u8; 32] = [
+    1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0,
+];
+static SSR_SIG_GLO: [u8; 32] = [
+    1, 2, 14, 19, 66, 67, 30, 31, 44, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0,
+];
+static SSR_SIG_GAL: [u8; 32] = [
+    10, 11, 1, 12, 13, 24, 25, 26, 27, 28, 29, 37, 38, 39, 30, 31, 32, 33, 34, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0,
+];
+static SSR_SIG_QZS: [u8; 32] = [
+    1, 7, 8, 16, 17, 18, 24, 25, 26, 35, 36, 33, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0,
+];
+static SSR_SIG_CMP: [u8; 32] = [
+    40, 41, 18, 27, 28, 29, 42, 43, 33, 56, 2, 12, 57, 58, 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0,
+];
+static SSR_SIG_SBS: [u8; 32] = [
+    1, 24, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0,
+];
+
+fn ssr3_layout(sys: i32) -> Option<(usize, i32, &'static [u8; 32])> {
+    use crate::ephdec::*;
+    match sys {
+        SYS_GPS => Some((6, 0, &SSR_SIG_GPS)),
+        SYS_GLO => Some((5, 0, &SSR_SIG_GLO)),
+        SYS_GAL => Some((6, 0, &SSR_SIG_GAL)),
+        SYS_QZS => Some((4, 192, &SSR_SIG_QZS)),
+        SYS_CMP => Some((6, 1, &SSR_SIG_CMP)),
+        SYS_SBS => Some((6, 120, &SSR_SIG_SBS)),
+        _ => None,
+    }
+}
+
+/// fidelity: decode_ssr3 — RTCM SSR satellite code biases
+pub fn decode_ssr3(rtcm: &mut Rtcm, sys: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr2_head(rtcm, sys) else {
+        return -1;
+    };
+    let Some((np, offp, sigs)) = ssr3_layout(sys) else {
+        return if sync != 0 { 0 } else { 10 };
+    };
+    for _ in 0..nsat {
+        if i + 5 + np > rtcm.len * 8 {
+            break;
+        }
+        let prn = getbitu(&rtcm.buff, i, np) as i32 + offp;
+        i += np;
+        let nbias = getbitu(&rtcm.buff, i, 5) as usize;
+        i += 5;
+        let mut cbias = [0.0f32; MAXCODE];
+        let mut vcbias = [0i32; MAXCODE];
+        for _ in 0..nbias {
+            if i + 19 > rtcm.len * 8 {
+                break;
+            }
+            let mode = getbitu(&rtcm.buff, i, 5) as usize;
+            i += 5;
+            let bias = getbits(&rtcm.buff, i, 14) as f64 * 0.01;
+            i += 14;
+            let code = sigs[mode];
+            if code != 0 {
+                cbias[(code - 1) as usize] = bias as f32;
+                vcbias[(code - 1) as usize] = 1;
+            }
+        }
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let ssr = &mut rtcm.ssr[(sat - 1) as usize];
+        ssr.vendor = SSR_VENDOR_RTCM;
+        ssr.t0[4] = rtcm.time;
+        ssr.udi[4] = udint;
+        ssr.iod[4] = iod;
+        ssr.cbias = cbias;
+        ssr.vcbias = vcbias;
+        ssr.update = 1;
+    }
+    if sync != 0 {
+        0
+    } else {
+        10
+    }
+}
+
 /// fidelity: decode_ssr4 — RTCM SSR combined orbit+clock corrections
 pub fn decode_ssr4(rtcm: &mut Rtcm, sys: i32) -> i32 {
     let Some((mut i, sync, iod, udint, refd, nsat)) = decode_ssr1_head(rtcm, sys) else {

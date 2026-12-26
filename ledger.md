@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTCM SSR3 satellite code bias（12-25——task226落地）
+- upstream 语义/基线：`develop @ b9bf8206` `decode_ssr3`处理GPS 1059、GLO 1065、GAL 1242、QZS 1248、SBAS 1254、BDS 1260；5bit RTCM signal mode经per-system`ssr_sig_*`表映射到`CODE_L*`，写入`cbias[code-1]`并把`vcbias`置1。
+- 缺口：SSR correction code-bias输入仍被丢弃。
+- 实现内容：补齐六系统SSR signal-mode表、nbias循环、14bit×0.01m signed bias decode、每卫星bias数组重置、invalid-sat skip、ret10/sync语义及dispatch。
+- 证据：上游C encoder→decoder oracle生成6帧；每帧含两个不同`CODE_L*`槽位的+0.12/-0.34m bias，Rust decode ret、epoch、udi/iod、cbias/vcbias与oracle一致。TDD红证据为type1059 ret left0/right10；初次断言过严未计float32往返（0.119999997 vs 0.12），已按oracle精度改成1e-8容差。
+- 边界：oracle未覆盖unsupported mode、截断nbias、多卫星帧；SSR7 phase bias与4076 IGS SSR仍未实现，SSR positioning consumption仍未接线。
+- 验证：`cargo test -p mrtk-rtcm` PASS（含36-frame SSR1-6 oracle）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## RTCM SSR4/5/6 combined/URA/high-rate clock（12-25——task225落地）
 - upstream 语义/基线：`develop @ b9bf8206` `decode_ssr4/5/6`处理六系统SSR combined orbit+clock、URA、high-rate clock message types（GPS 1060-1062、GLO 1066-1068、GAL 1243-1245、QZS 1249-1251、SBAS 1255-1257、BDS 1261-1263）。
 - 缺口：task224只闭合SSR1/2，combined correction、URA和high-rate clock仍被丢弃。

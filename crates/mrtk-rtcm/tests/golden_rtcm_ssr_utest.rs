@@ -146,3 +146,46 @@ fn rtcm_ssr_combined_ura_hrclock_match_upstream_oracle() {
         }
     }
 }
+
+#[test]
+fn rtcm_ssr_code_bias_match_upstream_oracle() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm_ssr3_oracle.txt"
+    ))
+    .unwrap();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('|').collect();
+        let type_: i32 = cols[0].parse().unwrap();
+        let frame = hexbytes(cols[1]);
+        let want_sat: i32 = cols[3].parse().unwrap();
+        let (idx1, idx2) = match type_ {
+            1059 => (0usize, 13usize),
+            1065 => (0, 1),
+            1242 => (9, 23),
+            1248 => (0, 6),
+            1254 => (0, 23),
+            1260 => (39, 26),
+            _ => unreachable!(),
+        };
+        let mut rtcm = Rtcm::default();
+        rtcm.time = Gtime::gpst(2400, 345600.0);
+        let mut ret = 0;
+        for b in frame {
+            let r = input_rtcm3(&mut rtcm, b);
+            if r != 0 {
+                ret = r;
+            }
+        }
+        assert_eq!(ret, 10, "type {type_}");
+        let ssr = &rtcm.ssr[(want_sat - 1) as usize];
+        assert_eq!(ssr.vendor, 1, "type {type_} vendor");
+        assert_eq!(ssr.t0[4].sec, 1767830400, "type {type_} bias epoch");
+        close(ssr.udi[4], 240.0, "ssr3 udi");
+        assert_eq!(ssr.iod[4], 7);
+        assert!((ssr.cbias[idx1] as f64 - 0.12).abs() < 1e-8, "ssr3 cbias1");
+        assert!((ssr.cbias[idx2] as f64 + 0.34).abs() < 1e-8, "ssr3 cbias2");
+        assert_eq!(ssr.vcbias[idx1], 1);
+        assert_eq!(ssr.vcbias[idx2], 1);
+    }
+}
