@@ -68,6 +68,7 @@ pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::
         dynamics: prc.dynamics != 0,
         ru: prc.ru,
         phase_windup: prc.posopt[2] != 0,
+        exclude_eclipse: prc.posopt[3] != 0,
         satellite_pcv: prc.posopt[0] != 0,
         receiver_pcv: prc.posopt[1] != 0,
         snrmask: mrtk_core::misc::SnrMask {

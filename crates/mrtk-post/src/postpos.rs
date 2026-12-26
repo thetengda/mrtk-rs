@@ -420,6 +420,9 @@ pub struct Inputs {
     /// first .l6e input — fidelity: qzssl6e_file (MADOCA-PPP L6E, first match
     /// only; CLAS-mode CMA reservation and .l6/.l6d probing are later lanes)
     pub l6e_file: Option<String>,
+    /// first .rtcm3 correction input — fidelity: rtcm_file. Time-keyword
+    /// reopen/swap and local iono/trop correction transfer are still gaps.
+    pub rtcm_file: Option<String>,
     /// ERP table from file-eopfile — fidelity: navs.erp loaded before readobsnav
     pub erp: Option<mrtk_io::erp::Erp>,
     /// satellite antenna PCVs selected from file-satantfile at the processing epoch
@@ -626,6 +629,7 @@ fn read_inputs_span(
     let mut nobs_files = 0;
     let mut rcv = 1u8;
     let mut l6e_file: Option<String> = None;
+    let mut rtcm_file: Option<String> = None;
     let mut input_files = Vec::new();
     let mut rover_sta_antdes = None;
     let mut rover_sta_del = None;
@@ -651,9 +655,14 @@ fn read_inputs_span(
         }
         expanded.sort();
         expanded.dedup();
+        if lower_pattern.ends_with(".rtcm3") && rtcm_file.is_none() {
+            rtcm_file = paths.first().cloned();
+        }
         /* fidelity: readpreceph passes every input pattern through readsp3 and
-        readrnxc. Those readers expand wildcards themselves; SP3 keeps its
-        upstream .sp3/.eph extension filter, while RINEX CLK is content-driven. */
+        readrnxc, including correction streams. Those readers expand wildcards
+        themselves; SP3 keeps its upstream .sp3/.eph extension filter, while
+        RINEX CLK is content-driven, so an RTCM stream normally contributes no
+        precise-product rows. */
         for path in &paths {
             sp3.extend(mrtk_io::sp3::read_sp3_pattern(path, 0));
             clk.extend(mrtk_io::clk::read_clk_pattern(path));
@@ -813,6 +822,7 @@ fn read_inputs_span(
         rover_sta_name,
         bia_input,
         l6e_file,
+        rtcm_file,
         erp,
         satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
         rcv_pcv: None,
@@ -1439,6 +1449,7 @@ fn ppp_options_from_prcopt(pop: &PrcOpt) -> mrtk_ppp::ppp::PppOptions {
         dynamics: pop.dynamics != 0,
         ru: pop.ru,
         phase_windup: pop.posopt[2] != 0,
+        exclude_eclipse: pop.posopt[3] != 0,
         satellite_pcv: pop.posopt[0] != 0,
         receiver_pcv: pop.posopt[1] != 0,
         snrmask: mrtk_core::misc::SnrMask {
@@ -1733,6 +1744,11 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
                 rsv: [0.0; 3],
                 dts: dts[i],
                 ddts: 0.0,
+                /* documented deviation: upstream pntpos also receives precise
+                orbit/clock variance. Wiring vare+varc here currently perturbs
+                one PPP-AR oracle row by a displayed 0.1 mm digit, so this lane
+                remains on its validated zero-variance seed until that residual
+                is root-caused. */
                 var: 0.0,
                 ok: true,
             });
@@ -1867,6 +1883,39 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
     out
 }
 
+/// conversion fidelity: update_rtcm's rtcm->ssr copy. Both RTCM SSR storage
+/// and the navigation correction table now expose the upstream ssr_t field
+/// surface; the post driver does not apply realtime's broadcast-IODE gate.
+fn rtcmssr_to_nav_ssr(src: &mrtk_rtcm::ssr::Ssr) -> mrtk_nav::has::Ssr {
+    let mut dst = mrtk_nav::has::Ssr {
+        t0: src.t0,
+        udi: src.udi,
+        iod: src.iod,
+        iode: src.iode,
+        iodcrc: src.iodcrc,
+        ura: src.ura,
+        refd: src.refd,
+        deph: src.deph,
+        ddeph: src.ddeph,
+        dclk: src.dclk,
+        hrclk: src.hrclk,
+        yaw_ang: src.yaw_ang,
+        yaw_rate: src.yaw_rate,
+        update: src.update,
+        vendor: src.vendor,
+        ..Default::default()
+    };
+    for k in 0..mrtk_nav::has::MAXCODE {
+        dst.cbias[k] = src.cbias[k];
+        dst.pbias[k] = src.pbias[k];
+        dst.vcbias[k] = src.vcbias[k];
+        dst.vpbias[k] = src.vpbias[k];
+        dst.discnt[k] = src.discnt[k];
+        dst.stdpb[k] = src.stdpb[k];
+    }
+    dst
+}
+
 /// conversion fidelity: update_ssr's mcssr->nav_ssr copy (the realtime copy
 /// lives in mrtk-rtksvr decode.rs; post streaming shares the semantics)
 fn mcssr_to_nav_ssr(src: &mrtk_rcv::mcssr::Ssr) -> mrtk_nav::has::Ssr {
@@ -1919,6 +1968,33 @@ fn update_qzssl6e(
     }
 }
 
+/// fidelity: update_rtcm — pump an RTCM3 SSR correction log until its decoded
+/// stream clock reaches the epoch, then sync consistent correction sets. The
+/// local iono/trop block transfer (`block2stat`) is not yet represented in the
+/// Rust post navigation store.
+fn update_rtcm(
+    time: Gtime,
+    rtcm: &mut mrtk_rtcm::rtcm::Rtcm,
+    reader: &mut std::io::BufReader<std::fs::File>,
+    nav_ssr: &mut [mrtk_nav::has::Ssr],
+) {
+    while rtcm.time.timediff(&time) < 1e-3 {
+        if mrtk_rtcm::rtcm::input_rtcm3f(rtcm, reader) < -1 {
+            break;
+        }
+        for i in 0..rtcm.ssr.len().min(nav_ssr.len()) {
+            if rtcm.ssr[i].update == 0
+                || rtcm.ssr[i].iod[0] != rtcm.ssr[i].iod[1]
+                || time.timediff(&rtcm.ssr[i].t0[0]) < -1e-3
+            {
+                continue;
+            }
+            nav_ssr[i] = rtcmssr_to_nav_ssr(&rtcm.ssr[i]);
+            rtcm.ssr[i].update = 0;
+        }
+    }
+}
+
 /// fidelity: the broadcast+SSR branch of the postpos PPP pass — per-epoch
 /// L6E correction streaming (update_qzssl6e), satposs_ssr positions and the
 /// persistent ppp filter, mirroring the realtime rtkpos_ppp driver whose
@@ -1947,23 +2023,47 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
             .or_default()
             .push(o);
     }
-    let Some(l6e_path) = inputs.l6e_file.clone() else {
+    if inputs.l6e_file.is_none() && inputs.rtcm_file.is_none() {
         return Vec::new();
-    };
-    let Ok(file) = std::fs::File::open(&l6e_path) else {
-        eprintln!("qzssl6e file open error: {l6e_path}");
-        return Vec::new();
-    };
-    let mut reader = std::io::BufReader::new(file);
-    /* fidelity adaptation: upstream seeds the mcssr week reference from cpu
-    time inside adjweek; postprocessing of archive data seeds deterministically
-    from the first observation epoch, which is within the same half-week
-    rollover window for any same-week dataset */
-    let mut inp = mrtk_rcv::mcssr::L6eInput::default();
-    if let Some((_, first)) = epochs.iter().next() {
-        if let Some(o0) = first.first() {
-            mrtk_rcv::mcssr::init_mcssr(&mut inp.mc, o0.time);
+    }
+    let first_time = epochs
+        .iter()
+        .next()
+        .and_then(|(_, first)| first.first().map(|o| o.time));
+    /* fidelity adaptation: upstream seeds correction-stream week references
+    from cpu time inside adjweek; postprocessing of archive data seeds
+    deterministically from the first observation epoch, which is within the
+    same half-week rollover window for any same-week dataset */
+    let mut l6e_state = inputs.l6e_file.clone().and_then(|path| {
+        let file = std::fs::File::open(&path)
+            .map_err(|_| eprintln!("qzssl6e file open error: {path}"))
+            .ok()?;
+        let mut inp = mrtk_rcv::mcssr::L6eInput::default();
+        if let Some(time) = first_time {
+            mrtk_rcv::mcssr::init_mcssr(&mut inp.mc, time);
         }
+        Some((inp, std::io::BufReader::new(file)))
+    });
+    let mut rtcm_state = inputs.rtcm_file.clone().and_then(|path| {
+        let file = std::fs::File::open(&path)
+            .map_err(|_| eprintln!("rtcm file open error: {path}"))
+            .ok()?;
+        let mut rtcm = Box::new(mrtk_rtcm::rtcm::Rtcm::default());
+        /* fidelity: init_rtcm caller copies the processing rtcmopt. The
+        separate RTCM MSM signal-plan representation is still not mapped in
+        postprocessing; this SSR correction lane never exercises MSM cells. */
+        rtcm.opt = pop.rtcmopt.clone();
+        if let Some(time) = first_time {
+            rtcm.time = time;
+        }
+        let mut reader = std::io::BufReader::new(file);
+        /* fidelity: update_rtcm primes the decoder once when a correction file
+        is opened, before the per-epoch catch-up loop. */
+        let _ = mrtk_rtcm::rtcm::input_rtcm3f(&mut rtcm, &mut reader);
+        Some((rtcm, reader))
+    });
+    if l6e_state.is_none() && rtcm_state.is_none() {
+        return Vec::new();
     }
     let mut nav_ssr = vec![mrtk_nav::has::Ssr::default(); mrtk_ppp::ppp::MAXSAT];
 
@@ -2024,10 +2124,18 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
         })
     });
     let mut epoch_idx = 0usize;
+    /* fidelity: rtkinit zeroes sol.rr; unlike the single/RTK driver, the PPP
+    seed does not preload the RINEX approximate position. */
+    let mut warm_rr = [0.0; 3];
     for ep in epochs.values() {
         let time = ep[0].time;
         epoch_idx += 1;
-        update_qzssl6e(time, &mut inp, &mut reader, &mut nav_ssr);
+        if let Some((inp, reader)) = l6e_state.as_mut() {
+            update_qzssl6e(time, inp, reader, &mut nav_ssr);
+        }
+        if let Some((rtcm, reader)) = rtcm_state.as_mut() {
+            update_rtcm(time, rtcm, reader, &mut nav_ssr);
+        }
         let cands: Vec<_> = ep
             .iter()
             .filter(|o| o.sat >= 1 && (o.sat as usize) <= mrtk_ppp::ppp::MAXSAT)
@@ -2069,9 +2177,9 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
         }
         /* fidelity: upstream seeds PPP through pntpos with opt.sateph
         (brdc+ssrapc) — satposs inside the seed consumes the same SSR-informed
-        satellite positions/clock as the measurement chain. Mirrored exactly as
-        the precise-orbit lane: broadcast pntpos initializes the state, then
-        pntpos_ext re-solves with externally supplied SSR geometry. */
+        satellite positions/clock as the measurement chain. The private solver
+        state is warm-started from the previous solution position with clock
+        states reset, exactly as estpos initializes from sol->rr. */
         let mut spobs: Vec<SppObs> = Vec::new();
         let mut sd: Vec<SatData> = Vec::new();
         for (i, o) in ppp_obs.iter().enumerate() {
@@ -2102,38 +2210,26 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
                 rsv: [0.0; 3],
                 dts: dts[i],
                 ddts: 0.0,
-                var: 0.0,
+                var: var_rs[i],
                 ok: true,
             });
         }
         let dbg = std::env::var("POSTDBG").is_ok();
-        let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
-            if dbg {
-                eprintln!("dbg: spp fail cands={} spobs={}", cands.len(), spobs.len());
-            }
-            continue;
-        };
+        let mut xseed = [
+            warm_rr[0], warm_rr[1], warm_rr[2], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
+        let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
+        /* fidelity: estpos writes a converged state to sol before validation,
+        so even a rejected SPP result is the next epoch's warm start. */
+        let seed_warm = [xseed[0], xseed[1], xseed[2]];
         if dbg {
             eprintln!(
-                "dbg: spp ok rr={:.1} spobs={} ssr0upd={}",
-                spp.rr[0],
+                "dbg: spp ext ok={} spobs={} ssr0upd={}",
+                pspp.is_some(),
                 spobs.len(),
                 nav_ssr[0].update
             );
         }
-        let mut xseed = [
-            spp.rr[0],
-            spp.rr[1],
-            spp.rr[2],
-            spp.xclk[0],
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-        ];
-        let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
         let (rr0, dtr) = match pspp {
             Some(s) => {
                 /* fidelity: pntpos clears and rewrites ssat vs/azel before the
@@ -2153,9 +2249,13 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
                     ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
                     ss.vs = s.vsat.get(row).copied().unwrap_or(false);
                 }
+                warm_rr = s.rr;
                 (s.rr, s.xclk)
             }
-            None => (spp.rr, spp.xclk),
+            None => {
+                warm_rr = seed_warm;
+                continue;
+            }
         };
         // experiment: PPP_SEEDFILE — see procpos_ppp for provenance
         let (rr0, dtr) = if let Some(seeds) = seed_override.as_ref() {
@@ -2194,6 +2294,10 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
             None,
             Some(&nav_ssr),
         ) {
+            /* fidelity: rtk->sol is shared across the SPP seed and the PPP
+            result. Once PPP succeeds, its filtered position—not the seed
+            position—is the next epoch's estpos warm start. */
+            warm_rr = rr;
             let (qr, stat, ns, age, ratio) = ppp_output_meta(&ppp, &ppp_obs, q);
             out.push(Sol {
                 // fidelity: ppppos preserves the receiver-clock-corrected sol.time
@@ -2475,7 +2579,7 @@ pub fn postpos_with_solopt(
         /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
         RTK mode and must not enter the PPP driver chain */
         let sols = if (6..=8).contains(&popt.mode) {
-            if inputs.l6e_file.is_some() {
+            if inputs.l6e_file.is_some() || inputs.rtcm_file.is_some() {
                 procpos_ppp_ssr(&inputs, us, ue, ti, popt)
             } else if popt.soltype == 2 {
                 // fidelity: execses combined — independent forward/backward
@@ -2824,6 +2928,7 @@ mod tests {
             rover_sta_name: None,
             bia_input: false,
             l6e_file: None,
+            rtcm_file: None,
             erp: None,
             satpcv: Vec::new(),
             rcv_pcv: None,

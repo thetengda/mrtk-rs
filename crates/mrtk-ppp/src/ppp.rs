@@ -158,6 +158,8 @@ pub struct PppOptions {
     pub tidecorr_mode: i32,
     /// phase windup correction — fidelity: opt.posopt[2] != 0
     pub phase_windup: bool,
+    /// BLOCK-IIA eclipse exclusion — fidelity: opt.posopt[3] != 0
+    pub exclude_eclipse: bool,
     /// satellite antenna PCO/PCV measurement correction — fidelity: opt.posopt[0] != 0
     pub satellite_pcv: bool,
     /// receiver antenna PCV component enable — fidelity: opt.posopt[1] != 0;
@@ -208,6 +210,7 @@ impl Default for PppOptions {
             tidecorr: false,
             tidecorr_mode: 0,
             phase_windup: false,
+            exclude_eclipse: false,
             satellite_pcv: false,
             receiver_pcv: false,
             tropopt: 3,
@@ -1519,14 +1522,30 @@ pub fn time_gpst2utc(t: Gtime) -> Gtime {
 /// `*type` empty-guard semantics); sun-earth-satellite angle inside the earth
 /// shadow cone zeroes the position rows, which the residual formation drops
 /// via the r0<=0 gate
-fn testeclipse(time: Gtime, rs: &mut [[f64; 3]]) {
+fn testeclipse(
+    time: Gtime,
+    rs: &mut [[f64; 3]],
+    obs: &[&Obs],
+    satpcv: &[Option<mrtk_models::antenna::Pcv>],
+) {
     let (rsun, _, _) = mrtk_models::astro::sunmoonpos(time.gpst2utc(), &[0.0; 3]);
     let nrm = (rsun[0] * rsun[0] + rsun[1] * rsun[1] + rsun[2] * rsun[2]).sqrt();
     if nrm <= 0.0 {
         return;
     }
     let esun = [rsun[0] / nrm, rsun[1] / nrm, rsun[2] / nrm];
-    for row in rs.iter_mut() {
+    for (row, o) in rs.iter_mut().zip(obs.iter()) {
+        /* fidelity: upstream testeclipse only applies the geometric exclusion
+        to satellites whose antenna type is BLOCK IIA; an empty type is the
+        permissive legacy case. */
+        let atype = satpcv
+            .get((o.sat - 1) as usize)
+            .and_then(|p| p.as_ref())
+            .map(|p| p.atype.as_str())
+            .unwrap_or("");
+        if !atype.is_empty() && !atype.contains("BLOCK IIA") {
+            continue;
+        }
         let r = (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
         if r <= 0.0 {
             continue;
@@ -1618,12 +1637,12 @@ pub fn ppp_epoch(
     if n < 4 {
         return None;
     }
-    // fidelity: testeclipse in ppppos — zero eclipsing rows before use; the
-    // reference conf has exclude_eclipse=on. PPP_NO_ECLIPSE ablates
+    // fidelity: testeclipse in ppppos runs only when posopt[3] is enabled;
+    // PPP_NO_ECLIPSE remains a diagnostic ablation of that configured path.
     let mut rs_owned;
-    let rs = if std::env::var("PPP_NO_ECLIPSE").is_err() {
+    let rs = if ppp.opt.exclude_eclipse && std::env::var("PPP_NO_ECLIPSE").is_err() {
         rs_owned = rs.to_vec();
-        testeclipse(time, &mut rs_owned);
+        testeclipse(time, &mut rs_owned, obs, &ppp.satpcv);
         &rs_owned[..]
     } else {
         rs
