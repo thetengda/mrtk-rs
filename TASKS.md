@@ -7,7 +7,7 @@
 - 当前兼容性锚：MRTKLIB `develop @ b9bf8206`，即 upstream **448 个 ctest / 114 个 utest** 的矩阵。
 - `main @ 62f07aa` 的 391/79 矩阵不是本项目锚；它只解释 2026-12-24 之前部分审计数字的来源。
 - upstream `develop` 已继续前进到 `3178e55d`（679/122）。这些新增量属于后续 roll-forward，不回溯改写 b9bf 锚，也不能假装已经覆盖。
-- `cargo test --workspace` 绿不等于 upstream matrix 绿。当前默认结果是 **677 pass / 0 fail / 29 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。
+- `cargo test --workspace` 绿不等于 upstream matrix 绿。当前默认结果是 **746 pass / 0 fail / 34 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。
 - 任何 PASS 声明都必须带 upstream commit、输入、命令、host、deterministic/wall-clock 属性和 oracle 位置；否则只能叫 local regression。
 
 ## 当前已确认状态
@@ -23,11 +23,11 @@
 - **realtime MADOCA GLONASS 零使用**：根因为 SBF GLORawCA(4026) raw-string 星历解码缺失；已移植，rt lane R coverage 0.929、十个 sat_usage keys 全 PASS。
 - **l6gap 83s 收敛主体**：同因 GLONASS 星历缺失；修复后 first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838、行为判据 PASS。残余 14s vs 5s 是 correction-availability/lock-startup 量级，不再单列大深水。
 - **rt lane position 面**：rms3d 0.1142 → 0.0431，missing 0；同宿主 upstream replay 自身 fix rate 约 69%，Rust 72.72%，因此 fix-rate 残余不再能简单解释为 Rust 位置精度缺陷。
-- **post-twin PPP-AR 从 non-fixing 到可固定**：resolve_correction、per-system gen_sat_sd、SSR-informed SPP seed、tidecorr/phase-windup/armaxiter 接线后，Q1 从 0 到约 1120，first fix 11:11:33 左右。
+- **post-twin MADOCA SSR PPP-AR deterministic oracle**：当前`PppOptions` surface完整映射与SSR PCV/antenna wiring后，full-hour post lane 3646/3646 rows、Q序列逐历元一致（Q1 2550/Q6 1096）、skip-600 3D RMS 0.001632 m；仍非byte-equal，毫米级递推残余在案。
 
 ### 当前最高价值深水区
 
-1. **PPP-AR fix-rate numerics**：same-host 对照 rust fix 2215 vs upstream 2509；both-fixed median 2.7 mm/p95 2.4 cm。星集与 ns 相同，差异集中在 AR ratio/validation/filter time evolution。父会话暂停的 x/v/H/R/P bitwise 战役属于此族。
+1. **realtime PPP-AR fix-rate numerics**：deterministic post MADOCA oracle已闭合到毫米级且Q序列一致；剩余是realtime same-host对照 rust fix 2215 vs upstream 2509，星集与ns相同，差异集中在wall-clock correction timing/AR ratio/filter time evolution。父会话暂停的 x/v/H/R/P bitwise 战役属于此族。
 2. **empty_epoch lane RAIM/valsol numeric**：mean3d 1.763 m、upstream 5 vs 6 sats；iono 假说已证伪。
 3. **B2B positioning consumption**：C1 2I+6I count -0.116 FAIL，与 C33 categorical exclusion 同族；coverage 本身已通。
 4. **realtime correction-input scheduling boundary**：rt_clas/rtcm3/sf1gap 有方向不一致的 one-epoch arrival-phase 证据；不能声称 scheduler parity。wall-clock race 与 systematic offset 尚未完全分离。
@@ -38,12 +38,12 @@
 ## 队列（价值序）
 
 1. **测试治理残余**——all-target lint 盲区已闭合；剩余是 env-gate 行为测试登记。文档/注释/448/114 基线校正已在 task102 完成。
-2. **raw receiver 剩余 fidelity**——task103/104 已完成 NovAtel canonical `CODE_L*`、signal-plan slots、RANGECMPB 与完整 OEM3 dispatch oracle parity、SBF/BINEX placeholder 清理；OEM4 dispatch surface 已覆盖；剩余是其他 receiver protocol depth；shared raw-length/lock-state ABI、UBX upstream dispatch surface（10 message ids）已覆盖，RXM-RAW/RAWX/SFRB/NAV-time/TRK measurement lanes 与 RXM/TRK-SFRBX multi-GNSS navigation lanes 均有 oracle；Crescent upstream switch surface（bin1/65/66/76/80/94/95/96）、SS2完整 corpus lane、NVS/SkyTraq/RT17 upstream lanes已覆盖且有 oracle；JAVAD navigation/time lane与 measurement families已有真实 full-corpus oracle；下一步是 剩余 receiver/dedicated-format depth 与 shared raw ABI（SBF upstream switch、BINEX record0x01 switch、RT17 semantic lanes与UBX`input_raw` dispatch已闭合；剩余完整station object（marker/ISB等）、rovpos/moving-base consumption、SSR end-to-end positioning parity与receiver option parity；rtksvr shared-Raw迁移和type1041 NavIC星历已收口）。
+2. **raw receiver 剩余 fidelity**——task103/104 已完成 NovAtel canonical `CODE_L*`、signal-plan slots、RANGECMPB 与完整 OEM3 dispatch oracle parity、SBF/BINEX placeholder 清理；OEM4 dispatch surface 已覆盖；剩余是其他 receiver protocol depth；shared raw-length/lock-state ABI、UBX upstream dispatch surface（10 message ids）已覆盖，RXM-RAW/RAWX/SFRB/NAV-time/TRK measurement lanes 与 RXM/TRK-SFRBX multi-GNSS navigation lanes 均有 oracle；Crescent upstream switch surface（bin1/65/66/76/80/94/95/96）、SS2完整 corpus lane、NVS/SkyTraq/RT17 upstream lanes已覆盖且有 oracle；JAVAD navigation/time lane与 measurement families已有真实 full-corpus oracle；下一步是 剩余 receiver/dedicated-format depth 与 shared raw ABI（SBF upstream switch、BINEX record0x01 switch、RT17 semantic lanes与UBX`input_raw` dispatch已闭合；剩余完整station object（marker/ISB等）、raw-station metadata consumption、classical/IGS-SSR end-to-end positioning parity与receiver option parity；rtksvr shared-Raw迁移和type1041 NavIC星历已收口）。
 3. **rtksvr/stream 剩余广度**——TCP console 功能面、网络 stream 类型、output management、NMEA-GSA/GSV、SOLF_STAT、RTK-mode state records、剩余 rtkrcv integration matrix 广度。现有 full-hour lanes 多已被 ignored，不能把存在当作默认验证。
 4. **ssr2obs/ssr2osr 生成侧**——VRS 全链 self-generation 的最后大缺口；用 upstream committed artifact 做双盲交叉验证。
-5. **改正服务 positioning consumption 收口**——B2B、HAS、PVS、MADOCA L6D/L6E 的 post/realtime input path 与 behavioral oracle；重点先 B2B C33/count 缺口。
+5. **改正服务 positioning consumption 收口**——B2B、HAS、PVS、MADOCA L6D/L6E 的 post/realtime input path 与 behavioral oracle；MADOCA L6E SSR post positioning oracle已闭合；重点先 B2B C33/count 缺口。
 6. **RTK 广度**——NFREQ=3 语义、Galileo/BDS 频率槽、完整 trop gradient、eclipse/RAIM 与 validation matrix。当前 RTK crate 不是 upstream 全系统全频面。
-7. **post-processing 完整性**——RTK backward/combined/smoothing与multi-tu static-single边界已闭合；broadcast-only PPP forward/backward/combined已有upstream oracle但仍非全文件byte-equal（filter-state数值递推残余，backward/combined冷启动瞬态最敏感）；剩余完整sta_t/raw-station metadata、precise/SSR PPP soltype oracle、mode 9/12 真正 PPP-RTK/VRS dispatch、`claslib_ppp_rtk_2ch`/`l6mrg_1file` post oracle。
+7. **post-processing 完整性**——RTK backward/combined/smoothing与multi-tu static-single边界已闭合；broadcast-only PPP forward/backward/combined已有upstream oracle但仍非全文件byte-equal（filter-state数值递推残余，backward/combined冷启动瞬态最敏感）；剩余完整sta_t/raw-station metadata、precise-products PPP soltype数值oracle、mode 9/12 真正 PPP-RTK/VRS dispatch、`claslib_ppp_rtk_2ch`/`l6mrg_1file` post oracle。
 8. **upstream roll-forward 审计**——b9bf 矩阵闭合后再处理 `b9bf8206..origin/develop`：simulator、HAS-BNC、peph gap/status、最新 config validation、trace/consumer/sbf-signals 等新增面。
 9. **env-probe/behavior-gate 工程债收敛**——生产源码中的环境变量实验门需要注册、分类、默认值审查，并尽量 feature-gate 或删除。
 

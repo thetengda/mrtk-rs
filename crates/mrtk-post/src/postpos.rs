@@ -1242,13 +1242,49 @@ fn ppp_output_meta(
     )
 }
 
+fn ppp_options_from_prcopt(pop: &PrcOpt) -> mrtk_ppp::ppp::PppOptions {
+    // fidelity: rtksvrstart's prcopt->rtk.opt PPP subset. postpos passes the
+    // same processing options to rtkpos; copying only a subset silently drops
+    // process noise, outlier/slip gates, signal plans and antenna correction
+    // switches that upstream consumes.
+    let mut opt = mrtk_ppp::ppp::PppOptions {
+        elmin: pop.elmin,
+        armaxiter: pop.armaxiter.max(0) as usize,
+        elmaskar: pop.elmaskar,
+        ar: pop.modear >= 1,
+        arsys: pop.arsys,
+        ionocorr: pop.ionocorr != 0,
+        pppopt: pop.pppopt.clone(),
+        correction: pop.correction,
+        sigplan: pop.sigplan,
+        maxinno: pop.maxinno,
+        thresslip: pop.thresslip,
+        maxout: pop.maxout.max(0) as u32,
+        thresdop: pop.thresdop,
+        sateph: pop.sateph,
+        tidecorr: pop.tidecorr != 0,
+        tidecorr_mode: pop.tidecorr,
+        phase_windup: pop.posopt[2] != 0,
+        satellite_pcv: pop.posopt[0] != 0,
+        receiver_pcv: pop.posopt[1] != 0,
+        semicodeless_fact: pop.semicodeless_fact,
+        ..mrtk_ppp::ppp::PppOptions::default()
+    };
+    opt.err = pop.err;
+    opt.eratio = pop.eratio;
+    opt.uraratio = pop.uraratio;
+    opt.prn.copy_from_slice(&pop.prn[..6]);
+    opt.thresar = [pop.thresar[0], pop.thresar[1]];
+    opt
+}
+
 /// ppp pass — fidelity: procpos for PMODE_PPP-family; precise orbits/clocks per
 /// epoch (pephpos/pephclk on sp3+clk), precise-spp seed (pntpos_ext), continuous
 /// ppp filter. driver pattern ported from crates/mrtk-ppp/examples/pppseries.rs
 fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -> Vec<Sol> {
     use mrtk_core::coord::CLIGHT;
     use mrtk_nav::peph::Peph;
-    use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
+    use mrtk_ppp::ppp::{ppp_epoch, Ppp};
     use mrtk_spp::{pntpos_ext, SatData};
     use std::collections::BTreeMap;
     let obs = &inputs.obs;
@@ -1295,29 +1331,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
             .or_default()
             .push(o);
     }
-    let mut ppp = Ppp::new(PppOptions {
-        elmin: pop.elmin,
-        err: pop.err,
-        eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
-        uraratio: pop.uraratio,
-        thresar: [pop.thresar[0], pop.thresar[1]],
-        elmaskar: pop.elmaskar,
-        ar: pop.modear >= 1,
-        arsys: pop.arsys,
-        ionocorr: pop.ionocorr != 0,
-        pppopt: pop.pppopt.clone(),
-        sateph: pop.sateph,
-        thresdop: pop.thresdop,
-        correction: pop.correction,
-        semicodeless_fact: pop.semicodeless_fact,
-        tidecorr: pop.tidecorr != 0,
-        tidecorr_mode: pop.tidecorr,
-        phase_windup: pop.posopt[2] != 0,
-        armaxiter: pop.armaxiter.max(0) as usize,
-        satellite_pcv: pop.posopt[0] != 0,
-        receiver_pcv: pop.posopt[1] != 0,
-        ..PppOptions::default()
-    });
+    let mut ppp = Ppp::new(ppp_options_from_prcopt(pop));
     ppp.erp = inputs.erp.clone();
     ppp.satpcv = inputs.satpcv.clone();
     ppp.rcv_pcv = inputs.rcv_pcv.clone();
@@ -1722,7 +1736,7 @@ fn update_qzssl6e(
 /// display parity is proven on the LG290P lane. The precise-products driver
 /// above remains the sp3/clk lane.
 fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -> Vec<Sol> {
-    use mrtk_ppp::ppp::{ppp_epoch, Ppp, PppOptions};
+    use mrtk_ppp::ppp::{ppp_epoch, Ppp};
     use mrtk_spp::{pntpos_ext, SatData};
     let obs = &inputs.obs;
     let nav = &inputs.nav;
@@ -1769,28 +1783,11 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
     } else {
         mrtk_models::ssrpos::SsrReference::Apc
     };
-    let mut ppp = Ppp::new(PppOptions {
-        elmin: pop.elmin,
-        err: pop.err,
-        eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
-        uraratio: pop.uraratio,
-        thresar: [pop.thresar[0], pop.thresar[1]],
-        elmaskar: pop.elmaskar,
-        ar: pop.modear >= 1,
-        arsys: pop.arsys,
-        ionocorr: pop.ionocorr != 0,
-        pppopt: pop.pppopt.clone(),
-        sateph: pop.sateph,
-        thresdop: pop.thresdop,
-        correction: pop.correction,
-        semicodeless_fact: pop.semicodeless_fact,
-        tidecorr: pop.tidecorr != 0,
-        tidecorr_mode: pop.tidecorr,
-        phase_windup: pop.posopt[2] != 0,
-        armaxiter: pop.armaxiter.max(0) as usize,
-        ..PppOptions::default()
-    });
+    let mut ppp = Ppp::new(ppp_options_from_prcopt(pop));
     ppp.erp = inputs.erp.clone();
+    ppp.satpcv = inputs.satpcv.clone();
+    ppp.rcv_pcv = inputs.rcv_pcv.clone();
+    ppp.rcv_antdel = pop.antdel[0];
     for b in &inputs.bia {
         let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
         if b.code1[0] == b'C' {

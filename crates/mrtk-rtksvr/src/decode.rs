@@ -1,7 +1,7 @@
 //! fidelity: rtksvrthread input/decode lanes — byte accumulation, decoderaw,
-//! update_obs/update_eph/update_ssr. RTCM SSR correction transfer is implemented;
-//! end-to-end positioning parity, HAS/B2B routing and the remaining console/output
-//! lanes are later P2/P3 lanes.
+//! update_obs/update_eph/update_ssr. RTCM/MADOCA SSR transfer and HAS/B2B/PVS
+//! service redirection are implemented; remaining realtime scheduler/output-management
+//! parity and console/output lanes are later P2/P3 lanes.
 
 use crate::svr::{RtkSvr, MAXOBSBUF, MAXSAT, NSATGLO};
 use mrtk_core::time::Gtime;

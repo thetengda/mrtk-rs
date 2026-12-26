@@ -1,0 +1,17 @@
+Converted MALIB post-processing artifacts used by golden_post_madoca_l6e_utest.
+
+Generated with upstream MRTKLIB develop@b9bf8206 unified `mrtk` binary:
+  mrtk convert -r sbf -o rover.obs -n rover.nav ../MALIB_OSS_data_obsnav_240822-1100.sbf
+  mrtk l6extract -in ../MALIB_OSS_data_l6e_240822-1100.sbf -o mdc
+`rover.obs` was then gzip-compressed without a timestamp.
+
+These are upstream-converted intermediates, not newly surveyed source data. They
+are bundled so the full-hour post oracle is reproducible without relying on a
+Rust conversion surface that is not yet implemented. The corresponding upstream
+twin oracle remains ../upstream_twin_oracle.pos.
+
+SHA256:
+rover.obs       e4964dff498ff54b5dfc780f9df6b3c0afaa5d9398015cf294ff53dec5415f1b
+rover.obs.gz    6503bdcf9d1904eb88b01f052bc26003287e75b8e7d36c6a925c90387b580c94
+rover.nav       b593884ae2678b9cfc576381d7182e04a8d8aa2da1660228f8c1b2ca31290ad5
+mdc.204.l6e     fc5fbcb520f9c4a93fdd446a1a2a810e3b0636e806adb59d1157c347101f5a51

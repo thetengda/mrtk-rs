@@ -59,7 +59,10 @@ pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::
         thresdop: prc.thresdop,
         sateph: prc.sateph,
         tidecorr: prc.tidecorr != 0,
+        tidecorr_mode: prc.tidecorr,
         phase_windup: prc.posopt[2] != 0,
+        satellite_pcv: prc.posopt[0] != 0,
+        receiver_pcv: prc.posopt[1] != 0,
         ..Default::default()
     };
     opt.err = prc.err;

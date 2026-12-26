@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## MADOCA L6E SSR post positioning oracle（12-25——task251落地）
+- upstream 语义/基线：`develop @ b9bf8206` postpos PPP driver把完整`prcopt_t`传入定位上下文；MADOCA `brdc+ssrapc` lane逐历元从L6E correction input更新SSR表，经SSR orbit/clock/bias与天线/潮汐/相位缠绕改正后运行持久PPP/PPP-AR filter。
+- 缺口：Rust已有SSR driver，但postpos手工复制的`PppOptions`遗漏signal plan、process noise、innovation/slip outage gates、satellite/receiver antenna correction switches等字段；SSR driver还没有把`file-satantfile`/`file-rcvantp`准备出的PCV表和receiver antenna delta交给PPP。realtime mapper同样遗漏integer tide mode与两类天线开关。
+- 实现内容：postpos PPP precise/SSR两条driver共用当前`PppOptions` surface的完整映射；SSR driver接入satellite/receiver PCV与antenna delta；realtime `ppp_options_from_prcopt`补齐`tidecorr`整数模式和`posopt[0/1]`。
+- 证据：新增ignored full-hour oracle test，红证据为3646/3646 rows但skip-600 3D RMS 0.1521m、Q1率36.90% vs upstream83.72%；修复后bundled-artifact release run为3646/3646 rows、missing0、全小时Q序列逐历元一致（Q1 2550/Q6 1096）、skip-600 RMS 0.001632m/mean0.001358m/max0.006657m，全小时RMS0.001681m/max0.009604m。
+- 边界：这是behavioral/display-level oracle，不是全文件byte-equal；毫米级数值递推残余仍在。RINEX/L6E转换产物由upstream `mrtk convert/l6extract`生成并随`PROVENANCE.txt`入库，因为Rust convert/l6extract应用面尚未实现；该应用面缺口不因为post oracle闭合而消失。
+- 验证：`MRTK_MALIB_POST_DIR=/tmp/malibpost cargo test --release -p mrtk-rtksvr --test golden_post_madoca_l6e_utest -- --ignored --nocapture` PASS；bundled artifacts无env同命令PASS（最终 strict gate：missing0/qmis0/RMS0.0016/Q1率相同）；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-rtksvr` PASS；`cargo test --workspace` PASS（746/0/34 ignored）；`cargo clippy --workspace --all-targets -- -D warnings` PASS；fmt/diff check PASS。
+
 ## POSOPT_RTCM postpos no-op lane + SOLQ_NONE output suppression（12-25——task250落地）
 - upstream 语义/基线：`develop @ b9bf8206` `POSOPT_RTCM`只在rtksvr `update_antpos`消费；postpos `antpos`没有该分支，且`rtkpos`仅在`refpos<=POSOPT_RINEX`时复制`opt.rb`。因此postpos `refpos=4/rb=0`会形成零base，`zdres`无有效base残差，`rtkpos`仍按processed epoch返回但solution保持`SOLQ_NONE`；`outsols`对`stat<=SOLQ_NONE`不写行，session本身却成功。oracle header sentinel为`-90.000000000 0.000000000 -6378137.0000`，120个input epochs输出0行、`stat=0`。
 - 缺口：Rust relative failure被当成无processed epoch导致`stat=-1`；同时`outsol`绕过`outsols` gates，直接把`SOLQ_NONE`行写出。
