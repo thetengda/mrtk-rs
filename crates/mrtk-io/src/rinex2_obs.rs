@@ -9,6 +9,142 @@ use mrtk_core::time::{epoch2time, Gtime};
 use mrtk_core::MrtkError;
 use std::path::Path;
 
+/// convert a RINEX 2 observation type to the RINEX 3 three-character form.
+/// fidelity: mrtk_rinex.c convcode. `ver` is the upstream integer scaling
+/// (2.10 -> 210, 2.12 -> 212); systems use the canonical upstream bit values.
+fn convcode(ver: i32, sysbits: u32, label: &str) -> Option<[u8; 3]> {
+    use crate::sigplan::{SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_QZS, SYS_SBS};
+    let b = label.as_bytes();
+    if b.len() < 2 {
+        return None;
+    }
+    let out = |band: u8, attr: u8| Some([b[0], band, attr]);
+    let cout = |band: u8, attr: u8| Some([b'C', band, attr]);
+    if label == "P1" {
+        if sysbits & SYS_GPS != 0 {
+            return cout(b'1', b'W');
+        }
+        if sysbits & SYS_GLO != 0 {
+            return cout(b'1', b'P');
+        }
+        return None;
+    }
+    if label == "P2" {
+        if sysbits & SYS_GPS != 0 {
+            return cout(b'2', b'W');
+        }
+        if sysbits & SYS_GLO != 0 {
+            return cout(b'2', b'P');
+        }
+        return None;
+    }
+    if label == "C1" {
+        if ver >= 212 {
+            return None;
+        }
+        if sysbits & (SYS_GPS | SYS_GLO | SYS_QZS | SYS_SBS) != 0 {
+            return out(b'1', b'C');
+        }
+        if sysbits & SYS_GAL != 0 {
+            return out(b'1', b'X');
+        }
+        return None;
+    }
+    if label == "C2" {
+        if sysbits & SYS_GPS != 0 {
+            return if ver >= 212 {
+                out(b'2', b'W')
+            } else {
+                out(b'2', b'X')
+            };
+        }
+        if sysbits & SYS_GLO != 0 {
+            return out(b'2', b'C');
+        }
+        if sysbits & (SYS_QZS | SYS_CMP) != 0 {
+            return out(b'2', b'X');
+        }
+        return None;
+    }
+    if (ver as f64) >= 2.12
+        && b[1] == b'A'
+        && sysbits & (SYS_GPS | SYS_GLO | SYS_QZS | SYS_SBS) != 0
+    {
+        return out(b'1', b'C');
+    }
+    if (ver as f64) >= 2.12 && b[1] == b'B' && sysbits & (SYS_GPS | SYS_QZS) != 0 {
+        return out(b'1', b'X');
+    }
+    if (ver as f64) >= 2.12 && b[1] == b'C' && sysbits & (SYS_GPS | SYS_QZS) != 0 {
+        return out(b'2', b'X');
+    }
+    if (ver as f64) >= 2.12 && b[1] == b'D' && sysbits & SYS_GLO != 0 {
+        return out(b'2', b'C');
+    }
+    if b[1] == b'1' {
+        if (ver as f64) >= 2.12 {
+            if sysbits & SYS_GPS != 0 {
+                return out(b'1', b'W');
+            }
+            if sysbits & SYS_GLO != 0 {
+                return out(b'1', b'P');
+            }
+            if sysbits & SYS_GAL != 0 {
+                return out(b'1', b'X');
+            }
+            if sysbits & SYS_CMP != 0 {
+                return out(b'2', b'X');
+            }
+        } else {
+            if sysbits & (SYS_GPS | SYS_GLO | SYS_QZS | SYS_SBS) != 0 {
+                return out(b'1', b'C');
+            }
+            if sysbits & SYS_GAL != 0 {
+                return out(b'1', b'X');
+            }
+        }
+        return None;
+    }
+    if b[1] == b'2' {
+        if sysbits & SYS_GPS != 0 {
+            return out(b'2', b'W');
+        }
+        if sysbits & SYS_GLO != 0 {
+            return out(b'2', b'P');
+        }
+        if sysbits & (SYS_QZS | SYS_CMP) != 0 {
+            return out(b'2', b'X');
+        }
+        return None;
+    }
+    if b[1] == b'5' && sysbits & (SYS_GPS | SYS_GAL | SYS_QZS | SYS_SBS) != 0 {
+        return out(b'5', b'X');
+    }
+    if b[1] == b'6' && sysbits & (SYS_GAL | SYS_QZS | SYS_CMP) != 0 {
+        return out(b'6', b'X');
+    }
+    if b[1] == b'7' && sysbits & (SYS_GAL | SYS_CMP) != 0 {
+        return out(b'7', b'X');
+    }
+    if b[1] == b'8' && sysbits & SYS_GAL != 0 {
+        return out(b'8', b'X');
+    }
+    None
+}
+
+fn navsys_bits(sys: NavSys) -> u32 {
+    use crate::sigplan::{SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
+    match sys {
+        NavSys::Gps => SYS_GPS,
+        NavSys::Glo => SYS_GLO,
+        NavSys::Gal => SYS_GAL,
+        NavSys::Qzs => SYS_QZS,
+        NavSys::Sbs => SYS_SBS,
+        NavSys::Cmp => SYS_CMP,
+        NavSys::Irn => SYS_IRN,
+    }
+}
+
 /// type-label -> (kind, slot). RINEX 2 GPS types.
 fn slot2(label: &str) -> Option<(u8, usize)> {
     match label {
@@ -88,6 +224,12 @@ pub fn read_rinex2_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
 pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
     let mut lines = text.lines();
     let mut types: Vec<String> = Vec::new();
+    let ver = text
+        .lines()
+        .find(|l| l.contains("RINEX VERSION / TYPE"))
+        .and_then(|l| l[..9.min(l.len())].trim().parse::<f64>().ok())
+        .map(|v| (v * 100.0 + 0.5) as i32)
+        .unwrap_or(0);
     // header scan
     for line in lines.by_ref() {
         if line.contains("# / TYPES OF OBSERV") {
@@ -221,9 +363,32 @@ pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                     }
                     _ => {}
                 }
+                if let Some((sys, _prn)) = crate::sig::satno2sysprn(obs.sat) {
+                    if let Some(conv) = convcode(ver, navsys_bits(sys), tlabel) {
+                        obs.code[slot] = ((conv[1] as u16) << 8) | conv[2] as u16;
+                    }
+                }
             }
             out.push(obs);
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::convcode;
+    use crate::sigplan::SYS_GPS;
+
+    #[test]
+    fn convcode_mirrors_upstream_scaled_version_comparison() {
+        /* upstream convcode receives ver as scaled integer (210 for RINEX
+        2.10) but compares it with decimal 2.12 in the generic branches. That
+        upstream quirk makes ordinary RINEX 2.10 L1/L2 phase labels use the
+        P(Y)-era W attribute even though C1 remains the special C1C case. */
+        assert_eq!(convcode(210, SYS_GPS, "L1"), Some(*b"L1W"));
+        assert_eq!(convcode(210, SYS_GPS, "C1"), Some(*b"C1C"));
+        assert_eq!(convcode(210, SYS_GPS, "L2"), Some(*b"L2W"));
+        assert_eq!(convcode(210, SYS_GPS, "P2"), Some(*b"C2W"));
+    }
 }

@@ -320,6 +320,26 @@ fn ephclk_rt(time: Gtime, teph: Gtime, sat: i32, nav: &Nav) -> Option<f64> {
     }
 }
 
+/// fidelity: upstream satposs for the plain broadcast ephemeris lane
+/// (EPHOPT_BRDC). The first nonzero pseudorange estimates transmission time;
+/// the broadcast clock at that estimate shifts the evaluation epoch once more.
+pub fn satposs_brdc(
+    teph: Gtime,
+    obs_time: Gtime,
+    sat: i32,
+    pseudoranges: &[f64],
+    nav: &Nav,
+) -> SsrPosition {
+    let Some(pr) = pseudoranges.iter().take(5).copied().find(|p| *p != 0.0) else {
+        return SsrPosition::default();
+    };
+    let t0 = obs_time.timeadd(-pr / CLIGHT);
+    let Some(dt) = ephclk_rt(t0, teph, sat, nav) else {
+        return SsrPosition::default();
+    };
+    broadcast_pos(t0.timeadd(-dt), teph, sat, nav, -1)
+}
+
 /// fidelity: upstream satposs for the SSR ephemeris lane. The first nonzero
 /// pseudorange in the five engine slots estimates transmission time; the
 /// broadcast clock at that estimate shifts the evaluation epoch once more.

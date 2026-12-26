@@ -858,12 +858,18 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
         uraratio: pop.uraratio,
         thresar: [pop.thresar[0], pop.thresar[1]],
         elmaskar: pop.elmaskar,
+        ar: pop.modear >= 1,
+        arsys: pop.arsys,
         ionocorr: pop.ionocorr != 0,
         pppopt: pop.pppopt.clone(),
         sateph: pop.sateph,
         thresdop: pop.thresdop,
+        correction: pop.correction,
+        semicodeless_fact: pop.semicodeless_fact,
         tidecorr: pop.tidecorr != 0,
         tidecorr_mode: pop.tidecorr,
+        phase_windup: pop.posopt[2] != 0,
+        armaxiter: pop.armaxiter.max(0) as usize,
         satellite_pcv: pop.posopt[0] != 0,
         receiver_pcv: pop.posopt[1] != 0,
         ..PppOptions::default()
@@ -881,7 +887,17 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
             ppp.osb_phase.push((b.sat, b.code1, bm));
         }
     }
-    let opt = SppOptions::default();
+    /* fidelity: pntpos precise-mode override — PPP seeds use IFLC ionosphere
+    (nf>1) plus Saastamoinen troposphere regardless of engine options, with the
+    engine error model and elevation mask. */
+    let opt = SppOptions {
+        elmin: pop.elmin,
+        iono_brdc: !(pop.nf > 1),
+        use_iflc: pop.nf > 1,
+        trop_saas: true,
+        err: pop.err,
+        ..SppOptions::default()
+    };
     let mut last_time: Option<Gtime> = None;
     let mut prev_sol: Option<[f64; 3]> = None;
     let mut out = Vec::new();
@@ -911,7 +927,13 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
     let use_sat_pco =
         pop.posopt[0] != 0 && pop.sateph == 1 && ppp.opt.correction == mrtk_ppp::ssr_meas::CORR_IGS;
     let mut epoch_idx = 0usize;
-    for ep in epochs.values() {
+    let mut epoch_order: Vec<_> = epochs.values().collect();
+    // fidelity: execses backward inputobs walks epochs in reverse order while
+    // retaining chronological satellite order inside each epoch.
+    if pop.soltype == 1 {
+        epoch_order.reverse();
+    }
+    for ep in epoch_order {
         let cands: Vec<_> = ep
             .iter()
             .filter(|o| o.sat >= 1 && (o.sat as usize) <= mrtk_ppp::ppp::MAXSAT)
@@ -927,6 +949,21 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
         let mut used: Vec<&mrtk_io::rinex_obs::Obs> = Vec::new();
         let mut sat_pco_rows = Vec::new();
         for o in &cands {
+            if pop.sateph == 0 {
+                // fidelity: satposs EPHOPT_BRDC — no precise product is required
+                // for PPP when the ephemeris option explicitly selects broadcast.
+                let pos = mrtk_models::ssrpos::satposs_brdc(o.time, o.time, o.sat, &o.p, nav);
+                if !pos.ok {
+                    continue;
+                }
+                rs.push([pos.rs[0], pos.rs[1], pos.rs[2]]);
+                dts.push(pos.dts[0]);
+                var_rs.push(pos.var);
+                vels.push([pos.rs[3], pos.rs[4], pos.rs[5]]);
+                sat_pco_rows.push([[0.0; 3]; mrtk_io::sigplan::NFREQPCV]);
+                used.push(*o);
+                continue;
+            }
             let Some(pe) = peps.get(&o.sat) else { continue };
             let pr = if o.p[0] != 0.0 { o.p[0] } else { o.p[1] };
             if pr == 0.0 {
@@ -1082,29 +1119,50 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
                 pspp.as_ref().map(|s| s.rr).unwrap_or(spp.rr)[2]
             );
         }
-        let (rr0, dtr) = match pspp {
-            Some(s) => {
-                /* fidelity: pntpos clears and rewrites ssat vs/azel before the
-                positioning engine continues. PPP consumes vs as an input gate
-                and azel for temporal ionospheric process noise. */
-                for ss in &mut ppp.ssat {
-                    ss.vs = false;
-                    ss.azel_el = 0.0;
-                }
-                for (row, o) in spobs.iter().enumerate() {
-                    if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
-                        continue;
-                    }
-                    let ss = &mut ppp.ssat[(o.sat - 1) as usize];
-                    ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
-                    ss.vs = s.vsat.get(row).copied().unwrap_or(false);
-                }
-                (s.rr, s.xclk)
+        let seed_sol;
+        let (rr0, dtr) = if pop.sateph == 0 {
+            /* fidelity: upstream pntpos already evaluates broadcast ephemeris
+            internally. The Rust precise-product adapter pntpos_ext is not a
+            second upstream solve and must not perturb the broadcast seed. */
+            seed_sol = &spp;
+            for ss in &mut ppp.ssat {
+                ss.vs = false;
+                ss.azel_el = 0.0;
             }
-            None => match prev_sol {
-                Some(pr) => (pr, spp.xclk),
-                None => (spp.rr, spp.xclk),
-            },
+            for (row, o) in spobs.iter().enumerate() {
+                if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
+                    continue;
+                }
+                let ss = &mut ppp.ssat[(o.sat - 1) as usize];
+                ss.azel_el = seed_sol.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
+                ss.vs = seed_sol.vsat.get(row).copied().unwrap_or(false);
+            }
+            (seed_sol.rr, seed_sol.xclk)
+        } else {
+            match pspp {
+                Some(s) => {
+                    /* fidelity: pntpos clears and rewrites ssat vs/azel before the
+                    positioning engine continues. PPP consumes vs as an input gate
+                    and azel for temporal ionospheric process noise. */
+                    for ss in &mut ppp.ssat {
+                        ss.vs = false;
+                        ss.azel_el = 0.0;
+                    }
+                    for (row, o) in spobs.iter().enumerate() {
+                        if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
+                            continue;
+                        }
+                        let ss = &mut ppp.ssat[(o.sat - 1) as usize];
+                        ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
+                        ss.vs = s.vsat.get(row).copied().unwrap_or(false);
+                    }
+                    (s.rr, s.xclk)
+                }
+                None => match prev_sol {
+                    Some(pr) => (pr, spp.xclk),
+                    None => (spp.rr, spp.xclk),
+                },
+            }
         };
         // experiment: PPP_SEEDFILE=<path> overrides the per-epoch seed with the upstream
         // seed series (decisive test: does the residual transient vanish with exact seeds?)
@@ -1764,6 +1822,16 @@ pub fn postpos_with_solopt(
         let sols = if (6..=8).contains(&popt.mode) {
             if inputs.l6e_file.is_some() {
                 procpos_ppp_ssr(&inputs, us, ue, ti, popt)
+            } else if popt.soltype == 2 {
+                // fidelity: execses combined — independent forward/backward
+                // filters, then combres covariance smoothing in time order.
+                let mut fopt = popt.clone();
+                fopt.soltype = 0;
+                let mut bopt = popt.clone();
+                bopt.soltype = 1;
+                let forward = procpos_ppp(&inputs, us, ue, ti, &fopt);
+                let backward = procpos_ppp(&inputs, us, ue, ti, &bopt);
+                combine_forward_backward(&forward, &backward, popt.mode)
             } else {
                 procpos_ppp(&inputs, us, ue, ti, popt)
             }

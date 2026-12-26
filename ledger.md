@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## broadcast-only PPP postpos forward/backward/combined（12-25——task203落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos/execses`在PPP mode下仍先跑`pntpos`播种；`EPHOPT_BRDC`时`pntpos/satposs`直接使用broadcast ephemeris，不要求SP3/CLK precise products。非PMODE_SINGLE的`pntpos`强制IFLC ionosphere（nf>1）与Saastamoinen troposphere播种；`soltype=backward`逐epoch反向，`combined`独立跑forward/backward后由`combres/smoother`融合。RINEX2 reader经`convcode`生成packed obs code，PPP依赖这些code确定频率/信号。
+- 缺陷：Rust PPP postpos硬要求SP3/CLK，`EPHOPT_BRDC`返回`stat=-1`；RINEX2 reader不写`obs.code`，PPP所有频率为0；PPP忽略`soltype`；broadcast lane还被人造的`pntpos_ext`第二次重解扰动直接`pntpos`种子；`modear/arsys/correction/semicodeless/phase-windup/armaxiter`等postpos选项未接线。
+- 实现内容：新增`mrtk_models::ssrpos::satposs_brdc` upstream broadcast satellite-position lane；RINEX2移植`convcode`并写入packed`obs.code`（含upstream scaled-integer version与decimal2.12比较quirk，以及直接P1/P2分支硬编码C-type）；PPP postpos接入broadcast卫星几何、upstream pntpos播种覆盖与AR/correction/PCV/windup选项；broadcast种子直接使用普通`pntpos`结果；实现PPP backward epoch reversal与combined forward/backward covariance smoothing。
+- oracle/证据：b9bf C harness对RINEX2`07590920.05o/n`生成`PMODE_PPP_KINEMA/GPS/nf2/IONOOPT_EST/TROPOPT_EST/ARMODE_OFF/CORR_NONE/EPHOPT_BRDC`三组oracle。TDD红证据：broadcast forward最初`stat=-1`；backward/combined首行仍是forward结果。修复后forward/backward/combined均120/120 rows。forward首行与upstream全文byte-exact，2/120行全文exact，最大显示差lat1.7e-8deg/lon2.7e-8deg/h1.7mm、covariance最大1.0e-4m；backward首行全文byte-exact，9/120行全文exact，收敛末行与upstream仅亚毫米/毫米级，冷启动段最大高度显示差0.2416m、covariance最大2.7mm；combined 1/120行全文exact，冷启动段最大高度显示差0.1639m、covariance最大1.8mm。backward前7个历元全文exact进一步确认reverse-order结构正确。
+- 边界：forward后续历元不是全文件byte-equal；差异来自PPP filter-state时间递推中的last-bit数值路径放大，不是种子/epoch顺序错误（首历元prefit residual与upstream trace 4位显示一致）。backward/combined冷启动瞬态对该数值差高度敏感，因此当前测试锁定结构顺序、精确锚点和收敛端紧数值界，而不虚报全文件byte parity。precise-product PPP backward/combined尚无独立数值oracle；`.l6e` SSR lane仍按upstream“SSR corrections valid only for forward estimation”限制保持forward-only。RINEX2 `rnxopt`完整信号优先级、SYS=行和全系统convcode矩阵仍未闭合。
+- 验证：`golden_postpos_ppp_brdc_utest`3/3 PASS；`convcode_mirrors_upstream_scaled_version_comparison` PASS；`cargo test -p mrtk-io -p mrtk-post -p mrtk-ppp -p mrtk-cli` PASS；fmt PASS。
+
 ## RTK per-epoch vsat清理与ratio parity（12-25——task199落地）
 - upstream 语义/基线：`develop @ b9bf8206` `relpos`在每epoch开头清空全部`ssat[].vsat[]`，随后仅由当前epoch有效DD residual重新置位；`ddidx`只能用当前epoch有效卫星。
 - 缺陷：Rust从不清理`vsat`，卫星掉线后仍以stale flag参与AR pairing。结果是forward/combined在卫星数7→6、6→5边界ratio保持连续性，而upstream ratio随当前卫星子集跳变。
