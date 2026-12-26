@@ -1221,7 +1221,7 @@ fn fill_bnx_slot(
     let freq = mrtk_io::sigplan::freq_num2freq(sysbits, freqnum, fcn, Some(plan));
     data.p[slot] = chan.range;
     data.l[slot] = chan.phase * freq / mrtk_rtcm::msm::CLIGHT;
-    data.d[slot] = chan.doppler;
+    data.d[slot] = mrtk_rtcm::msm::obsd_doppler(chan.doppler);
     data.snr[slot] = (chan.cnr / mrtk_rtcm::msm::SNR_UNIT + 0.5) as u16;
     data.code[slot] = code;
     data.lli[slot] = if chan.slip != 0 { 1 } else { 0 };
@@ -1332,6 +1332,26 @@ pub fn getbnxi_pub(p: &[u8]) -> (usize, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_bnx_slot_quantizes_doppler_like_upstream_obsd_float() {
+        let mut data = mrtk_rtcm::msm::Obsd::default();
+        let chan = BnxChan {
+            doppler: 1.1,
+            ..Default::default()
+        };
+        fill_bnx_slot(
+            &mut data,
+            0,
+            &chan,
+            1, // CODE_L1C
+            0,
+            0x01, // SYS_GPS bit
+            &mrtk_io::sigplan::SigPlan::default_layout(),
+        );
+        assert_eq!(data.d[0], 1.1f32 as f64);
+        assert_ne!(data.d[0], 1.1f64);
+    }
 
     /// golden: 0627157U.bnx first epochs — E13 must show idx4(E1)/idx9(E5a)
     /// channels with cnr 43-46 from the very first epoch (verified vs python

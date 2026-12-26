@@ -337,6 +337,12 @@ pub fn code2freq(sys: i32, code: u8, fcn: i32) -> f64 {
     code2freq_plan(sys, code, fcn, &sigplan_default())
 }
 
+pub fn obsd_doppler(d: f64) -> f64 {
+    // fidelity: upstream obsd_t stores Doppler as float even though phase and
+    // pseudorange are double.
+    (d as f32) as f64
+}
+
 #[derive(Clone, Copy)]
 pub struct Obsd {
     pub time: Gtime,
@@ -740,7 +746,7 @@ pub fn save_msm_obs(
                 if let (Some(rr), Some(rrf)) = (rr, rrf) {
                     if rrf[j] > -1e12 {
                         rtcm.obs.data[index as usize].d[slot] =
-                            f64::from((-(rr[i] + rrf[j]) * f / CLIGHT) as f32);
+                            obsd_doppler(-(rr[i] + rrf[j]) * f / CLIGHT);
                     }
                 }
                 let slip = lossoflock(&mut rtcm.lock, sat, slot, lock[j]);

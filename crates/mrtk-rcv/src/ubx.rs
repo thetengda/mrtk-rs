@@ -139,7 +139,7 @@ pub fn decode_rxmraw(inp: &mut Raw) -> i32 {
         e.rcv = 0;
         e.l[0] = l;
         e.p[0] = pr;
-        e.d[0] = d;
+        e.d[0] = mrtk_rtcm::msm::obsd_doppler(d);
         e.snr[0] = snr;
         e.lli[0] = lli;
         e.code[0] = CODE_L1C;
@@ -393,7 +393,7 @@ pub fn decode_rxmrawx(inp: &mut Raw) -> i32 {
         let e = &mut inp.obs.data[j];
         e.l[idx] = l;
         e.p[idx] = pr;
-        e.d[idx] = d;
+        e.d[idx] = mrtk_rtcm::msm::obsd_doppler(d);
         e.snr[idx] = (cn0 as f64 / SNR_UNIT + 0.5) as u16;
         e.lli[idx] = lli;
         e.code[idx] = code;

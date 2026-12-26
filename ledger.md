@@ -8632,4 +8632,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 
 - red evidence：`695f8c2` GitHub CI在`post_cli_doppler_outvel_matches_upstream_oracle` strict byte assertion失败一次；同一commit开发主机workspace 798/0/42 ignored全绿且该lane反复byte-equal。失败log没有left/right diff artifact，只能确定strict bytes不一致，不能确定字段或机制。
 - 治理：所有CLI output oracle断言改为first-diff diagnostics；nonzero-Doppler lane保留headers、row topology、所有非velocity fields与velocity covariance严格比较，只对velocity numeric suffix使用5e-5m/s平台容差。开发主机证据仍是79/79 rows byte-equal；该容差不是已观测算法残余。finite-difference/libm amplification只是未证明候选，不在案为root cause。
-- 终验：workspace 221 suites/798 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --check` rc0；`git diff --check` rc0。
+- 终验：workspace 221 suites/798 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --check` rc0；`git diff --check` rc0。后续`d3c656a` GitHub CI completed success，说明该platform gate足以消除当次false failure；这不反推finite-difference/libm机制已被证明。
+
+### 2026-12-26 shared Raw/RTCM Doppler float-storage audit closure
+
+- source-level red evidence：upstream `obsd_t`定义中phase/pseudorange为double但Doppler为float；审计Rust final shared-`Obsd` nonzero Doppler writes发现BINEX `fill_bnx_slot`、RT17 expanded/enhanced r8 lane、NovAtel integer-scaled Doppler lanes未统一量化。UBX r4-source lanes数值上已经等价但写法未显式表达该invariant；RTCM MSM lane此前已正确量化。 synthetic反例：RT17 expanded Doppler值1.1/2.2若不经float storage会保持f64 exact，而不是upstream consumer实际看到的`1.1f32/2.2f32` quantized values。
+- 实现：新增shared `obsd_doppler` helper并接入BINEX、RT17、NovAtel、UBX final shared-`Obsd` writes；RTCM MSM改用同一helper。既有JAVAD/SBF/NVS/Crescent等手写float quantization保持原样；RINEX parser quantization来自上一slice。
+- green evidence：新增BINEX `fill_bnx_slot` unit（1.1不再保持f64 exact）与synthetic RT17 expanded/enhanced unit（slot0 1.1、slot1 2.2均按f32量化且ret/event路径正常）；`cargo test -p mrtk-rcv` 32 suites/131 passed/0 failed，`cargo test -p mrtk-rtcm` 11 suites/31 passed/0 failed，既有receiver upstream oracle无回归。
+- 记录在案边界：本条目闭合的是审计到的final shared-`Obsd` nonzero Doppler writes与RINEX/SPP consumption quantization；中间decoder-private structs不要求逐字段同型，零值writes不受影响。它没有重新审计SNR uint16/0.001dBHz、LLI bitwidth或phase/pseudorange上游存储宽度；那些是独立representation面。
+- 终验：workspace 221 suites/800 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --check` rc0；`git diff --check` rc0。

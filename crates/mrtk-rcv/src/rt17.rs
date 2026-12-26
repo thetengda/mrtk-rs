@@ -338,7 +338,7 @@ fn decode_type17(raw: &mut Raw, rif: u32) -> i32 {
                     obs.l[0] = -r8(&msg, p);
                 }
                 p += 8;
-                obs.d[0] = r4(&msg, p) as f64;
+                obs.d[0] = mrtk_rtcm::msm::obsd_doppler(r4(&msg, p) as f64);
                 p += 4;
             }
             if flags1 & 1 != 0 {
@@ -378,7 +378,7 @@ fn decode_type17(raw: &mut Raw, rif: u32) -> i32 {
                     obs.l[0] = -r8(&msg, p);
                 }
                 p += 8;
-                obs.d[0] = r8(&msg, p);
+                obs.d[0] = mrtk_rtcm::msm::obsd_doppler(r8(&msg, p));
                 p += 8;
                 p += 8;
             }
@@ -396,7 +396,7 @@ fn decode_type17(raw: &mut Raw, rif: u32) -> i32 {
             }
             if rif & M_ENHANCED != 0 {
                 p += 4;
-                obs.d[1] = r8(&msg, p);
+                obs.d[1] = mrtk_rtcm::msm::obsd_doppler(r8(&msg, p));
                 p += 8;
             }
         }
@@ -679,4 +679,43 @@ pub fn input_rt17(raw: &mut Raw, data: u8) -> i32 {
         raw.rt17.page = page;
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type17_expanded_doppler_uses_upstream_float_storage() {
+        let mut msg = Vec::new();
+        msg.extend_from_slice(&123000.0f64.to_be_bytes()); // ms of week
+        msg.extend_from_slice(&0.0f64.to_be_bytes());
+        msg.push(1); // nsat
+        msg.push(3); // PRN
+        msg.push(0x71); // L1 present+phase, L2 present+phase
+        msg.push(0); // C/A + L2C code flags
+        msg.push(1); // flag_status bit0: valid
+        msg.extend_from_slice(&[0; 4]);
+        for v in [45.0f64, 22_500_000.0, -23_000_000.0, 1.1, 0.0] {
+            msg.extend_from_slice(&v.to_be_bytes());
+        }
+        for v in [40.0f64, -18_000_000.0, 12.5] {
+            msg.extend_from_slice(&v.to_be_bytes());
+        }
+        msg.extend_from_slice(&[0; 4]);
+        msg.extend_from_slice(&2.2f64.to_be_bytes());
+
+        let mut raw = Raw::default();
+        raw.rt17.week = 2000;
+        raw.rt17.message[..msg.len()].copy_from_slice(&msg);
+        raw.rt17.message_bytes = msg.len();
+        raw.rt17.message_length = msg.len();
+
+        assert_eq!(decode_type17(&mut raw, M_ENHANCED), 1);
+        let obs = raw.obs.data[0];
+        assert_eq!(obs.d[0], 1.1f32 as f64);
+        assert_ne!(obs.d[0], 1.1f64);
+        assert_eq!(obs.d[1], 2.2f32 as f64);
+        assert_ne!(obs.d[1], 2.2f64);
+    }
 }

@@ -603,7 +603,7 @@ pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
             let e = &mut raw.obs.data[ix];
             e.l[idx] = adr;
             e.p[idx] = psr;
-            e.d[idx] = dop;
+            e.d[idx] = mrtk_rtcm::msm::obsd_doppler(dop);
             e.snr[idx] = (snr / SNR_UNIT + 0.5) as u16;
             e.lli[idx] = lli;
             e.code[idx] = code;
@@ -704,7 +704,7 @@ pub fn decode_rgeb(raw: &mut Raw) -> i32 {
             let e = &mut raw.obs.data[ix];
             e.l[slot] = -adr;
             e.p[slot] = psr;
-            e.d[slot] = dop;
+            e.d[slot] = mrtk_rtcm::msm::obsd_doppler(dop);
             e.snr[slot] = if (0.0..255.0).contains(&snr) {
                 (snr / SNR_UNIT + 0.5) as u16
             } else {
@@ -799,7 +799,7 @@ pub fn decode_rged(raw: &mut Raw) -> i32 {
             let e = &mut raw.obs.data[ix];
             e.l[slot] = adr;
             e.p[slot] = psr;
-            e.d[slot] = dop;
+            e.d[slot] = mrtk_rtcm::msm::obsd_doppler(dop);
             e.snr[slot] = (snr / SNR_UNIT + 0.5) as u16;
             e.lli[slot] = lli;
             e.code[slot] = code;
@@ -997,7 +997,7 @@ pub fn decode_rangeb(raw: &mut Raw) -> i32 {
             let e = &mut raw.obs.data[ix];
             e.l[idx] = -adr;
             e.p[idx] = psr;
-            e.d[idx] = dop;
+            e.d[idx] = mrtk_rtcm::msm::obsd_doppler(dop);
             e.snr[idx] = (snr / SNR_UNIT + 0.5) as u16;
             e.lli[idx] = lli;
             e.code[idx] = code;
