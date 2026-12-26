@@ -8360,3 +8360,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - oracle结果：`igs_pppar_ge_cqbias` 241/241 solution rows 与 upstream oracle逐字节一致；trace中fallback warning计数36（9颗Galileo × C1X/C5X/L1X/L5X），代表文本与upstream完全一致。
 - 记录在案残余：warning顺序受satellite处理顺序影响，不逐序对齐；strict store仍不是upstream完整valid-array表示，per-epoch reread、SSR/FCB/Bias-SINEX priority与rtksvr receiver-OSB feed仍未闭合。
 - 验证：`cargo test --release -p mrtk-post --test golden_postpos_igs_pppar_utest -- --ignored --nocapture` PASS；cqbias lane solution rows byte-exact且warning assertions通过。
+
+### 2026-12-26 PPP GF-slip #802、ISB #521 与 ti120 oracle
+
+- upstream evidence：b9bf `ppp_gfslip` 不再对长时间间隔使用固定阈值；当当前与前一间隔均长于 `GF_RATE_MINDT=30.5s` 时，先扣除前一长间隔学到的 GF rate，再判断残差是否超过 `thresslip`。backward pass使用signed negative intervals。`igs_pppar_ge_isb` 对全部Galileo code/phase加50m，验证SPP inter-system clock terms能正确seed PPP clocks；`igs_pppar_ge_ti120` 对GPS+Galileo施加1mm/s ionosphere rate并以120s采样，验证长间隔GF-slip语义。
+- 落地：Rust `PppSsat` 新增 `gft/gfr`，`ppp_gfslip` 改为 upstream time-aware primitive；原先“upstream不学习rate”的过期注释/测试已更正为 upstream #802 矩阵（30s不扣rate、120s扣rate、长短间隔边界、fractional 30.043s、backward、subthreshold）。GF slip日志由无条件stderr调试输出改为 upstream `detslip_gf` trace level2文本。
+- oracle结果：`igs_pppar_ge_isb` 241/241 solution rows 与 upstream oracle逐字节一致。`igs_pppar_ge_ti120` 61/61 rows、q/ns序列一致、25个upstream GF-slip satellite序列一致；前36 rows byte-equal，但后续25 rows存在最大0.715mm height/sub-mm covariance递推残余，skip-30 vs upstream RMS 0.000298m/max0.000715m。该残余按回归上限25 rows记录，不声称byte parity。
+- 测试fixture：Rust runtime实现 upstream `shift_rinex_obs.py` 的offset/iono-rate变换；生成文件与上游Python输出sha256一致（isb `ae4423c8...`，ti120 `0ecb09cf...`），未把1.6MB派生RINEX提交进仓库。
+- 验证：`cargo test -p mrtk-ppp --test golden_ppp_gfslip_utest --quiet` 4/4 PASS；`cargo test --release -p mrtk-post --test golden_postpos_igs_pppar_utest -- --ignored --nocapture` PASS（含ISB byte-exact、ti120 sequence/residual ceiling）。

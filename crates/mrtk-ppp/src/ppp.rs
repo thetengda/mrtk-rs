@@ -244,6 +244,10 @@ pub struct PppSsat {
     pub ionc: f64,
     /// geometry-free phase memory per frequency pair (fidelity: ssat.gf)
     pub gf: [f64; NFREQ],
+    /// geometry-free phase timestamp per frequency pair (fidelity: ssat.gft)
+    pub gft: [Gtime; NFREQ],
+    /// geometry-free phase rate of the previous long interval (fidelity: ssat.gfr)
+    pub gfr: [f64; NFREQ],
     /// Melbourne-Wubbena combination memory (fidelity: ssat.mw)
     pub mw: f64,
     /// last azimuth/elevation copied from the epoch's SPP geometry
@@ -1032,13 +1036,31 @@ fn udiono(
     }
 }
 
-/// fixed-threshold geometry-free slip primitive.
-/// fidelity: mrtk_ppp.c detslp_gf — upstream stores one gf value per frequency
-/// pair and applies the same per-epoch threshold regardless of the time gap.
-pub fn ppp_gfslip(ssat: &mut PppSsat, f: usize, g1: f64, thres: f64) -> bool {
+/// geometry-free slip primitive. fidelity: mrtk_ppp.c ppp_gfslip (#802) —
+/// at intervals longer than 30.5 s a steady rate learned over the previous
+/// long interval is removed before applying the fixed threshold; backward
+/// passes use signed negative intervals exactly like upstream.
+pub const GF_RATE_MINDT: f64 = 30.5;
+pub fn ppp_gfslip(ssat: &mut PppSsat, f: usize, time: Gtime, g1: f64, thres: f64) -> bool {
     let g0 = ssat.gf[f];
+    let dg = g1 - g0;
+    let rate = ssat.gfr[f];
+    let dt = if g0 != 0.0 {
+        time.timediff(&ssat.gft[f])
+    } else {
+        0.0
+    };
     ssat.gf[f] = g1;
-    g0 != 0.0 && (g1 - g0).abs() > thres
+    ssat.gft[f] = time;
+    ssat.gfr[f] = if dt.abs() > GF_RATE_MINDT {
+        dg / dt
+    } else {
+        0.0
+    };
+    if g0 == 0.0 || dg.abs() <= thres {
+        return false;
+    }
+    dt.abs() <= GF_RATE_MINDT || (dg - rate * dt).abs() > thres
 }
 
 /// fidelity: detslp_ssr — phase-bias discontinuity indicator per observation frequency.
@@ -1221,20 +1243,28 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             // fidelity: upstream gfmeas differences carrier cycles first, then scales
             // the cycle difference to metres.
             let g1 = (o.l[0] / f0 - o.l[1] / f1) * CLIGHT;
-            if std::env::var("PPP_GFDBG").is_ok() && (sat == 10 || sat == 27) {
-                let ss = &ppp.ssat[(sat - 1) as usize];
-                eprintln!(
-                    "eval sat{} sec {:.0} g1 {:.5} g0 {:.5}",
-                    sat,
-                    432000.0 + (EPOCH_NO.with(|e| e.get()) as f64 - 1.0) * 30.0,
+            let g0 = ppp.ssat[(sat - 1) as usize].gf[1];
+            if ppp.opt.thresslip != 0.0 {
+                gf_slip = ppp_gfslip(
+                    &mut ppp.ssat[(sat - 1) as usize],
+                    1,
+                    o.time,
                     g1,
-                    ss.gf[1],
+                    ppp.opt.thresslip,
                 );
             }
-            if ppp.opt.thresslip != 0.0 {
-                gf_slip = ppp_gfslip(&mut ppp.ssat[(sat - 1) as usize], 1, g1, ppp.opt.thresslip);
-            }
             if gf_slip {
+                mrtk_core::trace::trace(
+                    None,
+                    2,
+                    &format!(
+                        "detslip_gf: slip detected {} sat={:2} f=2 gf={:8.3}->{:8.3}\n",
+                        satid_str(sat),
+                        sat,
+                        g0,
+                        g1
+                    ),
+                );
                 ppp.ssat[(sat - 1) as usize].slip[0] |= 1;
                 ppp.ssat[(sat - 1) as usize].slip[1] |= 1;
             }

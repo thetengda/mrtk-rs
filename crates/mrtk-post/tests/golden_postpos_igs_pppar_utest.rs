@@ -132,6 +132,119 @@ fn extract_upstream_archive(dir: &Path) {
     std::fs::write(dir.join("COD0MGXFIN_2026021_01D_OSB_cqbias.BIA"), cqbias).unwrap();
 }
 
+fn shift_freq(system: char, band: char) -> f64 {
+    match (system, band) {
+        ('G', '1') | ('E', '1') | ('J', '1') => 1575.42e6,
+        ('G', '2') | ('J', '2') => 1227.60e6,
+        ('G', '5') | ('E', '5') | ('J', '5') => 1176.45e6,
+        ('E', '6') | ('J', '6') => 1278.75e6,
+        ('E', '7') => 1207.14e6,
+        ('E', '8') => 1191.795e6,
+        _ => panic!("no carrier frequency for {system} {band}"),
+    }
+}
+
+/// shift one RINEX 3 satellite record. fidelity: upstream
+/// scripts/tests/shift_rinex_obs.py — code shifts in metres, phase in cycles,
+/// blank/zero observations stay missing.
+fn shift_record(line: &str, codes: &[String], system: char, offset: f64, iono: f64) -> String {
+    let width = 3 + 16 * codes.len();
+    let mut body = line.trim_end_matches(['\r', '\n']).as_bytes().to_vec();
+    body.resize(width, b' ');
+    let mut out = body[..3].to_vec();
+    for (k, code) in codes.iter().enumerate() {
+        let start = 3 + 16 * k;
+        let field = &body[start..start + 16];
+        let mut value = field[..14].to_vec();
+        let text = std::str::from_utf8(&value).unwrap().trim();
+        if matches!(code.as_bytes()[0], b'C' | b'L') && !text.is_empty() {
+            let raw: f64 = text.parse().unwrap();
+            if raw != 0.0 {
+                let band = code.as_bytes()[1] as char;
+                let freq = shift_freq(system, band);
+                let delay = iono * (shift_freq(system, '1') / freq).powi(2);
+                let shift = if code.as_bytes()[0] == b'C' {
+                    offset + delay
+                } else {
+                    (offset - delay) * freq / 299792458.0
+                };
+                value = format!("{:14.3}", raw + shift).into_bytes();
+            }
+        }
+        out.extend_from_slice(&value);
+        out.extend_from_slice(&field[14..16]);
+    }
+    format!("{}\n", String::from_utf8(out).unwrap().trim_end())
+}
+
+fn rinex_epoch_time(line: &str) -> mrtk_core::time::Gtime {
+    let f: Vec<&str> = line[1..].split_whitespace().collect();
+    mrtk_core::time::epoch2time(&[
+        f[0].parse().unwrap(),
+        f[1].parse().unwrap(),
+        f[2].parse().unwrap(),
+        f[3].parse().unwrap(),
+        f[4].parse().unwrap(),
+        f[5].parse().unwrap(),
+    ])
+}
+
+/// write a shifted copy of the extracted rover RINEX. fidelity: upstream
+/// shift_rinex_obs.py main loop, including SYS / # / OBS TYPES continuation lines.
+fn shift_rinex_obs(input: &Path, output: &Path, systems: &str, offset: f64, iono_rate: f64) {
+    let text = std::fs::read_to_string(input).unwrap();
+    let mut types: std::collections::HashMap<char, Vec<String>> = std::collections::HashMap::new();
+    let mut cur = '\0';
+    let mut header = true;
+    let mut shifted = 0usize;
+    let mut out = String::new();
+    let mut t0 = None;
+    let mut tt = 0.0;
+    for line in text.split_inclusive('\n') {
+        if header {
+            if line.contains("SYS / # / OBS TYPES") {
+                if line.as_bytes()[0] != b' ' {
+                    cur = line.as_bytes()[0] as char;
+                    types.insert(cur, Vec::new());
+                }
+                types
+                    .get_mut(&cur)
+                    .unwrap()
+                    .extend(line[7..60].split_whitespace().map(str::to_owned));
+            }
+            header = !line.contains("END OF HEADER");
+            out.push_str(line);
+            continue;
+        }
+        if line.starts_with('>') {
+            let time = rinex_epoch_time(line);
+            if t0.is_none() {
+                t0 = Some(time);
+            }
+            tt = time.timediff(&t0.unwrap());
+        }
+        let system = line.as_bytes()[0] as char;
+        if !systems.contains(system) {
+            out.push_str(line);
+            continue;
+        }
+        out.push_str(&shift_record(
+            line,
+            &types[&system],
+            system,
+            offset,
+            iono_rate * tt,
+        ));
+        shifted += 1;
+    }
+    assert!(
+        shifted > 0,
+        "no {systems} observation in {}",
+        input.display()
+    );
+    std::fs::write(output, out).unwrap();
+}
+
 fn load_prcopt(
     data: &Path,
     configs: &[&str],
@@ -151,6 +264,24 @@ fn load_prcopt(
 }
 
 fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
+    run_lane_with_input(
+        configs,
+        oracle,
+        tag,
+        "30340210.26o",
+        0.0,
+        if exact_data_rows { 0 } else { 1 },
+    );
+}
+
+fn run_lane_with_input(
+    configs: &[&str],
+    oracle: &str,
+    tag: &str,
+    input_obs: &str,
+    tint: f64,
+    max_bytediffs: usize,
+) {
     let data = std::env::temp_dir().join(format!(
         "mrtk_igs_pppar_data_{}_{}",
         tag,
@@ -159,7 +290,7 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
     extract_upstream_archive(&data);
     let (popt, fopt) = load_prcopt(&data, configs);
     let input = [
-        data.join("30340210.26o"),
+        data.join(input_obs),
         data.join("BRDC00IGS_2026021_GE.rnx"),
         data.join("COD0MGXFIN_2026021_05M_ORB.SP3"),
         data.join("COD0MGXFIN_2026021_30S_CLK.CLK"),
@@ -172,8 +303,8 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
     ));
     let _ = std::fs::remove_file(&out_path);
     let trace_path = format!("{}.trace", out_path.display());
-    let capture_fallback_warnings = tag == "cqbias";
-    if capture_fallback_warnings {
+    let capture_trace = matches!(tag, "cqbias" | "ti120");
+    if capture_trace {
         let ctx = std::sync::Arc::new(mrtk_core::trace::TraceCtx::default());
         mrtk_core::trace::set_global_ctx(ctx);
         mrtk_core::trace::traceopen(None, &trace_path);
@@ -184,7 +315,7 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
     let stat = postpos(
         ts,
         te,
-        0.0,
+        tint,
         0.0,
         &popt,
         &fopt,
@@ -193,26 +324,46 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
         "",
         "",
     );
-    if capture_fallback_warnings {
+    if capture_trace {
         mrtk_core::trace::traceclose(None);
     }
     assert_eq!(stat, 0, "postpos returned {stat}");
-    if capture_fallback_warnings {
+    if capture_trace {
         let trace = std::fs::read_to_string(&trace_path).unwrap();
-        let warnings = trace
-            .lines()
-            .filter(|line| line.starts_with("warning : Bias-SINEX has no "))
-            .count();
-        assert_eq!(
-            warnings, 36,
-            "cqbias fallback warning count differs from upstream"
-        );
-        assert!(trace.contains(
-            "warning : Bias-SINEX has no phase bias L1X for E04, the bias of L1C is used"
-        ));
-        assert!(trace.contains(
-            "warning : Bias-SINEX has no code bias C5X for E04, the bias of C5Q is used"
-        ));
+        if tag == "cqbias" {
+            let warnings = trace
+                .lines()
+                .filter(|line| line.starts_with("warning : Bias-SINEX has no "))
+                .count();
+            assert_eq!(
+                warnings, 36,
+                "cqbias fallback warning count differs from upstream"
+            );
+            assert!(trace.contains(
+                "warning : Bias-SINEX has no phase bias L1X for E04, the bias of L1C is used"
+            ));
+            assert!(trace.contains(
+                "warning : Bias-SINEX has no code bias C5X for E04, the bias of C5Q is used"
+            ));
+        }
+        if tag == "ti120" {
+            let slips: Vec<&str> = trace
+                .lines()
+                .filter_map(|line| {
+                    line.strip_prefix("detslip_gf: slip detected ")
+                        .and_then(|rest| rest.split_whitespace().next())
+                })
+                .collect();
+            assert_eq!(
+                slips,
+                [
+                    "G10", "G25", "G28", "G29", "G31", "G32", "E04", "E05", "E06", "E09", "E23",
+                    "E31", "G10", "G10", "G03", "G16", "G03", "G03", "G03", "G03", "G03", "G18",
+                    "G18", "G27", "G04",
+                ],
+                "ti120 geometry-free slip sequence differs from upstream"
+            );
+        }
     }
 
     let data_lines = |path: &Path| {
@@ -230,19 +381,18 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
         .zip(oracle_lines.iter())
         .filter(|(g, w)| g != w)
         .count();
-    if exact_data_rows {
+    if max_bytediffs == 0 {
         assert_eq!(
             got_lines, oracle_lines,
             "solution data rows differ from upstream oracle"
         );
     } else {
-        /* documented residual: the semicodeless GPS-only lane currently has one
-        0.1 mm height digit at 01:21:00 while all other rows are byte-equal.
-        Keep this as a regression ceiling until the last numerical difference is
-        isolated; do not treat the ceiling as upstream parity. */
+        /* documented residuals are regression ceilings, not claims of byte-level
+        upstream parity: one 0.1 mm row for GPS-only semicodeless, and the
+        sub-millimetre ti120 tail documented in ledger. */
         assert!(
-            bytediffs <= 1,
-            "GPS-only semicodeless byte-difference count regressed: {bytediffs}"
+            bytediffs <= max_bytediffs,
+            "{tag} byte-difference count regressed: {bytediffs} > {max_bytediffs}"
         );
     }
     let got = read_pos(&out_path);
@@ -284,7 +434,7 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
         want_rows.len()
     );
     assert_eq!(missing, 0, "missing oracle epochs");
-    assert!(matched >= 200, "matched oracle epochs {matched}");
+    assert_eq!(matched, want_rows.len(), "matched oracle epochs {matched}");
     assert_eq!(qmis, 0, "solution-quality sequence mismatches");
     assert_eq!(nsmis, 0, "satellite-count sequence mismatches");
     assert!(rms < 0.01, "skip-30 3D RMS {rms}");
@@ -357,6 +507,47 @@ fn run_missing_unbias_lane() {
     the used slots, so that trace-only diagnostic is not reproduced yet. */
 }
 
+fn run_isb_lane() {
+    let data = std::env::temp_dir().join(format!("mrtk_igs_pppar_data_isb_{}", std::process::id()));
+    extract_upstream_archive(&data);
+    shift_rinex_obs(
+        &data.join("30340210.26o"),
+        &data.join("igs_pppar_ge_isb.obs"),
+        "E",
+        50.0,
+        0.0,
+    );
+    run_lane_with_input(
+        &["rnx2rtkp_igspppar.toml", "igs_3034_antenna.toml"],
+        "upstream_igs_pppar_ge_isb.pos",
+        "isb",
+        "igs_pppar_ge_isb.obs",
+        0.0,
+        0,
+    );
+}
+
+fn run_ti120_lane() {
+    let data =
+        std::env::temp_dir().join(format!("mrtk_igs_pppar_data_ti120_{}", std::process::id()));
+    extract_upstream_archive(&data);
+    shift_rinex_obs(
+        &data.join("30340210.26o"),
+        &data.join("igs_pppar_ge_ti120.obs"),
+        "GE",
+        0.0,
+        0.001,
+    );
+    run_lane_with_input(
+        &["rnx2rtkp_igspppar.toml", "igs_3034_antenna.toml"],
+        "upstream_igs_pppar_ge_ti120.pos",
+        "ti120",
+        "igs_pppar_ge_ti120.obs",
+        120.0,
+        25,
+    );
+}
+
 #[test]
 #[ignore = "two-hour IGS precise-products PPP-AR post matrix; run explicitly in release mode"]
 fn post_igs_precise_pppar_matches_upstream_oracles() {
@@ -406,5 +597,7 @@ fn post_igs_precise_pppar_matches_upstream_oracles() {
         "cqbias",
         true,
     );
+    run_isb_lane();
+    run_ti120_lane();
     run_missing_unbias_lane();
 }
