@@ -295,3 +295,60 @@ fn rtcm_igs_ssr_orbit_clock_match_upstream_oracle() {
         }
     }
 }
+
+#[test]
+fn rtcm_igs_ssr_combined_ura_hrclock_match_upstream_oracle() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm_ssr4076_456_oracle.txt"
+    ))
+    .unwrap();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('|').collect();
+        let subtype: i32 = cols[0].parse().unwrap();
+        let frame = hexbytes(cols[1]);
+        let want_sat: i32 = cols[3].parse().unwrap();
+        let mut rtcm = Rtcm::default();
+        rtcm.time = Gtime::gpst(2400, 345600.0);
+        let mut ret = 0;
+        for b in frame {
+            let r = input_rtcm3(&mut rtcm, b);
+            if r != 0 {
+                ret = r;
+            }
+        }
+        assert_eq!(ret, 10, "4076 subtype {subtype}");
+        let ssr = &rtcm.ssr[(want_sat - 1) as usize];
+        assert_eq!(ssr.vendor, 1, "subtype {subtype} vendor");
+        if matches!(subtype, 23 | 43 | 63 | 83 | 103 | 123) {
+            assert_eq!(ssr.t0[0].sec, 1767830400, "subtype {subtype} orbit epoch");
+            assert_eq!(ssr.t0[1].sec, 1767830400, "subtype {subtype} clock epoch");
+            close(ssr.udi[0], 60.0, "igs ssr4 orbit udi");
+            close(ssr.udi[1], 60.0, "igs ssr4 clock udi");
+            assert_eq!(ssr.iod[0], 3);
+            assert_eq!(ssr.iod[1], 3);
+            assert_eq!(ssr.refd, 1);
+            assert_eq!(ssr.iode, 5);
+            assert_eq!(ssr.iodcrc, 0, "IGS SSR has no IODCRC field");
+            close(ssr.deph[0], 0.1234, "igs ssr4 deph radial");
+            close(ssr.deph[1], 0.2, "igs ssr4 deph along");
+            close(ssr.deph[2], -0.16, "igs ssr4 deph cross");
+            close(ssr.ddeph[0], 0.001234, "igs ssr4 ddeph radial");
+            close(ssr.ddeph[1], 0.002, "igs ssr4 ddeph along");
+            close(ssr.ddeph[2], -0.0016, "igs ssr4 ddeph cross");
+            close(ssr.dclk[0], 0.1234, "igs ssr4 dclk c0");
+            close(ssr.dclk[1], 0.001234, "igs ssr4 dclk c1");
+            close(ssr.dclk[2], 0.000001, "igs ssr4 dclk c2");
+        } else if matches!(subtype, 24 | 44 | 64 | 84 | 104 | 124) {
+            assert_eq!(ssr.t0[2].sec, 1767830400, "subtype {subtype} hrclk epoch");
+            close(ssr.udi[2], 30.0, "igs ssr6 udi");
+            assert_eq!(ssr.iod[2], 4);
+            close(ssr.hrclk, -0.0567, "igs ssr6 hrclk");
+        } else {
+            assert_eq!(ssr.t0[3].sec, 1767830400, "subtype {subtype} ura epoch");
+            close(ssr.udi[3], 120.0, "igs ssr5 udi");
+            assert_eq!(ssr.iod[3], 6);
+            assert_eq!(ssr.ura, 17);
+        }
+    }
+}
