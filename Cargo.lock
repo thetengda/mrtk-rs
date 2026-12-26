@@ -161,6 +161,7 @@ dependencies = [
 name = "mrtk-post"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "mrtk-core",
  "mrtk-io",
  "mrtk-models",

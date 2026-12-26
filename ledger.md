@@ -8328,3 +8328,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 修复：post/rtksvr `PppOptions` 现在接入 `mode/dynamics/ru/tropopt`；Rust PPP 实现 fixed/static `udpos` 与 ESTG gradient 初始化、过程噪声、残差 mapping/design columns。`TROPOPT_ZTD=5` 不误判为 ESTG。
 - 记录在案的结构例外：Rust 为保持既有 NT=1 lane 的索引稳定，把两个 gradient states 追加在 ambiguity block 尾部，而不是 upstream 的 `IT+1/IT+2`；filter 前临时置换为 upstream 顺序再逆置换。该布局置换是数值保真折中，不是 upstream bit-layout。`dynamics=true` 仍缺 upstream NP=9 position/velocity/acceleration transition，当前按 no-dynamics reset  fallback。
 - 端到端定量：forward `est-stec`+`est-ztdgrad` IGS probe 241/241 rows、qmis/nsmis 0、RMS/max 0.000000m；official combined `dual-freq` probe 改善至 RMS 0.017789m 但仍红，残余主因转为 `IONOOPT_IFLC` 精确测量/状态布局缺失。
+
+### 2026-12-25 conventional IGS IFLC PPP oracle 闭合
+
+- upstream evidence：b9bf `ppp_res/corr_meas` 在 `IONOOPT_IFLC` 下先将逐频 corrected L/P（含频率相关 antenna/phase-windup）组成 iono-free LC，再每星只堆叠 phase/code 两行；`ppp_varerr` 对该组合乘以 factor 3 且不再追加 semi-codeless factor；`udbias_ppp` 用 `Lc-Pc` 初始化单一 phase-bias。
+- 红绿证据： official `igs_ppp` combined dual-freq probe 在接入 `ionoopt` 前 RMS 0.017789m 仍红；实现后 241/241 rows、qmis/nsmis 0、RMS/max 0.000000m。进一步直接比较 `.pos`：solution data rows 与 upstream oracle **逐字节一致**，仅 `% inp file` header 因路径不同而不同。
+- 自包含 oracle：`crates/mrtk-post/tests/data/igs/igs_testdata.tar.gz` 为 upstream b9bf committed archive 原样复制；`rnx2rtkp_ppp.toml` 为 upstream config 原样复制；`upstream_igs_ppp.pos` 为同宿主 b9bf upstream binary 生成 oracle。ignored release test 解压归档并先断言全部 solution data rows byte-equal，再保留行为 gates。
+- 记录在案的结构例外：Rust IFLC 使用 upstream measurement combination/design semantics，但仍分配 uncombined 宽状态数组；unused iono 与第二频 bias states 保持零并被 filter compact。upstream `NF=1/NI=0` contiguous state ordering 尚未复刻。IGS high-slot fallback 已接入到 Rust `NOBSSLOT=4`，但 upstream 编译面 `NFREQ=5` 的第五槽仍缺。
+- 验证：`cargo test --release -p mrtk-post --test golden_postpos_igs_ppp_utest -- --ignored --nocapture` PASS（自包含 fixture）；`cargo test -p mrtk-ppp -p mrtk-post -p mrtk-rtksvr` PASS。

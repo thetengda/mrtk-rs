@@ -17,3 +17,6 @@ mrtk-spp = { path = "../mrtk-spp" }
 mrtk-opt = { path = "../mrtk-opt" }
 mrtk-rtk = { path = "../mrtk-rtk" }
 mrtk-ppp = { path = "../mrtk-ppp" }
+
+[dev-dependencies]
+flate2 = "1"

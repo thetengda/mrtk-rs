@@ -4,7 +4,7 @@ use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 #[cfg(not(feature = "lapack-ffi"))]
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
-use mrtk_io::rinex_obs::Obs;
+use mrtk_io::rinex_obs::{Obs, NOBSSLOT};
 use mrtk_models::atmos::tropmodel;
 use mrtk_nav::satpos::NavSys;
 
@@ -31,6 +31,10 @@ pub const NTG: usize = 2;
 pub const PMODE_PPP_KINEMA: i32 = 6;
 pub const PMODE_PPP_STATIC: i32 = 7;
 pub const PMODE_PPP_FIXED: i32 = 8;
+
+/// upstream ionosphere options consumed by the PPP measurement model.
+pub const IONOOPT_IFLC: i32 = 3;
+pub const IONOOPT_EST: i32 = 4;
 
 const VAR_POS: f64 = 60.0 * 60.0;
 const VAR_CLK: f64 = 60.0 * 60.0;
@@ -123,6 +127,12 @@ pub struct PppOptions {
     /// correction source — fidelity subset: 1=IGS precise products, 3=MADOCA SSR.
     /// The existing postprocessing lane is IGS and remains the default.
     pub correction: i32,
+    /// ionosphere option — fidelity subset: 3=iono-free LC, 4=uncombined estimation.
+    /// IFLC uses the upstream measurement combination but keeps the wider Rust
+    /// state allocation; unused iono/second-frequency bias states stay zero and
+    /// are compacted out of the filter. Exact upstream NF=1/NI=0 contiguous
+    /// state ordering remains a documented layout gap.
+    pub ionoopt: i32,
     /// per-solver signal plan — fidelity: opt.sigplan/nav.sigplan use in sat2freq
     pub sigplan: mrtk_io::sigplan::SigPlan,
     /// prefit innovation gate — fidelity: opt.maxinno
@@ -176,6 +186,7 @@ impl Default for PppOptions {
             ionocorr: false,
             pppopt: String::new(),
             correction: crate::ssr_meas::CORR_IGS,
+            ionoopt: IONOOPT_EST,
             sigplan: mrtk_io::sigplan::SigPlan::default_layout(),
             maxinno: MAXINNO,
             thresslip: 0.05,
@@ -476,7 +487,7 @@ fn corrected_measurement(
             crate::ssr_meas::corr_meas_ssr(rec, o.time, sys, code, base, base, ppp.opt.correction);
         return if is_phase { corrected.l } else { corrected.p };
     }
-    let noosb = std::env::var("PPP_NOOSB").is_ok();
+    let noosb = std::env::var("PPP_NOOSB").is_ok() || ppp.opt.ionoopt == IONOOPT_IFLC;
     Some(
         base + if noosb {
             0.0
@@ -484,6 +495,58 @@ fn corrected_measurement(
             ppp.osb_corr(sat, o.code[f], is_phase)
         },
     )
+}
+
+/// Corrected iono-free phase/code pair. fidelity: corr_meas tail — slot 0 is
+/// paired with slot 1, and IGS-product PPP falls back to the first populated
+/// higher slot when the nominal second band is absent (#135). Rust observation
+/// rows currently retain NOBSSLOT=4 slots rather than upstream's compiled
+/// NFREQ=5, so the fifth-slot fallback remains a documented width gap.
+fn iflc_corrected_pair(
+    ppp: &Ppp,
+    sys: NavSys,
+    sat: i32,
+    o: &Obs,
+    antcorr: &[f64; NOBSSLOT],
+    ssr: Option<&[mrtk_nav::has::Ssr]>,
+    phw: f64,
+) -> Option<(f64, f64)> {
+    let mut lcorr = [0.0; NOBSSLOT];
+    let mut pcorr = [0.0; NOBSSLOT];
+    let mut freq = [0.0; NOBSSLOT];
+    let mut valid = [false; NOBSSLOT];
+    for f in 0..NOBSSLOT {
+        freq[f] = freq_of_obs(ppp, sys, sat, o, f);
+        if freq[f] == 0.0 {
+            continue;
+        }
+        let l =
+            corrected_measurement(ppp, o, f, freq[f], true, phw, antcorr[f], ssr).unwrap_or(0.0);
+        let p =
+            corrected_measurement(ppp, o, f, freq[f], false, 0.0, antcorr[f], ssr).unwrap_or(0.0);
+        lcorr[f] = l;
+        pcorr[f] = p;
+        valid[f] = l != 0.0 && p != 0.0;
+    }
+    let mut pair = 1usize;
+    if !valid[pair] && ppp.opt.correction == crate::ssr_meas::CORR_IGS {
+        for f in 2..NOBSSLOT {
+            if valid[f] {
+                pair = f;
+                break;
+            }
+        }
+    }
+    if !valid[0] || !valid[pair] {
+        return None;
+    }
+    // exact upstream operation order: squares are formed before the denominator.
+    let c1 = (freq[0] * freq[0]) / (freq[0] * freq[0] - freq[pair] * freq[pair]);
+    let c2 = -(freq[pair] * freq[pair]) / (freq[0] * freq[0] - freq[pair] * freq[pair]);
+    Some((
+        c1 * lcorr[0] + c2 * lcorr[pair],
+        c1 * pcorr[0] + c2 * pcorr[pair],
+    ))
 }
 
 // fidelity: udpos_ppp kinematic-no-dynamics + first-epoch init
@@ -941,6 +1004,9 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             }
         }
         for f in 0..NFREQ {
+            if ppp.opt.ionoopt == IONOOPT_IFLC && f > 0 {
+                continue;
+            }
             let j = ib(sat, f);
             // fidelity: upstream adds phase-bias process noise for every scanned
             // observation row before deciding whether initialization is possible
@@ -956,7 +1022,12 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             if o.l[f] != 0.0 && o.lli[f] & 3 != 0 {
                 ppp.ssat[(sat - 1) as usize].slip[f] = 1;
             }
-            let slipped = ppp.ssat[(sat - 1) as usize].slip[f] & 1 != 0;
+            let slipped = if ppp.opt.ionoopt == IONOOPT_IFLC {
+                (ppp.ssat[(sat - 1) as usize].slip[0] | ppp.ssat[(sat - 1) as usize].slip[1]) & 1
+                    != 0
+            } else {
+                ppp.ssat[(sat - 1) as usize].slip[f] & 1 != 0
+            };
 
             // fidelity: udbias_ppp — bias = L - P + 2*ion*(freq1/freq3)^2.
             // L/P use corr_meas corrected observations, while the iono term
@@ -964,7 +1035,20 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             // clear the prior state: upstream rewrites it only when a usable
             // corrected bias exists in the same epoch.
             let mut bias = None;
-            if o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
+            if ppp.opt.ionoopt == IONOOPT_IFLC {
+                let zero_ant = [0.0; NOBSSLOT];
+                if let Some((lc, pc)) = iflc_corrected_pair(
+                    ppp,
+                    mrtk_nav::satpos::satsys(sat).0,
+                    sat,
+                    o,
+                    &zero_ant,
+                    ssr,
+                    0.0,
+                ) {
+                    bias = Some(lc - pc);
+                }
+            } else if o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { f0 } else { f1 };
                 if let (Some(pf), Some(lf)) = (
                     corrected_measurement(ppp, o, f, freq, false, 0.0, 0.0, ssr),
@@ -1263,7 +1347,9 @@ pub fn ppp_epoch(
     // cycle-slip jump never contaminates the iono state. (ordering inversion was the
     // root cause of the ep52+ iono divergence; ledger session 16-17)
     udbias(ppp, obs, &sats, ssr);
-    udiono(ppp, obs, &sats, &azels, ssr);
+    if ppp.opt.ionoopt == IONOOPT_EST {
+        udiono(ppp, obs, &sats, &azels, ssr);
+    }
     // fidelity: pppos computes the tidal receiver displacement once from the
     // temporal pre-epoch state and passes that fixed dr into every residual pass;
     // it is not recomputed from the post-filter position.
@@ -1980,8 +2066,11 @@ pub fn ppp_varerr(
             opt.eratio[1]
         };
         // fidelity: semi-codeless P(Y) can be much noisier than C1C (#616); GPS only and
-        // only outside the iono-free combination (IFLC handles the amplification itself)
-        if sys == NavSys::Gps && matches!(code_attr, b'P' | b'Y' | b'W' | b'D') {
+        // only outside the iono-free combination, matching the upstream IFLC gate.
+        if sys == NavSys::Gps
+            && opt.ionoopt != IONOOPT_IFLC
+            && matches!(code_attr, b'P' | b'Y' | b'W' | b'D')
+        {
             fact *= opt.semicodeless_fact;
         }
     }
@@ -1990,6 +2079,9 @@ pub fn ppp_varerr(
         NavSys::Sbs => 3.0, // EFACT_SBS
         _ => 1.0,           // GPS/GAL/QZS/CMP/IRN
     };
+    if opt.ionoopt == IONOOPT_IFLC {
+        fact *= 3.0;
+    }
     let a = fact * opt.err[1];
     let b = fact * opt.err[2] / el.sin();
     a * a + b * b
@@ -2114,7 +2206,7 @@ fn ppp_res(
         }
         let (sat_sys0, _) = mrtk_nav::satpos::satsys(sat);
         let antslots = antenna_corrections(ppp, sat, &rs[i], &rr, &e, &azel, i);
-        let mut antcorr = [0.0; NFREQ];
+        let mut antcorr = [0.0; NOBSSLOT];
         for (f, slotcorr) in antcorr.iter_mut().enumerate() {
             let idx = mrtk_io::sigplan::freq_idx2ant_idx(
                 navsys_bits(sat_sys0, sat),
@@ -2145,8 +2237,26 @@ fn ppp_res(
                 continue;
             }
         }
-        for j in 0..NFREQ * 2 {
-            let f = j / 2;
+        let iflc = ppp.opt.ionoopt == IONOOPT_IFLC;
+        let iflc_meas = if iflc {
+            let Some(pair) = iflc_corrected_pair(
+                ppp,
+                sat_sys0,
+                sat,
+                o,
+                &antcorr,
+                ssr,
+                ppp.ssat[(sat - 1) as usize].phw,
+            ) else {
+                continue;
+            };
+            Some(pair)
+        } else {
+            None
+        };
+        let nmeas = if iflc { 2 } else { NFREQ * 2 };
+        for j in 0..nmeas {
+            let f = if iflc { 0 } else { j / 2 };
             let is_phase = j % 2 == 0;
             // fidelity: sat2freq — per-system (and per-GLONASS-channel FDMA) frequency;
             // hardcoded GPS FREQ1/FREQ2 scaled GLO carrier phases wrong by up to 1.9%
@@ -2163,9 +2273,19 @@ fn ppp_res(
             } else {
                 0.0
             };
-            let Some(meas) = corrected_measurement(ppp, o, f, freq, is_phase, phw, antcorr[f], ssr)
-            else {
-                continue;
+            let meas = if let Some((lc, pc)) = iflc_meas {
+                if is_phase {
+                    lc
+                } else {
+                    pc
+                }
+            } else {
+                let Some(meas) =
+                    corrected_measurement(ppp, o, f, freq, is_phase, phw, antcorr[f], ssr)
+                else {
+                    continue;
+                };
+                meas
             };
             if std::env::var("PPP_OSBDBG").is_ok() && EPOCH_NO.with(|e| e.get()) == 60 {
                 let cc = o.code[f];
@@ -2179,8 +2299,10 @@ fn ppp_res(
                     meas
                 );
             }
-            let ccoef = iono_coef(freq, is_phase);
-            let dion = if x[ii(sat)] != 0.0 {
+            let ccoef = if iflc { 0.0 } else { iono_coef(freq, is_phase) };
+            let dion = if iflc {
+                0.0
+            } else if x[ii(sat)] != 0.0 {
                 x[ii(sat)]
             } else {
                 if std::env::var("PPP_DEBUG_V").is_ok() || std::env::var("PPP_PROBE").is_ok() {
@@ -2399,6 +2521,47 @@ mod tests {
     }
 
     #[test]
+    fn ppp_varerr_iflc_triples_factor_and_skips_semicodeless() {
+        let mut opt = PppOptions::default();
+        opt.ionoopt = IONOOPT_IFLC;
+        opt.semicodeless_fact = 10.0;
+        let el = std::f64::consts::FRAC_PI_2;
+        let got = ppp_varerr(NavSys::Gps, el, 0, false, b'W', &opt);
+        let fact = 100.0 * 3.0;
+        let want = (fact * opt.err[1]).powi(2) + (fact * opt.err[2]).powi(2);
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn iflc_pair_falls_back_to_first_populated_higher_slot() {
+        /* fidelity: upstream corr_meas #135 — IGS iono-free PPP pairs slot0
+        with slot2 when the nominal slot1 band is absent (F9P Galileo E5b). */
+        let mut opt = PppOptions::default();
+        opt.ionoopt = IONOOPT_IFLC;
+        opt.correction = crate::ssr_meas::CORR_IGS;
+        let ppp = Ppp::new(opt);
+        let mut o = Obs::default();
+        o.sat = 60; // Galileo E01 in canonical numbering
+        o.code[0] = packed_code("1C");
+        o.code[2] = packed_code("7Q");
+        o.l[0] = 100_000_000.0;
+        o.p[0] = 20_000_000.0;
+        o.l[2] = 110_000_000.0;
+        o.p[2] = 20_100_000.0;
+        let ant = [0.0; NOBSSLOT];
+        let f0 = freq_of_obs(&ppp, NavSys::Gal, 60, &o, 0);
+        let f2 = freq_of_obs(&ppp, NavSys::Gal, 60, &o, 2);
+        assert!(f0 > 0.0 && f2 > 0.0, "fixture frequencies {f0}/{f2}");
+        let (lc, pc) = iflc_corrected_pair(&ppp, NavSys::Gal, 60, &o, &ant, None, 0.0).unwrap();
+        let c1 = (f0 * f0) / (f0 * f0 - f2 * f2);
+        let c2 = -(f2 * f2) / (f0 * f0 - f2 * f2);
+        let l0 = o.l[0] * CLIGHT / f0;
+        let l2 = o.l[2] * CLIGHT / f2;
+        assert!((lc - (c1 * l0 + c2 * l2)).abs() < 1e-9);
+        assert!((pc - (c1 * o.p[0] + c2 * o.p[2])).abs() < 1e-9);
+    }
+
+    #[test]
     fn ssr_phase_bias_discontinuity_sets_epoch_slip_test() {
         let mut opt = PppOptions::default();
         opt.sateph = 3;
@@ -2592,6 +2755,7 @@ mod tests {
         produces alternating valid/invalid states for a newly rising satellite. */
         let mut opt = PppOptions {
             correction: crate::ssr_meas::CORR_QZS_MADOCA,
+            ionoopt: IONOOPT_EST,
             ..PppOptions::default()
         };
         opt.uraratio = 0.1;

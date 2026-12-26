@@ -1330,6 +1330,7 @@ fn ppp_options_from_prcopt(pop: &PrcOpt) -> mrtk_ppp::ppp::PppOptions {
         ionocorr: pop.ionocorr != 0,
         pppopt: pop.pppopt.clone(),
         correction: pop.correction,
+        ionoopt: pop.ionoopt,
         sigplan: pop.sigplan,
         maxinno: pop.maxinno,
         thresslip: pop.thresslip,
