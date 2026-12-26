@@ -106,6 +106,30 @@ fn extract_upstream_archive(dir: &Path) {
         dir.join("COD0MGXFIN_2026021_01D_OSB_recvbias.BIA"),
     )
     .unwrap();
+    /* cqbias regression (#483): remove every Galileo combined-signal X OSB
+    from the product so exact-code lookup misses and the reference/pilot-code
+    fallback is the only correction path. */
+    let bia = std::fs::read(dir.join("COD0MGXFIN_2026021_01D_OSB.BIA")).unwrap();
+    let mut cqbias = Vec::new();
+    let lines: Vec<&[u8]> = bia.split(|&b| b == b'\n').collect();
+    for (i, line) in lines.iter().enumerate() {
+        if i + 1 == lines.len() && line.is_empty() {
+            continue;
+        }
+        let fields: Vec<&[u8]> = line
+            .split(|&b| b == b' ')
+            .filter(|f| !f.is_empty())
+            .collect();
+        if !(fields.len() >= 4
+            && fields[0] == b"OSB"
+            && fields[1].starts_with(b"E")
+            && fields[3].ends_with(b"X"))
+        {
+            cqbias.extend_from_slice(line);
+            cqbias.push(b'\n');
+        }
+    }
+    std::fs::write(dir.join("COD0MGXFIN_2026021_01D_OSB_cqbias.BIA"), cqbias).unwrap();
 }
 
 fn load_prcopt(
@@ -147,6 +171,14 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
         std::process::id()
     ));
     let _ = std::fs::remove_file(&out_path);
+    let trace_path = format!("{}.trace", out_path.display());
+    let capture_fallback_warnings = tag == "cqbias";
+    if capture_fallback_warnings {
+        let ctx = std::sync::Arc::new(mrtk_core::trace::TraceCtx::default());
+        mrtk_core::trace::set_global_ctx(ctx);
+        mrtk_core::trace::traceopen(None, &trace_path);
+        mrtk_core::trace::tracelevel(None, 2);
+    }
     let ts = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 0.0, 0.0, 0.0]);
     let te = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 2.0, 0.0, 0.0]);
     let stat = postpos(
@@ -161,7 +193,27 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
         "",
         "",
     );
+    if capture_fallback_warnings {
+        mrtk_core::trace::traceclose(None);
+    }
     assert_eq!(stat, 0, "postpos returned {stat}");
+    if capture_fallback_warnings {
+        let trace = std::fs::read_to_string(&trace_path).unwrap();
+        let warnings = trace
+            .lines()
+            .filter(|line| line.starts_with("warning : Bias-SINEX has no "))
+            .count();
+        assert_eq!(
+            warnings, 36,
+            "cqbias fallback warning count differs from upstream"
+        );
+        assert!(trace.contains(
+            "warning : Bias-SINEX has no phase bias L1X for E04, the bias of L1C is used"
+        ));
+        assert!(trace.contains(
+            "warning : Bias-SINEX has no code bias C5X for E04, the bias of C5Q is used"
+        ));
+    }
 
     let data_lines = |path: &Path| {
         std::fs::read_to_string(path)
@@ -342,6 +394,16 @@ fn post_igs_precise_pppar_matches_upstream_oracles() {
         ],
         "upstream_igs_pppar_gps_recvbias.pos",
         "unbias",
+        true,
+    );
+    run_lane(
+        &[
+            "rnx2rtkp_igspppar.toml",
+            "rnx2rtkp_igspppar_ge_cqbias.toml",
+            "igs_3034_antenna.toml",
+        ],
+        "upstream_igs_pppar_ge_cqbias.pos",
+        "cqbias",
         true,
     );
     run_missing_unbias_lane();

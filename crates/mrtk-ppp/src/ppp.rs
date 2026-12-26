@@ -351,7 +351,8 @@ impl Ppp {
     /// strict satellite OSB selection. fidelity: osb_sel_code — exact code,
     /// then the signal reference code, then the first product code in the same
     /// signal group. Values stored in Bias-SINEX are negated by udsatcb/udsatpb,
-    /// so the consumer adds the returned correction.
+    /// so the consumer adds the returned correction. Upstream uses those copied
+    /// values themselves as valid flags, so a zero-valued record is not selectable.
     pub fn osb_corr_strict(&self, sat: i32, code16: u16, phase: bool, time: Gtime) -> Option<f64> {
         let store = self.bias_store.as_ref()?;
         let idx = usize::try_from(sat - 1).ok()?;
@@ -365,31 +366,49 @@ impl Ppp {
             return None;
         }
         let cand = Self::bias_candidates(entries, time, self.opt.maxbiasdt);
-        let mut chosen = cand.iter().copied().rfind(|b| b.code[0] == code);
+        if let Some(b) = cand
+            .iter()
+            .copied()
+            .rfind(|b| b.code[0] == code)
+            .filter(|b| b.val != 0.0)
+        {
+            return Some(-b.val);
+        }
+        let (navsys, _) = mrtk_nav::satpos::satsys(sat);
+        let sys = match navsys {
+            NavSys::Gps => mrtk_nav::has::SYS_GPS,
+            NavSys::Gal => mrtk_nav::has::SYS_GAL,
+            _ => mrtk_nav::has::SYS_NONE,
+        };
+        let sig = mrtk_nav::has::has_sel_biascode(sys, code);
+        if sig == 0 {
+            return None;
+        }
+        let mut chosen = cand
+            .iter()
+            .copied()
+            .rfind(|b| b.code[0] == sig)
+            .filter(|b| b.val != 0.0);
+        let mut used = sig;
         if chosen.is_none() {
-            let (navsys, _) = mrtk_nav::satpos::satsys(sat);
-            let sys = match navsys {
-                NavSys::Gps => mrtk_nav::has::SYS_GPS,
-                NavSys::Gal => mrtk_nav::has::SYS_GAL,
-                _ => mrtk_nav::has::SYS_NONE,
-            };
-            let sig = mrtk_nav::has::has_sel_biascode(sys, code);
-            if sig != 0 {
-                chosen = cand.iter().copied().rfind(|b| b.code[0] == sig);
-                if chosen.is_none() {
-                    for c in 1..=mrtk_io::bias_sinex::MAXCODE as u8 {
-                        if mrtk_nav::has::has_sel_biascode(sys, c) != sig {
-                            continue;
-                        }
-                        chosen = cand.iter().copied().rfind(|b| b.code[0] == c);
-                        if chosen.is_some() {
-                            break;
-                        }
-                    }
+            for c in 1..=mrtk_io::bias_sinex::MAXCODE as u8 {
+                if mrtk_nav::has::has_sel_biascode(sys, c) != sig {
+                    continue;
+                }
+                chosen = cand
+                    .iter()
+                    .copied()
+                    .rfind(|b| b.code[0] == c)
+                    .filter(|b| b.val != 0.0);
+                if chosen.is_some() {
+                    used = c;
+                    break;
                 }
             }
         }
-        chosen.map(|b| -b.val)
+        let b = chosen?;
+        osb_note_fallback(sat, code, used, phase);
+        Some(-b.val)
     }
 
     /// strict receiver OSB selection. fidelity: corr_meas station branch —
@@ -408,7 +427,12 @@ impl Ppp {
         let satidx = usize::try_from(sat - 1).ok()?;
         if let Some(entries) = sta.satcb.get(satidx) {
             let cand = Self::bias_candidates(entries, time, self.opt.maxbiasdt);
-            if let Some(b) = cand.iter().copied().rfind(|b| b.code[0] == code) {
+            if let Some(b) = cand
+                .iter()
+                .copied()
+                .rfind(|b| b.code[0] == code)
+                .filter(|b| b.val != 0.0)
+            {
                 return Some(-b.val);
             }
         }
@@ -427,6 +451,7 @@ impl Ppp {
         cand.iter()
             .copied()
             .rfind(|b| b.code[0] == code)
+            .filter(|b| b.val != 0.0)
             .map(|b| -b.val)
     }
 
@@ -552,6 +577,30 @@ fn antenna_corrections(
         }
     }
     out
+}
+
+/// once-per-process fallback diagnostic. fidelity: osb_note_fallback — stderr
+/// and trace level 2 receive the same message once for each satellite,
+/// observation code, and code/phase bias type.
+fn osb_note_fallback(sat: i32, code: u8, used: u8, phase: bool) {
+    static NOTED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<(i32, u8, bool)>>,
+    > = std::sync::OnceLock::new();
+    let set = NOTED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    if !set.lock().unwrap().insert((sat, code, phase)) {
+        return;
+    }
+    let text = format!(
+        "warning : Bias-SINEX has no {} bias {}{} for {}, the bias of {}{} is used\n",
+        if phase { "phase" } else { "code" },
+        if phase { "L" } else { "C" },
+        mrtk_io::sigplan::code2obs(code),
+        satid_str(sat),
+        if phase { "L" } else { "C" },
+        mrtk_io::sigplan::code2obs(used)
+    );
+    eprint!("{text}");
+    mrtk_core::trace::trace(None, 2, &text);
 }
 
 /// corr_meas measurement construction for the uncombined PPP lane. The base

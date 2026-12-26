@@ -8353,3 +8353,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - oracle结果：`igs_pppar_ge` 241/241 rows byte-equal；原GPS-only semicodeless lane仍240/241 rows byte-equal（01:21高度0.1mm末位残余）；新增 `igs_pppar_gps_recvbias` 241/241 rows byte-equal；新增coverage-complete unbias lane 241/241 rows byte-equal。missing-unbias lane无solution rows且postpos stat=0，trace含upstream文本`receiver code bias does not exist`。
 - 记录在案残余：missing-unbias upstream checker还要求`satellite code bias does not exist`；该消息来自unused第三-band C5X slot，因为upstream `corr_meas`对`CORR_IGS`准备compiled NFREQ全部slots，而Rust measurement correction仍是used slots demand-driven，故此trace-only diagnostic未复现。Bias-SINEX仍无upstream的per-epoch time-keyword reread、SSR/FCB/Bias-SINEX priority arbitration、完整valid-flag arrays和rtksvr receiver-OSB feed；strict store行为已覆盖当前post static-product lanes。
 - 验证：`cargo test --release -p mrtk-post --test golden_postpos_igs_pppar_utest -- --ignored --nocapture` PASS（含missing-unbias regression）；`cargo test -p mrtk-post --test golden_postpos_status_utest --quiet` 21/21 PASS。
+### 2026-12-26 IGS PPP-AR cqbias same-signal fallback oracle闭合
+
+- upstream evidence：b9bf `igs_pppar_ge_cqbias` 从 COD OSB 产品删除 Galileo combined-signal X entries；`osb_sel_code` 必须先 exact code，再 `has_sel_biascode` reference code，再同 signal group 其他 code，并只在实际使用fallback时通过 `osb_note_fallback` 每进程每satellite/code/bias-type告警一次。upstream `osb_t` valid arrays直接保存改正值，因此数值为0的记录等价于无效。
+- 落地：Rust strict satellite OSB selection现在按上述优先级执行并复刻stderr/trace level2 warning文本；zero-valued OSB record不再被当作valid candidate；同code多条记录按upstream copied-array overwrite语义取最新一条再判非零（新增2个单元regression）。测试侧在解压fixture时无损删除 Galileo `*X` OSB rows生成cqbias产品，不自造bias数值。
+- oracle结果：`igs_pppar_ge_cqbias` 241/241 solution rows 与 upstream oracle逐字节一致；trace中fallback warning计数36（9颗Galileo × C1X/C5X/L1X/L5X），代表文本与upstream完全一致。
+- 记录在案残余：warning顺序受satellite处理顺序影响，不逐序对齐；strict store仍不是upstream完整valid-array表示，per-epoch reread、SSR/FCB/Bias-SINEX priority与rtksvr receiver-OSB feed仍未闭合。
+- 验证：`cargo test --release -p mrtk-post --test golden_postpos_igs_pppar_utest -- --ignored --nocapture` PASS；cqbias lane solution rows byte-exact且warning assertions通过。
