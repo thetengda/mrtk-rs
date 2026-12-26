@@ -1650,7 +1650,9 @@ pub fn ppp_epoch(
     // temporal updates
     udpos(ppp, rr0);
     udclk(ppp, dtr);
-    udtrop(ppp, time, rr0);
+    // fidelity: udtrop_ppp evaluates the seasonal SBAS met model at the
+    // clock-adjusted rtk->sol.time, not the raw observation epoch.
+    udtrop(ppp, sol_time, rr0);
     let pos0 = ecef2pos(rr0);
     let azels: Vec<[f64; 2]> = rs
         .iter()

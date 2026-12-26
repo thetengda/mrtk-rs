@@ -8674,3 +8674,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：`phase_shift_option_matches_upstream_measurement_quirks`红后转绿；collision+shift composite oracle assertions PASS；`cargo test -p mrtk-io` 68 passed/0 failed/4 ignored；workspace check rc0。
 - 记录在案边界：闭合的是RINEX3 reader的`-xLnn=shift`消费及upstream非phase字段/blank-field quirk。RINEX2 dynamic collision/extended assignment仍独立未闭合。`scanf %lf`的hex/nan payload等病态浮点词法未逐字复刻，普通十进制/科学计数法前缀语义已覆盖；upstream shift quirk本身是记录在案的疑似上游设计瑕疵而非Rust额外宽松化。
 - 终验：workspace 221 suites/808 passed/0 failed/42 ignored；all-target clippy rc0；fmt rc0；diff-check rc0。
+
+### 2026-12-26 PPP troposphere clock-adjusted solution time
+
+- red evidence：broadcast-only PPP forward在fix前虽前63行byte-equal，但epoch2高精度filter dump显示upstream/Rust的ztd状态`x[10]`相差`2.745359495293087e-12`（当时v/H/R/P元素一致）；该微小初值差在uncombined broadcast PPP中递推放大，forward/backward/combined仅63/120、21/120、4/120 rows byte-equal。
+- root cause：upstream `udtrop_ppp`用`rtk->sol.time`（receiver-clock corrected solution time）评估SBAS seasonal met model；Rust把raw observation epoch传给`udtrop`。receiver clock约2e-4s，季节met项只产生e-12量级ztd差，但broadcast PPP病态滤波会放大到显示精度。
+- implementation：`ppp_epoch`现在把已经按upstream `estpos`语义计算的`sol_time`传入`udtrop`；同时把broadcast PPP测试从末位容差收紧为rows-only upstream oracle全量byte compare。
+- green evidence：修正后epoch2 prefilter x vector与upstream dump元素一致；broadcast-only PPP forward/backward/combined均120/120 rows byte-equal。`golden_postpos_ppp_brdc_utest` 3/3 PASS；IGS-RTS post oracle 2/2 PASS；explicit ignored precise-products regression `post_igs_precise_ppp_matches_upstream_behavioral_gates`与SNR-mask oracle均PASS。
+- 记录在案边界：本slice闭合broadcast-only PPP soltype数值残余本身，不声称所有PPP state layout残余（精确NF=1/NI=0 contiguous layout）、realtime IFLC fallback端到端oracle或PPP dynamics已闭合。oracle rows保存于`crates/mrtk-post/tests/data/brdc/`，不包含本地路径header。
+- 终验：workspace 221 suites/808 passed/0 failed/42 ignored；`cargo clippy --workspace --all-targets -- -D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
