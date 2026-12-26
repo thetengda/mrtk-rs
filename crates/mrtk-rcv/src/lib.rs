@@ -47,34 +47,23 @@ pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
     }
 }
 
-/// fidelity: input_rawf — byte-pump the shared input_raw machine from a file-like
-/// reader and return the first nonzero decoder event. EOF or an I/O/format read
-/// failure maps to upstream's -2 return.
+/// fidelity: input_rawf — dispatch each supported receiver format to its
+/// upstream-shaped file-input function. Formats outside that switch return -2
+/// immediately without consuming input.
 pub fn input_rawf<R: std::io::Read>(raw: &mut sbf::Raw, format: i32, reader: &mut R) -> i32 {
     match format {
-        STRFMT_UBX => return ubx::input_ubxf(raw, reader),
-        STRFMT_BINEX => return binex::input_bnxf(raw, reader),
-        STRFMT_SS2 => return ss2::input_ss2f(raw, reader),
-        STRFMT_OEM3 => return novatel::input_oem3f(raw, reader),
-        STRFMT_OEM4 => return novatel::input_oem4f(raw, reader),
-        STRFMT_CRES => return cres::input_cresf(raw, reader),
-        STRFMT_STQ => return stq::input_stqf(raw, reader),
-        STRFMT_SEPT => return sbf::input_sbff(raw, reader),
-        STRFMT_JAVAD => return javad::input_javadf(raw, reader),
-        _ => {}
-    }
-    // simplified: formats without a dedicated file wrapper use the byte-level
-    // input machine; their upstream 4096-byte frame-scan/file-block edge
-    // semantics are not yet reproduced.
-    loop {
-        let mut data = [0u8; 1];
-        if reader.read_exact(&mut data).is_err() {
-            return -2;
-        }
-        let ret = input_raw(raw, format, data[0]);
-        if ret != 0 {
-            return ret;
-        }
+        STRFMT_UBX => ubx::input_ubxf(raw, reader),
+        STRFMT_BINEX => binex::input_bnxf(raw, reader),
+        STRFMT_SS2 => ss2::input_ss2f(raw, reader),
+        STRFMT_OEM3 => novatel::input_oem3f(raw, reader),
+        STRFMT_OEM4 => novatel::input_oem4f(raw, reader),
+        STRFMT_CRES => cres::input_cresf(raw, reader),
+        STRFMT_STQ => stq::input_stqf(raw, reader),
+        STRFMT_SEPT => sbf::input_sbff(raw, reader),
+        STRFMT_JAVAD => javad::input_javadf(raw, reader),
+        STRFMT_RT17 => rt17::input_rt17f(raw, reader),
+        STRFMT_NVS => nvs::input_nvsf(raw, reader),
+        _ => -2,
     }
 }
 

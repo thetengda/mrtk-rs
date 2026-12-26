@@ -145,3 +145,27 @@ fn nvs_positive_measurement_ephemeris_ion_utc_match_b9bf_oracle() {
     }
     assert_eq!(lines, oracle);
 }
+
+#[test]
+fn input_rawf_nvs_honors_upstream_scan_limit_and_event() {
+    /* upstream input_nvsf uses a frame-oriented DLE/ETX scan. The 4097th
+    non-candidate byte returns 0 instead of continuing into a following valid
+    frame in the same call. */
+    let valid = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/nvs_positive.bin"
+    ))
+    .unwrap();
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_NVS, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_NVS, &mut cur),
+        9
+    );
+}

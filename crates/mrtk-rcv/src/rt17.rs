@@ -583,6 +583,23 @@ fn decode_rawdata(raw: &mut Raw) -> i32 {
     }
 }
 
+/// fidelity: input_rt17f — unlike most receiver file wrappers this upstream
+/// function is a byte pump over input_rt17, but it returns 0 after each batch
+/// of at most 4096 file bytes when no event was decoded.
+pub fn input_rt17f<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    for _ in 0..4096 {
+        let mut data = [0u8; 1];
+        if reader.read_exact(&mut data).is_err() {
+            return -2;
+        }
+        let ret = input_rt17(raw, data[0]);
+        if ret != 0 {
+            return ret;
+        }
+    }
+    0
+}
+
 /// fidelity: input_rt17 — packet sync/checksum/trailer and page accumulation.
 /// RETSVDATA is immediate; RAWDATA/GENOUT reassemble pages before family decode.
 pub fn input_rt17(raw: &mut Raw, data: u8) -> i32 {

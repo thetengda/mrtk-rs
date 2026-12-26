@@ -356,6 +356,63 @@ fn decode_nvs(raw: &mut Raw) -> i32 {
     }
 }
 
+/// fidelity: input_nvsf — frame-oriented file input. The scan discards doubled
+/// DLE and DLE/ETX candidates at frame start, honors the upstream 4096-count
+/// scan limit, then reads one byte-stuffed frame with a local odd-DLE state.
+pub fn input_nvsf<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    let mut i = 0usize;
+    loop {
+        let mut data = [0u8; 1];
+        if reader.read_exact(&mut data).is_err() {
+            return -2;
+        }
+        if data[0] == NVSSYNC {
+            raw.buff[0] = data[0];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            if data[0] != NVSSYNC && data[0] != NVSENDMSG {
+                raw.buff[1] = data[0];
+                break;
+            }
+        }
+        if i >= 4096 {
+            return 0;
+        }
+        i += 1;
+    }
+    raw.nbyte = 2;
+    let mut odd = 0usize;
+    let mut i = 0usize;
+    loop {
+        let mut data = [0u8; 1];
+        if reader.read_exact(&mut data).is_err() {
+            return -2;
+        }
+        if data[0] == NVSSYNC {
+            odd = (odd + 1) % 2;
+        }
+        if (data[0] != NVSSYNC) || odd != 0 {
+            if raw.nbyte < raw.buff.len() {
+                raw.buff[raw.nbyte] = data[0];
+            }
+            raw.nbyte += 1;
+        }
+        if data[0] == NVSENDMSG && odd != 0 {
+            break;
+        }
+        if i >= 4096 {
+            return 0;
+        }
+        i += 1;
+    }
+    raw.len = raw.nbyte;
+    if raw.len > MAXRAWLEN {
+        return -1;
+    }
+    decode_nvs(raw)
+}
+
 /// fidelity: input_nvs — DLE-sync byte-stuffed frame machine. End sequence
 /// 0x10 0x03 remains in the buffered message length, as upstream.
 pub fn input_nvs(raw: &mut Raw, data: u8) -> i32 {

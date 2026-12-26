@@ -1045,3 +1045,17 @@ fn input_rawf_ubx_honors_upstream_4096_byte_sync_scan_limit() {
     );
     assert_eq!(raw.obs.n, 11);
 }
+
+#[test]
+fn input_rawf_unsupported_format_returns_eof_without_consuming_input() {
+    /* upstream input_rawf switch returns -2 immediately for formats outside
+    its receiver-file-input surface; it does not byte-scan the file. */
+    let bytes = [0u8; 32];
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_RTCM3, &mut cur),
+        -2
+    );
+    assert_eq!(cur.position(), 0);
+}

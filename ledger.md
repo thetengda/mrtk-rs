@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RT17/NVS input_rawf与unsupported-format边界（12-25——task213落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rt17f`例外地不是frame-block reader，而是对`input_rt17`的byte-pump，但每最多4096个file bytes无事件就返回0；`input_nvsf`使用独立DLE/ETX frame scan/destuff控制流并在scan计数耗尽时返回0。`input_rawf`对switch外的format立即返回-2，不消费文件。
+- 缺陷：RT17/NVS此前只能走通用byte fallback，4096-byte批次/scan边界不一致；unsupported formats也会被byte-scan到EOF而不是立即-2。
+- 实现内容：新增`input_rt17f/input_nvsf`并接入shared`input_rawf`；`input_rawf`现在只dispatch upstream receiver-file-input surface，其他format立即返回-2且不消费input。
+- oracle/证据：TDD红证据：4096垃圾字节+RT17 positive corpus时fallback第一次直接返回2；upstream byte-batch语义要求第一次0、第二次2。4097垃圾字节+NVS positive corpus时fallback第一次直接返回9；upstream scan-limit语义要求第一次0、第二次9。unsupported RTCM3输入要求立即-2且cursor position仍为0。修复后三项断言通过。
+- 边界：QGC的upstream`input_qgcf`仍未闭合，因为Rust QGC仍是独立`QgcInput`/嵌套RTCM对象而非shared Raw ABI；DGS upstream本来没有`input_dgsf`分支。NVS超长 malformed frame的精确越界/短读消费矩阵未覆盖。至此OEM3/OEM4/UBX/SS2/Crescent/SkyTraq/JAVAD/NVS/BINEX/RT17/SBF的upstream file-input dispatch均已接入。
+- 验证：`input_rawf_rt17_returns_after_each_4096_byte_batch` PASS；`input_rawf_nvs_honors_upstream_scan_limit_and_event` PASS；`input_rawf_unsupported_format_returns_eof_without_consuming_input` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## JAVAD input_rawf frame-oriented file input（12-25——task212落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_JAVAD)`调用`input_javadf`；扫描到第4097个非sync字节返回0；decode返回0的消息也在frame boundary直接返回0；EOF或短读调用`endfile` flush完整observation buffer，空flush才返回-2。
 - 缺陷：JAVAD此前只能走byte-level fallback，4096-byte scan边界、frame-boundary零事件控制流和EOF flush语义均不一致。

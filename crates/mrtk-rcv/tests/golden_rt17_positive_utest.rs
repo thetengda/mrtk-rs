@@ -100,3 +100,26 @@ fn rt17_positive_matches_b9bf_oracle() {
     }
     assert_eq!(lines, oracle);
 }
+
+#[test]
+fn input_rawf_rt17_returns_after_each_4096_byte_batch() {
+    /* upstream input_rt17f is deliberately a byte pump, but it returns 0 after
+    at most 4096 file bytes even if no event was decoded. */
+    let valid = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rt17_positive.bin"
+    ))
+    .unwrap();
+    let mut bytes = vec![0u8; 4096];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_RT17, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_RT17, &mut cur),
+        2
+    );
+}
