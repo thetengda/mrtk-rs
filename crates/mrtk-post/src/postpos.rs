@@ -209,6 +209,59 @@ fn read_approx_pos(path: &Path) -> Option<[f64; 3]> {
     None
 }
 
+/// RINEX MARKER NAME — fidelity: decode_obsh setstr(sta->name, buff, 60)
+fn read_marker_name(path: &Path) -> Option<String> {
+    let text = String::from_utf8_lossy(&mrtk_io::read_file_maybe_gz(path).ok()?).into_owned();
+    for line in text.lines().take(80) {
+        if line
+            .get(60..)
+            .is_some_and(|label| label.contains("MARKER NAME"))
+        {
+            let name = line[..60.min(line.len())].trim();
+            return (!name.is_empty()).then(|| name.to_string());
+        }
+        if line.contains("END OF HEADER") {
+            break;
+        }
+    }
+    None
+}
+
+/// station position file lookup — fidelity: getstapos. Latitude/longitude are
+/// degrees, the file station name is a case-insensitive prefix of the RINEX
+/// marker name, and `%` starts a comment.
+fn getstapos(path: &Path, name: &str) -> Option<[f64; 3]> {
+    let text = std::fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        let line = line.split('%').next().unwrap_or("");
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let (Ok(lat), Ok(lon), Ok(hgt)) = (
+            cols[0].parse::<f64>(),
+            cols[1].parse::<f64>(),
+            cols[2].parse::<f64>(),
+        ) else {
+            continue;
+        };
+        let file_name = cols[3];
+        if file_name.len() <= name.len()
+            && file_name
+                .chars()
+                .zip(name.chars())
+                .all(|(a, b)| a.eq_ignore_ascii_case(&b))
+        {
+            return Some(mrtk_core::coord::pos2ecef(&[
+                lat.to_radians(),
+                lon.to_radians(),
+                hgt,
+            ]));
+        }
+    }
+    None
+}
+
 /// rinex file kind detected from the header — fidelity: readrnx type dispatch
 enum RnxKind {
     Obs,
@@ -708,17 +761,19 @@ fn select_base_pos(
     base: &str,
     rover_seed: Option<[f64; 3]>,
     popt: &PrcOpt,
+    fopt: &FilOpt,
 ) -> [f64; 3] {
     if popt.refpos == 0 {
         return popt.rb;
     }
-    if popt.refpos != 3 {
+    if popt.refpos != 2 && popt.refpos != 3 {
         return [0.0; 3];
     }
     /* POSOPT_RINEX: use the base receiver RINEX header. The rover is identified
     by a different APPROX POSITION than the rover seed, preserving the existing
     Rust receiver-order heuristic; antenna delta/hgt handling remains unported. */
     let mut bpos = [0.0f64; 3];
+    let mut station_name = String::new();
     for f in infile {
         let p = reppath_time(f, input_time, rov, base).0;
         for pp in mrtk_io::ionex::expand_path(&p) {
@@ -728,9 +783,16 @@ fn select_base_pos(
             if let Some(bp) = read_approx_pos(&pp) {
                 if Some(bp) != rover_seed {
                     bpos = bp;
+                    station_name = read_marker_name(&pp).unwrap_or_default();
                 }
             }
         }
+    }
+    if popt.refpos == 2 {
+        if fopt.stapos.is_empty() || station_name.is_empty() {
+            return [0.0; 3];
+        }
+        return getstapos(Path::new(&fopt.stapos), &station_name).unwrap_or([0.0; 3]);
     }
     bpos
 }
@@ -1995,7 +2057,9 @@ pub fn postpos_with_solopt(
             );
         }
         let unit_base_pos = if popt.mode != 0 && !(6..=8).contains(&popt.mode) {
-            Some(select_base_pos(infile, input_time, rov, base, seed, popt))
+            Some(select_base_pos(
+                infile, input_time, rov, base, seed, popt, fopt,
+            ))
         } else {
             None
         };

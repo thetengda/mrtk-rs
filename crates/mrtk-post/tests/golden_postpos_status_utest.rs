@@ -652,3 +652,47 @@ fn postpos_refpos_pos_uses_explicit_ecef_base_position() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn postpos_refpos_file_reads_station_position_by_marker_name() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_posfile_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let posfile = dir.join("stations.pos");
+    std::fs::write(
+        &posfile,
+        "35.132066140471 139.624302130173 75.802664857358 3040 % base\n",
+    )
+    .unwrap();
+    let rov = format!("{}/07590920.05o", src.display());
+    let bas = format!("{}/30400920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = dir.join("posfile.pos");
+    let mut popt = PrcOpt::default();
+    popt.mode = 2;
+    popt.navsys = 0x01;
+    popt.refpos = 2; // POSOPT_FILE
+    let mut fopt = mrtk_opt::types::FilOpt::default();
+    fopt.stapos = posfile.to_string_lossy().into_owned();
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &popt,
+        &fopt,
+        &[rov.as_str(), bas.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains("% ref pos   : 35.132066140  139.624302130    75.8027\n"));
+    let first = text.lines().find(|l| l.starts_with("2005/")).unwrap();
+    assert_eq!(
+        first,
+        "2005/04/02 00:00:00.000   35.160875019  139.613838551    70.2724   1   7   0.0058   0.0044   0.0136   0.0022  -0.0047  -0.0055   0.00   24.9"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

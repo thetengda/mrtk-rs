@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## postpos POSOPT_FILE station-position file（12-25——task239落地）
+- upstream 语义/基线：`develop @ b9bf8206` `antpos`在`refpos=POSOPT_FILE(2)`时以base `sta_t.name`查`file-staposfile`；`getstapos`每行解析`lat lon hgt name`，lat/lon为degree，`%`起注释，文件station name按case-insensitive prefix匹配RINEX marker name，再转ECEF。上游该文件不做time-keyword expansion。
+- 缺口：Rust `refpos=2`直接返回零base；RINEX marker name也完全未读取。
+- 实现内容：新增RINEX MARKER NAME扫描、upstream `getstapos`解析/prefix匹配/degree→ECEF conversion，并把POSOPT_FILE接入relative-mode base selection和ref-pos header。文件路径保持upstream non-expanded语义。
+- 证据：TDD红证据为POSOPT_FILE lane status left-1/right0；绿后station file中高精度`3040`坐标恢复kinematic upstream oracle首行`70.2724/ns7/ratio24.9`，header输出`35.132066140 139.624302130 75.8027`。
+- 边界：`POSOPT_SINGLE` average-of-single、`POSOPT_RTCM`、rovpos/fixed-position、RINEX antenna delta/hgt仍未闭合。base/rover识别仍是Rust既有approx-position heuristic，不是full upstream sta_t input object。
+- 验证：`cargo test -p mrtk-post` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
+
 ## postpos POSOPT_POS base-position wiring（12-25——task238落地）
 - upstream 语义/基线：`develop @ b9bf8206` option conversion把`ant2-postype=llh/xyz`输入写入`prcopt.rb`并设`refpos=POSOPT_POS(0)`；`antpos`对POSOPT_POS直接使用该ECEF，RINEX header只在`refpos=POSOPT_RINEX(3)`时使用。outheader的ref-pos也反映antpos最终base position。
 - 缺口：Rust postpos无视`refpos/rb`，始终扫描base RINEX header；direct tests又依赖这个非upstream default行为。output ref-pos header同样来自header扫描而非实际base position。
