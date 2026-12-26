@@ -127,6 +127,9 @@ pub struct RtkOptions {
     pub maxinno_code: f64,
     pub minlock: i32,
     pub sclkstab: f64,
+    /// fidelity: upstream prcopt.ionoopt. RTK variance uses IONOOPT_IFLC(3)
+    /// for the upstream 3² IFLC noise amplification.
+    pub ionoopt: i32,
     /// fidelity: upstream ionoopt>=IONOOPT_EST (vrs conf: est-adaptive) —
     /// per-satellite ionospheric delay states injected into the DD residuals
     pub iono_est: bool,
@@ -176,7 +179,7 @@ impl Default for RtkOptions {
     fn default() -> Self {
         RtkOptions {
             elmin: 15.0f64.to_radians(),
-            eratio: [100.0, 100.0, 100.0],
+            eratio: [100.0, 100.0, 0.0],
             err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
             std: [30.0, 0.03, 30.0],
             prn: [1e-4, 1e-3, 1e-4, 0.2, 0.1],
@@ -190,6 +193,7 @@ impl Default for RtkOptions {
             maxinno_code: -1.0,
             minlock: 0,
             sclkstab: 5e-12,
+            ionoopt: 0,
             iono_est: false,
             prnionomax: 0.05,
             beta: 0.0,
@@ -290,13 +294,30 @@ pub fn varerr(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions) -> f64 {
     varerr_nf(el, bl, dt, f, opt, NFREQ)
 }
 
-/// nf-parametrized variant — the upstream compile-time NFREQ is 3 in mrtklib
-/// while this crate default-builds the 2-frequency lane
+/// nf-parametrized variant — the upstream compile-time NFREQ is 5 in the b9bf
+/// matrix while this crate default-builds the 2-frequency RTK lane. The
+/// no-SNR/system arguments use the upstream zero-deficit baseline.
 pub fn varerr_nf(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions, nf: usize) -> f64 {
+    varerr_full(0x01, el, 45.0, 45.0, bl, dt, f, opt, nf)
+}
+
+/// fidelity: upstream mrtk_rtkpos.c varerr — single-differenced measurement
+/// variance including per-constellation factors, C/N0 weighting and the IFLC
+/// 3² amplification. `sys` is the upstream SYS_* bitmask; SNR inputs are dBHz.
+#[allow(clippy::too_many_arguments)]
+pub fn varerr_full(
+    sys: u8,
+    el: f64,
+    snr_rover: f64,
+    snr_base: f64,
+    bl: f64,
+    dt: f64,
+    f: usize,
+    opt: &RtkOptions,
+    nf: usize,
+) -> f64 {
     let frq = f % nf;
     let code = f >= nf;
-    let a = opt.err[1];
-    let b = opt.err[2];
     let c = opt.err[3] * bl / 1e4;
     let d = CLIGHT * opt.sclkstab * dt;
     let mut fact = if code {
@@ -310,13 +331,30 @@ pub fn varerr_nf(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions, nf: usiz
     } else {
         1.0
     };
-    fact *= EFACT_GPS;
-    // fidelity: upstream varerr — a/b are pre-scaled by fact, and the leading 2.0
-    // accounts for BOTH receivers' measurements entering each single difference
-    let sinel = el.sin().max(1e-3);
-    let af = fact * a;
-    let bf = fact * b;
-    2.0 * (af * af + bf * bf / (sinel * sinel) + c * c) + d * d
+    fact *= match sys {
+        0x04 => 1.5, // SYS_GLO
+        0x02 => 3.0, // SYS_SBS
+        0x40 => 1.5, // SYS_IRN
+        _ => EFACT_GPS,
+    };
+    let a = fact * opt.err[1];
+    let b = fact * opt.err[2];
+    let sinel = el.sin();
+    let mut var = 2.0 * (a * a + b * b / sinel / sinel + c * c) + d * d;
+    if opt.err[6] > 0.0 {
+        let e = fact * opt.err[6];
+        let snr_max = opt.err[5];
+        let dr = snr_max - snr_rover;
+        let db = snr_max - snr_base;
+        var += e
+            * e
+            * (10.0f64.powf(0.1 * if dr > 0.0 { dr } else { 0.0 })
+                + 10.0f64.powf(0.1 * if db > 0.0 { db } else { 0.0 }));
+    }
+    if opt.ionoopt == 3 {
+        var *= 3.0 * 3.0;
+    }
+    var
 }
 
 /// UD residuals per satellite per frequency. fidelity: zdres_sat (non-IFLC path)
@@ -901,7 +939,7 @@ fn detslp_gf(rtk: &mut Rtk, obs: &Obs, sat: i32) {
 pub fn ddres_x(
     rtk: &mut Rtk,
     rover: &[&Obs],
-    _base: &[&Obs],
+    base: &[&Obs],
     dt: f64,
     xin: &[f64],
     pmat: &[f64],
@@ -1039,8 +1077,39 @@ pub fn ddres_x(
                 }
                 let eli = azel[1 + iu[i] * 2];
                 let elj = azel[1 + iu[j] * 2];
-                ri.push(varerr(eli, bl, dt, f, &rtk.opt));
-                rj.push(varerr(elj, bl, dt, f, &rtk.opt));
+                let frq = f % nf;
+                let mut vari = varerr_full(
+                    sys_of(sat[i]),
+                    eli,
+                    rover[iu[i]].snr[frq],
+                    base[ir[i]].snr[frq],
+                    bl,
+                    dt,
+                    f,
+                    &rtk.opt,
+                    nf,
+                );
+                let mut varj = varerr_full(
+                    sys_of(sat[j]),
+                    elj,
+                    rover[iu[j]].snr[frq],
+                    base[ir[j]].snr[frq],
+                    bl,
+                    dt,
+                    f,
+                    &rtk.opt,
+                    nf,
+                );
+                if f < nf {
+                    if rover[iu[i]].lli[frq] & 0x02 != 0 {
+                        vari += 0.01;
+                    }
+                    if rover[iu[j]].lli[frq] & 0x02 != 0 {
+                        varj += 0.01;
+                    }
+                }
+                ri.push(vari);
+                rj.push(varj);
                 if f >= nf {
                     rtk.ssat[sat[i] as usize - 1].vsat[f % nf] = 1;
                     rtk.ssat[sat[j] as usize - 1].vsat[f % nf] = 1;

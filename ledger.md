@@ -8714,3 +8714,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：`cargo test -p mrtk-rtk --test golden_innovation_utest` 1/1 PASS。无生产代码变更；本slice证明既有`ddres` threshold逻辑在upstream这9个断言下已满足。
 - 记录在案边界：row-count等价只在该固定fixture成立；尚未把`vflg` exact pair identity API暴露给测试，因此不能声称任意多system/multi-frequency场景的vflg layout parity。
 - 终验：focused 1/1 PASS；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RTK varerr upstream measurement-variance closure
+
+- red evidence 1：`golden_varerr_utest`新增upstream probe vectors后编译失败，Rust没有`varerr_full`且`RtkOptions`没有`ionoopt`；审阅 upstream `mrtk_rtkpos.c:448-506`确认 Rust 还缺 per-constellation EFACT、err[5]/err[6] C/N0项、IONOOPT_IFLC 3² amplification。
+- red evidence 2：新增ddres covariance fixture后失败：C/N0 lane got `8.9233229113017e-5` vs upstream expected `0.000197233229113017`，证明生产`ddres`没有消费rover/base SNR，也没有half-cycle +0.01项。
+- upstream oracle：b9bf clean tree临时`varerr_probe.c`直接include `src/pos/mrtk_rtkpos.c`，按CMake同flags(`NFREQ=5 NEXOBS=5`)编译链接`libmrtklib.a`；打印%.17g：base 5.4000000000000012e-05、GLO/IRN 0.00012150000000000004、SBS 0.00048600000000000016、SNR eq/r35/r35b25/over 5.6000000000000013e-05/6.5000000000000008e-05/0.000164/5.6000000000000013e-05、IFLC GPS/GLO 0.0014760000000000001/0.0033210000000000002。
+- implementation：`varerr_full`按upstream顺序实现eratio fallback、SYS_GLO/SBS/IRN EFACT、a/b scaling、C/N0 deficit clamp、IFLC整variance 9x；`RtkOptions`新增`ionoopt`并由postpos从`PrcOpt`接线；`RtkOptions::default().eratio[2]`改为upstream brace-init的0。`ddres`按upstream identity sigplan resolver直接以slot取rover/base C/N0，分别计算Ri/Rj，并按upstream只对rover-side phase LLI_HALFC加0.01。
+- green evidence：`cargo test -p mrtk-rtk --test golden_varerr_utest` 3/3 PASS，含upstream probe exact values、原#556 eratio vectors、ddres C/N0+halfcycle covariance exact equality；`cargo test -p mrtk-rtk` PASS；`cargo check --workspace` PASS。
+- 记录在案边界：当前RTK生产pairing仍只覆盖既有GPS/QZS lane，GLONASS/Galileo等system-dependent EFACT虽然在`varerr_full`有upstream oracle，但尚未形成对应多系统DD生产lane；upstream sigplan resolver在b9bf本来就是identity，因此这里直接slot lookup不是额外简化。halfcycle covariance测试按upstream加法次序计算期望值。
+- 终验：workspace 222 suites/816 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。

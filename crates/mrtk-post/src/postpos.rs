@@ -1270,6 +1270,7 @@ fn procpos_rtk(
         maxout: pop.maxout as u32,
         minlock: pop.minlock,
         sclkstab: pop.sclkstab,
+        ionoopt: pop.ionoopt,
         iono_est: false,
         prnionomax: 0.05,
         beta: 0.0,
