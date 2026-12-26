@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## postpos POSOPT_POS base-position wiring（12-25——task238落地）
+- upstream 语义/基线：`develop @ b9bf8206` option conversion把`ant2-postype=llh/xyz`输入写入`prcopt.rb`并设`refpos=POSOPT_POS(0)`；`antpos`对POSOPT_POS直接使用该ECEF，RINEX header只在`refpos=POSOPT_RINEX(3)`时使用。outheader的ref-pos也反映antpos最终base position。
+- 缺口：Rust postpos无视`refpos/rb`，始终扫描base RINEX header；direct tests又依赖这个非upstream default行为。output ref-pos header同样来自header扫描而非实际base position。
+- 实现内容：relative modes按`refpos`选择base position：`POSOPT_POS`使用`popt.rb`，`POSOPT_RINEX`扫描RINEX header；output ref-pos header改用首个unit实际选择的base position。既有direct RTK tests改为显式`refpos=3`，不再把Rust便利语义伪装成upstream default。
+- 证据：TDD红证据为腐坏base RINEX header时explicit-rb lane首solution退到00:29 float且协方差数十米；绿后首行恢复kinematic upstream oracle`70.2724/ns7/ratio24.9`，header也使用explicit rb对应`35.132066140 139.624302130 75.8027`。所有既有RINEX-lane RTK oracle在显式`refpos=3`后保持通过。
+- 边界：`POSOPT_SINGLE` average-of-single、`POSOPT_FILE` station-position file、`POSOPT_RTCM`、rovpos/fixed-mode rover position、RINEX antenna delta/hgt仍未闭合。moving-base与完整sta_t是后续深水。
+- 验证：`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
+
 ## postpos reppaths跨session输入枚举（12-25——task237落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos`不用单个`reppath`读输入，而是`reppaths`按session `[tts,tte]`枚举时间关键字路径；minute/second关键字步进900s、hour关键字3600s、其余86400s，并去掉相邻重复路径。SP3/EPH输入end time延长3600s，文件名含`brdc`的broadcast nav延长7200s。
 - 缺口：task236只按unit/session start展开一次；跨hour/day的`%h/%Y`输入仍漏读，通配或显式缺失的中间时间路径也会提前使整个input read失败。

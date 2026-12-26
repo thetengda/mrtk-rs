@@ -66,6 +66,7 @@ fn golden_snrmask_post() {
     assert!(nsol > 0, "mask off: solutions");
     // base case: dgps mode, base obs second input
     popt.mode = 1; // PMODE_DGPS
+    popt.refpos = 3; // POSOPT_RINEX — explicit upstream base-position source
     popt.snrmask.ena[1] = 1;
     let nsol = run("base", &popt, 0.0, &[&rov, &bas, &nav]);
     assert!(nsol > 0, "base: solutions");

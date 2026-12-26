@@ -215,6 +215,7 @@ fn golden_postpos_rtk_covariance_status() {
     let nav = format!("{}/07590920.05n", dir.display());
     let mut popt = PrcOpt::default();
     popt.mode = 2; // PMODE_KINEMA
+    popt.refpos = 3; // POSOPT_RINEX — explicit upstream base-position source
     popt.navsys = 0x01;
     std::env::set_current_dir("/tmp").ok();
     let _ = std::fs::remove_file("status_rtk.pos");
@@ -275,6 +276,7 @@ fn golden_postpos_rtk_static_single_solution() {
     let nav = format!("{}/07590920.05n", dir.display());
     let mut popt = PrcOpt::default();
     popt.mode = 3; // PMODE_STATIC
+    popt.refpos = 3; // POSOPT_RINEX — explicit upstream base-position source
     popt.navsys = 0x01;
     let mut sopt = mrtk_opt::SolOpt::default();
     sopt.solstatic = 1; // upstream enum single
@@ -318,6 +320,7 @@ fn golden_postpos_rtk_static_units_aggregate_per_unit() {
     let nav = format!("{}/07590920.05n", dir.display());
     let mut popt = PrcOpt::default();
     popt.mode = 3; // PMODE_STATIC
+    popt.refpos = 3; // POSOPT_RINEX — explicit upstream base-position source
     popt.navsys = 0x01;
     let mut sopt = mrtk_opt::SolOpt::default();
     sopt.solstatic = 1;
@@ -361,6 +364,7 @@ fn golden_postpos_rtk_backward_order() {
     let nav = format!("{}/07590920.05n", dir.display());
     let mut popt = PrcOpt::default();
     popt.mode = 2; // PMODE_KINEMA
+    popt.refpos = 3; // POSOPT_RINEX — explicit upstream base-position source
     popt.soltype = 1; // backward
     popt.navsys = 0x01;
     std::env::set_current_dir("/tmp").ok();
@@ -399,6 +403,7 @@ fn golden_postpos_rtk_combined_smoothing() {
     let nav = format!("{}/07590920.05n", dir.display());
     let mut popt = PrcOpt::default();
     popt.mode = 2; // PMODE_KINEMA
+    popt.refpos = 3; // POSOPT_RINEX — explicit upstream base-position source
     popt.soltype = 2; // combined forward/backward
     popt.navsys = 0x01;
     std::env::set_current_dir("/tmp").ok();
@@ -593,5 +598,57 @@ fn postpos_input_time_keywords_expand_across_session_span() {
     );
     assert_eq!(stat, 0);
     assert!(count_sol(&out) > 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn postpos_refpos_pos_uses_explicit_ecef_base_position() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_refpos_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    /* corrupt the copied base RINEX header. POSOPT_POS must ignore it and use
+    the explicitly configured ECEF rb instead. */
+    let base_text = std::fs::read_to_string(src.join("30400920.05o")).unwrap();
+    let corrupted = base_text.replacen(
+        " -3978242.4348  3382841.1715  3649902.7667",
+        " -3977242.4348  3382841.1715  3649902.7667",
+        1,
+    );
+    let base = dir.join("base.05o");
+    std::fs::write(&base, corrupted).unwrap();
+    let rov = format!("{}/07590920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = dir.join("refpos.pos");
+    let mut popt = PrcOpt::default();
+    popt.mode = 2;
+    popt.navsys = 0x01;
+    popt.refpos = 0; // POSOPT_POS — rb is already ECEF after config conversion
+    popt.rb = [-3978242.4348, 3382841.1715, 3649902.7667];
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[rov.as_str(), base.to_str().unwrap(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(
+        text.contains(
+            "% ref pos   : 35.132066140  139.624302130    75.8027
+"
+        ),
+        "POSOPT_POS header must use explicit rb, not the corrupted RINEX header"
+    );
+    let first = text.lines().find(|l| l.starts_with("2005/")).unwrap();
+    assert_eq!(
+        first,
+        "2005/04/02 00:00:00.000   35.160875019  139.613838551    70.2724   1   7   0.0058   0.0044   0.0136   0.0022  -0.0047  -0.0055   0.00   24.9"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

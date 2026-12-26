@@ -701,6 +701,40 @@ fn procpos_single(
     out
 }
 
+fn select_base_pos(
+    infile: &[&str],
+    input_time: Gtime,
+    rov: &str,
+    base: &str,
+    rover_seed: Option<[f64; 3]>,
+    popt: &PrcOpt,
+) -> [f64; 3] {
+    if popt.refpos == 0 {
+        return popt.rb;
+    }
+    if popt.refpos != 3 {
+        return [0.0; 3];
+    }
+    /* POSOPT_RINEX: use the base receiver RINEX header. The rover is identified
+    by a different APPROX POSITION than the rover seed, preserving the existing
+    Rust receiver-order heuristic; antenna delta/hgt handling remains unported. */
+    let mut bpos = [0.0f64; 3];
+    for f in infile {
+        let p = reppath_time(f, input_time, rov, base).0;
+        for pp in mrtk_io::ionex::expand_path(&p) {
+            if !matches!(detect_rinex(&pp), RnxKind::Obs) {
+                continue;
+            }
+            if let Some(bp) = read_approx_pos(&pp) {
+                if Some(bp) != rover_seed {
+                    bpos = bp;
+                }
+            }
+        }
+    }
+    bpos
+}
+
 /// relative positioning pass — fidelity: procpos for PMODE_DGPS/KINEMA-family;
 /// pairs rover(rcv1)/base(rcv2) epochs by sequence (receiver clock drift crosses
 /// integer-second boundaries), per-epoch spp seed, continuous rtk filter
@@ -1912,6 +1946,7 @@ pub fn postpos_with_solopt(
     let mut all_sols = Vec::new();
     let mut any_err = false;
     let mut first_unit_window = None;
+    let mut first_base_pos = None;
     let static_single_mode = sopt.solstatic != 0 && (popt.mode == 3 || popt.mode == 7);
     let out_path = reppath_time(outfile, ts, rov, base).0;
     for i in 0..nunit.max(1) {
@@ -1959,6 +1994,14 @@ pub fn postpos_with_solopt(
                 inputs.obs.len()
             );
         }
+        let unit_base_pos = if popt.mode != 0 && !(6..=8).contains(&popt.mode) {
+            Some(select_base_pos(infile, input_time, rov, base, seed, popt))
+        } else {
+            None
+        };
+        if i == 0 {
+            first_base_pos = unit_base_pos;
+        }
         /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
         RTK mode and must not enter the PPP driver chain */
         let sols = if (6..=8).contains(&popt.mode) {
@@ -1980,20 +2023,7 @@ pub fn postpos_with_solopt(
         } else if popt.mode == 0 {
             procpos_single(obs, nav, us, ue, popt.navsys as u32, seed, popt, ti)
         } else {
-            // relative modes — base position from the base rinex header (fidelity:
-            // upstream POSOPT_RINEX lane; explicit -r/-l positions unported)
-            let mut bpos = [0.0f64; 3];
-            for f in infile {
-                let p = reppath_time(f, input_time, rov, base).0;
-                let pp = Path::new(&p);
-                if pp.exists() && matches!(detect_rinex(pp), RnxKind::Obs) {
-                    if let Some(bp) = read_approx_pos(pp) {
-                        if Some(bp) != seed {
-                            bpos = bp;
-                        }
-                    }
-                }
-            }
+            let bpos = unit_base_pos.unwrap_or_default();
             if popt.soltype == 2 {
                 let mut fopt = popt.clone();
                 fopt.soltype = 0;
@@ -2021,21 +2051,11 @@ pub fn postpos_with_solopt(
         }
     }
     // write solution file — fidelity: outheader + outsolheads + per-epoch outsol
-    let mut base_header_pos = None;
-    if (1..=5).contains(&popt.mode) && popt.mode != 4 {
-        for f in infile {
-            let p = reppath_time(f, first_input_time, rov, base).0;
-            let pp = Path::new(&p);
-            if pp.exists() && matches!(detect_rinex(pp), RnxKind::Obs) {
-                if let Some(bp) = read_approx_pos(pp) {
-                    if Some(bp) != seed {
-                        base_header_pos = Some(bp);
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    let base_header_pos = if (1..=5).contains(&popt.mode) && popt.mode != 4 {
+        first_base_pos
+    } else {
+        None
+    };
     let out_sols: Vec<Sol> = all_sols.clone();
     // fidelity: upstream rereads input observations for each processing unit.
     // The single output header is written by the first session and therefore
