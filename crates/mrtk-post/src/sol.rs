@@ -212,7 +212,9 @@ pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
 /// fixed-default LLH line — the pre-outpos signature of the legacy postpos
 /// path. Equivalent to outpos with the upstream default solopt.
 pub fn outsol(sol: &Sol) -> String {
-    outpos(sol, &SolOpt::default())
+    // fidelity: upstream outsol writes only outsols bytes, including SOLQ_NONE
+    // suppression; do not bypass the dispatcher gates.
+    outsols(sol, &SolOpt::default())
 }
 
 /// solution body dispatcher — fidelity: outsols for the implemented LLH and

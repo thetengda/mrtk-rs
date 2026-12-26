@@ -961,6 +961,41 @@ fn postpos_creates_missing_output_directories() {
 }
 
 #[test]
+fn postpos_refpos_rtcm_is_postpos_noop_lane_upstream() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_refpos_rtcm_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rov = format!("{}/07590920.05o", src.display());
+    let base = format!("{}/30400920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = dir.join("refpos_rtcm.pos");
+    let mut popt = PrcOpt::default();
+    popt.mode = 2;
+    popt.navsys = 0x01;
+    popt.refpos = 4; // POSOPT_RTCM: consumed by rtksvr, not postpos antpos upstream
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[rov.as_str(), base.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains(
+        "% ref pos   :-90.000000000    0.000000000 -6378137.0000
+"
+    ));
+    assert_eq!(text.lines().filter(|l| l.starts_with("2005/")).count(), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn postpos_output_time_keywords_split_solution_units() {
     let src = rinex_dir();
     let dir = std::env::temp_dir().join(format!("mrtk_post_outsplit_{}", std::process::id()));

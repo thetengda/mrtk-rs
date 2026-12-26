@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## POSOPT_RTCM postpos no-op lane + SOLQ_NONE output suppression（12-25——task250落地）
+- upstream 语义/基线：`develop @ b9bf8206` `POSOPT_RTCM`只在rtksvr `update_antpos`消费；postpos `antpos`没有该分支，且`rtkpos`仅在`refpos<=POSOPT_RINEX`时复制`opt.rb`。因此postpos `refpos=4/rb=0`会形成零base，`zdres`无有效base残差，`rtkpos`仍按processed epoch返回但solution保持`SOLQ_NONE`；`outsols`对`stat<=SOLQ_NONE`不写行，session本身却成功。oracle header sentinel为`-90.000000000 0.000000000 -6378137.0000`，120个input epochs输出0行、`stat=0`。
+- 缺口：Rust relative failure被当成无processed epoch导致`stat=-1`；同时`outsol`绕过`outsols` gates，直接把`SOLQ_NONE`行写出。
+- 实现内容：relative failure现在也记录`SOLQ_NONE` epoch以保留上游session-success语义；`outsol`改为经过`outsols`，恢复stat/maxsolstd/NMEA interval suppression。
+- 证据：upstream C oracle `stat=0`、0 rows、zero-base sentinel header；TDD红证据：Rust先为`stat=-1`，修正session后仍错误输出120个stat0行，最终oracle test通过。
+- 边界：这里只闭合POSOPT_RTCM的postpos no-op怪异语义；rtksvr realtime POSOPT_RTCM已有独立lane。base zdres无receiver position时Rust `process_epoch`仍用None表示内部failure，但现在由postpos映射成SOLQ_NONE processed epoch。
+- 验证：`cargo test -p mrtk-post` PASS（21/21 status tests）；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## postpos output directory creation（12-25——task249落地）
 - upstream 语义/基线：`develop @ b9bf8206` `outhead`在写solution header前调用`createdir(outfile)`，递归创建输出父目录；append-only `openfile`不创建目录，因此first-empty-unit无header lane仍保留上游失败/append差异边界。
 - 缺口：Rust直接`fs::write/OpenOptions::append`，嵌套输出目录不存在时整段`stat=-1`。

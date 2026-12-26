@@ -1178,10 +1178,11 @@ fn procpos_rtk(
         let rv: Vec<&mrtk_io::rinex_obs::Obs> = robs.clone();
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = bobs.clone();
         let time = robs[0].time;
-        if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, nav, &spp.rr) {
-            if let Some(age) = moveb_age {
-                rtk.sol_age = age;
-            }
+        let epoch = process_epoch(&mut rtk, time, &rv, &bv, nav, &spp.rr);
+        if let Some(age) = moveb_age {
+            rtk.sol_age = age;
+        }
+        if let Some((rr, fixed)) = epoch {
             out.push(Sol {
                 // fidelity: rtkpos preserves the receiver-clock-corrected sol.time
                 // written by the SPP seed rather than replacing it with raw obs time.
@@ -1193,6 +1194,23 @@ fn procpos_rtk(
                 // fidelity: sol_t::age/ratio are float in upstream rtkpos.
                 age: rtk.sol_age as f32 as f64,
                 ratio: rtk.ratio as f32 as f64,
+                refid: 0,
+            });
+        } else {
+            // fidelity: relative-mode failures still make rtkpos return a processed
+            // epoch with SOLQ_NONE after outsingle suppression. outsols writes no row,
+            // but the session itself is successful; this matters for upstream's
+            // postpos POSOPT_RTCM no-op lane with a zero base position.
+            out.push(Sol {
+                time: spp.time,
+                rr: [
+                    spp.rr[0], spp.rr[1], spp.rr[2], spp.vel[0], spp.vel[1], spp.vel[2],
+                ],
+                qr: spp.qr,
+                stat: 0,
+                ns: spp.ns as i32,
+                age: rtk.sol_age as f32 as f64,
+                ratio: 0.0,
                 refid: 0,
             });
         }
