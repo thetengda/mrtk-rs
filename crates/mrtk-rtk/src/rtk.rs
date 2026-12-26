@@ -1065,13 +1065,15 @@ pub fn ddres_x(
                         let ii = ib(sat[i], f);
                         let jj = ib(sat[j], f);
                         let s0 = rtk.opt.std[0] * rtk.opt.std[0];
-                        if (pmat[ii + ii * NX] - s0).abs() < 1e-12
-                            || (pmat[jj + jj * NX] - s0).abs() < 1e-12
-                        {
+                        if pmat[ii + ii * NX] == s0 || pmat[jj + jj * NX] == s0 {
                             threshadj = 10.0;
                         }
                     }
                     if vv.abs() > threshadj * thresh0 {
+                        if f < nf {
+                            rtk.ssat[sat[j] as usize - 1].rejc[f] =
+                                rtk.ssat[sat[j] as usize - 1].rejc[f].wrapping_add(1);
+                        }
                         continue;
                     }
                 }

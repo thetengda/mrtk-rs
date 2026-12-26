@@ -8724,3 +8724,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：`cargo test -p mrtk-rtk --test golden_varerr_utest` 3/3 PASS，含upstream probe exact values、原#556 eratio vectors、ddres C/N0+halfcycle covariance exact equality；`cargo test -p mrtk-rtk` PASS；`cargo check --workspace` PASS。
 - 记录在案边界：当前RTK生产pairing仍只覆盖既有GPS/QZS lane，GLONASS/Galileo等system-dependent EFACT虽然在`varerr_full`有upstream oracle，但尚未形成对应多系统DD生产lane；upstream sigplan resolver在b9bf本来就是identity，因此这里直接slot lookup不是额外简化。halfcycle covariance测试按upstream加法次序计算期望值。
 - 终验：workspace 222 suites/816 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 utest_rtk_prefit_gate assertion lane closure and rejc fix
+
+- red evidence：把既有名义golden改成upstream逐断言oracle后失败：existing-bias strict-gate case得到`(accepted_l1_phase_rows,rejc)=(1,0)`，upstream要求`(1,1)`；row rejection本身已对，但Rust `ddres`没有按upstream给非reference satellite的`ssat.rejc[f]`计数，导致`udbias`的outlier-reset chain缺少输入。
+- oracle mapping：upstream `utest_rtk_prefit_gate.c`直接检查`vflg` pair row与`rejc`。Rust不暴露`vflg`，固定3-sat fixture中用`nb[0]`（被接受的L1 phase rows）作严格等价：fresh predicted-P为2行/rejc0，existing bias与all-zero-P均为1行/rejc1。另补upstream exact-equality边界：`P==std[0]^2`才打开10x gate，`s0+5e-13`不得因近似比较打开。
+- implementation：ddres phase outlier rejection按upstream对sat[j]（非reference）`rejc[f]`做uint8 wrapping increment；fresh-bias detection从`abs diff<1e-12`改为upstream exact `P[b,b]==std[0]^2`。
+- green evidence：`cargo test -p mrtk-rtk --test golden_prefit_gate_utest` 1/1 PASS；`cargo test -p mrtk-rtk` 18/0/0 PASS。
+- 记录在案边界：`rejc`只是udbias reset输入；upstream ARMODE_INST bypass与IFLC cross-frequency slip合并仍属于更大RTK mode/IFLC结构缺口，本slice未声称闭合。`errmsg` trace文本也未在本lane建立oracle；upstream额外`mode>PMODE_DGPS`条件在RTK-only调用面内不改变生产行为，仍作为未逐字移植条件登记。
+- 终验：workspace 222 suites/816 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
