@@ -1,8 +1,7 @@
 //! utest parity: t_snrmask_post — SNR-mask no-C/N0 warning semantics through postpos:
 //! once per call per receiver, again on a second call, silent when disabled.
-//! NOTE: the DGPS-mode case currently exercises the same rover-only positioning path
-//! (documented gap: true code-DD DGPS not yet ported — the test's assertions cover
-//! warning semantics and solution existence, both of which hold).
+//! Warnings are captured through an ignored child test run with --nocapture,
+//! reproducing the upstream stderr-file assertions without changing production code.
 
 use mrtk_core::time::epoch2time;
 use mrtk_opt::types::PrcOpt;
@@ -54,9 +53,9 @@ fn golden_snrmask_post() {
     popt.mode = 0;
     popt.navsys = 0x01;
     popt.elmin = 15.0f64.to_radians();
+    popt.snrmask.mask = [[30.0; 9]; 5];
     popt.snrmask.ena[0] = 1;
-    // 4 tu-sessions: warning emitted once per postpos call (manual verification of
-    // stderr output — the scan logic is once-per-call by construction)
+    // 4 tu-sessions; exact warning counts are asserted by the child-capture test below
     let nsol = run("sessions", &popt, 600.0, &[&rov, &nav]);
     assert!(nsol > 0, "rover, 4 sessions: solutions");
     let nsol = run("again", &popt, 0.0, &[&rov, &nav]);
@@ -70,4 +69,105 @@ fn golden_snrmask_post() {
     popt.snrmask.ena[1] = 1;
     let nsol = run("base", &popt, 0.0, &[&rov, &bas, &nav]);
     assert!(nsol > 0, "base: solutions");
+}
+
+fn run_child_capture() -> String {
+    let dir = std::env::temp_dir().join(format!("mrtk_snrmask_child_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "snrmask_warning_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .current_dir(&dir)
+        .env("MRTK_SNRMASK_CHILD", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "warning child failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn warn_count(section: &str, receiver: &str) -> usize {
+    let needle = format!(
+        "SNR mask is enabled for the {} but its observations have no C/N0",
+        receiver
+    );
+    section.matches(&needle).count()
+}
+
+fn capture_section<'a>(stderr: &'a str, name: &str) -> &'a str {
+    let begin = format!("@@{name}-begin");
+    let end = format!("@@{name}-end");
+    let a = stderr
+        .find(&begin)
+        .unwrap_or_else(|| panic!("missing {begin}"))
+        + begin.len();
+    let b = stderr[a..]
+        .find(&end)
+        .unwrap_or_else(|| panic!("missing {end}"))
+        + a;
+    &stderr[a..b]
+}
+
+#[test]
+fn snrmask_warning_counts_match_upstream_stderr_assertions() {
+    let stderr = run_child_capture();
+    let sessions = capture_section(&stderr, "sessions");
+    assert_eq!(warn_count(sessions, "rover"), 1, "4 sessions warn once");
+    assert_eq!(warn_count(sessions, "base"), 0);
+    let again = capture_section(&stderr, "again");
+    assert_eq!(
+        warn_count(again, "rover"),
+        1,
+        "second postpos call warns again"
+    );
+    assert_eq!(warn_count(again, "base"), 0);
+    let off = capture_section(&stderr, "off");
+    assert_eq!(warn_count(off, "rover"), 0);
+    assert_eq!(warn_count(off, "base"), 0);
+    let base = capture_section(&stderr, "base");
+    assert_eq!(warn_count(base, "rover"), 0);
+    assert_eq!(warn_count(base, "base"), 1);
+}
+
+#[test]
+#[ignore]
+fn snrmask_warning_child() {
+    if std::env::var("MRTK_SNRMASK_CHILD").is_err() {
+        return;
+    }
+    let dir = rinex_dir();
+    let rov = format!("{}/07590920.05o", dir.display());
+    let bas = format!("{}/30400920.05o", dir.display());
+    let nav = format!("{}/07590920.05n", dir.display());
+    let mut popt = PrcOpt::default();
+    popt.mode = 0;
+    popt.navsys = 0x01;
+    popt.elmin = 15.0f64.to_radians();
+    popt.refpos = 3;
+    popt.snrmask.mask = [[30.0; 9]; 5];
+    popt.snrmask.ena[0] = 1;
+
+    eprintln!("@@sessions-begin");
+    assert!(run("sessions", &popt, 600.0, &[&rov, &nav]) > 0);
+    eprintln!("@@sessions-end");
+    eprintln!("@@again-begin");
+    assert!(run("again", &popt, 0.0, &[&rov, &nav]) > 0);
+    eprintln!("@@again-end");
+    popt.snrmask.ena[0] = 0;
+    eprintln!("@@off-begin");
+    assert!(run("off", &popt, 0.0, &[&rov, &nav]) > 0);
+    eprintln!("@@off-end");
+    popt.mode = 1;
+    popt.snrmask.ena[1] = 1;
+    eprintln!("@@base-begin");
+    assert!(run("base", &popt, 0.0, &[&rov, &bas, &nav]) > 0);
+    eprintln!("@@base-end");
 }
