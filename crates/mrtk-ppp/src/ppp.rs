@@ -804,7 +804,9 @@ fn iflc_corrected_pair(
     }
     let mut pair = 1usize;
     if !valid[pair] && ppp.opt.correction == crate::ssr_meas::CORR_IGS {
-        for f in 2..NOBSSLOT {
+        // fidelity: upstream scans the primary NFREQ slots only; the Rust-only
+        // spill slot is not part of the #135 fallback search space.
+        for f in 2..mrtk_io::sig::NFREQ {
             if valid[f] {
                 pair = f;
                 break;

@@ -287,3 +287,86 @@ fn post_igs_precise_ppp_snrmask_matches_upstream_oracle() {
         "flat 35 dB-Hz mask did not exercise upstream satellite rejection"
     );
 }
+
+/// Build the upstream #135 discriminator: remove every GPS L2 observation
+/// field while keeping the L5 fields and the original RINEX header layout.
+/// RINEX 3 observations are fixed-width 16-byte fields after the satellite id.
+fn write_gps_nol2_variant(src: &Path, dst: &Path) {
+    let mut out = Vec::new();
+    for line in std::fs::read(src).unwrap().split_inclusive(|&b| b == b'\n') {
+        if line.len() > 100 && line[0] == b'G' && line[1].is_ascii_digit() {
+            let mut row = line.to_vec();
+            let content_len = row.len() - usize::from(row.ends_with(b"\n"));
+            for field in 4..12 {
+                let start = 3 + field * 16;
+                let end = (start + 16).min(content_len);
+                if start < end {
+                    row[start..end].fill(b' ');
+                }
+            }
+            out.extend_from_slice(&row);
+        } else {
+            out.extend_from_slice(line);
+        }
+    }
+    std::fs::write(dst, out).unwrap();
+}
+
+#[test]
+#[ignore = "two-hour IGS precise-products PPP L5 fallback oracle; run explicitly in release mode"]
+fn post_igs_precise_ppp_iflc_l5_fallback_matches_upstream_oracle() {
+    /* oracle evidence: upstream b9bf `mrtk post` over the archived IGS fixture
+    with all GPS L2 observation fields blanked. Upstream iflc_freq2_idx then
+    selects the first computable higher slot (L5 here) for CORR_IGS instead of
+    dropping the satellite in the SPP seed; first-epoch ns is 9 rather than 5. */
+    let data = std::env::temp_dir().join(format!("mrtk_igs_ppp_l5fb_data_{}", std::process::id()));
+    extract_upstream_archive(&data);
+    let obs = data.join("30340210_nol2.26o");
+    write_gps_nol2_variant(&data.join("30340210.26o"), &obs);
+    let (popt, fopt) = load_prcopt(&data);
+    let input = [
+        obs,
+        data.join("BRDC00IGS_2026021_GE.rnx"),
+        data.join("COD0MGXFIN_2026021_05M_ORB.SP3"),
+        data.join("COD0MGXFIN_2026021_30S_CLK.CLK"),
+    ];
+    let input: Vec<&str> = input.iter().map(|p| p.to_str().unwrap()).collect();
+    let out_path =
+        std::env::temp_dir().join(format!("mrtk_post_igs_ppp_l5fb_{}.pos", std::process::id()));
+    let _ = std::fs::remove_file(&out_path);
+    let ts = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 0.0, 0.0, 0.0]);
+    let te = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 2.0, 0.0, 0.0]);
+    let stat = postpos(
+        ts,
+        te,
+        0.0,
+        0.0,
+        &popt,
+        &fopt,
+        &input,
+        out_path.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0, "postpos returned {stat}");
+
+    let data_lines = |path: &Path| {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with('%') && !l.trim().is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        data_lines(&out_path),
+        data_lines(&fixture_dir().join("upstream_igs_ppp_iflc_l5fallback.pos")),
+        "L5-fallback PPP solution data rows differ from upstream oracle"
+    );
+    let got = read_pos(&out_path);
+    assert_eq!(got.len(), 241, "L5-fallback oracle row count");
+    assert_eq!(
+        got[0].ns, 9,
+        "upstream fallback admits GPS L5-only satellites"
+    );
+}

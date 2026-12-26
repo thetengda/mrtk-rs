@@ -13,7 +13,7 @@ use mrtk_core::time::Gtime;
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::sig::satno2sysprn;
 use mrtk_io::sigplan::{
-    code2obs, obs2code, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS,
+    code2freq, code2obs, obs2code, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS,
 };
 use mrtk_io::NavSys;
 use mrtk_opt::types::{FilOpt, PrcOpt, SolOpt};
@@ -49,6 +49,49 @@ fn navsys_bits(sys: NavSys, sat: i32) -> u32 {
         NavSys::Irn => SYS_IRN,
         NavSys::Sbs => SYS_SBS,
     }
+}
+
+/// fidelity: iflc_freq2_idx — CLAS reserves slot 2 for Galileo/SBAS; IGS
+/// products fall back to the first computable higher-frequency pseudorange
+/// when conventional slot 1 is absent. Rust postprocessing observations carry
+/// semantic slots, so the upstream sigplan resolution is already applied.
+fn post_spp_second_slot(
+    o: &mrtk_io::rinex_obs::Obs,
+    sys: NavSys,
+    use_iflc: bool,
+    correction: i32,
+    nav: &mrtk_nav::eph::Nav,
+) -> usize {
+    if !use_iflc {
+        return 1;
+    }
+    let nfreq = mrtk_io::sig::NFREQ.min(o.p.len());
+    if correction == 6 && matches!(sys, NavSys::Gal | NavSys::Sbs) && nfreq >= 3 {
+        return 2;
+    }
+    if correction == 1 && o.p.get(1).copied().unwrap_or(0.0) == 0.0 {
+        for j in 2..nfreq {
+            if o.p[j] == 0.0 {
+                continue;
+            }
+            let code = unpack_obscode(o.code[j]);
+            if code == 0 {
+                continue;
+            }
+            let fcn = if sys == NavSys::Glo {
+                let Some(geph) = nav.geph_for(o.sat, o.time) else {
+                    continue;
+                };
+                geph.frq
+            } else {
+                0
+            };
+            if code2freq(navsys_bits(sys, o.sat), code, fcn, None) != 0.0 {
+                return j;
+            }
+        }
+    }
+    1
 }
 
 fn repstr(path: &mut String, key: &str, value: &str) -> bool {
@@ -844,19 +887,20 @@ fn procpos_single(
             continue;
         }
         let key = (o.time.sec, (o.time.frac * 1e9) as i64);
+        let second = post_spp_second_slot(o, sys, pop.ionoopt == 3, pop.correction, nav);
         epochs.entry(key).or_default().push(SppObs {
             time: o.time,
             sat: o.sat,
             sys,
             p: o.p[0],
             snr: o.snr[0],
-            snr2: o.snr[1],
-            freq2_idx: 1,
+            snr2: o.snr[second],
+            freq2_idx: second,
             code: unpack_obscode(o.code[0]),
-            code2: unpack_obscode(o.code[1]),
+            code2: unpack_obscode(o.code[second]),
             // fidelity: nf=1 is single-frequency — the second frequency enters the
             // ionosphere-free combination only when nf >= 2 (upstream prcopt.nf)
-            p2: if pop.nf >= 2 { o.p[1] } else { 0.0 },
+            p2: if pop.nf >= 2 { o.p[second] } else { 0.0 },
             l: o.l[0],
             d: o.d[0],
             lli: o.lli[0],
@@ -1520,8 +1564,13 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
                 .collect()
         })
     });
-    let use_sat_pco =
-        pop.posopt[0] != 0 && pop.sateph == 1 && ppp.opt.correction == mrtk_ppp::ssr_meas::CORR_IGS;
+    // fidelity: upstream pppos caches per-frequency satellite PCO residuals only
+    // for uncombined IGS PPP. In IFLC the reference-pair residuals cancel, but a
+    // higher-slot fallback pair must not reintroduce them.
+    let use_sat_pco = pop.posopt[0] != 0
+        && pop.sateph == 1
+        && ppp.opt.correction == mrtk_ppp::ssr_meas::CORR_IGS
+        && pop.ionoopt == 4;
     let mut epoch_idx = 0usize;
     let mut epoch_order: Vec<_> = epochs.values().collect();
     // fidelity: execses backward inputobs walks epochs in reverse order while
@@ -1653,28 +1702,26 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
             if o.p[0] == 0.0 {
                 continue;
             }
-            // fidelity: the iono-free seed requires BOTH frequencies — satellites without
-            // a valid second-frequency pseudorange (e.g. G02/G16 L2-less in this dataset)
-            // are excluded from the upstream seed (verified in upstream trace: no res line).
-            if o.p[1] == 0.0 {
-                continue;
-            }
             let Some((sys, _)) = satno2sysprn(o.sat) else {
                 continue;
             };
+            let second = post_spp_second_slot(o, sys, pop.ionoopt == 3, pop.correction, nav);
+            if o.p[second] == 0.0 {
+                continue;
+            }
             spobs.push(SppObs {
                 time: o.time,
                 sat: o.sat,
                 sys,
                 p: o.p[0],
                 code: unpack_obscode(o.code[0]),
-                code2: unpack_obscode(o.code[1]),
+                code2: unpack_obscode(o.code[second]),
                 // fidelity: dual-frequency seed — matches upstream ztd-init exactly
                 // (2.47838 vs upstream 2.4782); single-freq seeds were 7.5m off in height
-                p2: o.p[1],
+                p2: o.p[second],
                 snr: o.snr[0],
-                snr2: o.snr[1],
-                freq2_idx: 1,
+                snr2: o.snr[second],
+                freq2_idx: second,
                 l: o.l[0],
                 d: o.d[0],
                 lli: o.lli[0],
@@ -2032,17 +2079,18 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
             let Some((sys, _)) = satno2sysprn(o.sat) else {
                 continue;
             };
+            let second = post_spp_second_slot(o, sys, pop.ionoopt == 3, pop.correction, nav);
             spobs.push(SppObs {
                 time: o.time,
                 sat: o.sat,
                 sys,
                 p: o.p[0],
                 code: unpack_obscode(o.code[0]),
-                code2: unpack_obscode(o.code[1]),
-                p2: o.p[1],
+                code2: unpack_obscode(o.code[second]),
+                p2: o.p[second],
                 snr: o.snr[0],
-                snr2: o.snr[1],
-                freq2_idx: 1,
+                snr2: o.snr[second],
+                freq2_idx: second,
                 l: o.l[0],
                 d: o.d[0],
                 lli: o.lli[0],
