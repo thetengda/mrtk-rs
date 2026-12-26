@@ -1,12 +1,13 @@
-//! solution output — fidelity: mrtk_sol.c outsolheads/outpos (SOLF_LLH path),
-//! default solopt: GPST, degf=0, sep=" ", timef=1 timeu=3.
+//! solution output — fidelity: mrtk_sol.c outsolheads/outsols for the LLH,
+//! XYZ, ENU, and primary NMEA lanes. Default solopt: GPST, degf=0, sep=" ",
+//! timef=1 timeu=3.
 
 use mrtk_core::coord::{covenu, ecef2enu, ecef2pos};
 use mrtk_core::time::Gtime;
 use mrtk_opt::SolOpt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// one solution — the fields the LLH writer needs (fidelity: sol_t subset)
+/// one solution — the fields the implemented writers need (fidelity: sol_t subset)
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sol {
     pub time: Gtime,
@@ -37,77 +38,226 @@ fn sqvar(x: f64) -> f64 {
     }
 }
 
-/// postpos file preamble — fidelity: outheader default SOLF_LLH/TIMES_GPST
-/// branch. Input paths are the processing unit's reppath-expanded patterns,
-/// matching upstream outheader's `ifile` list; shell wildcards remain literal.
+/// postpos file preamble — fidelity: outheader. Input paths are the
+/// processing unit's reppath-expanded patterns, matching upstream outheader's
+/// `ifile` list; shell wildcards remain literal. `outopt` processing-option
+/// echo and non-default datum/geoid reference-position formatting remain
+/// documented output-management gaps.
 pub fn postheader(
     infile: &[&str],
     obs: &[mrtk_io::rinex_obs::Obs],
     ref_pos: Option<[f64; 3]>,
+    opt: &SolOpt,
 ) -> String {
-    let mut s = String::from("% program   : rnx2rtkp(MRTKLIB ver.0.7.20)\n");
-    for file in infile {
-        s.push_str(&format!("% inp file  : {file}\n"));
+    if opt.posf == 3 || opt.posf == 4 {
+        return String::new();
     }
-    let first = obs.iter().position(|o| o.rcv == 1);
-    let last = obs.iter().rposition(|o| o.rcv == 1);
-    let (Some(i), Some(j)) = (first, last) else {
-        s.push_str("\n% no rover obs data\n");
-        return s;
-    };
-    if j < i {
-        s.push_str("\n% no rover obs data\n");
-        return s;
-    }
-    let ts = obs[i].time;
-    let te = obs[j].time;
-    let (w1, t1) = ts.time2gpst();
-    let (w2, t2) = te.time2gpst();
-    for (label, t, w, tow) in [("obs start", ts, w1, t1), ("obs end  ", te, w2, t2)] {
-        let ep = mrtk_core::time::time2epoch(t);
-        s.push_str(&format!(
-            "% {} : {:04.0}/{:02.0}/{:02.0} {:02.0}:{:02.0}:{:04.1} GPST (week{:04} {:8.1}s)\n",
-            label, ep[0], ep[1], ep[2], ep[3], ep[4], ep[5], w, tow
-        ));
+    let mut s = String::new();
+    if opt.outhead != 0 {
+        s.push_str("% program   : rnx2rtkp(MRTKLIB ver.0.7.20)\n");
+        for file in infile {
+            s.push_str(&format!("% inp file  : {file}\n"));
+        }
+        let first = obs.iter().position(|o| o.rcv == 1);
+        let last = obs.iter().rposition(|o| o.rcv == 1);
+        let (Some(i), Some(j)) = (first, last) else {
+            s.push_str("\n% no rover obs data\n");
+            return s;
+        };
+        if j < i {
+            s.push_str("\n% no rover obs data\n");
+            return s;
+        }
+        let ts0 = obs[i].time;
+        let te0 = obs[j].time;
+        let (w1, t1) = ts0.time2gpst();
+        let (w2, t2) = te0.time2gpst();
+        let times = ["GPST", "UTC", "JST"][opt.times.clamp(0, 2) as usize];
+        for (label, t0, w, tow) in [("obs start", ts0, w1, t1), ("obs end  ", te0, w2, t2)] {
+            let mut t = t0;
+            if opt.times >= 1 {
+                t = t.gpst2utc();
+            }
+            if opt.times == 2 {
+                t = t.timeadd(9.0 * 3600.0);
+            }
+            // fidelity: time2str(...,1) rounds and carries a fractional second
+            if 1.0 - t.frac < 0.05 {
+                t.sec += 1;
+                t.frac = 0.0;
+            }
+            let ep = mrtk_core::time::time2epoch(t);
+            s.push_str(&format!(
+                "% {} : {:04.0}/{:02.0}/{:02.0} {:02.0}:{:02.0}:{:04.1} {} (week{:04} {:8.1}s)\n",
+                label, ep[0], ep[1], ep[2], ep[3], ep[4], ep[5], times, w, tow
+            ));
+        }
     }
     if let Some(rb) = ref_pos {
-        let pos = mrtk_core::coord::ecef2pos(&rb);
-        s.push_str(&format!(
-            "% ref pos   :{:13.9} {:14.9} {:10.4}\n",
-            pos[0].to_degrees(),
-            pos[1].to_degrees(),
-            pos[2]
+        // fidelity: outrpos uses opt->sep verbatim here, not opt2sep
+        let sep = opt.sep.as_str();
+        s.push_str("% ref pos   :");
+        if opt.posf == 1 {
+            s.push_str(&format!(
+                "{:14.4}{sep}{:14.4}{sep}{:14.4}",
+                rb[0], rb[1], rb[2]
+            ));
+        } else {
+            let pos = mrtk_core::coord::ecef2pos(&rb);
+            if opt.degf != 0 {
+                let dms1 = deg2dms(pos[0].to_degrees(), 5);
+                let dms2 = deg2dms(pos[1].to_degrees(), 5);
+                s.push_str(&format!(
+                    "{:3.0}{sep}{:02.0}{sep}{:08.5}{sep}{:4.0}{sep}{:02.0}{sep}{:08.5}{sep}{:10.4}",
+                    dms1[0], dms1[1], dms1[2], dms2[0], dms2[1], dms2[2], pos[2]
+                ));
+            } else {
+                s.push_str(&format!(
+                    "{:13.9}{sep}{:14.9}{sep}{:10.4}",
+                    pos[0].to_degrees(),
+                    pos[1].to_degrees(),
+                    pos[2]
+                ));
+            }
+        }
+        s.push('\n');
+    }
+    if opt.outhead != 0 || opt.outopt != 0 {
+        s.push_str("%\n");
+    }
+    s
+}
+
+/// solution file header — fidelity: outsolheads default SOLF_LLH branch.
+pub fn solhead() -> String {
+    outsolheads(&SolOpt::default())
+}
+
+/// output headers dispatcher — fidelity: outsolheads. Velocity columns remain
+/// a documented output-management gap because Sol does not yet carry qv.
+pub fn outsolheads(opt: &SolOpt) -> String {
+    if opt.posf == 3 || opt.posf == 4 {
+        return String::new();
+    }
+    let sep = opt2sep(opt);
+    let mut out = String::new();
+    if opt.outhead != 0 {
+        let kind = if opt.posf == 1 {
+            "x/y/z-ecef=WGS84".to_string()
+        } else if opt.posf == 2 {
+            "e/n/u-baseline=WGS84".to_string()
+        } else {
+            let datum = if opt.datum == 1 { "Tokyo" } else { "WGS84" };
+            let height = if opt.height == 1 {
+                "geodetic"
+            } else {
+                "ellipsoidal"
+            };
+            format!("lat/lon/height={datum}/{height}")
+        };
+        out.push_str(&format!(
+            "% ({kind},Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)\r\n"
         ));
     }
-    s.push_str("%\n");
-    s
+    let timeu = opt.timeu.clamp(0, 20) as usize;
+    let time_width = (if opt.timef != 0 { 16usize } else { 8usize }) + timeu + 1;
+    let times = ["GPST", "UTC ", "JST "][opt.times.clamp(0, 2) as usize];
+    out.push_str(&format!("%  {:<width$}{sep}", times, width = time_width));
+    let (first, fields) = if opt.posf == 1 {
+        (
+            14usize,
+            vec![
+                "x-ecef(m)",
+                "y-ecef(m)",
+                "z-ecef(m)",
+                "Q",
+                "ns",
+                "sdx(m)",
+                "sdy(m)",
+                "sdz(m)",
+                "sdxy(m)",
+                "sdyz(m)",
+                "sdzx(m)",
+                "age(s)",
+                "ratio",
+            ],
+        )
+    } else if opt.posf == 2 {
+        (
+            14usize,
+            vec![
+                "e-baseline(m)",
+                "n-baseline(m)",
+                "u-baseline(m)",
+                "Q",
+                "ns",
+                "sde(m)",
+                "sdn(m)",
+                "sdu(m)",
+                "sden(m)",
+                "sdnu(m)",
+                "sdue(m)",
+                "age(s)",
+                "ratio",
+            ],
+        )
+    } else if opt.degf != 0 {
+        (
+            16usize,
+            vec![
+                "latitude(d'\")",
+                "longitude(d'\")",
+                "height(m)",
+                "Q",
+                "ns",
+                "sdn(m)",
+                "sde(m)",
+                "sdu(m)",
+                "sdne(m)",
+                "sdeu(m)",
+                "sdue(m)",
+                "age(s)",
+                "ratio",
+            ],
+        )
+    } else {
+        (
+            14usize,
+            vec![
+                "latitude(deg)",
+                "longitude(deg)",
+                "height(m)",
+                "Q",
+                "ns",
+                "sdn(m)",
+                "sde(m)",
+                "sdu(m)",
+                "sdne(m)",
+                "sdeu(m)",
+                "sdun(m)",
+                "age(s)",
+                "ratio",
+            ],
+        )
+    };
+    let second = if opt.posf == 0 && opt.degf != 0 {
+        first
+    } else {
+        14
+    };
+    let third = if opt.posf == 0 { 10 } else { 14 };
+    let widths = [first, second, third, 3, 3, 8, 8, 8, 8, 8, 8, 6, 6];
+    for (i, field) in fields.iter().enumerate() {
+        if i > 0 {
+            out.push_str(sep);
+        }
+        out.push_str(&format!("{:>width$}", field, width = widths[i]));
+    }
+    out.push_str("\r\n");
+    out
 }
 
-/// solution file header — fidelity: outsolheads LLH/GPST/degf=0 branch
-pub fn solhead() -> String {
-    let mut s = String::new();
-    s.push_str("% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)\r\n");
-    s.push_str(&format!(
-        "%  {:<20} {:>14} {:>14} {:>10} {:>3} {:>3} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>6} {:>6}\r\n",
-        "GPST",
-        "latitude(deg)",
-        "longitude(deg)",
-        "height(m)",
-        "Q",
-        "ns",
-        "sdn(m)",
-        "sde(m)",
-        "sdu(m)",
-        "sdne(m)",
-        "sdeu(m)",
-        "sdun(m)",
-        "age(s)",
-        "ratio"
-    ));
-    s
-}
-
-/// one solution body line — fidelity: outpos LLH/degf=0 branch
+/// solution-time prefix and body rows — fidelity: outsols/outpos
 /// fidelity: opt2sep — an empty configured separator is a single space and the
 /// two-character literal `\t` is a tab.
 pub fn opt2sep(opt: &SolOpt) -> &str {
@@ -120,23 +270,9 @@ pub fn opt2sep(opt: &SolOpt) -> &str {
     }
 }
 
-/// full upstream outpos — opt-driven time system/format/decimals. `outsol`
-/// keeps the pre-existing fixed-default signature for the legacy postpos path.
-pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
-    let pos = ecef2pos(&sol.rr[0..3].try_into().unwrap());
-    // fidelity: soltocov + covenu — qr is ECEF covariance in upstream
-    // xx,yy,zz,xy,yz,zx order; output standard deviations are ENU
-    let p = [
-        sol.qr[0], sol.qr[3], sol.qr[5], sol.qr[3], sol.qr[1], sol.qr[4], sol.qr[5], sol.qr[4],
-        sol.qr[2],
-    ];
-    let q = covenu(&pos, &p);
-    let (sdn, sde, sdu) = (sqrtv(q[4]), sqrtv(q[0]), sqrtv(q[8]));
-    let sdne = sqvar(q[1]);
-    let sdeu = sqvar(q[2]);
-    let sdun = sqvar(q[5]);
-    /* fidelity: outsols time setup — timeu clamp, UTC/JST conversion, then
-    timef selects calendar (time2str) or week+tow rendering */
+/// calendar/week time prefix shared by the non-NMEA solution formats —
+/// fidelity: the time setup in outsols.
+fn sol_time_string(sol: &Sol, opt: &SolOpt) -> String {
     let timeu = opt.timeu.clamp(0, 20);
     let mut t = sol.time;
     if opt.times >= 1 {
@@ -145,7 +281,7 @@ pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
     if opt.times == 2 {
         t = t.timeadd(9.0 * 3600.0);
     }
-    let times = if opt.timef != 0 {
+    if opt.timef != 0 {
         // fidelity: time2str(...,timeu), including the rounding carry when the
         // fractional second would print as the next integer second
         if 1.0 - t.frac < 0.5 * 10f64.powi(-timeu) {
@@ -189,21 +325,95 @@ pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
             width = width,
             prec = timeu.max(0) as usize
         )
+    }
+}
+
+/// LLH solution row — fidelity: outpos. The geoid-height correction and the
+/// outvel suffix remain documented output-management gaps.
+pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
+    let pos = ecef2pos(&sol.rr[0..3].try_into().unwrap());
+    // fidelity: soltocov + covenu — qr is ECEF covariance in upstream
+    // xx,yy,zz,xy,yz,zx order; output standard deviations are ENU
+    let p = [
+        sol.qr[0], sol.qr[3], sol.qr[5], sol.qr[3], sol.qr[1], sol.qr[4], sol.qr[5], sol.qr[4],
+        sol.qr[2],
+    ];
+    let q = covenu(&pos, &p);
+    let (sdn, sde, sdu) = (sqrtv(q[4]), sqrtv(q[0]), sqrtv(q[8]));
+    let sdne = sqvar(q[1]);
+    let sdeu = sqvar(q[2]);
+    let sdun = sqvar(q[5]);
+    let times = sol_time_string(sol, opt);
+    let sep = opt2sep(opt);
+    let first = if opt.degf != 0 {
+        let dms1 = deg2dms(pos[0].to_degrees(), 5);
+        let dms2 = deg2dms(pos[1].to_degrees(), 5);
+        format!(
+            "{}{sep}{:4.0}{sep}{:02.0}{sep}{:08.5}{sep}{:4.0}{sep}{:02.0}{sep}{:08.5}",
+            times, dms1[0], dms1[1], dms1[2], dms2[0], dms2[1], dms2[2]
+        )
+    } else {
+        format!(
+            "{}{sep}{:14.9}{sep}{:14.9}",
+            times,
+            pos[0].to_degrees(),
+            pos[1].to_degrees()
+        )
     };
     format!(
-        "{} {:14.9} {:14.9} {:10.4} {:3} {:3} {:8.4} {:8.4} {:8.4} {:8.4} {:8.4} {:8.4} {:6.2} {:6.1}\r\n",
+        "{}{sep}{:10.4}{sep}{:3}{sep}{:3}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:6.2}{sep}{:6.1}\r\n",
+        first, pos[2], sol.stat, sol.ns, sdn, sde, sdu, sdne, sdeu, sdun, sol.age, sol.ratio
+    )
+}
+
+/// ECEF solution row — fidelity: outecef (without the outvel suffix; Sol does
+/// not yet carry upstream qv).
+fn outecef(sol: &Sol, opt: &SolOpt, times: &str) -> String {
+    let sep = opt2sep(opt);
+    format!(
+        "{}{sep}{:14.4}{sep}{:14.4}{sep}{:14.4}{sep}{:3}{sep}{:3}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:6.2}{sep}{:6.1}\r\n",
         times,
-        pos[0].to_degrees(),
-        pos[1].to_degrees(),
-        pos[2],
+        sol.rr[0],
+        sol.rr[1],
+        sol.rr[2],
         sol.stat,
         sol.ns,
-        sdn,
-        sde,
-        sdu,
-        sdne,
-        sdeu,
-        sdun,
+        sqrtv(sol.qr[0]),
+        sqrtv(sol.qr[1]),
+        sqrtv(sol.qr[2]),
+        sqvar(sol.qr[3]),
+        sqvar(sol.qr[4]),
+        sqvar(sol.qr[5]),
+        sol.age,
+        sol.ratio
+    )
+}
+
+/// ENU-baseline solution row — fidelity: outenu covariance ordering.
+fn outenu(sol: &Sol, rb: &[f64; 3], opt: &SolOpt, times: &str) -> String {
+    let sep = opt2sep(opt);
+    let rr = [sol.rr[0] - rb[0], sol.rr[1] - rb[1], sol.rr[2] - rb[2]];
+    let pos = ecef2pos(rb);
+    let enu = ecef2enu(&pos, &rr);
+    let p = [
+        sol.qr[0], sol.qr[3], sol.qr[5], sol.qr[3], sol.qr[1], sol.qr[4], sol.qr[5], sol.qr[4],
+        sol.qr[2],
+    ];
+    let q = covenu(&pos, &p);
+    format!(
+        "{}{sep}{:14.4}{sep}{:14.4}{sep}{:14.4}{sep}{:3}{sep}{:3}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:6.2}{sep}{:6.1}\r\n",
+        times,
+        enu[0],
+        enu[1],
+        enu[2],
+        sol.stat,
+        sol.ns,
+        sqrtv(q[0]),
+        sqrtv(q[4]),
+        sqrtv(q[8]),
+        sqvar(q[1]),
+        sqvar(q[5]),
+        sqvar(q[2]),
         sol.age,
         sol.ratio
     )
@@ -217,10 +427,9 @@ pub fn outsol(sol: &Sol) -> String {
     outsols(sol, &SolOpt::default())
 }
 
-/// solution body dispatcher — fidelity: outsols for the implemented LLH and
-/// NMEA primary-sentence lanes. XYZ/ENU and extended GSA/GSV/stat output are
-/// documented later output-format lanes rather than silently approximated here.
-pub fn outsols(sol: &Sol, opt: &SolOpt) -> String {
+/// solution body dispatcher with the upstream base position — fidelity: outsols.
+/// Extended GSA/GSV/stat output remains a separate output-management lane.
+pub fn outsols_rb(sol: &Sol, rb: &[f64; 3], opt: &SolOpt) -> String {
     if opt.maxsolstd > 0.0 {
         let std = if sol.qr[0] > sol.qr[1] && sol.qr[0] > sol.qr[2] {
             sqrtv(sol.qr[0])
@@ -243,31 +452,30 @@ pub fn outsols(sol: &Sol, opt: &SolOpt) -> String {
             return String::new();
         }
     }
-    if sol.stat <= 0 {
+    if sol.stat <= 0 || (opt.posf == 2 && rb.iter().all(|v| *v == 0.0)) {
         return String::new();
     }
-    if opt.posf == 3 {
-        let mut out = outnmea_rmc(sol);
-        if opt.clasrefid != 0 {
-            out.push_str(&outnmea_gga(sol));
-        } else {
-            let mut sol0 = *sol;
-            sol0.refid = 0;
-            out.push_str(&outnmea_gga(&sol0));
+    match opt.posf {
+        1 => outecef(sol, opt, &sol_time_string(sol, opt)),
+        2 => outenu(sol, rb, opt, &sol_time_string(sol, opt)),
+        3 => {
+            let mut out = outnmea_rmc(sol);
+            if opt.clasrefid != 0 {
+                out.push_str(&outnmea_gga(sol));
+            } else {
+                let mut sol0 = *sol;
+                sol0.refid = 0;
+                out.push_str(&outnmea_gga(&sol0));
+            }
+            out
         }
-        out
-    } else {
-        outpos(sol, opt)
+        _ => outpos(sol, opt),
     }
 }
 
-/// output headers dispatcher — fidelity: outsolheads suppression for NMEA/stat
-pub fn outsolheads(opt: &SolOpt) -> String {
-    if opt.posf == 3 || opt.posf == 4 {
-        String::new()
-    } else {
-        solhead()
-    }
+/// compatibility wrapper for callers whose lane has no base position yet.
+pub fn outsols(sol: &Sol, opt: &SolOpt) -> String {
+    outsols_rb(sol, &[0.0; 3], opt)
 }
 
 const KNOT2M: f64 = 0.514444444;

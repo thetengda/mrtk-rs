@@ -7,7 +7,7 @@
 - 当前兼容性锚：MRTKLIB `develop @ b9bf8206`，即 upstream **448 个 ctest / 114 个 utest** 的矩阵。
 - `main @ 62f07aa` 的 391/79 矩阵不是本项目锚；它只解释 2026-12-24 之前部分审计数字的来源。
 - upstream `develop` 已继续前进到 `3178e55d`（679/122）。这些新增量属于后续 roll-forward，不回溯改写 b9bf 锚，也不能假装已经覆盖。
-- `cargo test --workspace` 绿不等于 upstream matrix 绿。当前默认结果是 **783 pass / 0 fail / 42 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。
+- `cargo test --workspace` 绿不等于 upstream matrix 绿。当前默认结果是 **792 pass / 0 fail / 42 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。
 - 任何 PASS 声明都必须带 upstream commit、输入、命令、host、deterministic/wall-clock 属性和 oracle 位置；否则只能叫 local regression。
 
 ## 当前已确认状态
@@ -33,7 +33,7 @@
 1. **realtime correction-input scheduling boundary**：rt_clas/rtcm3/sf1gap 有方向不一致的 one-epoch arrival-phase 证据；不能声称 scheduler parity。wall-clock race 与 systematic offset 尚未完全分离。
 2. **HAS/PVS position-parity 残余**：keys/sat_usage 已有 PASS 车道，但 tail300 mean3d 约 0.137 m 的记录仍不是显示级/逐位 parity；wall-clock correction-vintage 是主嫌疑。
 3. **legacy PPP-RTK 深水**：sf 单频 17.8 m、f9p 垂直约 +25 cm、l1cl5 稳态约 0.108、binex/rinex 双链互差。彼此独立，不要用“收敛深度已决胜”笼统覆盖。
-4. **`.stat`/output management 精确面**：postpos/CLI `-y` PPP `.pos.stat` state output已接入并有IGS IFLC gal/glo level1/level2 upstream oracle；PPP dynamics `$VELACC`、SPP/RTK-mode `rtkoutstat`、`SOLF_STAT`、低高度backward `slipc`计数偏差与残余末位差仍未闭合。
+4. **`.stat`/output management 精确面**：postpos/CLI `-y` PPP `.pos.stat` state output已接入并有IGS IFLC gal/glo level1/level2 upstream oracle；rnx2rtkp output-format flags已有XYZ/DMS/UTC/NMEA/ENU byte-level oracle；PPP dynamics `$VELACC`、velocity/geoid/datum/outopt/SOLF_STAT/GSIF、extended NMEA、SPP/RTK-mode `rtkoutstat`、低高度backward `slipc`计数偏差与残余末位差仍未闭合。
 
 ## 队列（价值序）
 

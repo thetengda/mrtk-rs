@@ -12,7 +12,7 @@
 - 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
 - ⚪：未系统审计。
 
-`cargo test --workspace` 的 783/0/42 ignored**不是** upstream matrix 通过率。42 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
+`cargo test --workspace` 的 792/0/42 ignored**不是** upstream matrix 通过率。42 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
 
 部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
 
@@ -53,6 +53,8 @@
 - `rtkrcv_b2b`：IFLC `$SAT` pair-code修复后release lane official+sat_usage gates PASS——`C1 2I+6I` rt29700/post29700 diff +0.000，upstream replay `(Q,ns)` mismatches 0/3451；非byte-exact位置parity不声称。
 
 CLI/rtksvr configuration gate：shared `resolve_correction` validity matrix 已按 upstream 接线；`ppp-kine`+`correction=none` 的 stderr 与 exit status 254 均与 b9bf oracle 一致。direct `postpos` 的 CORR_AUTO inference仍是记录在案的 Rust library-layer 适配，不代表 upstream CLI 允许该组合。
+
+CLI/output surface：rnx2rtkp `-sys` 已按 upstream 只接受G/R/E/J/C/I并使用canonical mask；`-v/-s/-d/-b/-c/-i/-h/-t/-u/-e/-a/-n/-g/-r/-l/-l6msg/-ign_chierr/-sta`已有config后override wiring。post output dispatch现在消费`SolOpt`而不是固定LLH；XYZ/comma、DMS、UTC、NMEA、single-mode ENU lanes均有b9bf byte-level oracle，RTK ENU `-l` lane除已记录的00:40:30 north末位solver residual外byte-equal。`-l6msg`尚无post `.l6` consumer，velocity/geoid/datum/outopt/SOLF_STAT/GSIF/extended NMEA仍未闭合。
 
 默认 ignored 的 14 个显式重车道：`rt`、`empty_epoch`、`dgs_clas`、`l6gap` 双变体、`has296`、`pvs296`、`b2b296`、`lg290p` 双车道、`clas239`、`clas2ch`、`clas_rtcm3`、`sf1gap`；另有 6 个 macro handover lanes。它们需要显式 release 运行，不能用普通 `cargo test` 结果背书。
 

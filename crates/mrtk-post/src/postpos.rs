@@ -8,7 +8,7 @@
 //! correction, most per-epoch correction-file update paths, and full
 //! postprocessing PPP-RTK/VRS dispatch.
 
-use crate::sol::{outsol, postheader, solhead, Sol};
+use crate::sol::{outsolheads, outsols_rb, postheader, Sol};
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::sig::satno2sysprn;
@@ -930,6 +930,7 @@ fn procpos_single(
         iono_off_error: pop.ionoopt == 0,
         trop_off_error: pop.tropopt == 0,
         err: pop.err,
+        ign_chierr: pop.ign_chierr != 0,
         snrmask: mrtk_core::misc::SnrMask {
             ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
             mask: pop.snrmask.mask,
@@ -1289,6 +1290,7 @@ fn procpos_rtk(
     let mut rtk = Rtk::new(base_pos, ropt);
     let opt = SppOptions {
         use_iflc: false,
+        ign_chierr: pop.ign_chierr != 0,
         snrmask: mrtk_core::misc::SnrMask {
             ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
             mask: pop.snrmask.mask,
@@ -1590,7 +1592,11 @@ fn procpos_ppp(
     ppp.rcv_pcv = inputs.rcv_pcv.clone();
     ppp.rcv_antdel = inputs.rcv_antdel;
     ppp.bias_store = Some(inputs.biass.clone());
-    ppp.staname = inputs.rover_sta_name.clone().unwrap_or_default();
+    ppp.staname = if pop.staname.is_empty() {
+        inputs.rover_sta_name.clone().unwrap_or_default()
+    } else {
+        pop.staname.clone()
+    };
     // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m
     for b in &inputs.bia {
         let bm = -b.bias * CLIGHT / 1e9;
@@ -1609,6 +1615,7 @@ fn procpos_ppp(
         use_iflc: pop.nf > 1,
         trop_saas: true,
         err: pop.err,
+        ign_chierr: pop.ign_chierr != 0,
         snrmask: mrtk_core::misc::SnrMask {
             ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
             mask: pop.snrmask.mask,
@@ -2175,7 +2182,11 @@ fn procpos_ppp_ssr(
     ppp.rcv_pcv = inputs.rcv_pcv.clone();
     ppp.rcv_antdel = inputs.rcv_antdel;
     ppp.bias_store = Some(inputs.biass.clone());
-    ppp.staname = inputs.rover_sta_name.clone().unwrap_or_default();
+    ppp.staname = if pop.staname.is_empty() {
+        inputs.rover_sta_name.clone().unwrap_or_default()
+    } else {
+        pop.staname.clone()
+    };
     for b in &inputs.bia {
         let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
         if b.code1[0] == b'C' {
@@ -2193,6 +2204,7 @@ fn procpos_ppp_ssr(
         use_iflc: pop.nf > 1,
         trop_saas: true,
         err: pop.err,
+        ign_chierr: pop.ign_chierr != 0,
         snrmask: mrtk_core::misc::SnrMask {
             ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
             mask: pop.snrmask.mask,
@@ -2608,7 +2620,7 @@ pub fn postpos_with_solopt(
     // later no-keyword units append epochs without rewriting the header.
     let mut output_header_flag = true;
     let mut snr_warned = false;
-    let mut unit_outputs: Vec<(String, bool, String, Vec<Sol>)> = Vec::new();
+    let mut unit_outputs: Vec<(String, bool, String, Vec<Sol>, [f64; 3])> = Vec::new();
     for i in 0..nunit.max(1) {
         let unit_start = if tu > 0.0 {
             mrtk_core::time::Gtime::gpst(week, tss + i as f64 * tu)
@@ -2756,17 +2768,23 @@ pub fn postpos_with_solopt(
         let mut unit_header = String::new();
         if write_unit_header {
             let unit_infile: Vec<&str> = inputs.input_files.iter().map(String::as_str).collect();
-            unit_header = postheader(&unit_infile, &unit_header_obs, unit_ref_pos);
-            unit_header.push_str(&solhead());
+            unit_header = postheader(&unit_infile, &unit_header_obs, unit_ref_pos, sopt);
+            unit_header.push_str(&outsolheads(sopt));
         }
-        unit_outputs.push((unit_out_path, write_unit_header, unit_header, unit_out_sols));
+        unit_outputs.push((
+            unit_out_path,
+            write_unit_header,
+            unit_header,
+            unit_out_sols,
+            unit_base_pos.unwrap_or_default(),
+        ));
     }
     // write per-unit solution files in processing order — fidelity: outhead
     // fopen("wb") writes/overwrites a unit header, then procpos openfile
     // fopen("ab") appends that unit's epochs. Units without input data never
     // reach this stage; units with input but no epochs still create/append the
     // output file even when it remains empty.
-    for (path, write_header, header, sols) in unit_outputs {
+    for (path, write_header, header, sols, rb) in unit_outputs {
         if write_header {
             // fidelity: outhead calls upstream createdir before fopen(...,"wb"),
             // recursively creating output parents; append-only openfile does not.
@@ -2781,7 +2799,7 @@ pub fn postpos_with_solopt(
         }
         let mut body = String::new();
         for sol in &sols {
-            body.push_str(&outsol(sol));
+            body.push_str(&outsols_rb(sol, &rb, sopt));
         }
         let appended = std::fs::OpenOptions::new()
             .create(true)

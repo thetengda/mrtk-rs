@@ -4,6 +4,7 @@
 //! conf-file option loading. `run`, `relay`, `convert`, `ssr2obs`, `ssr2osr`,
 //! `bias`, `dump`, `cssr2rtcm3`, `l6extract`, and `sim` are not implemented.
 
+use mrtk_core::coord::pos2ecef;
 use mrtk_core::time::epoch2time;
 use mrtk_opt::conf::loadopts_str;
 use mrtk_post::postpos::postpos_with_solopt;
@@ -26,6 +27,44 @@ fn main() {
     }
 }
 
+/// fidelity: rnx2rtkp `-sys` parser. The mask uses upstream SYS bits
+/// (GLONASS=0x04); rnx2rtkp has no SBAS `S` letter. Commas must be single
+/// separators, although a trailing comma is accepted exactly as upstream's
+/// pointer loop.
+fn parse_navsys_mask(arg: &str) -> Result<i32, String> {
+    let bytes = arg.as_bytes();
+    let mut mask = 0i32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let bit = match bytes[i] {
+            b'G' => 0x01,
+            b'R' => 0x04,
+            b'E' => 0x08,
+            b'J' => 0x10,
+            b'C' => 0x20,
+            b'I' => 0x40,
+            c => {
+                return Err(format!(
+                    "unknown navigation system '{}' in -sys {}",
+                    c as char, arg
+                ))
+            }
+        };
+        mask |= bit;
+        if i + 1 < bytes.len() && bytes[i + 1] != b',' {
+            return Err(format!(
+                "-sys {}: one letter per system, separated by commas",
+                arg
+            ));
+        }
+        if i + 1 >= bytes.len() {
+            break;
+        }
+        i += 2;
+    }
+    Ok(mask)
+}
+
 /// fidelity: rnx2rtkp mrtk_post — arg parsing, layered -k conf loading, then postpos
 fn post(args: &[String]) -> i32 {
     // cli overrides start from prcopt_default-as-loaded-after-conf; the upstream
@@ -43,6 +82,19 @@ fn post(args: &[String]) -> i32 {
     let mut navsys: Option<i32> = None;
     let mut elmin: Option<f64> = None;
     let mut sstat: Option<i32> = None;
+    let mut thresar0: Option<f64> = None;
+    let mut sep: Option<String> = None;
+    let mut timeu: Option<i32> = None;
+    let mut soltype: Option<i32> = None;
+    let mut modear: Option<i32> = None;
+    let mut timef: Option<i32> = None;
+    let mut times: Option<i32> = None;
+    let mut posf: Option<i32> = None;
+    let mut degf: Option<i32> = None;
+    let mut base_override: Option<[f64; 3]> = None;
+    let mut l6mrg: Option<i32> = None;
+    let mut ign_chierr = false;
+    let mut staname: Option<String> = None;
     let mut trace_level: i32 = 0;
 
     let mut i = 0;
@@ -94,25 +146,14 @@ fn post(args: &[String]) -> i32 {
                 i += 1;
             }
             "-sys" => {
-                // fidelity: one letter per system, commas as separators
-                let mut mask = 0i32;
-                for c in args.get(i + 1).map(|s| s.as_str()).unwrap_or("").chars() {
-                    match c {
-                        'G' => mask |= 0x01,
-                        'R' => mask |= 0x02,
-                        'S' => mask |= 0x04,
-                        'E' => mask |= 0x08,
-                        'J' => mask |= 0x10,
-                        'C' => mask |= 0x20,
-                        'I' => mask |= 0x40,
-                        ',' => {}
-                        _ => {
-                            eprintln!("error : unknown navigation system '{}'", c);
-                            return -1;
-                        }
+                let arg = args.get(i + 1).map(|s| s.as_str()).unwrap_or("");
+                match parse_navsys_mask(arg) {
+                    Ok(mask) => navsys = Some(mask),
+                    Err(msg) => {
+                        eprintln!("error : {msg}");
+                        return -1;
                     }
                 }
-                navsys = Some(mask);
                 i += 1;
             }
             "-m" => {
@@ -133,12 +174,60 @@ fn post(args: &[String]) -> i32 {
                 sstat = args.get(i + 1).and_then(|v| v.parse::<i32>().ok());
                 i += 1;
             }
-            "-s" | "-d" | "-v" => {
-                i += 1; // accepted but not applied yet; see the comment below
+            "-v" => {
+                thresar0 = args.get(i + 1).and_then(|v| v.parse::<f64>().ok());
+                i += 1;
             }
-            "-b" | "-c" | "-i" | "-h" | "-t" | "-u" | "-e" | "-a" | "-n" | "-g" | "-ign_chierr" => {
-                // Accepted for command-line compatibility but intentionally not
-                // applied yet. Do not read this as upstream feature parity.
+            "-s" => {
+                sep = args.get(i + 1).cloned();
+                i += 1;
+            }
+            "-d" => {
+                timeu = args.get(i + 1).and_then(|v| v.parse::<i32>().ok());
+                i += 1;
+            }
+            "-b" => soltype = Some(1),
+            "-c" => soltype = Some(2),
+            "-i" => modear = Some(2),
+            "-h" => modear = Some(3),
+            "-t" => timef = Some(1),
+            "-u" => times = Some(1), // TIMES_UTC
+            "-e" => posf = Some(1),  // SOLF_XYZ
+            "-a" => posf = Some(2),  // SOLF_ENU
+            "-n" => posf = Some(3),  // SOLF_NMEA
+            "-g" => degf = Some(1),
+            "-r" => {
+                let mut pos = [0.0; 3];
+                for (j, item) in pos.iter_mut().enumerate() {
+                    *item = args
+                        .get(i + 1 + j)
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .unwrap_or(0.0);
+                }
+                base_override = Some(pos);
+                i += 3;
+            }
+            "-l" => {
+                let mut pos = [0.0; 3];
+                for (j, item) in pos.iter_mut().enumerate() {
+                    *item = args
+                        .get(i + 1 + j)
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .unwrap_or(0.0);
+                }
+                pos[0] = pos[0].to_radians();
+                pos[1] = pos[1].to_radians();
+                base_override = Some(pos2ecef(&pos));
+                i += 3;
+            }
+            "-l6msg" => {
+                l6mrg = args.get(i + 1).and_then(|v| v.parse::<i32>().ok());
+                i += 1;
+            }
+            "-ign_chierr" => ign_chierr = true,
+            "-sta" => {
+                staname = args.get(i + 1).cloned();
+                i += 1;
             }
             _ => {
                 if !a.starts_with('-') {
@@ -205,6 +294,48 @@ fn post(args: &[String]) -> i32 {
     }
     if let Some(el) = elmin {
         popt.elmin = el;
+    }
+    if let Some(v) = thresar0 {
+        popt.thresar[0] = v;
+    }
+    if let Some(v) = soltype {
+        popt.soltype = v;
+    }
+    if let Some(v) = modear {
+        popt.modear = v;
+    }
+    if let Some(v) = l6mrg {
+        popt.l6mrg = v;
+    }
+    if ign_chierr {
+        popt.ign_chierr = 1;
+    }
+    if let Some(v) = staname {
+        popt.staname = v;
+    }
+    if let Some(pos) = base_override {
+        popt.refpos = 0;
+        popt.rovpos = 0;
+        popt.rb = pos;
+        popt.ru = pos;
+    }
+    if let Some(v) = sep {
+        solopt.sep = v;
+    }
+    if let Some(v) = timeu {
+        solopt.timeu = v;
+    }
+    if let Some(v) = timef {
+        solopt.timef = v;
+    }
+    if let Some(v) = times {
+        solopt.times = v;
+    }
+    if let Some(v) = posf {
+        solopt.posf = v;
+    }
+    if let Some(v) = degf {
+        solopt.degf = v;
     }
 
     if infile.is_empty() {
@@ -277,4 +408,33 @@ fn post(args: &[String]) -> i32 {
         )
     };
     ret
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_navsys_mask;
+
+    #[test]
+    fn navsys_mask_uses_upstream_system_bits() {
+        assert_eq!(parse_navsys_mask("G").unwrap(), 0x01);
+        assert_eq!(parse_navsys_mask("R").unwrap(), 0x04);
+        assert_eq!(parse_navsys_mask("G,R,E,C,J,I").unwrap(), 0x7d);
+        assert_eq!(
+            parse_navsys_mask("S").unwrap_err(),
+            "unknown navigation system 'S' in -sys S"
+        );
+    }
+
+    #[test]
+    fn navsys_parser_matches_upstream_separator_errors() {
+        assert_eq!(
+            parse_navsys_mask("GR").unwrap_err(),
+            "-sys GR: one letter per system, separated by commas"
+        );
+        assert_eq!(
+            parse_navsys_mask("G,,R").unwrap_err(),
+            "unknown navigation system ',' in -sys G,,R"
+        );
+        assert_eq!(parse_navsys_mask("G,").unwrap(), 0x01);
+    }
 }
