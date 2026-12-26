@@ -8683,3 +8683,17 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：修正后epoch2 prefilter x vector与upstream dump元素一致；broadcast-only PPP forward/backward/combined均120/120 rows byte-equal。`golden_postpos_ppp_brdc_utest` 3/3 PASS；IGS-RTS post oracle 2/2 PASS；explicit ignored precise-products regression `post_igs_precise_ppp_matches_upstream_behavioral_gates`与SNR-mask oracle均PASS。
 - 记录在案边界：本slice闭合broadcast-only PPP soltype数值残余本身，不声称所有PPP state layout残余（精确NF=1/NI=0 contiguous layout）、realtime IFLC fallback端到端oracle或PPP dynamics已闭合。oracle rows保存于`crates/mrtk-post/tests/data/brdc/`，不包含本地路径header。
 - 终验：workspace 221 suites/808 passed/0 failed/42 ignored；`cargo clippy --workspace --all-targets -- -D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RINEX2 dynamic collision, extended assignment, and shift lane
+
+- red evidence：b9bf upstream C harness在synthetic RINEX2.10 input上显示逐历元value-dependent竞争：两码同存时slot0=`C1`/20000000、slot5=`P1`/20000001，slot1=`P2`/21000001、slot6=`C2`/21000000；C1 blank时P1上移slot0。Rust新增oracle先红，slot0误为20000001且无spill。`-GL1W=0.25` upstream oracle显示shift在blank检测和dynamic competition前加到C/L/D/S所有同code字段，blank P1变0.25并可赢得slot0；Rust原完全未消费RINEX2 opt。
+- implementation：RINEX2 reader不再使用硬编码GPS `slot2`表，而是按upstream `convcode`为GPS/GLO/GAL/QZS/SBS/CMP生成system-dependent类型表，并按CMP-converted表另建BD2 pseudo-system index；每个系统执行upstream `set_index` priority/extended assignment。ver<=2.11按`idx[]`初始化并在读取measurement values后执行C1/P1、C2/P2 collision arbitration；ver>=2.12直接使用静态`pos[]`。RINEX2 reader现在接收rnxopt/sigplan并接入postpos input path；同时补齐upstream共享的blank-phase slip cache与80-character line truncation。
+- green evidence：三个upstream synthetic oracle unit lanes PASS：ver2.10 dynamic collision、`-GL1W/-GL1C` shift-before-dynamic quirks、ver2.12 static extended assignment。`cargo test -p mrtk-io --lib` 21/21 PASS；RINEX epoch-merge golden、RTK golden series均PASS。
+- 记录在案边界：闭合的是RINEX2 observation type assignment、fixed spill和shift option consumption。upstream convcode把integer-scaled `ver`（210/212）与2.12比较，导致generic L1/D1/S1在2.10也进入P(Y)-era映射，这是记录在案的上游quirk；shift在blank detection前应用并改变collision winner同样是上游quirk。upstream `set_index`没有SYS_BD2 shift-option case，BDS-2不收`-CLnn=shift`。`scanf %lf`病态hex/nan词法仍按此前边界记录。RINEX2完整station metadata、raw-station object和satellite-list异常形态不属于本slice。
+- 终验：workspace结果commit前补记；clippy/fmt/diff同。
+
+### 2026-12-26 broadcast PPP oracle host-sensitive CI gate
+
+- red evidence：`f7780e6` GitHub CI (`ubuntu-latest`) failed all three strict broadcast PPP byte comparisons while the same lanes were 120/120 rows byte-equal on the Ubuntu 22.04 oracle/development host. CI visible first-row combined delta was lat 1e-9deg、lon 3e-9deg、height 0.0001m；这是newer glibc/LAPACK userspace last-bit noise被broadcast PPP病态滤波放大到末位显示，不是meter-scale solver drift。
+- implementation：broadcast PPP regression gate先接受完全byte-equal；否则逐字段比较，date/time/Q/ns/age/ratio严格一致，lat/lon限2e-9deg，height与sd/neu covariance限2e-4m，并打印first mismatch。upstream oracle files仍保留在repo作为开发主机byte-level oracle。
+- 记录在案边界：因此“broadcast PPP 120/120 rows byte-equal”是开发主机/oracle-host证据；跨host CI gate不是byte-exact solver proof。该边界与此前nonzero-Doppler velocity CI平台容差同类，不能把CI PASS误述为跨平台逐位一致。
