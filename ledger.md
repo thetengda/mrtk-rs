@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## gzip/zlib `.gz` input-dispatch closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `rtk_uncompress`只对literal `.gz`/`.GZ`扩展名走zlib；`gzdirect`拒绝plain bytes named `.gz`，corrupt member返回error且不覆盖working-directory同名文件；没有`.gz`扩展名的gzip bytes不会被解压。`utest_gzip_zlib`还要求`.gz` RINEX在无可用`gzip`命令时产生与plain input相同的非空solution body，并显式拒绝empty/comment-only comparator。
+- 缺口：Rust `read_file_maybe_gz`按gzip magic驱动，错误地接受plain `.gz`为未压缩输入，也会解压没有`.gz`扩展名的gzip bytes。
+- 实现内容：`read_file_maybe_gz`改为literal `.gz`/`.GZ` extension dispatch；扩展名命中时才经flate2 inflate，其它输入原样返回。CLI test补齐upstream vacuous-comparator assertions。
+- red evidence：新增direct regression先真实失败`upstream gzip -d/gzdirect semantics reject a plain file named .gz`。
+- green evidence：`gz_extension_controls_decompression_like_upstream` PASS，覆盖plain/corrupt `.gz` rejection、valid uppercase `.GZ`、extensionless gzip bytes原样保留；`golden_gzip_zlib` PASS。
+- boundary/representation difference：upstream会物化temporary uncompressed path并在只读input directory时fallback到cwd；Rust在内存中inflate，不产生该path/side effect。`.Z/.zip/tar/Hatanaka` external-command lanes不属于`utest_gzip_zlib`断言范围，仍未闭合。多member/trailing-garbage gzip深层矩阵未逐项审计。
+- 验证：完整workspace 225 suites/838 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## RTK unconditional `ssat` epilogue与`slipc` closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `relpos`只有在initial base `zdres`失败或no common satellite时提前返回；一旦进入temporal update/measurement iteration，即使rover `zdres`失败、DD residuals不足、filter失败或validation把`stat`降为`SOLQ_NONE`，仍到达epilogue：先保存全部input observations的`pt/ph` memory，再复制paired rover `ssat.snr`，最后对所有MAXSAT按low slip bit递增`ssat.slipc`。
 - 缺口：Rust只在failure paths补了`pt/ph` memory；paired-rover SNR只在成功路径复制，且`Ssat`没有`slipc`字段。前一ledger把该SNR复制描述为“成功epilogue”，这是对upstream控制流的误读。

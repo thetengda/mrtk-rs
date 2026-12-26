@@ -1,7 +1,10 @@
-//! Internal gzip/zlib regression lane: a .gz RINEX yields the same solution
-//! without the gzip command; a damaged .gz must not replace the same-name
-//! file in the working directory. This lane is a direct behavioral port of
-//! upstream `develop @ b9bf8206` `tests/utest/utest_gzip_zlib.c`.
+//! gzip/zlib regression lane reproducing upstream `develop @ b9bf8206`
+//! `tests/utest/utest_gzip_zlib.c`: a .gz RINEX yields the same solution
+//! without the gzip command, vacuous comparisons are rejected, and corrupt or
+//! plain .gz input fails without replacing the same-name working-directory file.
+//! representation boundary: Rust inflates in memory instead of materializing
+//! upstream's temporary uncompressed path; the externally tested failure and
+//! solution semantics are unchanged.
 
 use std::process::Command;
 
@@ -68,6 +71,17 @@ fn golden_gzip_zlib() {
         )
         .unwrap();
     }
+    /* upstream reject_vacuous: two empty outputs or comment-only outputs are
+    never accepted as equal solutions. */
+    let empty_a = dir.join("empty-a.pos");
+    let empty_b = dir.join("empty-b.pos");
+    std::fs::write(&empty_a, "").unwrap();
+    std::fs::write(&empty_b, "").unwrap();
+    assert!(!body_equal(&empty_a, &empty_b));
+    std::fs::write(&empty_a, "% comment only\n").unwrap();
+    std::fs::write(&empty_b, "% comment only\n").unwrap();
+    assert!(!body_equal(&empty_a, &empty_b));
+
     let (plain, nav) = copy_obs_nav(&gzdir);
     let gz = gzdir.join("07590920.05o.gz");
     write_gz(&plain, &gz);
