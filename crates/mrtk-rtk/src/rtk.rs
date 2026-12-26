@@ -244,6 +244,10 @@ pub struct Ssat {
     /// previous single-difference geometry-free phase in meters for L1-L(k+1).
     /// fidelity: ssat_t.gf used by detslp_gf
     pub gf: [f64; NFREQ - 1],
+    /// previous observation code per frequency/receiver (0:rover,1:base).
+    /// fidelity: ssat_t.codeprev; values use the RINEX-facing packed two-byte
+    /// suffix representation, so equality has the same tracking-change meaning.
+    pub codeprev: [[u16; 2]; NFREQ],
 }
 
 pub struct Rtk {
@@ -751,10 +755,13 @@ fn udbias(
         }
     }
     // LLI slip detection — fidelity: detslp_ll bit-level state machine.
-    // rover pass (rcv=1) then base pass (rcv=2); the base overwrites half[f]
-    // as upstream does. pt saved after both passes (upstream relpos epoch end)
+    // rover pass (rcv=1) then base pass (rcv=2). Rust currently saves pt inside
+    // these passes; upstream saves pt/ph for all observations at epoch end, a
+    // recorded boundary for the still-missing Doppler detector.
     for i in 0..ns {
         let si = sat[i] as usize - 1;
+        detslp_code(rtk, rover[iu[i]], 1);
+        detslp_code(rtk, base[ir[i]], 2);
         for k in 0..NFREQ {
             if rover[iu[i]].l[k] != 0.0 {
                 let tsec = rover[iu[i]].time.sec as f64 + rover[iu[i]].time.frac;
@@ -925,6 +932,26 @@ fn udbias(
                 rtk.opt.std[0] * rtk.opt.std[0],
                 ib(sat[i], k),
             );
+        }
+    }
+}
+
+/// detect cycle slip by observation-code change. fidelity: detslp_code —
+/// a nonzero code seeds/updates per-receiver memory; changing an already
+/// tracked code marks a slip, while a missing code leaves memory untouched.
+fn detslp_code(rtk: &mut Rtk, obs: &Obs, rcv: usize) {
+    let idx = obs.sat as usize - 1;
+    for f in 0..NFREQ {
+        let code = obs.code[f];
+        if code == 0 {
+            continue;
+        }
+        let prev = rtk.ssat[idx].codeprev[f][rcv - 1];
+        if code != prev {
+            rtk.ssat[idx].codeprev[f][rcv - 1] = code;
+            if prev != 0 {
+                rtk.ssat[idx].slip[f] |= 1;
+            }
         }
     }
 }
@@ -2277,7 +2304,9 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{detslp_gf, ib, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, NFREQ};
+    use super::{
+        detslp_code, detslp_gf, ib, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, NFREQ,
+    };
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
         mrtk_io::rinex_obs::Obs {
@@ -2329,6 +2358,49 @@ mod tests {
         rover.l[0] = base.l[0] + sd_l1;
         rover.l[1] = base.l[1] + sd_l2;
         (rover, base)
+    }
+
+    fn packed_code(s: &str) -> u16 {
+        let b = s.as_bytes();
+        (b[0] as u16) << 8 | b[1] as u16
+    }
+
+    #[test]
+    fn detslp_code_tracks_code_changes_per_receiver() {
+        let mut rtk = Rtk::new([0.0; 3], RtkOptions::default());
+        let mut obs = one_obs();
+        obs.code[0] = packed_code("1C");
+        detslp_code(&mut rtk, &obs, 1);
+        assert_eq!(rtk.ssat[0].slip[0] & 1, 0, "first code only seeds memory");
+        assert_eq!(rtk.ssat[0].codeprev[0][0], packed_code("1C"));
+
+        obs.code[0] = packed_code("1S");
+        detslp_code(&mut rtk, &obs, 1);
+        assert_eq!(
+            rtk.ssat[0].slip[0] & 1,
+            1,
+            "C1C-style tracking switch is a phase slip"
+        );
+        assert_eq!(rtk.ssat[0].codeprev[0][0], packed_code("1S"));
+
+        rtk.ssat[0].slip[0] &= !1;
+        obs.code[0] = 0;
+        detslp_code(&mut rtk, &obs, 1);
+        assert_eq!(
+            rtk.ssat[0].slip[0] & 1,
+            0,
+            "missing code neither slips nor erases memory"
+        );
+        assert_eq!(rtk.ssat[0].codeprev[0][0], packed_code("1S"));
+
+        obs.code[0] = packed_code("1C");
+        detslp_code(&mut rtk, &obs, 2);
+        assert_eq!(
+            rtk.ssat[0].slip[0] & 1,
+            0,
+            "base receiver has independent first-seed memory"
+        );
+        assert_eq!(rtk.ssat[0].codeprev[0][1], packed_code("1C"));
     }
 
     #[test]

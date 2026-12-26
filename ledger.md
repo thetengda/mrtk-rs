@@ -8774,3 +8774,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - upstream evidence：b9bf direct-include probe（`NFREQ=5/NEXOBS=5`）GPS seed memory `-0.2981267540507716`、一跳后`-0.10783308125240676`且slip0/slip1均置1；QZSS L1/L5 seed memory `-0.31936242478334287`。Rust内部逐断言复现这些数值。
 - boundary：GLONASS FCN需要完整`nav_t/sat2freq` threading，当前RTK production lane仍过滤在GPS/QZSS；`detslp_code`与`detslp_dop`仍是upstream slip-detection缺口，尤其Doppler detector还要求修正`pt/ph` epoch-end更新顺序。
 - 终验：workspace 224 suites/824 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RTK observation-code-change slip detection closure
+
+- defect：upstream `detslp_code`未实现；tracking code切换（例如C/A↔semicodeless family）不会触发cycle-slip reset，PPP/RTK ambiguity可能跨code-change错误连续。
+- fix：按upstream b9bf加入`ssat_t.codeprev[freq][receiver]`语义：非零code首次只播种，已追踪code变化则标记对应频率slip，缺失code不清除memory；rover/base独立。Rust使用RINEX-facing packed two-byte suffix表示做相等比较，去掉测量类型字母后与upstream `CODE_???`的tracking-change语义一致。
+- upstream evidence：b9bf direct-include probe输出`code first slip 0 prev 1C`、`code change slip 1 prev 1S`、`code missing slip 0 prev 1S`、`code base first slip 0 prev 1C`；Rust unit逐断言复现同一状态序列。
+- boundary：upstream按sigplan resolve后的slot读取code；当前RTK固定dual-frequency layout直接读slot0/1，与该lane一致。`pt/ph` epoch-end全observation更新仍未闭合——Rust只在LLI pass内更新pt且尚无ph memory，这是后续`detslp_dop`必须先处理的结构性边界。
+- 终验：workspace 224 suites/825 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
