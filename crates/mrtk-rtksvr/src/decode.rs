@@ -313,7 +313,7 @@ impl RtkSvr {
                 &self.nav_eph,
                 &self.nav_geph,
                 &mut self.nav_ssr_ch,
-                &mut self.ubx[index].ssr,
+                &mut self.ubx[index].raw.ssr,
             ),
             STRFMT_DGS => Self::update_ssr_store(
                 &self.nav_eph,
@@ -354,7 +354,7 @@ impl RtkSvr {
         let gt = self.rtcm[0].time;
         for i in 0..3 {
             mrtk_rcv::mcssr::init_mcssr(&mut self.raw[i].mcssr, gt);
-            mrtk_rcv::mcssr::init_mcssr(&mut self.ubx[i].mcssr, gt);
+            mrtk_rcv::mcssr::init_mcssr(&mut self.ubx[i].raw.mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.dgs[i].mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.qgc[i].mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.l6e[i].mc, gt);
@@ -1089,8 +1089,8 @@ impl RtkSvr {
                         _ => {}
                     }
                     if ret == 10 || ret == 16 {
-                        self.raw[index].l6tag = self.ubx[index].l6tag;
-                        self.raw[index].l6frame = self.ubx[index].l6frame;
+                        self.raw[index].l6tag = self.ubx[index].raw.l6tag;
+                        self.raw[index].l6frame = self.ubx[index].raw.l6frame;
                     }
                     ret
                 }

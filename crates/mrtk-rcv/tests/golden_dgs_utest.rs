@@ -282,8 +282,8 @@ fn feed_dgs(buf: &[u8], mc: &mut Mcssr, ssr: &mut Vec<Ssr>) -> Feed {
 fn feed_ubx(buf: &[u8], mc: &mut Mcssr, ssr: &mut Vec<Ssr>) -> Feed {
     let mut r = Feed::default();
     let mut inp = UbxInput::default();
-    std::mem::swap(&mut inp.mcssr, mc);
-    std::mem::swap(&mut inp.ssr, ssr);
+    std::mem::swap(&mut inp.raw.mcssr, mc);
+    std::mem::swap(&mut inp.raw.ssr, ssr);
     let mut tag = 0.0f64;
     let mut prn = 0u8;
     for &b in buf {
@@ -294,14 +294,14 @@ fn feed_ubx(buf: &[u8], mc: &mut Mcssr, ssr: &mut Vec<Ssr>) -> Feed {
         if ret == -1 {
             r.nerr += 1;
         }
-        if inp.l6tag != tag || inp.l6frame[4] != prn {
-            tag = inp.l6tag;
-            prn = inp.l6frame[4];
+        if inp.raw.l6tag != tag || inp.raw.l6frame[4] != prn {
+            tag = inp.raw.l6tag;
+            prn = inp.raw.l6frame[4];
             r.nframe += 1;
         }
     }
-    std::mem::swap(&mut inp.mcssr, mc);
-    std::mem::swap(&mut inp.ssr, ssr);
+    std::mem::swap(&mut inp.raw.mcssr, mc);
+    std::mem::swap(&mut inp.raw.ssr, ssr);
     r
 }
 

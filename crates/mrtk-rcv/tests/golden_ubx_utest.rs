@@ -979,3 +979,22 @@ fn trkd5_measurements_match_b9bf_oracle() {
     .unwrap();
     assert_eq!(events, oracle);
 }
+
+#[test]
+fn shared_input_raw_dispatches_ubx_rxmraw() {
+    /* upstream input_raw STRFMT_UBX dispatches to input_ubx rather than
+    requiring a protocol-specific entry point. */
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_rxmraw_one.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    let rets: Vec<i32> = bytes
+        .iter()
+        .map(|&b| mrtk_rcv::input_raw(&mut raw, mrtk_rcv::STRFMT_UBX, b))
+        .filter(|&r| r != 0)
+        .collect();
+    assert_eq!(rets, [1]);
+    assert_eq!(raw.obs.n, 11);
+}

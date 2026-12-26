@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## UBX shared input_raw dispatch/Raw ABI（12-25——task205落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_raw`对`STRFMT_UBX`调用`input_ubx(raw,rtcm,data)`；UBX frame assembly、obs/nav state和L6 correction state都挂在共享`raw_t/rtcm_t`对象链上。Rust的`Raw`已把rtcm-side MADOCA/L6 correction fields内嵌，因此等价语义应直接作用于shared`Raw`。
+- 缺陷：Rust`input_raw`没有`STRFMT_UBX`分支；UBX使用独立的`UbxInput` frame/correction state，shared-Raw消费者不能用统一入口解码UBX，rtksvr还需手工镜像重复字段。
+- 实现内容：UBX frame assembly和所有decode helper改为直接操作shared`Raw`；新增`input_ubx_raw`并接入`input_raw(STRFMT_UBX)`；保留`UbxInput`作为opt compatibility wrapper；rtksvr和L6 regression改读`raw.mcssr/ssr/l6tag/l6frame`。
+- oracle/证据：TDD红证据共享入口对真实`ubx_rxmraw_one.ubx`返回`[]`，直接UBX入口返回`[1]`；修复后共享入口返回`[1]`且`obs.n=11`，与既有b9bf RXM-RAW oracle卫星数一致。既有25个UBX upstream oracle测试（RAW corpus、INVCP/TADJ、RAWX多系统slot、SFRB/SFRBX GPS/QZS/SBS/GAL/BDS/GLO、TRK measurement/nav、negative path）全部PASS，证明该重构没有更改逐字段行为。
+- 边界：这闭合UBX的shared byte-level dispatch，不是完整raw API：`input_rawf`文件包装、UBX generator、DGS/QGC shared-Raw统一化和RTCM2/3 generator/全消息面仍未闭合。`UbxInput`仍是Rust compatibility wrapper，不是upstream public ABI的完整等价。
+- 验证：`shared_input_raw_dispatches_ubx_rxmraw` PASS；`cargo test -p mrtk-rcv` PASS；`cargo test -p mrtk-rtksvr` PASS；`cargo test -p mrtk-rtksvr --lib` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## RINEX2 convcode exhaustive upstream matrix oracle（12-25——task204落地）
 - upstream 语义/基线：`develop @ b9bf8206` `mrtk_rinex.c convcode`把RINEX2两字符type映射成RINEX3三字符code；特殊P1/P2/C1/C2分支优先，generic分支按ver/sys/str[1]分配。upstream把scaled integer version与decimal2.12比较，这使正常RINEX2（ver=200-299）总走`>=2.12` generic分支。
 - 缺陷：Rust此前没有obs.code，PPP broadcast lane无法确定频率；初修后又需确认直接P1/P2分支、版本比较quirk和全系统/全type矩阵没有隐形偏差。

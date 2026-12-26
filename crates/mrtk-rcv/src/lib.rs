@@ -34,6 +34,7 @@ pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
     match format {
         STRFMT_OEM4 => novatel::input_oem4(raw, data),
         STRFMT_OEM3 => novatel::input_oem3(raw, data),
+        STRFMT_UBX => ubx::input_ubx_raw(raw, data),
         STRFMT_SS2 => ss2::input_ss2(raw, data),
         STRFMT_CRES => cres::input_cres(raw, data),
         STRFMT_JAVAD => javad::input_javad(raw, data),

@@ -1,8 +1,7 @@
-//! fidelity: mrtk_rcv_ublox.c — UBX stream lane (minimal: frame sync, checksum,
-//! RXM-RAW/RAWX/TRK observations, RXM-SFRB plus RXM/TRK-SFRBX multi-GNSS
-//! navigation, NAV receiver time and RXM-QZSSL6 decode + L6 routing).
+//! fidelity: mrtk_rcv_ublox.c — UBX frame sync/checksum, RXM-RAW/RAWX/TRK
+//! observations, RXM-SFRB plus RXM/TRK-SFRBX multi-GNSS navigation, NAV
+//! receiver time, RXM-QZSSL6 decode + L6 routing, and shared input_raw dispatch.
 
-use crate::mcssr::{Mcssr, Ssr, MAXSAT};
 use crate::sbf::Raw;
 use mrtk_rtcm::msm::{
     code2freq_idx_plan, code2freq_plan, satno_of, CLIGHT, CODE_L1B, CODE_L1C, CODE_L1P, CODE_L1X,
@@ -26,35 +25,13 @@ pub const ID_RXMQZSSL6: u16 = 0x0273;
 pub const MAXRAWLEN: usize = 16384;
 const FREQ1: f64 = 1.57542e9;
 
+#[derive(Default)]
 pub struct UbxInput {
-    pub nbyte: usize,
-    pub len: usize,
-    pub buff: Vec<u8>,
-    /// fidelity: raw->l6tag — receiver time tag of the last L6 frame
-    pub l6tag: f64,
-    /// fidelity: rtcm->buff — last routed 250-byte L6 frame
-    pub l6frame: [u8; 250],
-    pub mcssr: Mcssr,
-    pub ssr: Vec<Ssr>,
     pub opt: String,
-    /// fidelity: raw_t observation/navigation lane state shared with upstream input_ubx
+    /// fidelity: raw_t observation/navigation/correction state shared with
+    /// upstream input_ubx. Frame assembly also uses this shared Raw state so
+    /// STRFMT_UBX can participate in input_raw.
     pub raw: Raw,
-}
-
-impl Default for UbxInput {
-    fn default() -> Self {
-        UbxInput {
-            nbyte: 0,
-            len: 0,
-            buff: vec![0u8; MAXRAWLEN],
-            l6tag: 0.0,
-            l6frame: [0; 250],
-            mcssr: Mcssr::default(),
-            ssr: vec![Ssr::default(); MAXSAT],
-            opt: String::new(),
-            raw: Raw::default(),
-        }
-    }
 }
 
 fn sync_ubx(buff: &mut [u8], data: u8) -> bool {
@@ -106,7 +83,7 @@ fn parse_f64_option(opt: &str, key: &str) -> f64 {
 }
 
 /// fidelity: decode_rxmraw — legacy GPS/SBAS raw measurement block (id 0210)
-pub fn decode_rxmraw(inp: &mut UbxInput) -> i32 {
+pub fn decode_rxmraw(inp: &mut Raw) -> i32 {
     if inp.len < 12 {
         return -1;
     }
@@ -128,11 +105,11 @@ pub fn decode_rxmraw(inp: &mut UbxInput) -> i32 {
         toff = (tn - (tn + 0.5).floor()) * tadj;
         time = time.timeadd(-toff);
     }
-    let tt = time.timediff(&inp.raw.time);
+    let tt = time.timediff(&inp.time);
     let invcp = inp.opt.contains("-INVCP");
     let mut n = 0usize;
     for i in 0..nsat {
-        if n >= inp.raw.obs.data.len() {
+        if n >= inp.obs.data.len() {
             break;
         }
         let p = base + 8 + i * 24;
@@ -152,11 +129,11 @@ pub fn decode_rxmraw(inp: &mut UbxInput) -> i32 {
         }
         let si = (sat - 1) as usize;
         if lli & 1 != 0 || tt < 1.0 || 10.0 < tt {
-            inp.raw.lockt[si][0] = 0.0;
+            inp.lockt[si][0] = 0.0;
         } else {
-            inp.raw.lockt[si][0] += tt;
+            inp.lockt[si][0] += tt;
         }
-        let e = &mut inp.raw.obs.data[n];
+        let e = &mut inp.obs.data[n];
         e.time = time;
         e.sat = sat;
         e.rcv = 0;
@@ -176,8 +153,8 @@ pub fn decode_rxmraw(inp: &mut UbxInput) -> i32 {
         }
         n += 1;
     }
-    inp.raw.time = time;
-    inp.raw.obs.n = n;
+    inp.time = time;
+    inp.obs.n = n;
     1
 }
 
@@ -295,7 +272,7 @@ fn sig_idx(sys: i32, code: u8, plan: &mrtk_rtcm::msm::SigPlan) -> i32 {
 }
 
 /// fidelity: decode_rxmrawx — multi-GNSS raw measurement block (id 0215)
-pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
+pub fn decode_rxmrawx(inp: &mut Raw) -> i32 {
     if inp.len < 24 {
         return -1;
     }
@@ -321,7 +298,7 @@ pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
     }
     let mut n = 0usize;
     for i in 0..nmeas {
-        if n >= inp.raw.obs.data.len() {
+        if n >= inp.obs.data.len() {
             break;
         }
         let p = base + 16 + i * 32;
@@ -351,8 +328,8 @@ pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
         if sat == 0 {
             continue;
         }
-        if sys == SYS_GLO && inp.raw.glo_fcn[(prn - 1) as usize] == 0 {
-            inp.raw.glo_fcn[(prn - 1) as usize] = (frqid as i32 - 7 + 8) as u8;
+        if sys == SYS_GLO && inp.glo_fcn[(prn - 1) as usize] == 0 {
+            inp.glo_fcn[(prn - 1) as usize] = (frqid as i32 - 7 + 8) as u8;
         }
         let code = if ver >= 1 {
             ubx_sig(sys, sigid)
@@ -363,7 +340,7 @@ pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
         } else {
             CODE_L1C
         };
-        let idx = sig_idx(sys, code, &inp.raw.sigplan);
+        let idx = sig_idx(sys, code, &inp.sigplan);
         if idx < 0 {
             continue;
         }
@@ -373,7 +350,7 @@ pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
                 pr -= toff * CLIGHT;
             }
             if l != 0.0 {
-                l -= toff * code2freq_plan(sys, code, frqid as i32 - 7, &inp.raw.sigplan);
+                l -= toff * code2freq_plan(sys, code, frqid as i32 - 7, &inp.sigplan);
             }
         }
         if sys == SYS_CMP && (prn <= 5 || prn >= 59) && l != 0.0 {
@@ -383,23 +360,23 @@ pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
         let halfc = if tstat & 8 != 0 { 1u8 } else { 0u8 };
         let si = (sat - 1) as usize;
         let slip = lockt == 0
-            || lockt as f64 * 1e-3 < inp.raw.lockt[si][idx]
-            || halfc != inp.raw.halfc[si][idx]
+            || lockt as f64 * 1e-3 < inp.lockt[si][idx]
+            || halfc != inp.halfc[si][idx]
             || (std_slip != 0 && cpstd as i32 >= std_slip);
-        inp.raw.lockt[si][idx] = lockt as f64 * 1e-3;
-        inp.raw.halfc[si][idx] = halfc;
+        inp.lockt[si][idx] = lockt as f64 * 1e-3;
+        inp.halfc[si][idx] = halfc;
         let lli = (if slip { LLI_SLIP } else { 0 })
             | (if !halfv { LLI_HALFC } else { 0 })
             | (if halfc != 0 { LLI_HALFS } else { 0 });
         let mut j = 0usize;
         while j < n {
-            if inp.raw.obs.data[j].sat == sat {
+            if inp.obs.data[j].sat == sat {
                 break;
             }
             j += 1;
         }
         if j >= n {
-            let e = &mut inp.raw.obs.data[n];
+            let e = &mut inp.obs.data[n];
             e.time = time;
             e.sat = sat;
             e.rcv = 0;
@@ -413,7 +390,7 @@ pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
             }
             n += 1;
         }
-        let e = &mut inp.raw.obs.data[j];
+        let e = &mut inp.obs.data[j];
         e.l[idx] = l;
         e.p[idx] = pr;
         e.d[idx] = d;
@@ -421,13 +398,13 @@ pub fn decode_rxmrawx(inp: &mut UbxInput) -> i32 {
         e.lli[idx] = lli;
         e.code[idx] = code;
     }
-    inp.raw.time = time;
-    inp.raw.obs.n = n;
+    inp.time = time;
+    inp.obs.n = n;
     1
 }
 
 /// fidelity: decode_rxmsfrb — legacy GPS/SBAS subframe buffer (id 0211)
-pub fn decode_rxmsfrb(inp: &mut UbxInput) -> i32 {
+pub fn decode_rxmsfrb(inp: &mut Raw) -> i32 {
     if inp.len < 42 {
         return -1;
     }
@@ -446,12 +423,12 @@ pub fn decode_rxmsfrb(inp: &mut UbxInput) -> i32 {
         let id = getbitu(&buff, 43, 3) as usize;
         if (1..=5).contains(&id) {
             let idx = (sat - 1) as usize;
-            inp.raw.subfrm[idx][(id - 1) * 30..id * 30].copy_from_slice(&buff);
+            inp.subfrm[idx][(id - 1) * 30..id * 30].copy_from_slice(&buff);
             if id == 3 {
-                return crate::sbf::decode_eph(&mut inp.raw, sat);
+                return crate::sbf::decode_eph(inp, sat);
             }
             if id == 4 {
-                return crate::sbf::decode_ionutc_lnav(&mut inp.raw, sat, SYS_GPS);
+                return crate::sbf::decode_ionutc_lnav(inp, sat, SYS_GPS);
             }
         }
     } else {
@@ -459,21 +436,21 @@ pub fn decode_rxmsfrb(inp: &mut UbxInput) -> i32 {
         for (i, w) in words.iter_mut().enumerate() {
             *w = u4l(&inp.buff[base + 2 + i * 4..]);
         }
-        let Some(msg) = mrtk_nav::sbas::sbsdecodemsg(inp.raw.time, prn, &words) else {
+        let Some(msg) = mrtk_nav::sbas::sbsdecodemsg(inp.time, prn, &words) else {
             return 0;
         };
-        inp.raw.sbs_week = msg.week;
-        inp.raw.sbs_tow = msg.tow;
-        inp.raw.sbs_prn = msg.prn;
-        inp.raw.sbs_band = msg.band as i32;
-        inp.raw.sbs_msg = msg.msg;
+        inp.sbs_week = msg.week;
+        inp.sbs_tow = msg.tow;
+        inp.sbs_prn = msg.prn;
+        inp.sbs_band = msg.band as i32;
+        inp.sbs_msg = msg.msg;
         return 3;
     }
     0
 }
 
 /// fidelity: decode_navsol — NAV-SOL receiver time update when fix/flags valid
-pub fn decode_navsol(inp: &mut UbxInput) -> i32 {
+pub fn decode_navsol(inp: &mut Raw) -> i32 {
     let base = 6usize;
     if inp.len < base + 12 {
         return -1;
@@ -482,13 +459,13 @@ pub fn decode_navsol(inp: &mut UbxInput) -> i32 {
     let ftow = i4l(&inp.buff[base + 4..]) as f64;
     let week = u2l(&inp.buff[base + 8..]) as i32;
     if u1(&inp.buff[base + 11..]) & 0x0C == 0x0C {
-        inp.raw.time = mrtk_core::time::Gtime::gpst(week, itow * 1e-3 + ftow * 1e-9);
+        inp.time = mrtk_core::time::Gtime::gpst(week, itow * 1e-3 + ftow * 1e-9);
     }
     0
 }
 
 /// fidelity: decode_navtime — NAV-TIMEGPS receiver time update when tow/week valid
-pub fn decode_navtime(inp: &mut UbxInput) -> i32 {
+pub fn decode_navtime(inp: &mut Raw) -> i32 {
     let base = 6usize;
     if inp.len < base + 12 {
         return -1;
@@ -497,7 +474,7 @@ pub fn decode_navtime(inp: &mut UbxInput) -> i32 {
     let ftow = i4l(&inp.buff[base + 4..]) as f64;
     let week = u2l(&inp.buff[base + 8..]) as i32;
     if u1(&inp.buff[base + 11..]) & 0x03 == 0x03 {
-        inp.raw.time = mrtk_core::time::Gtime::gpst(week, itow * 1e-3 + ftow * 1e-9);
+        inp.time = mrtk_core::time::Gtime::gpst(week, itow * 1e-3 + ftow * 1e-9);
     }
     0
 }
@@ -505,8 +482,8 @@ pub fn decode_navtime(inp: &mut UbxInput) -> i32 {
 /// fidelity: decode_trkmeas — unofficial trace measurement block (id 0310).
 /// The upstream static ADR history is debug-print state only and has no
 /// behavioral effect, so it is intentionally not reproduced.
-pub fn decode_trkmeas(inp: &mut UbxInput) -> i32 {
-    if inp.raw.time.sec == 0 {
+pub fn decode_trkmeas(inp: &mut Raw) -> i32 {
+    if inp.time.sec == 0 {
         return 0;
     }
     if inp.len < 10 {
@@ -536,7 +513,7 @@ pub fn decode_trkmeas(inp: &mut UbxInput) -> i32 {
         return 0;
     }
     tr = ((tr + 0.08) / 0.1 + 0.5).floor() * 0.1;
-    let (mut week, tnow) = inp.raw.time.time2gpst();
+    let (mut week, tnow) = inp.time.time2gpst();
     if tr < tnow - 302400.0 {
         week += 1;
     } else if tr > tnow + 302400.0 {
@@ -546,7 +523,7 @@ pub fn decode_trkmeas(inp: &mut UbxInput) -> i32 {
     let utc_gpst = time.gpst2utc().timediff(&time);
     let mut n = 0usize;
     for i in 0..nch {
-        if n >= inp.raw.obs.data.len() {
+        if n >= inp.obs.data.len() {
             break;
         }
         let p = 110 + i * 56;
@@ -582,14 +559,14 @@ pub fn decode_trkmeas(inp: &mut UbxInput) -> i32 {
             i8l(&inp.buff[p + 32..]) as f64 * P2_32 + if flag & 0x40 != 0 { 0.5 } else { 0.0 };
         let dop = i4l(&inp.buff[p + 40..]) as f64 * P2_10 * 10.0;
         let si = (sat - 1) as usize;
-        if lock2 == 0 || (lock2 as f64) < inp.raw.lockt[si][0] {
-            inp.raw.lockt[si][1] = 1.0;
+        if lock2 == 0 || (lock2 as f64) < inp.lockt[si][0] {
+            inp.lockt[si][1] = 1.0;
         }
-        inp.raw.lockt[si][0] = lock2 as f64;
+        inp.lockt[si][0] = lock2 as f64;
         if flag & 0x20 == 0 {
             continue;
         }
-        let mut lli = if inp.raw.lockt[si][1] > 0.0 { 1 } else { 0 };
+        let mut lli = if inp.lockt[si][1] > 0.0 { 1 } else { 0 };
         if sys == SYS_SBS {
             if lock2 <= 142 {
                 lli |= 2;
@@ -597,8 +574,8 @@ pub fn decode_trkmeas(inp: &mut UbxInput) -> i32 {
         } else if flag & 0x80 == 0 {
             lli |= 2;
         }
-        inp.raw.lockt[si][1] = 0.0;
-        let e = &mut inp.raw.obs.data[n];
+        inp.lockt[si][1] = 0.0;
+        let e = &mut inp.obs.data[n];
         e.time = time;
         e.sat = sat;
         e.p[0] = tau * CLIGHT;
@@ -620,16 +597,16 @@ pub fn decode_trkmeas(inp: &mut UbxInput) -> i32 {
     if n == 0 {
         return 0;
     }
-    inp.raw.time = time;
-    inp.raw.obs.n = n;
+    inp.time = time;
+    inp.obs.n = n;
     1
 }
 
 /// fidelity: decode_trkd5 — unofficial D5 trace measurement block (id 030A).
 /// Preserves the upstream first-valid-record time-tag loop, including its
 /// early break; the static ADR debug history is not behavioral and is omitted.
-pub fn decode_trkd5(inp: &mut UbxInput) -> i32 {
-    if inp.raw.time.sec == 0 {
+pub fn decode_trkd5(inp: &mut Raw) -> i32 {
+    if inp.time.sec == 0 {
         return 0;
     }
     const P2_32: f64 = 2.328306436538696e-10;
@@ -640,7 +617,7 @@ pub fn decode_trkd5(inp: &mut UbxInput) -> i32 {
         6 => (86, 64),
         _ => (78, 56),
     };
-    let utc_gpst0 = inp.raw.time.gpst2utc().timediff(&inp.raw.time);
+    let utc_gpst0 = inp.time.gpst2utc().timediff(&inp.time);
     let mut tr = -1.0;
     let mut p = off;
     while p < inp.len.saturating_sub(2) && p + rec_len <= inp.buff.len() {
@@ -661,7 +638,7 @@ pub fn decode_trkd5(inp: &mut UbxInput) -> i32 {
         return 0;
     }
     tr = ((tr + 0.08) / 0.1 + 0.5).floor() * 0.1;
-    let (mut week, tnow) = inp.raw.time.time2gpst();
+    let (mut week, tnow) = inp.time.time2gpst();
     if tr < tnow - 302400.0 {
         week += 1;
     } else if tr > tnow + 302400.0 {
@@ -671,7 +648,7 @@ pub fn decode_trkd5(inp: &mut UbxInput) -> i32 {
     let mut n = 0usize;
     p = off;
     while p < inp.len.saturating_sub(2) && p + rec_len <= inp.buff.len() {
-        if n >= inp.raw.obs.data.len() {
+        if n >= inp.obs.data.len() {
             break;
         }
         let qi = u1(&inp.buff[p + 41..]) & 7;
@@ -718,12 +695,12 @@ pub fn decode_trkd5(inp: &mut UbxInput) -> i32 {
         let snr = u2l(&inp.buff[p + 32..]) as f64 / 256.0;
         let si = (sat - 1) as usize;
         if snr <= 10.0 {
-            inp.raw.lockt[si][1] = 1.0;
+            inp.lockt[si][1] = 1.0;
         }
         if flag & 0x08 != 0 {
-            let lli = if inp.raw.lockt[si][1] > 0.0 { 1 } else { 0 };
-            inp.raw.lockt[si][1] = 0.0;
-            let e = &mut inp.raw.obs.data[n];
+            let lli = if inp.lockt[si][1] > 0.0 { 1 } else { 0 };
+            inp.lockt[si][1] = 0.0;
+            let e = &mut inp.obs.data[n];
             e.time = time;
             e.sat = sat;
             e.p[0] = tau * CLIGHT;
@@ -747,15 +724,15 @@ pub fn decode_trkd5(inp: &mut UbxInput) -> i32 {
     if n == 0 {
         return 0;
     }
-    inp.raw.time = time;
-    inp.raw.obs.n = n;
+    inp.time = time;
+    inp.obs.n = n;
     1
 }
 
 /// fidelity: decode_nav — GPS/QZSS LNAV words in RXM/TRK-SFRBX payloads.
 /// Unlike legacy RXM-SFRB, each 24-bit navigation word is recovered by
 /// shifting the receiver's 32-bit lane right by six padding bits.
-fn decode_sfrbx_nav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
+fn decode_sfrbx_nav(inp: &mut Raw, sat: i32, off: usize) -> i32 {
     if inp.len < 48 + off {
         return -1;
     }
@@ -772,9 +749,9 @@ fn decode_sfrbx_nav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
         return -1;
     }
     let idx = (sat - 1) as usize;
-    inp.raw.subfrm[idx][(id - 1) * 30..id * 30].copy_from_slice(&buff);
+    inp.subfrm[idx][(id - 1) * 30..id * 30].copy_from_slice(&buff);
     if id == 3 {
-        return crate::sbf::decode_eph(&mut inp.raw, sat);
+        return crate::sbf::decode_eph(inp, sat);
     }
     if id == 4 || id == 5 {
         let sys = if (96..=105).contains(&sat) {
@@ -782,8 +759,8 @@ fn decode_sfrbx_nav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
         } else {
             SYS_GPS
         };
-        let ret = crate::sbf::decode_ionutc_lnav(&mut inp.raw, sat, sys);
-        inp.raw.subfrm[idx][(id - 1) * 30..id * 30].fill(0);
+        let ret = crate::sbf::decode_ionutc_lnav(inp, sat, sys);
+        inp.subfrm[idx][(id - 1) * 30..id * 30].fill(0);
         return ret;
     }
     0
@@ -792,7 +769,7 @@ fn decode_sfrbx_nav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
 /// fidelity: decode_enav — Galileo I/NAV even/odd page assembly in
 /// RXM/TRK-SFRBX. The receiver lane stores 112 even-page bits plus 16 odd-page
 /// bits per word type after the upstream CRC-24Q witness check.
-fn decode_sfrbx_enav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
+fn decode_sfrbx_enav(inp: &mut Raw, sat: i32, off: usize) -> i32 {
     if inp.len < 40 + off {
         return -1;
     }
@@ -829,28 +806,27 @@ fn decode_sfrbx_enav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
     }
     let idx = (sat - 1) as usize;
     for i in 0..14 {
-        inp.raw.subfrm[idx][type_ * 16 + i] = getbitu(&buff, 2 + i * 8, 8) as u8;
+        inp.subfrm[idx][type_ * 16 + i] = getbitu(&buff, 2 + i * 8, 8) as u8;
     }
     for i in 14..16 {
-        inp.raw.subfrm[idx][type_ * 16 + i] = getbitu(&buff, 130 + (i - 14) * 8, 8) as u8;
+        inp.subfrm[idx][type_ * 16 + i] = getbitu(&buff, 130 + (i - 14) * 8, 8) as u8;
     }
     if type_ != 5 {
         return 0;
     }
-    let Some((mut eph, ion, mut utc)) = mrtk_nav::galinav::decode_gal_inav(&inp.raw.subfrm[idx])
-    else {
+    let Some((mut eph, ion, mut utc)) = mrtk_nav::galinav::decode_gal_inav(&inp.subfrm[idx]) else {
         return 0;
     };
     if eph.sat != sat {
         return -1;
     }
     eph.code |= (1 << 0) | (1 << 2);
-    mrtk_nav::galinav::adj_utcweek(inp.raw.time, &mut utc);
-    inp.raw.ion_gal = ion;
-    inp.raw.utc_gal = utc;
+    mrtk_nav::galinav::adj_utcweek(inp.time, &mut utc);
+    inp.ion_gal = ion;
+    inp.utc_gal = utc;
     let eidx = idx;
-    if !inp.raw.opt.contains("-EPHALL") {
-        let old = &inp.raw.nav_eph[eidx];
+    if !inp.opt.contains("-EPHALL") {
+        let old = &inp.nav_eph[eidx];
         if eph.iode == old.iode
             && eph.toe.timediff(&old.toe) == 0.0
             && eph.toc.timediff(&old.toc) == 0.0
@@ -858,14 +834,14 @@ fn decode_sfrbx_enav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
             return 0;
         }
     }
-    inp.raw.nav_eph[eidx] = eph;
-    inp.raw.ephsat = sat;
-    inp.raw.ephset = 0;
+    inp.nav_eph[eidx] = eph;
+    inp.ephsat = sat;
+    inp.ephset = 0;
     2
 }
 
 /// fidelity: decode_cnav — BDS D1/D2 subframe assembly in RXM/TRK-SFRBX.
-fn decode_sfrbx_cnav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
+fn decode_sfrbx_cnav(inp: &mut Raw, sat: i32, off: usize) -> i32 {
     if inp.len < 48 + off {
         return -1;
     }
@@ -881,18 +857,18 @@ fn decode_sfrbx_cnav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
     let prn = sat - 105;
     let idx = (sat - 1) as usize;
     let eph = if (6..=58).contains(&prn) {
-        inp.raw.subfrm[idx][(id - 1) * 38..id * 38].copy_from_slice(&buff);
+        inp.subfrm[idx][(id - 1) * 38..id * 38].copy_from_slice(&buff);
         if id == 3 {
-            mrtk_nav::bdsraw::decode_bds_d1_eph(&inp.raw.subfrm[idx])
+            mrtk_nav::bdsraw::decode_bds_d1_eph(&inp.subfrm[idx])
         } else if id == 5 {
-            let Some(ion) = mrtk_nav::bdsraw::decode_bds_d1_ion(&inp.raw.subfrm[idx]) else {
+            let Some(ion) = mrtk_nav::bdsraw::decode_bds_d1_ion(&inp.subfrm[idx]) else {
                 return 0;
             };
-            let Some(utc) = mrtk_nav::bdsraw::decode_bds_d1_utc(&inp.raw.subfrm[idx]) else {
+            let Some(utc) = mrtk_nav::bdsraw::decode_bds_d1_utc(&inp.subfrm[idx]) else {
                 return 0;
             };
-            inp.raw.ion_cmp = ion;
-            inp.raw.utc_cmp = utc;
+            inp.ion_cmp = ion;
+            inp.utc_cmp = utc;
             return 9;
         } else {
             return 0;
@@ -900,11 +876,11 @@ fn decode_sfrbx_cnav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
     } else {
         let pgn = getbitu(&buff, 42, 4) as usize;
         if id == 1 && (1..=10).contains(&pgn) {
-            inp.raw.subfrm[idx][(pgn - 1) * 38..pgn * 38].copy_from_slice(&buff);
+            inp.subfrm[idx][(pgn - 1) * 38..pgn * 38].copy_from_slice(&buff);
             if pgn != 10 {
                 return 0;
             }
-            mrtk_nav::bdsraw::decode_bds_d2_eph(&inp.raw.subfrm[idx])
+            mrtk_nav::bdsraw::decode_bds_d2_eph(&inp.subfrm[idx])
         } else if id == 5 && pgn == 102 {
             /* upstream defect: pgn above is only 4 bits, so it can never equal
              * 102; the C copy would also exceed raw_t.subfrm's 380 bytes if it
@@ -917,22 +893,22 @@ fn decode_sfrbx_cnav(inp: &mut UbxInput, sat: i32, off: usize) -> i32 {
     let Some(mut eph) = eph else {
         return 0;
     };
-    if !inp.raw.opt.contains("-EPHALL") {
-        let old = &inp.raw.nav_eph[idx];
+    if !inp.opt.contains("-EPHALL") {
+        let old = &inp.nav_eph[idx];
         if eph.toe.timediff(&old.toe) == 0.0 {
             return 0;
         }
     }
     eph.sat = sat;
-    inp.raw.nav_eph[idx] = eph;
-    inp.raw.ephsat = sat;
-    inp.raw.ephset = 0;
+    inp.nav_eph[idx] = eph;
+    inp.ephsat = sat;
+    inp.ephset = 0;
     2
 }
 
 /// fidelity: decode_gnav — GLONASS 85-bit strings in RXM/TRK-SFRBX, including
 /// byte-swapped 32-bit lanes, Hamming validation, frame-id flush and slot copy.
-fn decode_sfrbx_gnav(inp: &mut UbxInput, sat: i32, off: usize, frq: u8) -> i32 {
+fn decode_sfrbx_gnav(inp: &mut Raw, sat: i32, off: usize, frq: u8) -> i32 {
     if inp.len < 24 + off {
         return -1;
     }
@@ -952,67 +928,67 @@ fn decode_sfrbx_gnav(inp: &mut UbxInput, sat: i32, off: usize, frq: u8) -> i32 {
         return -1;
     }
     let idx = (sat - 1) as usize;
-    if inp.raw.subfrm[idx][150] != buff[12] || inp.raw.subfrm[idx][151] != buff[13] {
+    if inp.subfrm[idx][150] != buff[12] || inp.subfrm[idx][151] != buff[13] {
         for slot in 0..4 {
-            inp.raw.subfrm[idx][slot * 10..slot * 10 + 10].fill(0);
+            inp.subfrm[idx][slot * 10..slot * 10 + 10].fill(0);
         }
-        inp.raw.subfrm[idx][150] = buff[12];
-        inp.raw.subfrm[idx][151] = buff[13];
+        inp.subfrm[idx][150] = buff[12];
+        inp.subfrm[idx][151] = buff[13];
     }
-    inp.raw.subfrm[idx][(m - 1) * 10..m * 10].copy_from_slice(&buff[..10]);
+    inp.subfrm[idx][(m - 1) * 10..m * 10].copy_from_slice(&buff[..10]);
     if m == 4 {
-        let subframe = inp.raw.subfrm[idx];
-        let Some(mut geph) = mrtk_nav::glostr::decode_glostr_eph(&subframe, inp.raw.time) else {
+        let subframe = inp.subfrm[idx];
+        let Some(mut geph) = mrtk_nav::glostr::decode_glostr_eph(&subframe, inp.time) else {
             return 0;
         };
         if geph.sat != sat {
             return 0;
         }
         geph.frq = frq as i32 - 7;
-        if !inp.raw.opt.contains("-EPHALL") {
-            let old = &inp.raw.nav_geph[(prn - 1) as usize];
+        if !inp.opt.contains("-EPHALL") {
+            let old = &inp.nav_geph[(prn - 1) as usize];
             if geph.iode == old.iode {
                 return 0;
             }
         }
-        inp.raw.nav_geph[(prn - 1) as usize] = geph;
-        inp.raw.ephsat = sat;
-        inp.raw.ephset = 0;
+        inp.nav_geph[(prn - 1) as usize] = geph;
+        inp.ephsat = sat;
+        inp.ephset = 0;
         return 2;
     }
     if m == 5 {
-        let subframe = inp.raw.subfrm[idx];
+        let subframe = inp.subfrm[idx];
         let Some(utc_glo) = mrtk_nav::glostr::decode_glostr_utc(&subframe) else {
             return 0;
         };
-        inp.raw.utc_glo = utc_glo;
+        inp.utc_glo = utc_glo;
         return 9;
     }
     0
 }
 
 /// fidelity: decode_snav — SBAS 8×32-bit message lane in RXM/TRK-SFRBX.
-fn decode_sfrbx_snav(inp: &mut UbxInput, prn: i32, off: usize) -> i32 {
+fn decode_sfrbx_snav(inp: &mut Raw, prn: i32, off: usize) -> i32 {
     if inp.len < 40 + off {
         return -1;
     }
     let base = 6 + off;
-    let (week, towf) = inp.raw.time.timeadd(-1.0).time2gpst();
-    inp.raw.sbs_prn = prn;
-    inp.raw.sbs_tow = towf as i32;
-    inp.raw.sbs_week = week;
+    let (week, towf) = inp.time.timeadd(-1.0).time2gpst();
+    inp.sbs_prn = prn;
+    inp.sbs_tow = towf as i32;
+    inp.sbs_week = week;
     let mut buff = [0u8; 32];
     for i in 0..8 {
         setbitu(&mut buff, 32 * i, 32, u4l(&inp.buff[base + i * 4..]));
     }
-    inp.raw.sbs_msg.copy_from_slice(&buff[..29]);
-    inp.raw.sbs_msg[28] &= 0xC0;
+    inp.sbs_msg.copy_from_slice(&buff[..29]);
+    inp.sbs_msg[28] &= 0xC0;
     3
 }
 
 /// fidelity: decode_rxmsfrbx/decode_trksfrbx dispatch. GPS/QZSS/SBAS,
 /// Galileo, BDS D1/D2 and GLONASS navigation lanes are implemented.
-fn decode_sfrbx(inp: &mut UbxInput, trk: bool) -> i32 {
+fn decode_sfrbx(inp: &mut Raw, trk: bool) -> i32 {
     let base = 6usize;
     let (gnss_pos, sv_pos, frq_pos, off) = if trk {
         (1, 2, 4, 13usize)
@@ -1047,7 +1023,7 @@ fn decode_sfrbx(inp: &mut UbxInput, trk: bool) -> i32 {
 
 /// fidelity: decode_rxmqzssl6 — err-free frames only (stat==1), routed by the
 /// L6 header service rather than the L6D/L6E message bit
-pub fn decode_rxmqzssl6(inp: &mut UbxInput) -> i32 {
+pub fn decode_rxmqzssl6(inp: &mut Raw) -> i32 {
     if inp.len < 272 {
         return -1;
     }
@@ -1079,12 +1055,11 @@ pub fn decode_rxmqzssl6(inp: &mut UbxInput) -> i32 {
 }
 
 /// fidelity: decode_ubx — checksum gate and message dispatch
-fn decode_ubx(inp: &mut UbxInput) -> i32 {
+fn decode_ubx(inp: &mut Raw) -> i32 {
     let type_ = ((inp.buff[2] as u16) << 8) + inp.buff[3] as u16;
     if !checksum(&inp.buff, inp.len) {
         return -1;
     }
-    inp.raw.opt = inp.opt.clone();
     match type_ {
         ID_RXMRAW => decode_rxmraw(inp),
         ID_RXMRAWX => decode_rxmrawx(inp),
@@ -1100,8 +1075,9 @@ fn decode_ubx(inp: &mut UbxInput) -> i32 {
     }
 }
 
-/// fidelity: input_ubx — byte-fed frame sync + length + dispatch
-pub fn input_ubx(inp: &mut UbxInput, data: u8) -> i32 {
+/// fidelity: input_ubx operating directly on the shared raw_t lane. This is
+/// the STRFMT_UBX branch of upstream input_raw.
+pub fn input_ubx_raw(inp: &mut Raw, data: u8) -> i32 {
     if inp.nbyte == 0 {
         if !sync_ubx(&mut inp.buff, data) {
             return 0;
@@ -1123,4 +1099,14 @@ pub fn input_ubx(inp: &mut UbxInput, data: u8) -> i32 {
     }
     inp.nbyte = 0;
     decode_ubx(inp)
+}
+
+/// compatibility wrapper for callers that keep UBX-specific options beside
+/// the shared raw lane. Upstream raw->opt is stream configuration; mirror it
+/// before each decode just as the former UBX-only input object did.
+pub fn input_ubx(inp: &mut UbxInput, data: u8) -> i32 {
+    if inp.raw.opt != inp.opt {
+        inp.raw.opt.clone_from(&inp.opt);
+    }
+    input_ubx_raw(&mut inp.raw, data)
 }
