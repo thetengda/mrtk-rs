@@ -65,9 +65,9 @@ fn post_spp_second_slot(
     if !use_iflc {
         return 1;
     }
-    // Rust currently stores three primary slots plus one spill slot; scan every
-    // available slot as the closest approximation to upstream NFREQ=5.
-    let nfreq = o.p.len();
+    // upstream scans the primary slots below build-time NFREQ=5. Extended
+    // spill slots retain colliding codes but are not fallback candidates.
+    let nfreq = mrtk_io::sig::NFREQ;
     if correction == 6 && matches!(sys, NavSys::Gal | NavSys::Sbs) && nfreq >= 3 {
         return 2;
     }

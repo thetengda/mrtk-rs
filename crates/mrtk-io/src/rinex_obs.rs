@@ -1,13 +1,11 @@
 //! RINEX 3 observation file reading.
 //! fidelity: src/data/mrtk_rinex.c decode_obsh/decode_obsdata semantics (blank=0.0, LLI bit0=slip)
 
-use crate::sig::{satno, NFREQ};
+use crate::sig::{satno, NEXOBS, NFREQ};
 
 /// observation storage slots — the upstream b9bf build uses NFREQ=5 primary
-/// slots plus NEXOBS=5 spill slots. This port currently keeps only three
-/// primary slots plus one spill slot, reproducing the proven L6 slip-carry
-/// outcome but not the full upstream width.
-pub const NOBSSLOT: usize = NFREQ + 1;
+/// slots plus NEXOBS=5 spill slots.
+pub const NOBSSLOT: usize = NFREQ + NEXOBS;
 use crate::NavSys;
 use mrtk_core::time::{epoch2time, Gtime};
 use mrtk_core::MrtkError;
@@ -140,10 +138,11 @@ fn sys_bits(sys: NavSys) -> u32 {
 }
 
 /// fidelity: rinex.c set_index — every header type gets its band slot from
-/// code2freq_idx under the default plan and its priority from getcodepri; for each
-/// storage slot the highest-priority type wins and all types sharing its code are
-/// read into that slot, losers keep pos -1. upstream phase-shift options are not
-/// part of this port (no -xLnn=shift config path exists yet).
+/// code2freq_idx under the default plan and its priority from getcodepri. Each
+/// primary slot keeps the highest-priority type and all types sharing its code;
+/// distinct losing codes then spill into the extended slots in header order.
+/// upstream phase-shift options are not part of this port (no -xLnn=shift
+/// config path exists yet).
 fn assign_slots(
     sys: NavSys,
     types: &[String],
@@ -168,7 +167,7 @@ fn assign_slots(
         idx[i] = code2freq_idx(bits, code[i], plan);
         pri[i] = getcodepri(bits, code[i], opt, plan);
     }
-    for slot in 0..NOBSSLOT as i32 {
+    for slot in 0..NFREQ as i32 {
         let mut k: i32 = -1;
         for j in 0..n {
             if idx[j] == slot && pri[j] != 0 && (k < 0 || pri[j] > pri[k as usize]) {
@@ -181,6 +180,23 @@ fn assign_slots(
         for j in 0..n {
             if code[j] == code[k as usize] {
                 pos[j] = slot;
+            }
+        }
+    }
+    for ext in 0..NEXOBS {
+        let mut first = n;
+        for j in 0..n {
+            if code[j] != 0 && pri[j] != 0 && pos[j] < 0 {
+                first = j;
+                break;
+            }
+        }
+        if first >= n {
+            break;
+        }
+        for k in 0..n {
+            if code[k] == code[first] {
+                pos[k] = (NFREQ + ext) as i32;
             }
         }
     }
@@ -485,6 +501,88 @@ mod tests {
         assert_eq!(obs[0].sat, 1);
         assert_eq!(obs[1].sat, 3);
         assert!(obs[2].time.timediff(&obs[0].time) > 29.0);
+    }
+
+    #[test]
+    fn colliding_codes_use_upstream_primary_and_extended_slots() {
+        /* upstream b9bf readrnx oracle compiled with NFREQ=5,NEXOBS=5 on the
+        development host: slot0=C1C, slot1=L2W, slot2=L5Q; losing distinct
+        codes spill in header order to slots5..9 (C1W,C1L,C2L,C2C,C5X). */
+        let mut types = Vec::new();
+        for suffix in ["1C", "1W", "1L", "2W", "2L", "2C", "5Q", "5X"] {
+            for kind in ['C', 'L', 'D', 'S'] {
+                types.push(format!("{kind}{suffix}"));
+            }
+        }
+        let chunks: Vec<_> = types.chunks(13).collect();
+        let mut file = String::from(
+            "     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE\n",
+        );
+        let first = format!("G  {:3}", types.len());
+        file.push_str(&format!(
+            "{:<60}SYS / # / OBS TYPES\n",
+            chunks[0].iter().fold(first, |mut acc, t| {
+                acc.push(' ');
+                acc.push_str(&format!("{t:<3}"));
+                acc
+            })
+        ));
+        for chunk in &chunks[1..] {
+            file.push_str(&format!(
+                "{:<60}SYS / # / OBS TYPES\n",
+                chunk.iter().fold(String::from("      "), |mut acc, t| {
+                    acc.push(' ');
+                    acc.push_str(&format!("{t:<3}"));
+                    acc
+                })
+            ));
+        }
+        file.push_str(&format!("{:60}END OF HEADER\n", ""));
+        file.push_str("> 2024 01 02 00 00  0.0000000  0  1\n");
+        let mut record = String::from("G01");
+        for (i, t) in types.iter().enumerate() {
+            let value = match t.as_bytes()[0] {
+                b'C' => 20_000_000.0 + i as f64,
+                b'L' => 100_000.0 + i as f64,
+                b'D' => -100.0 - i as f64,
+                _ => 40.0 + i as f64 / 100.0,
+            };
+            record.push_str(&format!("{value:14.3}  "));
+        }
+        record.push('\n');
+        file.push_str(&record);
+        let obs = read_rinex_obs_str(&file).unwrap();
+        assert_eq!(obs.len(), 1);
+        assert_eq!(obs[0].p.get(5).copied(), Some(20_000_004.0));
+        assert_eq!(obs[0].p.get(6).copied(), Some(20_000_008.0));
+        assert_eq!(obs[0].p.get(7).copied(), Some(20_000_016.0));
+        assert_eq!(obs[0].p.get(8).copied(), Some(20_000_020.0));
+        assert_eq!(obs[0].p.get(9).copied(), Some(20_000_028.0));
+        assert_eq!(obs[0].p[0], 20_000_000.0);
+        assert_eq!(obs[0].l[0], 100_001.0);
+        assert_eq!(obs[0].d[0], -102.0f32 as f64);
+        assert_eq!(obs[0].snr[0], 40.030);
+        assert_eq!(obs[0].p[1], 20_000_012.0);
+        assert_eq!(obs[0].l[1], 100_013.0);
+        assert_eq!(obs[0].p[2], 20_000_024.0);
+        assert_eq!(obs[0].l[2], 100_025.0);
+        let packed = |s: &str| {
+            let b = s.as_bytes();
+            ((b[0] as u16) << 8) | b[1] as u16
+        };
+        assert_eq!(obs[0].code[0], packed("1C"));
+        assert_eq!(obs[0].code[1], packed("2W"));
+        assert_eq!(obs[0].code[2], packed("5Q"));
+        assert_eq!(obs[0].code[3], 0);
+        assert_eq!(obs[0].code[4], 0);
+        assert_eq!(obs[0].code[5], packed("1W"));
+        assert_eq!(obs[0].code[6], packed("1L"));
+        assert_eq!(obs[0].code[7], packed("2L"));
+        assert_eq!(obs[0].code[8], packed("2C"));
+        assert_eq!(obs[0].code[9], packed("5X"));
+        assert_eq!(obs[0].snr[5], 40.070);
+        assert_eq!(obs[0].snr[9], 40.310);
+        assert_eq!(obs[0].d[9], -130.0f32 as f64);
     }
 
     #[test]

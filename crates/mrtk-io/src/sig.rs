@@ -3,7 +3,8 @@
 
 use crate::NavSys;
 
-pub const NFREQ: usize = 3;
+pub const NFREQ: usize = 5;
+pub const NEXOBS: usize = 5;
 
 // upstream PRN bounds (mrtk_foundation.h, multi-GNSS enabled build)
 pub const MINPRNGPS: i32 = 1;

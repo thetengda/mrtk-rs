@@ -18,7 +18,7 @@ use std::path::Path;
 
 fn default_layout_gps(o: &RinexObs) -> ([f64; 3], [f64; 3], [f64; 3], [u8; 3]) {
     let (mut p, mut l, mut d, mut lli) = ([0.0; 3], [0.0; 3], [0.0; 3], [0u8; 3]);
-    for slot in 0..o.code.len() {
+    for slot in 0..mrtk_io::sig::NFREQ {
         let packed = o.code[slot];
         if packed == 0 {
             continue;

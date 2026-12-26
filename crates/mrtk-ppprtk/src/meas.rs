@@ -1744,7 +1744,7 @@ mod tests {
                 sat: o.sat,
                 ..Default::default()
             };
-            for slot in 0..o.code.len() {
+            for slot in 0..mrtk_io::sig::NFREQ {
                 let packed = o.code[slot];
                 if packed == 0 {
                     continue;

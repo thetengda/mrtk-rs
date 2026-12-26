@@ -5,6 +5,7 @@ use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_core::linalg::Mat;
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_obs::{Obs, NOBSSLOT};
+use mrtk_io::sig::NFREQ as RINEX_NFREQ;
 use mrtk_models::atmos::tropmodel;
 use mrtk_nav::satpos::NavSys;
 
@@ -775,9 +776,8 @@ fn corrected_measurement(
 
 /// Corrected iono-free phase/code pair. fidelity: corr_meas tail — slot 0 is
 /// paired with slot 1, and IGS-product PPP falls back to the first populated
-/// higher slot when the nominal second band is absent (#135). Rust observation
-/// rows currently retain NOBSSLOT=4 slots rather than upstream's compiled
-/// NFREQ=5, so the fifth-slot fallback remains a documented width gap.
+/// higher primary slot when the nominal second band is absent (#135). Extended
+/// spill slots retain colliding codes but are not fallback candidates.
 fn iflc_corrected_pair(
     ppp: &Ppp,
     sys: NavSys,
@@ -792,7 +792,7 @@ fn iflc_corrected_pair(
     let mut pcorr = [0.0; NOBSSLOT];
     let mut freq = [0.0; NOBSSLOT];
     let mut valid = [false; NOBSSLOT];
-    for f in 0..NOBSSLOT {
+    for f in 0..RINEX_NFREQ {
         freq[f] = freq_of_obs(ppp, sys, sat, o, f);
         if freq[f] == 0.0 {
             continue;
@@ -807,12 +807,9 @@ fn iflc_corrected_pair(
     }
     let mut pair = 1usize;
     if !valid[pair] && ppp.opt.correction == crate::ssr_meas::CORR_IGS {
-        // upstream scans slots below its build-time NFREQ=5. Rust's RINEX
-        // observation representation is narrower (three primary slots plus one
-        // spill slot), so scan the available representation as the current
-        // structural approximation; the missing fourth primary slot remains a
-        // documented width gap.
-        for f in 2..NOBSSLOT {
+        // upstream scans primary slots below its build-time NFREQ=5; extended
+        // spill slots are retention-only for this pairing path.
+        for f in 2..RINEX_NFREQ {
             if valid[f] {
                 pair = f;
                 break;
@@ -2913,6 +2910,38 @@ mod tests {
     }
 
     #[test]
+    fn iflc_pair_fallback_uses_only_primary_slots() {
+        /* upstream corr_meas scans the primary storage slots j<NFREQ for the
+        IFLC fallback. Codes spilled into NFREQ..NFREQ+NEXOBS by RINEX priority
+        competition are retention-only for this pairing path, not fallback
+        candidates. */
+        let mut opt = PppOptions::default();
+        opt.ionoopt = IONOOPT_IFLC;
+        opt.correction = crate::ssr_meas::CORR_IGS;
+        let ppp = Ppp::new(opt);
+        let mut o = Obs::default();
+        o.sat = 1;
+        o.code[0] = packed_code("1C");
+        o.code[5] = packed_code("1W");
+        o.l[0] = 100_000_000.0;
+        o.p[0] = 20_000_000.0;
+        o.l[5] = 101_000_000.0;
+        o.p[5] = 20_100_000.0;
+        let ant = [0.0; NOBSSLOT];
+        assert!(
+            iflc_corrected_pair(&ppp, NavSys::Gps, 1, &o, 1.0, &ant, None, 0.0).is_none(),
+            "extended slot 5 must not be an IFLC fallback candidate"
+        );
+
+        o.code[4] = packed_code("5X");
+        o.l[4] = 102_000_000.0;
+        o.p[4] = 20_200_000.0;
+        let (_, _, pair) = iflc_corrected_pair(&ppp, NavSys::Gps, 1, &o, 1.0, &ant, None, 0.0)
+            .expect("primary slot 4 is inside the upstream NFREQ=5 scan");
+        assert_eq!(pair, 4);
+    }
+
+    #[test]
     fn ssr_phase_bias_discontinuity_sets_epoch_slip_test() {
         let mut opt = PppOptions::default();
         opt.sateph = 3;
@@ -3424,11 +3453,33 @@ mod tests {
         o.sat = sat;
         o.code[0] = packed_code("1C");
         o.code[1] = packed_code("2W");
-        o.p = [22_000_000.0, 22_000_100.0, 0.0, 0.0];
+        o.p = [
+            22_000_000.0,
+            22_000_100.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
         let sys = mrtk_nav::satpos::satsys(sat).0;
         let f0 = freq_of_obs(&ppp, sys, sat, &o, 0);
         let f1 = freq_of_obs(&ppp, sys, sat, &o, 1);
-        o.l = [o.p[0] * f0 / CLIGHT, o.p[1] * f1 / CLIGHT, 0.0, 0.0];
+        o.l = [
+            o.p[0] * f0 / CLIGHT,
+            o.p[1] * f1 / CLIGHT,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
         ppp.ssat[(sat - 1) as usize].slip[0] = 1;
         udiono(
             &mut ppp,
@@ -3767,13 +3818,30 @@ mod tests {
         o1.sat = sat;
         o1.code[0] = packed_code("1C");
         o1.code[1] = packed_code("2W");
-        o1.p = [22_000_000.0, 22_000_000.0, 0.0, 0.0];
+        o1.p = [
+            22_000_000.0,
+            22_000_000.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
         let sys = mrtk_nav::satpos::satsys(sat).0;
         let f0 = freq_of_obs(&ppp, sys, sat, &o1, 0);
         let f1 = freq_of_obs(&ppp, sys, sat, &o1, 1);
         o1.l = [
             (o1.p[0] + 5.0) * f0 / CLIGHT,
             (o1.p[1] + 5.0) * f1 / CLIGHT,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
             0.0,
             0.0,
         ];
@@ -3811,13 +3879,30 @@ mod tests {
         o.sat = sat;
         o.code[0] = packed_code("1C");
         o.code[1] = packed_code("2X");
-        o.p = [22_000_000.0, 22_000_000.0, 0.0, 0.0];
+        o.p = [
+            22_000_000.0,
+            22_000_000.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
         let sys = mrtk_nav::satpos::satsys(sat).0;
         let f0 = freq_of_obs(&ppp, sys, sat, &o, 0);
         let f1 = freq_of_obs(&ppp, sys, sat, &o, 1);
         o.l = [
             (o.p[0] + 5.0) * f0 / CLIGHT,
             (o.p[1] + 5.0) * f1 / CLIGHT,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
             0.0,
             0.0,
         ];
@@ -3963,8 +4048,30 @@ mod tests {
         o.sat = 1;
         o.code[0] = packed_code("1C");
         o.code[1] = packed_code("2W");
-        o.p = [22_000_000.0, 22_000_100.0, 0.0, 0.0];
-        o.l = [115_000_000.0, 90_000_000.0, 0.0, 0.0];
+        o.p = [
+            22_000_000.0,
+            22_000_100.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
+        o.l = [
+            115_000_000.0,
+            90_000_000.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
 
         udbias(&mut ppp, &[&o], &[1], None);
 
@@ -3986,8 +4093,30 @@ mod tests {
         o1.sat = 1;
         o1.code[0] = packed_code("1C");
         o1.code[1] = packed_code("2W");
-        o1.p = [22_000_000.0, 22_000_100.0, 0.0, 0.0];
-        o1.l = [115_000_000.0, 90_000_000.0, 0.0, 0.0];
+        o1.p = [
+            22_000_000.0,
+            22_000_100.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
+        o1.l = [
+            115_000_000.0,
+            90_000_000.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
         let mut o2 = o1;
         o2.time = time.timeadd(1.0);
         /* raise the L1 geometric-free combination by 0.10 m: below the
