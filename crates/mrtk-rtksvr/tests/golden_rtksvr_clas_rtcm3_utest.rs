@@ -278,6 +278,7 @@ fn spawn_lane_process(out: &Path) -> std::process::Child {
     std::process::Command::new(std::env::current_exe().unwrap())
         .arg("clas_rtcm3_fullhour_lane_child")
         .arg("--exact")
+        .arg("--ignored")
         .arg("--nocapture")
         .env("MRTK_CLAS239_RTCM3_OUT", out)
         .spawn()
@@ -286,9 +287,9 @@ fn spawn_lane_process(out: &Path) -> std::process::Child {
 
 /// Child process entry point. upstream runs rtkrcv in a separate process; that
 /// separation matters because timeget/timeset is intentionally process-global
-/// and non-reentrant. Without the environment variable this is a cheap no-op
-/// compile guard in normal workspace runs.
+/// and non-reentrant. The parent matrix spawns this exact ignored test in a child process.
 #[test]
+#[ignore = "child-process lane entry; spawned explicitly by the ignored parent matrix"]
 fn clas_rtcm3_fullhour_lane_child() {
     let Ok(out) = std::env::var("MRTK_CLAS239_RTCM3_OUT") else {
         return;

@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## 测试 silent-pass 盲区收口（12-25——task248落地）
+- upstream/质量基线：外部数据或fixture缺失时不能让oracle测试静默成功；full-hour rtksvr child-process lane必须只在父matrix注入环境变量后运行，普通workspace run不能误当有效重车道。
+- 缺口：多处测试在数据缺失时`return`并计数为pass；rtksvr child入口在普通run中也以no-op pass出现，污染测试计数。
+- 实现内容：bundled corpus缺失改为panic；显式ignored external-data测试在缺少`MRTK_TEST_DATA`/fixture时明确失败；`real_clk_and_osb_parse`不再因CLK/OSB缺失而零断言通过；4个rtksvr child入口改为`#[ignore]`且父process spawn显式传`--ignored`。
+- 证据：repogrep后无剩余`test data ... skipping`或`if !exists return`形态；workspace default run为199 suites / 744 passed / 0 failed / 33 ignored。
+- 边界：child入口在缺少环境变量时仍no-op，这是防止`cargo test -- --ignored`把进程全局time lane误跑在父进程内的harness保护，不算数据缺失silent-pass；env-probe/behavior-gate注册与分类仍是工程债。
+- 验证：`cargo test --workspace` PASS（744/0/33 ignored）；`cargo clippy --workspace --all-targets -- -D warnings` PASS；fmt/diff check PASS。
+
+
 ## PMODE_MOVEB moving-base per-epoch base estimation（12-25——task247落地）
 - upstream 语义/基线：`develop @ b9bf8206` `rtkpos`在moving-base mode下每个历元用`pntpos`独立估计base position/velocity，`age=timediff(rover sol.time,base sol.time)`超过`TTOL_MOVEB=0.05s`则拒绝该历元，并用`rb += vel*age`把时间同步到rover解算时刻；moving-base输出不写fixed `% ref pos` header。
 - 缺口：Rust仍把base当固定坐标处理；`refpos=POSOPT_POS/rb=0`时整段无输出。

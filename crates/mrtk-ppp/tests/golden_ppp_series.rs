@@ -10,10 +10,10 @@ use std::process::Command;
 #[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn golden_ppp_series_alignment() {
-    if !std::path::Path::new("/home/ubuntu/pppwork/ECJ02_26050100_01H.obs").exists() {
-        eprintln!("test data absent — skipping");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/home/ubuntu/pppwork/ECJ02_26050100_01H.obs").exists(),
+        "external PPP dataset missing"
+    );
     let out = Command::new("cargo")
         .args(["run", "-q", "-p", "mrtk-ppp", "--example", "pppseries"])
         .env_remove("PPP_DEBUG")

@@ -16,10 +16,11 @@ use std::path::Path;
 fn golden_multignss_spp() {
     let dir = std::env::var("MRTK_TEST_DATA").unwrap_or_else(|_| "/home/ubuntu/pppwork".into());
     let obsf = Path::new(&dir).join("ECJ02_26050100_01H.obs");
-    if !obsf.exists() {
-        eprintln!("test data absent — skipping");
-        return;
-    }
+    assert!(
+        obsf.exists(),
+        "external multi-GNSS dataset missing: {}",
+        obsf.display()
+    );
     let nav = read_rinex_nav(&Path::new(&dir).join("BRDM00DLR_S_20261210000_01D_MN.rnx")).unwrap();
     let obs = read_rinex_obs(&obsf).unwrap();
     let mut epochs: BTreeMap<(i64, i64), Vec<SppObs>> = BTreeMap::new();

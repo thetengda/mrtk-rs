@@ -12,11 +12,13 @@ fn data_dir() -> Option<String> {
 #[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn real_brdm_nav_parses() {
-    let Some(dir) = data_dir() else { return };
+    let dir = data_dir().expect("MRTK_TEST_DATA must be set for ignored real-data tests");
     let path = Path::new(&dir).join("BRDM00DLR_S_20261210000_01D_MN.rnx");
-    if !path.exists() {
-        return;
-    }
+    assert!(
+        path.exists(),
+        "required real-data file missing: {}",
+        path.display()
+    );
     let nav = read_rinex_nav(&path).unwrap();
     assert!(nav.eph.len() > 100, "eph count {}", nav.eph.len());
     let e = &nav.eph[0];
@@ -27,11 +29,13 @@ fn real_brdm_nav_parses() {
 #[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn real_ecj02_obs_parses() {
-    let Some(dir) = data_dir() else { return };
+    let dir = data_dir().expect("MRTK_TEST_DATA must be set for ignored real-data tests");
     let path = Path::new(&dir).join("ECJ02_26050100_01H.obs");
-    if !path.exists() {
-        return;
-    }
+    assert!(
+        path.exists(),
+        "required real-data file missing: {}",
+        path.display()
+    );
     let obs = read_rinex_obs(&path).unwrap();
     assert!(obs.len() > 100, "obs count {}", obs.len());
     let valid_p = obs.iter().filter(|o| o.p[0] > 1e7 && o.p[0] < 4e7).count();
@@ -41,11 +45,13 @@ fn real_ecj02_obs_parses() {
 #[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn real_sp3_parses() {
-    let Some(dir) = data_dir() else { return };
+    let dir = data_dir().expect("MRTK_TEST_DATA must be set for ignored real-data tests");
     let path = Path::new(&dir).join("COD0MGXFIN_20261210000_01D_05M_ORB.SP3");
-    if !path.exists() {
-        return;
-    }
+    assert!(
+        path.exists(),
+        "required real-data file missing: {}",
+        path.display()
+    );
     let v = mrtk_io::sp3::read_sp3(&path).unwrap();
     assert!(v.len() > 1000, "sp3 records {}", v.len());
     let valid_clk = v.iter().filter(|p| p.clock.is_some()).count();
@@ -59,17 +65,23 @@ fn real_sp3_parses() {
 #[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn real_clk_and_osb_parse() {
-    let Some(dir) = data_dir() else { return };
+    let dir = data_dir().expect("MRTK_TEST_DATA must be set for ignored real-data tests");
     let clk_path = Path::new(&dir).join("COD0MGXFIN_20261210000_01D_30S_CLK.CLK");
-    if clk_path.exists() {
-        let v = mrtk_io::clk::read_clk(&clk_path).unwrap();
-        assert!(v.len() > 1000, "clk records {}", v.len());
-        assert!(v.iter().all(|c| c.clock.abs() < 1.0), "clock seconds sane");
-    }
+    assert!(
+        clk_path.exists(),
+        "required CLK file missing: {}",
+        clk_path.display()
+    );
+    let v = mrtk_io::clk::read_clk(&clk_path).unwrap();
+    assert!(v.len() > 1000, "clk records {}", v.len());
+    assert!(v.iter().all(|c| c.clock.abs() < 1.0), "clock seconds sane");
     let bia_path = Path::new(&dir).join("COD0MGXFIN_20261210000_01D_01D_OSB.BIA");
-    if bia_path.exists() {
-        let v = mrtk_io::bias_sinex::read_bias_sinex(&bia_path).unwrap();
-        assert!(v.len() > 50, "osb records {}", v.len());
-        assert!(v.iter().all(|b| b.bias.abs() < 100.0), "bias ns sane");
-    }
+    assert!(
+        bia_path.exists(),
+        "required OSB file missing: {}",
+        bia_path.display()
+    );
+    let v = mrtk_io::bias_sinex::read_bias_sinex(&bia_path).unwrap();
+    assert!(v.len() > 50, "osb records {}", v.len());
+    assert!(v.iter().all(|b| b.bias.abs() < 100.0), "bias ns sane");
 }

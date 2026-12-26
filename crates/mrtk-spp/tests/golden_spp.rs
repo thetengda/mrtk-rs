@@ -12,9 +12,8 @@ use std::path::Path;
 #[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn compare_first_epoch_vs_c_reference() {
-    let Ok(dir) = std::env::var("MRTK_TEST_DATA") else {
-        return;
-    };
+    let dir = std::env::var("MRTK_TEST_DATA")
+        .expect("MRTK_TEST_DATA must be set for ignored real-data tests");
     let nav = read_rinex_nav(&Path::new(&dir).join("BRDM00DLR_S_20261210000_01D_MN.rnx")).unwrap();
     let obs = read_rinex_obs(&Path::new(&dir).join("ECJ02_26050100_01H.obs")).unwrap();
 

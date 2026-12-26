@@ -236,6 +236,7 @@ fn spawn_lane_process(out: &Path) -> std::process::Child {
     std::process::Command::new(std::env::current_exe().unwrap())
         .arg("clas239_sf1gap_lane_child")
         .arg("--exact")
+        .arg("--ignored")
         .arg("--nocapture")
         .env("MRTK_CLAS239_SF1GAP_OUT", out)
         .spawn()
@@ -243,6 +244,7 @@ fn spawn_lane_process(out: &Path) -> std::process::Child {
 }
 
 #[test]
+#[ignore = "child-process lane entry; spawned explicitly by the ignored parent matrix"]
 fn clas239_sf1gap_lane_child() {
     let Ok(out) = std::env::var("MRTK_CLAS239_SF1GAP_OUT") else {
         return;

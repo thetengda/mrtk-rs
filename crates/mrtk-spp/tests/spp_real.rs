@@ -12,14 +12,14 @@ use std::path::Path;
 #[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn spp_first_epochs_real() {
-    let Ok(dir) = std::env::var("MRTK_TEST_DATA") else {
-        return;
-    };
+    let dir = std::env::var("MRTK_TEST_DATA")
+        .expect("MRTK_TEST_DATA must be set for ignored real-data tests");
     let obs_path = Path::new(&dir).join("ECJ02_26050100_01H.obs");
     let nav_path = Path::new(&dir).join("BRDM00DLR_S_20261210000_01D_MN.rnx");
-    if !obs_path.exists() || !nav_path.exists() {
-        return;
-    }
+    assert!(
+        obs_path.exists() && nav_path.exists(),
+        "required SPP real-data inputs missing"
+    );
     let nav = read_rinex_nav(&nav_path).unwrap();
     let obs = read_rinex_obs(&obs_path).unwrap();
     assert!(!obs.is_empty());

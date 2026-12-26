@@ -6,13 +6,7 @@ use mrtk_clas::dispatch::{decode_available, ChannelState};
 #[test]
 fn real_l6_decodes_messages() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/2019239Q.l6");
-    let data = match std::fs::read(path) {
-        Ok(d) => d,
-        Err(_) => {
-            eprintln!("test data not present — skipping");
-            return;
-        }
-    };
+    let data = std::fs::read(path).expect("bundled CLAS L6 corpus missing");
     let mut ch = ChannelState::default();
     // load the real grid definition for trop/stec network decodes
     let gdef_path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/clas_grid.def");

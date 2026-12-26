@@ -48,14 +48,11 @@ fn parse_reference(path: &Path) -> BTreeMap<i64, (f64, f64, f64)> {
 #[ignore = "requires external IGS dataset; set MRTK_TEST_DATA and run cargo test -- --ignored"]
 #[test]
 fn spp_series_within_tolerance_of_c_reference() {
-    let Ok(dir) = std::env::var("MRTK_TEST_DATA") else {
-        return;
-    };
+    let dir = std::env::var("MRTK_TEST_DATA")
+        .expect("MRTK_TEST_DATA must be set for ignored real-data tests");
     let reffile =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/spp_reference_c.pos");
-    if !reffile.exists() {
-        return;
-    }
+    assert!(reffile.exists(), "SPP C reference fixture missing");
     let refr = parse_reference(&reffile);
     assert!(!refr.is_empty(), "reference fixture empty");
 

@@ -270,6 +270,7 @@ fn spawn_lane_process(merge: bool, out: &Path) -> std::process::Child {
     std::process::Command::new(std::env::current_exe().unwrap())
         .arg("clas2ch_fullhour_lane_child")
         .arg("--exact")
+        .arg("--ignored")
         .arg("--nocapture")
         .env("MRTK_CLAS2CH_FULL_MERGE", if merge { "1" } else { "0" })
         .env("MRTK_CLAS2CH_FULL_OUT", out)
@@ -280,8 +281,9 @@ fn spawn_lane_process(merge: bool, out: &Path) -> std::process::Child {
 /// Child process entry point. upstream runs each rtkrcv lane in a separate
 /// process; that separation matters because timeget/timeset is intentionally
 /// process-global and non-reentrant. In normal workspace runs the environment
-/// variables are absent, so this is a cheap no-op compile/parallelism guard.
+/// variables select the child output lane.
 #[test]
+#[ignore = "child-process lane entry; spawned explicitly by the ignored parent matrix"]
 fn clas2ch_fullhour_lane_child() {
     let Ok(merge) = std::env::var("MRTK_CLAS2CH_FULL_MERGE") else {
         return;

@@ -22,10 +22,7 @@ fn data_dir() -> Option<std::path::PathBuf> {
 
 #[test]
 fn golden_rtk_series() {
-    let Some(dir) = data_dir() else {
-        eprintln!("skip: rtk test data not present");
-        return;
-    };
+    let dir = data_dir().expect("bundled RTK RINEX3 data missing");
     let rover = read_rinex2_obs(&dir.join("07590920.05o")).unwrap();
     let base = read_rinex2_obs(&dir.join("30400920.05o")).unwrap();
     let nav = read_rinex2_nav(&dir.join("07590920.05n")).unwrap();
