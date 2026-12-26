@@ -933,6 +933,34 @@ fn postpos_moving_base_estimates_base_position_each_epoch() {
 }
 
 #[test]
+fn postpos_creates_missing_output_directories() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_createdir_{}", std::process::id()));
+    let nested = dir.join("missing").join("deep");
+    let out = nested.join("out.pos");
+    let rov = format!("{}/07590920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &PrcOpt::default(),
+        &Default::default(),
+        &[rov.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    assert!(
+        out.exists(),
+        "upstream createdir recursively creates output parents"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn postpos_output_time_keywords_split_solution_units() {
     let src = rinex_dir();
     let dir = std::env::temp_dir().join(format!("mrtk_post_outsplit_{}", std::process::id()));

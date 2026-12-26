@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## postpos output directory creation（12-25——task249落地）
+- upstream 语义/基线：`develop @ b9bf8206` `outhead`在写solution header前调用`createdir(outfile)`，递归创建输出父目录；append-only `openfile`不创建目录，因此first-empty-unit无header lane仍保留上游失败/append差异边界。
+- 缺口：Rust直接`fs::write/OpenOptions::append`，嵌套输出目录不存在时整段`stat=-1`。
+- 实现内容：仅在写header路径分支递归创建parent目录，保持append-only路径不额外创建的上游差异。
+- 证据：TDD红证据：nested missing output path返回非0/断言失败；现`postpos_creates_missing_output_directories`通过。
+- 边界：stdout output mode与`.trace/.stat` per-unit file management仍未闭合。
+- 验证：`cargo test -p mrtk-post` PASS（20/20 status tests）；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## 测试 silent-pass 盲区收口（12-25——task248落地）
 - upstream/质量基线：外部数据或fixture缺失时不能让oracle测试静默成功；full-hour rtksvr child-process lane必须只在父matrix注入环境变量后运行，普通workspace run不能误当有效重车道。
 - 缺口：多处测试在数据缺失时`return`并计数为pass；rtksvr child入口在普通run中也以no-op pass出现，污染测试计数。

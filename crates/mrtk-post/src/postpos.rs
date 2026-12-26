@@ -2335,8 +2335,17 @@ pub fn postpos_with_solopt(
     // reach this stage; units with input but no epochs still create/append the
     // output file even when it remains empty.
     for (path, write_header, header, sols) in unit_outputs {
-        if write_header && std::fs::write(&path, header).is_err() {
-            return -1;
+        if write_header {
+            // fidelity: outhead calls upstream createdir before fopen(...,"wb"),
+            // recursively creating output parents; append-only openfile does not.
+            if let Some(parent) = Path::new(&path).parent() {
+                if !parent.as_os_str().is_empty() && std::fs::create_dir_all(parent).is_err() {
+                    return -1;
+                }
+            }
+            if std::fs::write(&path, header).is_err() {
+                return -1;
+            }
         }
         let mut body = String::new();
         for sol in &sols {
