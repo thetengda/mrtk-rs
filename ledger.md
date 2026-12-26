@@ -1,5 +1,15 @@
 # mrtk-rs execution ledger
 
+## postpos rover/base keyword session continuation closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos`在每个time unit内由`execses_b`/`execses_r`按literal-space-separated rover/base id lists逐session执行；一个session无法运行返回error但后续sessions仍执行，最终由`sesstat`保留error。upstream `t_postpos_status`对每个error case也要求最终output中仍有good-session solutions。
+- 缺口：Rust `postpos`没有rover/base keyword session loop，把`"XXXX 0759"`整体交给path replacement；missing first rover/base后直接停止，未执行后续valid session，因此error case output为空。
+- 实现内容：`postpos`新增upstream-shaped nested base-outer/rover-inner keyword session loops；literal space split、empty tokens skipped、无对应`%r/%b` input keyword时保持单plain session；multi-unit output header flag按upstream在rover/base substitution前判定。
+- upstream bug/quirk oracle：用b9bf C harness生成两个valid rover copies实测，`%r` input+rover list`"0759 XXXX"`且output path不含`%r`时最终只有120 rows而不是240 rows——每个successful session都会用`fopen(...,"wb")`重写header，后者覆盖前者；keyed output则每个rover各120 rows。这与postpos注释“all multiple session analyses are output to a single output file”的直观追加理解不一致，属于upstream实际行为quirk；Rust现按实际行为复现并记录。
+- red evidence：先把upstream unconditional `nsol>0`断言加入`golden_postpos_status`，真实失败：`rovers, first without data: no solutions in status_r1_0759.pos`。
+- green evidence：`golden_postpos_status` 1/1 PASS；新增two-valid-rover upstream-quirk regression PASS（unkeyed最终120 rows、keyed两文件各120 rows）；`cargo test -p mrtk-post`全suite 0 failed。
+- boundary：abort/checkbrk交互仍未建模；readpreceph跨session缓存时机、MAXINFILE/index truncation、以及keyword+wildcard组合的全部路径扩展顺序尚未逐断言闭合。unkeyed-output overwrite是按upstream实测行为复现的quirk，不是文档意义上的理想语义。
+- 验证：完整workspace 225 suites/836 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## RTK consumed-SPP `ssat.vs/snr` seed closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `rtkpos`在`relpos`前强制执行`pntpos` seed；`pntpos`先清全部`ssat.vs/azel/snr[0]`（并清`resp[0]/resc[0]`），再对每个input observation写`azel`与primary `snr[0]`，仅对estpos valid row写`vs=1`与SPP `resp[0]`。`relpos`自身只额外清`snr[1..]`。
 - 缺口：Rust `RtkSppSeed`只携带position/velocity/az/el；`Ssat`没有`vs`，primary SNR seed语义缺失，前一刀还把standalone `relpos`的`snr[0]`保留quirk误当成完整upstream `pntpos→relpos`链行为。

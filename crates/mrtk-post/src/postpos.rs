@@ -2543,6 +2543,17 @@ pub fn postpos(
     )
 }
 
+/// Rover/base keyword session ids. fidelity: upstream execses_r/execses_b split
+/// only literal spaces, skip empty tokens, and run one plain session when the
+/// corresponding keyword is absent from the input paths.
+fn keyword_session_keys<'a>(infile: &[&str], keyword: &str, ids: &'a str) -> Vec<&'a str> {
+    if infile.iter().any(|path| path.contains(keyword)) {
+        ids.split(' ').filter(|id| !id.is_empty()).collect()
+    } else {
+        vec![""]
+    }
+}
+
 /// fidelity: postpos — returns 0 on success, <0 on error. This is the full
 /// Rust equivalent of the upstream signature, with solopt_t explicit.
 #[allow(clippy::too_many_arguments)]
@@ -2670,138 +2681,159 @@ pub fn postpos_with_solopt(
         if !unbounded && ue.timediff(&us) < 0.0 {
             continue;
         }
-        let input_time = us;
-        let (unit_out_path, unit_out_rep) = reppath_time(outfile, us, rov, base);
+        // fidelity: postpos determines the multi-unit header flag before rover/base
+        // keyword substitution; a `%r`/`%b`-only output therefore still counts as a
+        // repeated output path across time units.
+        let (_, unit_out_rep) = reppath_time(outfile, us, "", "");
         if unit_out_rep == 0 && i > 0 {
             output_header_flag = false;
         }
         let write_unit_header = output_header_flag;
-        let Some(inputs) = read_inputs_span(infile, us, ue, rov, base, &popt.rnxopt, &popt.sigplan)
-            .map(|inp| prepare_inputs(inp, input_time, rov, base, popt, fopt))
-        else {
-            any_err = true;
-            continue;
-        };
-        // fidelity: readobsnav applies ts/te/ti while reading. A unit whose
-        // files exist but contribute no in-window observations fails that unit
-        // before outhead, while later units still execute and append output.
-        if !inputs.obs.iter().any(|o| screent_input(o.time, us, ue, ti)) {
-            any_err = true;
-            continue;
-        }
-        if !snr_warned {
-            warn_snrmask_no_cn0(&inputs.obs, popt);
-            snr_warned = true;
-        }
-        let obs = &inputs.obs;
-        let nav = &inputs.nav;
-        if std::env::var("POSTDBG").is_ok() {
-            eprintln!(
-                "dbg: mode={} l6e={:?} nobs={}",
-                popt.mode,
-                inputs.l6e_file.is_some(),
-                inputs.obs.len()
-            );
-        }
-        let unit_base_pos = if popt.mode != 0 && !(6..=8).contains(&popt.mode) {
-            /* fidelity: antpos failure is fatal only for the upstream fixed-base
-            modes (dgps/kinematic/static and VRS). Moving-base and PMODE_FIXED do
-            not invoke base antpos upstream; they retain the legacy zero fallback
-            here until their engine-level semantics are oracle-covered. */
-            let validate_base = (1..=3).contains(&popt.mode) || popt.mode == 12;
-            match select_base_pos(
-                &inputs, infile, input_time, ue, ti, rov, base, seed, popt, fopt,
-            ) {
-                Ok(pos) => Some(pos),
-                Err(msg) if validate_base => {
-                    eprintln!("{msg}");
+        let rover_keys = keyword_session_keys(infile, "%r", rov);
+        let base_keys = keyword_session_keys(infile, "%b", base);
+        for base_key in base_keys.iter().copied() {
+            for rover_key in rover_keys.iter().copied() {
+                let input_time = us;
+                let (unit_out_path, _) = reppath_time(outfile, us, rover_key, base_key);
+                let Some(inputs) = read_inputs_span(
+                    infile,
+                    us,
+                    ue,
+                    rover_key,
+                    base_key,
+                    &popt.rnxopt,
+                    &popt.sigplan,
+                )
+                .map(|inp| prepare_inputs(inp, input_time, rover_key, base_key, popt, fopt)) else {
+                    any_err = true;
+                    continue;
+                };
+                // fidelity: readobsnav applies ts/te/ti while reading. A unit whose
+                // files exist but contribute no in-window observations fails that unit
+                // before outhead, while later units still execute and append output.
+                if !inputs.obs.iter().any(|o| screent_input(o.time, us, ue, ti)) {
                     any_err = true;
                     continue;
                 }
-                Err(_) => Some([0.0; 3]),
+                if !snr_warned {
+                    warn_snrmask_no_cn0(&inputs.obs, popt);
+                    snr_warned = true;
+                }
+                let obs = &inputs.obs;
+                let nav = &inputs.nav;
+                if std::env::var("POSTDBG").is_ok() {
+                    eprintln!(
+                        "dbg: mode={} l6e={:?} nobs={}",
+                        popt.mode,
+                        inputs.l6e_file.is_some(),
+                        inputs.obs.len()
+                    );
+                }
+                let unit_base_pos = if popt.mode != 0 && !(6..=8).contains(&popt.mode) {
+                    /* fidelity: antpos failure is fatal only for the upstream fixed-base
+                    modes (dgps/kinematic/static and VRS). Moving-base and PMODE_FIXED do
+                    not invoke base antpos upstream; they retain the legacy zero fallback
+                    here until their engine-level semantics are oracle-covered. */
+                    let validate_base = (1..=3).contains(&popt.mode) || popt.mode == 12;
+                    match select_base_pos(
+                        &inputs, infile, input_time, ue, ti, rover_key, base_key, seed, popt, fopt,
+                    ) {
+                        Ok(pos) => Some(pos),
+                        Err(msg) if validate_base => {
+                            eprintln!("{msg}");
+                            any_err = true;
+                            continue;
+                        }
+                        Err(_) => Some([0.0; 3]),
+                    }
+                } else {
+                    None
+                };
+                let mut rtk_popt = popt.clone();
+                if popt.mode == 5 {
+                    rtk_popt.ru = select_rover_pos(
+                        &inputs, infile, input_time, ue, ti, rover_key, base_key, popt, fopt,
+                    );
+                }
+                /* fidelity: execses opens outfile.stat before processing the unit.
+                Only the supported PPP engines currently write state records; SPP/RTK
+                status output remains a separate surface gap. */
+                let mut statout = PostStatWriter::open(&unit_out_path, sopt.sstat);
+                /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
+                RTK mode and must not enter the PPP driver chain */
+                let sols = if (6..=8).contains(&popt.mode) {
+                    if inputs.l6e_file.is_some() || inputs.rtcm_file.is_some() {
+                        procpos_ppp_ssr(&inputs, us, ue, ti, popt, statout.as_mut())
+                    } else if popt.soltype == 2 {
+                        // fidelity: execses combined — independent forward/backward
+                        // filters, then combres covariance smoothing in time order.
+                        let mut fopt = popt.clone();
+                        fopt.soltype = 0;
+                        let mut bopt = popt.clone();
+                        bopt.soltype = 1;
+                        let forward = procpos_ppp(&inputs, us, ue, ti, &fopt, statout.as_mut());
+                        let backward = procpos_ppp(&inputs, us, ue, ti, &bopt, statout.as_mut());
+                        combine_forward_backward(&forward, &backward, popt.mode)
+                    } else {
+                        procpos_ppp(&inputs, us, ue, ti, popt, statout.as_mut())
+                    }
+                } else if popt.mode == 0 {
+                    procpos_single(obs, nav, us, ue, popt.navsys as u32, seed, popt, ti, true)
+                } else {
+                    let bpos = unit_base_pos.unwrap_or_default();
+                    if popt.soltype == 2 {
+                        let mut fopt = rtk_popt.clone();
+                        fopt.soltype = 0;
+                        let mut bopt = rtk_popt.clone();
+                        bopt.soltype = 1;
+                        let forward =
+                            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &fopt, ti);
+                        let backward =
+                            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &bopt, ti);
+                        combine_forward_backward(&forward, &backward, popt.mode)
+                    } else {
+                        procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &rtk_popt, ti)
+                    }
+                };
+                // fidelity: upstream rereads/reprocesses each tu unit as its own
+                // session, so solstatic aggregation is per unit rather than across the
+                // merged multi-unit solution stream.
+                let unit_out_sols: Vec<Sol> = if static_single_mode {
+                    select_static_single(&sols).into_iter().collect()
+                } else {
+                    sols
+                };
+                let unit_ref_pos = if (1..=5).contains(&popt.mode) && popt.mode != 4 {
+                    unit_base_pos
+                } else {
+                    None
+                };
+                let unit_header_obs: Vec<mrtk_io::rinex_obs::Obs> = if unbounded {
+                    inputs.obs.clone()
+                } else {
+                    inputs
+                        .obs
+                        .iter()
+                        .filter(|o| screent_input(o.time, us, ue, ti))
+                        .copied()
+                        .collect()
+                };
+                let mut unit_header = String::new();
+                if write_unit_header {
+                    let unit_infile: Vec<&str> =
+                        inputs.input_files.iter().map(String::as_str).collect();
+                    unit_header = postheader(&unit_infile, &unit_header_obs, unit_ref_pos, sopt);
+                    unit_header.push_str(&outsolheads(sopt));
+                }
+                unit_outputs.push((
+                    unit_out_path,
+                    write_unit_header,
+                    unit_header,
+                    unit_out_sols,
+                    unit_base_pos.unwrap_or_default(),
+                ));
             }
-        } else {
-            None
-        };
-        let mut rtk_popt = popt.clone();
-        if popt.mode == 5 {
-            rtk_popt.ru =
-                select_rover_pos(&inputs, infile, input_time, ue, ti, rov, base, popt, fopt);
         }
-        /* fidelity: execses opens outfile.stat before processing the unit.
-        Only the supported PPP engines currently write state records; SPP/RTK
-        status output remains a separate surface gap. */
-        let mut statout = PostStatWriter::open(&unit_out_path, sopt.sstat);
-        /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
-        RTK mode and must not enter the PPP driver chain */
-        let sols = if (6..=8).contains(&popt.mode) {
-            if inputs.l6e_file.is_some() || inputs.rtcm_file.is_some() {
-                procpos_ppp_ssr(&inputs, us, ue, ti, popt, statout.as_mut())
-            } else if popt.soltype == 2 {
-                // fidelity: execses combined — independent forward/backward
-                // filters, then combres covariance smoothing in time order.
-                let mut fopt = popt.clone();
-                fopt.soltype = 0;
-                let mut bopt = popt.clone();
-                bopt.soltype = 1;
-                let forward = procpos_ppp(&inputs, us, ue, ti, &fopt, statout.as_mut());
-                let backward = procpos_ppp(&inputs, us, ue, ti, &bopt, statout.as_mut());
-                combine_forward_backward(&forward, &backward, popt.mode)
-            } else {
-                procpos_ppp(&inputs, us, ue, ti, popt, statout.as_mut())
-            }
-        } else if popt.mode == 0 {
-            procpos_single(obs, nav, us, ue, popt.navsys as u32, seed, popt, ti, true)
-        } else {
-            let bpos = unit_base_pos.unwrap_or_default();
-            if popt.soltype == 2 {
-                let mut fopt = rtk_popt.clone();
-                fopt.soltype = 0;
-                let mut bopt = rtk_popt.clone();
-                bopt.soltype = 1;
-                let forward = procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &fopt, ti);
-                let backward = procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &bopt, ti);
-                combine_forward_backward(&forward, &backward, popt.mode)
-            } else {
-                procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &rtk_popt, ti)
-            }
-        };
-        // fidelity: upstream rereads/reprocesses each tu unit as its own
-        // session, so solstatic aggregation is per unit rather than across the
-        // merged multi-unit solution stream.
-        let unit_out_sols: Vec<Sol> = if static_single_mode {
-            select_static_single(&sols).into_iter().collect()
-        } else {
-            sols
-        };
-        let unit_ref_pos = if (1..=5).contains(&popt.mode) && popt.mode != 4 {
-            unit_base_pos
-        } else {
-            None
-        };
-        let unit_header_obs: Vec<mrtk_io::rinex_obs::Obs> = if unbounded {
-            inputs.obs.clone()
-        } else {
-            inputs
-                .obs
-                .iter()
-                .filter(|o| screent_input(o.time, us, ue, ti))
-                .copied()
-                .collect()
-        };
-        let mut unit_header = String::new();
-        if write_unit_header {
-            let unit_infile: Vec<&str> = inputs.input_files.iter().map(String::as_str).collect();
-            unit_header = postheader(&unit_infile, &unit_header_obs, unit_ref_pos, sopt);
-            unit_header.push_str(&outsolheads(sopt));
-        }
-        unit_outputs.push((
-            unit_out_path,
-            write_unit_header,
-            unit_header,
-            unit_out_sols,
-            unit_base_pos.unwrap_or_default(),
-        ));
     }
     // write per-unit solution files in processing order — fidelity: outhead
     // fopen("wb") writes/overwrites a unit header, then procpos openfile

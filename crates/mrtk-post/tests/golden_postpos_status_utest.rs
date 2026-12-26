@@ -75,8 +75,8 @@ fn run(
         assert!(stat < 0, "{}: status {} expected < 0", name, stat);
     } else {
         assert_eq!(stat, 0, "{}: status {} expected 0", name, stat);
-        assert!(nsol > 0, "{}: no solutions in {}", name, solfile);
     }
+    assert!(nsol > 0, "{}: no solutions in {}", name, solfile);
 }
 
 #[test]
@@ -205,6 +205,60 @@ fn golden_postpos_status() {
         "0759 XXXX",
         true,
     );
+}
+
+#[test]
+fn postpos_multiple_valid_rovers_reproduce_upstream_unkeyed_output_overwrite() {
+    /* upstream oracle (b9bf harness, two valid rover copies): `%r` input with
+    rover list "0759 XXXX" and an output path without `%r` leaves 120 rows,
+    not 240 — each successful session rewrites the header with fopen("wb"),
+    so the later session overwrites the earlier one. Keyed output keeps one
+    120-row file per rover. */
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_rovsess_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(src.join("07590920.05o"), dir.join("07590920.05o")).unwrap();
+    std::fs::copy(src.join("07590920.05o"), dir.join("XXXX0920.05o")).unwrap();
+    std::fs::copy(src.join("07590920.05n"), dir.join("07590920.05n")).unwrap();
+    let input = format!("{}/%r0920.05o", dir.display());
+    let nav = format!("{}/07590920.05n", dir.display());
+    let mut popt = PrcOpt::default();
+    popt.mode = 0;
+    popt.navsys = 0x01;
+
+    let out = dir.join("out.pos");
+    let stat = postpos(
+        mrtk_core::time::Gtime::default(),
+        mrtk_core::time::Gtime::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[input.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "0759 XXXX",
+        "",
+    );
+    assert_eq!(stat, 0);
+    assert_eq!(count_sol(&out), 120);
+
+    let keyed = dir.join("out_%r.pos");
+    let stat = postpos(
+        mrtk_core::time::Gtime::default(),
+        mrtk_core::time::Gtime::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[input.as_str(), nav.as_str()],
+        keyed.to_str().unwrap(),
+        "0759 XXXX",
+        "",
+    );
+    assert_eq!(stat, 0);
+    assert_eq!(count_sol(&dir.join("out_0759.pos")), 120);
+    assert_eq!(count_sol(&dir.join("out_XXXX.pos")), 120);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
