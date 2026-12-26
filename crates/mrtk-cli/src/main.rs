@@ -195,6 +195,18 @@ fn post(args: &[String]) -> i32 {
         popt.elmin = el;
     }
 
+    if infile.is_empty() {
+        eprintln!("error : no input files");
+        return -2;
+    }
+    /* fidelity: rnx2rtkp resolves and validates the correction source before
+    mrtk_apply_obsdef. Direct postpos callers may still run broadcast-only PPP;
+    this rejection is an application-level configuration gate, exactly as
+    upstream. */
+    if let Err(msg) = mrtk_opt::correction::resolve_correction(&mut popt) {
+        eprintln!("error : {msg}");
+        return -2;
+    }
     /* fidelity: rnx2rtkp builds the run signal plan after config/CLI overrides.
     An explicit -f is MRTK_OBSDEF_NF_SET; otherwise the pppsig fallback remains
     enabled for non-IGS lanes. */
@@ -206,10 +218,6 @@ fn post(args: &[String]) -> i32 {
         eprintln!("{info}");
     }
 
-    if infile.is_empty() {
-        eprintln!("error : no input files");
-        return -1;
-    }
     let refs: Vec<&str> = infile.iter().map(|s| s.as_str()).collect();
     let mut solopt = sys.solopt.clone();
     if let Some(level) = sstat {

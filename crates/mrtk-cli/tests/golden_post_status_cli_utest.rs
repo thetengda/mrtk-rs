@@ -1,6 +1,7 @@
 //! upstream CLI surface: rnx2rtkp `-y level` enables `<outfile>.stat`.
-//! Uses the small broadcast-only PPP fixture so the regression stays in the
-//! default test set; numerical PPP state oracles live in mrtk-post.
+//! Uses the small broadcast-only PPP fixture with the CLI-valid `correction=igs`
+//! combination so the regression stays in the default test set; numerical PPP
+//! state oracles live in mrtk-post.
 
 use std::path::Path;
 use std::process::Command;
@@ -14,7 +15,7 @@ fn post_cli_y_writes_solution_status_file() {
     let conf = dir.join("ppp_brdc.conf");
     std::fs::write(
         &conf,
-        "pos1-posmode=ppp-kine\npos1-frequency=l1+2\npos1-elmask=15\npos1-ionoopt=est-stec\npos1-tropopt=est-ztd\npos1-navsys=1\npos1-sateph=brdc\npos1-correction=none\n",
+        "pos1-posmode=ppp-kine\npos1-frequency=l1+2\npos1-elmask=15\npos1-ionoopt=est-stec\npos1-tropopt=est-ztd\npos1-navsys=1\npos1-sateph=brdc\npos1-correction=igs\n",
     )
     .unwrap();
     let out = dir.join("out.pos");
@@ -52,5 +53,42 @@ fn post_cli_y_writes_solution_status_file() {
     assert!(
         f[5].parse::<f64>().unwrap().abs() > 0.1 && f[6].parse::<f64>().unwrap().abs() > 0.1,
         "$ION must carry the SPP geometry azimuth/elevation: {ion}"
+    );
+}
+
+#[test]
+fn post_cli_rejects_correction_none_for_ppp() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/rinex3");
+    let tag = format!("mrtk_cli_corr_reject_{}", std::process::id());
+    let dir = std::env::temp_dir().join(tag);
+    std::fs::create_dir_all(&dir).unwrap();
+    let conf = dir.join("bad.conf");
+    std::fs::write(
+        &conf,
+        "pos1-posmode=ppp-kine\npos1-frequency=l1+2\npos1-ionoopt=est-stec\npos1-tropopt=est-ztd\npos1-navsys=1\npos1-sateph=brdc\npos1-correction=none\n",
+    )
+    .unwrap();
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-o")
+        .arg(dir.join("out.pos"))
+        .arg(root.join("07590920.05o"))
+        .arg(root.join("07590920.05n"))
+        .output()
+        .unwrap();
+    assert!(!r.status.success(), "invalid PPP correction must abort");
+    assert_eq!(
+        r.status.code(),
+        Some(254),
+        "upstream returns -2, observed by the shell as 254"
+    );
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(
+        stderr.contains(
+            "error : invalid correction=none for mode=ppp-kine (use igs, igs-rts, qzs-madoca, gal-has, bds-b2b or southpan-pvs)"
+        ),
+        "unexpected stderr: {stderr}"
     );
 }

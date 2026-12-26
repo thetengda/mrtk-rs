@@ -4,6 +4,7 @@
 
 pub mod bdsopt;
 pub mod conf;
+pub mod correction;
 pub mod enums;
 pub mod legacy;
 pub mod toml;

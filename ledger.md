@@ -8591,3 +8591,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：`post_igsrts_ppp_swaps_time_keyed_rtcm_inputs` PASS，Rust输出7/7 rows与upstream oracle byte-equal；既有`post_igsrts_ppp_matches_upstream_oracle`仍PASS（80/80 rows byte-equal）。
 - 记录在案边界：闭合time-keyword reopen/swap与missing-file retry语义的单lane oracle。`block2stat` local iono/trop correction transfer、多`.rtcm3` input arbitration、混合HAS/B2B/PVS/L6 ownership、跨week rollover完整语义仍未闭合。15h文件使用完整archive byte copy是刻意的upstream oracle构造，不是真实分片；它验证的是swap机制而不是分片切边正确性。
 - 终验：release `golden_postpos_igsrts_ppp_utest` 2/2 PASS；workspace 221 suites/779 passed/0 failed/42 ignored、clippy all-targets `-D warnings` rc0、`git diff --check` rc0、fmt已执行。
+
+### 2026-12-26 CLI/rtksvr correction validity matrix
+
+- red evidence：upstream b9bf `mrtk post`对`pos1-posmode=ppp-kine`+`pos1-correction=none`立即失败，exit status 254（C return -2），stderr精确为`error : invalid correction=none for mode=ppp-kine (use igs, igs-rts, qzs-madoca, gal-has, bds-b2b or southpan-pvs)`。Rust CLI此前接受该组合并正常运行；新增`post_cli_rejects_correction_none_for_ppp`先红（`invalid PPP correction must abort`）。
+- 实现：新增`mrtk-opt::correction::resolve_correction`，按upstream移植CORR_AUTO推断、PPP correction白名单、SSR-aware ephemeris要求、SouthPAN PVS frequency/AR/signal-pair检查和IGS PPP-AR uncombined要求；CLI在input-file检查之后、`apply_obsdef`之前调用，rtksvr `start_with_config`也在server start前调用。原`-y` regression改用upstream CLI合法的`correction=igs`组合，仍覆盖120条`$POS/$CLK`与非零`$ION` az/el。
+- green evidence：CLI rejection stderr与upstream逐字节一致、exit status同为254；`post_cli_rejects_correction_none_for_ppp`与原`-y`测试2/2 PASS，opt correction单元测试2/2 PASS，rtksvr suites PASS。
+- 记录在案边界：application-level validity matrix已对齐；direct Rust `postpos`仍保留既有CORR_AUTO inference适配且不执行CLI validation（broadcast-only PPP oracle正是依赖该direct lane），不能把library API语义误述为upstream CLI语义。PVS矩阵逻辑已移植但尚无end-to-end PVS validation oracle。`-f`非法值等其余usage-error return code未在本slice统一审计。
+- 终验：workspace 221 suites/782 passed/0 failed/42 ignored；clippy all-targets `-D warnings` rc0；fmt rc0；`git diff --check` rc0。
