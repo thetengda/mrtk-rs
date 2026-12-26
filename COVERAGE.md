@@ -12,7 +12,7 @@
 - 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
 - ⚪：未系统审计。
 
-`cargo test --workspace` 的 827/0/42 ignored**不是** upstream matrix 通过率。42 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
+`cargo test --workspace` 的 829/0/43 ignored**不是** upstream matrix 通过率。42 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
 
 部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
 
@@ -53,6 +53,8 @@
 - `rtkrcv_b2b`：IFLC `$SAT` pair-code修复后release lane official+sat_usage gates PASS——`C1 2I+6I` rt29700/post29700 diff +0.000，upstream replay `(Q,ns)` mismatches 0/3451；非byte-exact位置parity不声称。
 
 CLI/rtksvr configuration gate：shared `resolve_correction` validity matrix 已按 upstream 接线；`ppp-kine`+`correction=none` 的 stderr 与 exit status 254 均与 b9bf oracle 一致。direct `postpos` 的 CORR_AUTO inference仍是记录在案的 Rust library-layer 适配，不代表 upstream CLI 允许该组合。
+
+Geoid model surface：embedded EGM96、EGM96 15x15' file、EGM2008 zero-inserted little-endian float grids与GSI fixed-width Japan grid已按upstream `t_geoid`逐断言闭合（open failure、embedded/off-grid vectors、truncated-row zero semantics、two-row 10m synthetic oracle）；EGM2008-M10共享同一参数化reader但upstream utest未单独覆盖。
 
 CLI/output surface：rnx2rtkp `-sys` 已按 upstream 只接受G/R/E/J/C/I、使用canonical mask，并且重复`-sys` flags按upstream union accumulation（`-sys G -sys J`有120-row b9bf oracle）；`-v/-s/-d/-b/-c/-i/-h/-t/-u/-e/-a/-n/-g/-r/-l/-l6msg/-ign_chierr/-sta`已有config后override wiring。post output dispatch现在消费`SolOpt`而不是固定LLH；XYZ/comma、DMS、UTC、NMEA、single-mode ENU lanes均有b9bf byte-level oracle。RTK ENU `-l` lane本地对比除已记录的00:40:30 north末位solver residual外byte-equal；CI regression gate为避免host-sensitive final-digit noise而normalize decimal solution fields的末位，不再把该lane作为solver numerics byte gate。`out-height=geodetic`有byte-level oracle；`out-outvel` LLH/XYZ column formatting有byte-level oracle，plain postpos/realtime SPP Doppler velocity也已接入upstream estvel路径，nonzero-Doppler oracle在开发主机已因upstream float `obsd_t::D` quantization修复而byte-equal；CI regression因跨host末位敏感性（机制未定罪）对velocity suffix使用5e-5m/s数值平台容差。upstream datum只控制header label，不做坐标转换；该label已对齐。`-l6msg`尚无post `.l6` consumer，`outopt` echo、SOLF_STAT/GSIF、extended NMEA仍未闭合。
 

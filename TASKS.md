@@ -7,7 +7,7 @@
 - 当前兼容性锚：MRTKLIB `develop @ b9bf8206`，即 upstream **448 个 ctest / 114 个 utest** 的矩阵。
 - `main @ 62f07aa` 的 391/79 矩阵不是本项目锚；它只解释 2026-12-24 之前部分审计数字的来源。
 - upstream `develop` 已继续前进到 `3178e55d`（679/122）。这些新增量属于后续 roll-forward，不回溯改写 b9bf 锚，也不能假装已经覆盖。
-- `cargo test --workspace` 绿不等于 upstream matrix 绿。当前默认结果是 **827 pass / 0 fail / 42 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。
+- `cargo test --workspace` 绿不等于 upstream matrix 绿。当前默认结果是 **829 pass / 0 fail / 43 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。
 - 任何 PASS 声明都必须带 upstream commit、输入、命令、host、deterministic/wall-clock 属性和 oracle 位置；否则只能叫 local regression。
 
 ## 当前已确认状态
@@ -26,7 +26,7 @@
 - **realtime MADOCA GLONASS 零使用**：根因为 SBF GLORawCA(4026) raw-string 星历解码缺失；已移植，rt lane R coverage 0.929、十个 sat_usage keys 全 PASS。
 - **l6gap 83s 收敛主体**：同因 GLONASS 星历缺失；修复后 first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838、行为判据 PASS。残余 14s vs 5s 是 correction-availability/lock-startup 量级，不再单列大深水。
 - **rt lane realtime PPP-AR 主缺口**：根因为rtksvr未把ANTEX satellite PCV装入PPP引擎；修复并校正readant/start ordering后official gates PASS（rms3d 0.0324、fix82.50% vs ref83.72%、delta-1.21%）、first Q1与upstream replay同为11:11:19、positional-Q mismatches 0/3637。残余仅按其他车道的wall-clock/scheduler边界跟踪，不再单列rt fix-rate深水。
-- **RTK measurement variance lane**：upstream `varerr`的per-constellation EFACT、err[5]/err[6] C/N0项、IFLC 3² amplification与ddres rover/base C/N0+LLI_HALFC +0.01接线已闭合；upstream direct-include probe exact values通过。生产multi-GNSS DD pairing仍另列缺口。`ddres` phase outlier `rejc`计数、fresh-bias exact-P gate与ARMODE_INST每历元reset/bypass slip-lock语义与GF single-difference phase-jump detector与observation-code-change/Doppler detector也已按upstream闭合，udbias reset/slip输入不再缺失。
+- **RTK measurement variance lane**：upstream `varerr`的per-constellation EFACT、err[5]/err[6] C/N0项、IFLC 3² amplification与ddres rover/base C/N0+LLI_HALFC +0.01接线已闭合；upstream direct-include probe exact values通过。生产multi-GNSS DD pairing仍另列缺口。`ddres` phase outlier `rejc`计数、fresh-bias exact-P gate与ARMODE_INST每历元reset/bypass slip-lock语义、GF single-difference phase-jump detector、observation-code-change/Doppler detector，以及relpos epoch-end all-input `pt/ph` memory epilogue（含unpaired/unsupported-lane observations与post-udbias `SOLQ_NONE`路径）已按upstream闭合，udbias reset/slip输入不再缺失。仍残余上游SPP-seeded `ssat.azel`与Rust preliminary rover-zdres架构差异。
 - **post-twin MADOCA SSR PPP-AR deterministic oracle**：当前`PppOptions` surface完整映射与SSR PCV/antenna wiring后，full-hour post lane 3646/3646 rows、Q序列逐历元一致（Q1 2550/Q6 1096）、skip-600 3D RMS 0.001632 m；仍非byte-equal，毫米级递推残余在案。
 
 ### 当前最高价值深水区

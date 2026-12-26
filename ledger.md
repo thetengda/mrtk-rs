@@ -8792,3 +8792,35 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - boundary：upstream在relpos后段对**所有输入observations**更新pt/ph；Rust目前仍在udbias的common-satellite LLI pass内更新。连续共同卫星车道等价，但卫星短暂退出common set后Doppler记忆跨度不同；完整epoch-end状态更新仍开。upstream sigplan slot resolve亦仍由固定dual-frequency layout替代。
 - 审计：`utest_t_snrmask`复核为upstream 9/9 CHECK逐断言完整复现，矩阵升✅；这不是新增代码。
 - 终验：workspace 224 suites/827 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RTK relpos epoch-end phase memory ordering closure
+
+- defect：2026-12-26 Doppler entry记录的边界现已过期：Rust当时只在udbias common-satellite LLI pass内更新`pt/ph`，而upstream在relpos epoch-end epilogue对**所有输入observations**更新`pt/ph`，包括unpaired/unsupported-lane observations；且udbias之后的`SOLQ_NONE`路径仍执行该epilogue。卫星短暂退出common set或ddres失败后，Doppler detector的跨历元记忆因此与upstream不同。
+- red evidence：在既有120历元RTK golden series成功后直接检查一条base-only G27 memory，Rust为`0.0`，实际观测ph为`-32824945.098`；新增failure-path integration测试在mask全部rover measurements、使post-udbias ddres失败时，memory同样未更新。
+- implementation：把`pt/ph`写入从LLI pass移到`save_phase_memory` epoch-end epilogue；保存对象使用过滤前的rover/base input arrays，并在post-udbias iterative-zdres/ddres/postfit/valpos失败以及正常返回前统一执行。base residual初始失败与no-common-satellite等upstream提前return路径仍不写memory。
+- green evidence：unpaired base G27与一条unsupported-lane satellite memory均按upstream更新；masked-rover post-udbias `SOLQ_NONE` integration中G27与unsupported-lane memory均更新；`cargo test -p mrtk-rtk` 20/0/0 PASS。
+- boundary：upstream rover `ssat.azel`主要来自relpos前执行的SPP seed lane，而Rust当前仍在relpos前执行preliminary rover zdres；这是独立架构差异，本slice只闭合`pt/ph` memory ordering。filter error等更深层solver异常路径尚未逐path oracle。
+- 终验：workspace 224 suites/829 passed/0 failed/43 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 PPP varerr utest exactness closure
+
+- audit：`utest_t_ppp_varerr`原先只覆盖semi-codeless默认/部分ratio，遗漏upstream按`ionoopt`门控的最终断言矩阵。补齐helper输入后，测试现在逐断言复现：7个GPS semi-codeless code/phase pair（code variance ratio 2.25、phase 1.0）、其他GPS codes、GLONASS open-P、Galileo/QZSS unaffected lanes，以及`IONOOPT_IFLC`下不乘semi-codeless factor的1.0 ratio。
+- green evidence：`cargo test -p mrtk-ppp --test golden_ppp_varerr_utest` 1/1 PASS；ratio tolerance与upstream同语义为1e-12。未改生产代码。
+- 终验：workspace 224 suites/829 passed/0 failed/43 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 post SNR-mask warning stderr closure
+
+- defect：`utest_t_snrmask_post`原先只检查solution存在，stderr warning只人工验证；upstream要求tu600四session同一postpos call rover warning=1且base=0、第二次postpos再warning=1、mask off=0/0、DGPS base warning=1且rover=0。
+- implementation：测试改为ignored child process（`--exact --ignored --nocapture`）运行四段postpos，用section markers捕获stderr并精确计数；生产代码不变。mask threshold补为upstream的30dBHz。
+- green evidence：四段计数与upstream全部一致；`cargo test -p mrtk-post --test golden_snrmask_post_utest` 2 passed/1 ignored。
+- boundary：true code-DD DGPS引擎仍未移植；upstream本test断言的是warning/solution surface，不是DGPS numerics oracle。
+- 终验：workspace 224 suites/829 passed/0 failed/43 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 geoid file model closure
+
+- defect：Rust只实现embedded EGM96，`opengeoid`虽接受EGM96 file/EGM2008/GSI models但读取后永远返回0；`geoidh`还缺upstream的`|h|>200` rejection。因此`out-height=geoid`在file-based geoid配置下不具上游语义。
+- red evidence：synthetic two-row EGM2008_M25 grid本应返回10m，Rust返回embedded值`13.624459343814834`；truncated file也未复现upstream的read-failure-to-zero semantic。
+- implementation：实现EGM96 15x15' big-endian int16 binary grid、EGM2008 2.5x2.5'/1x1' zero-inserted little-endian float grid、GSI Japan fixed-width ASCII grid；复现upstream truncated/missing-record零值/999-outage semantics、range gate与`|h|>200` rejection。grid geometry/index offsets按b9bf `mrtk_geoid.c`逐行移植。
+- upstream/green evidence：`utest_t_geoid`逐断言闭合——open invalid/missing/file/embedded assertions、19个embedded grid点（<1m）、3个off-grid点（<10m）、6/6 model×truncated-row组合均PASS；synthetic two-row 10m grid返回10.0。`cargo test -p mrtk-models --test golden_geoid_utest` 1/1 PASS。
+- boundary：EGM2008_M10与M25共享同一参数化reader，但upstream utest没有单独覆盖M10 truncated matrix；文件读取按little-endian host/grid lane，非little-endian host不作为当前支持面。
+- 终验：workspace 224 suites/829 passed/0 failed/43 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
