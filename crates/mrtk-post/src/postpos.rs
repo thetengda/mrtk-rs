@@ -167,6 +167,10 @@ fn apply_bias_file_option(inp: &mut Inputs, fopt: &FilOpt, rov: &str, base: &str
         return;
     }
     let path = reppath(&fopt.bia, rov, base);
+    let strict = mrtk_io::bias_sinex::readbsnx(Path::new(&path));
+    if strict.n > 0 {
+        inp.biass.append_store(&strict.store);
+    }
     if let Ok(mut rows) = mrtk_io::bias_sinex::read_bias_sinex(Path::new(&path)) {
         inp.bia.append(&mut rows);
     }
@@ -359,6 +363,12 @@ pub struct Inputs {
     pub sp3: Vec<mrtk_nav::peph::Peph>,
     pub clk: Vec<mrtk_io::clk::Pclk>,
     pub bia: Vec<mrtk_io::bias_sinex::BiasOsb>,
+    /// strict Bias-SINEX store — fidelity: upstream biass read by readbsnx and
+    /// filtered per epoch in udbiass. The legacy row vector remains for older
+    /// realtime call paths.
+    pub biass: mrtk_io::bias_sinex::Biass,
+    /// first rover RINEX marker name, auto-selected as upstream prcopt.staname.
+    pub rover_sta_name: Option<String>,
     /// an input-path .bia/.BIA product was present. fidelity: setbiapath input
     /// precedence over file-biafile even when that product has no usable rows
     pub bia_input: bool,
@@ -565,6 +575,7 @@ fn read_inputs_span(
     let mut sp3: Vec<mrtk_nav::peph::Peph> = Vec::new();
     let mut clk: Vec<mrtk_io::clk::Pclk> = Vec::new();
     let mut bia = Vec::new();
+    let mut biass = mrtk_io::bias_sinex::Biass::new();
     let mut bia_input = false;
     let mut nobs_files = 0;
     let mut rcv = 1u8;
@@ -572,6 +583,7 @@ fn read_inputs_span(
     let mut input_files = Vec::new();
     let mut rover_sta_antdes = None;
     let mut rover_sta_del = None;
+    let mut rover_sta_name = None;
     let erp = None;
     for f in infile {
         let lower_pattern = f.to_ascii_lowercase();
@@ -655,6 +667,9 @@ fn read_inputs_span(
                         strict.reject_why
                     );
                 }
+                if strict.n > 0 {
+                    biass.append_store(&strict.store);
+                }
                 if let Ok(mut v) = mrtk_io::bias_sinex::read_bias_sinex(&p) {
                     bia.append(&mut v);
                 }
@@ -671,6 +686,9 @@ fn read_inputs_span(
                         }
                         if sta.del.is_some() {
                             rover_sta_del = sta.del;
+                        }
+                        if let Some(name) = read_marker_name(&p) {
+                            rover_sta_name = Some(name);
                         }
                     }
                     // fidelity: readrnx version dispatch — v2 files parse through the
@@ -743,6 +761,8 @@ fn read_inputs_span(
         sp3,
         clk,
         bia,
+        biass,
+        rover_sta_name,
         bia_input,
         l6e_file,
         erp,
@@ -1331,6 +1351,8 @@ fn ppp_options_from_prcopt(pop: &PrcOpt) -> mrtk_ppp::ppp::PppOptions {
         pppopt: pop.pppopt.clone(),
         correction: pop.correction,
         ionoopt: pop.ionoopt,
+        unbias: pop.unbias != 0,
+        maxbiasdt: pop.maxbiasdt as f64,
         sigplan: pop.sigplan,
         maxinno: pop.maxinno,
         thresslip: pop.thresslip,
@@ -1415,6 +1437,8 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
     ppp.satpcv = inputs.satpcv.clone();
     ppp.rcv_pcv = inputs.rcv_pcv.clone();
     ppp.rcv_antdel = inputs.rcv_antdel;
+    ppp.bias_store = Some(inputs.biass.clone());
+    ppp.staname = inputs.rover_sta_name.clone().unwrap_or_default();
     // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m
     for b in &inputs.bia {
         let bm = -b.bias * CLIGHT / 1e9;
@@ -1867,6 +1891,8 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
     ppp.satpcv = inputs.satpcv.clone();
     ppp.rcv_pcv = inputs.rcv_pcv.clone();
     ppp.rcv_antdel = inputs.rcv_antdel;
+    ppp.bias_store = Some(inputs.biass.clone());
+    ppp.staname = inputs.rover_sta_name.clone().unwrap_or_default();
     for b in &inputs.bia {
         let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
         if b.code1[0] == b'C' {
@@ -2275,7 +2301,6 @@ pub fn postpos_with_solopt(
             break;
         }
     }
-    let mut all_sols = Vec::new();
     let mut any_err = false;
     let static_single_mode = sopt.solstatic != 0 && (popt.mode == 3 || popt.mode == 7);
     // fidelity: upstream re-expands the output path at every unit start and
@@ -2388,9 +2413,6 @@ pub fn postpos_with_solopt(
                 procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &rtk_popt, ti)
             }
         };
-        if tu > 0.0 && sols.is_empty() {
-            any_err = true; // a unit without data — upstream reports failure
-        }
         // fidelity: upstream rereads/reprocesses each tu unit as its own
         // session, so solstatic aggregation is per unit rather than across the
         // merged multi-unit solution stream.
@@ -2399,7 +2421,6 @@ pub fn postpos_with_solopt(
         } else {
             sols
         };
-        all_sols.extend(unit_out_sols.iter().copied());
         let unit_ref_pos = if (1..=5).contains(&popt.mode) && popt.mode != 4 {
             unit_base_pos
         } else {
@@ -2454,7 +2475,10 @@ pub fn postpos_with_solopt(
             return -1;
         }
     }
-    if all_sols.is_empty() || (tu > 0.0 && any_err && nunit > 1) {
+    /* fidelity: sesstat — an input/read failure in any session is retained
+    even when other sessions succeed. Empty positioning output by itself is not
+    a failure once readobsnav accepted the session inputs. */
+    if any_err {
         return -1;
     }
     0
@@ -2703,6 +2727,8 @@ mod tests {
             sp3: Vec::new(),
             clk: Vec::new(),
             bia: Vec::new(),
+            biass: mrtk_io::bias_sinex::Biass::new(),
+            rover_sta_name: None,
             bia_input: false,
             l6e_file: None,
             erp: None,

@@ -133,6 +133,12 @@ pub struct PppOptions {
     /// are compacted out of the filter. Exact upstream NF=1/NI=0 contiguous
     /// state ordering remains a documented layout gap.
     pub ionoopt: i32,
+    /// drop pseudoranges without both satellite and receiver OSB — upstream
+    /// pos2-uncorrbias / positioning.ppp.drop_uncorrected_code.
+    pub unbias: bool,
+    /// upstream maxbiasdt gate for attempting the all-records fallback when no
+    /// currently valid Bias-SINEX record exists.
+    pub maxbiasdt: f64,
     /// per-solver signal plan — fidelity: opt.sigplan/nav.sigplan use in sat2freq
     pub sigplan: mrtk_io::sigplan::SigPlan,
     /// prefit innovation gate — fidelity: opt.maxinno
@@ -187,6 +193,8 @@ impl Default for PppOptions {
             pppopt: String::new(),
             correction: crate::ssr_meas::CORR_IGS,
             ionoopt: IONOOPT_EST,
+            unbias: false,
+            maxbiasdt: 0.0,
             sigplan: mrtk_io::sigplan::SigPlan::default_layout(),
             maxinno: MAXINNO,
             thresslip: 0.05,
@@ -266,6 +274,12 @@ pub struct Ppp {
     /// so application is a plain add. key: (sat, [u8;3] code) — fidelity: nav->osb.scb/spb
     pub osb_code: Vec<(i32, [u8; 3], f64)>,
     pub osb_phase: Vec<(i32, [u8; 3], f64)>,
+    /// strict Bias-SINEX store — fidelity subset of upstream nav/global biass
+    /// after udbiass. When present this supersedes the legacy vectors above.
+    pub bias_store: Option<mrtk_io::bias_sinex::Biass>,
+    /// rover station name used for station-level receiver OSBs (upstream
+    /// prcopt.staname auto-selected from the RINEX marker).
+    pub staname: String,
     pub opt: PppOptions,
     pub x: Vec<f64>,
     pub p: Vec<f64>,
@@ -311,7 +325,114 @@ fn initx(x: &mut [f64], p: &mut [f64], xi: f64, var: f64, i: usize) {
 impl Ppp {
     /// satellite OSB correction lookup in metres (already negated at load — a plain add).
     /// fidelity: corr_meas osb_sel_code/osb_sel_phase application
-    pub fn osb_corr(&self, sat: i32, code16: u16, phase: bool) -> f64 {
+    fn bias_candidates(
+        entries: &[mrtk_io::bias_sinex::Bia],
+        time: Gtime,
+        maxbiasdt: f64,
+    ) -> Vec<&mrtk_io::bias_sinex::Bia> {
+        let cur: Vec<_> = entries
+            .iter()
+            .filter(|b| b.t0.timediff(&time) <= 0.0 && b.t1.timediff(&time) >= 0.0)
+            .collect();
+        if !cur.is_empty() {
+            return cur;
+        }
+        /* fidelity: udbiass fallback mode=1 reloads every record when no
+        currently valid record exists. The subsequent maxbiasdt comparison is
+        against the update epoch, so maxbiasdt gates whether this fallback is
+        attempted at all rather than measuring the record age. */
+        if maxbiasdt > 0.0 {
+            entries.iter().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// strict satellite OSB selection. fidelity: osb_sel_code — exact code,
+    /// then the signal reference code, then the first product code in the same
+    /// signal group. Values stored in Bias-SINEX are negated by udsatcb/udsatpb,
+    /// so the consumer adds the returned correction.
+    pub fn osb_corr_strict(&self, sat: i32, code16: u16, phase: bool, time: Gtime) -> Option<f64> {
+        let store = self.bias_store.as_ref()?;
+        let idx = usize::try_from(sat - 1).ok()?;
+        let entries = if phase {
+            store.pb.get(idx)?
+        } else {
+            store.cb.get(idx)?
+        };
+        let code = crate::ssr_meas::packed_obs_code(code16);
+        if code == 0 {
+            return None;
+        }
+        let cand = Self::bias_candidates(entries, time, self.opt.maxbiasdt);
+        let mut chosen = cand.iter().copied().rfind(|b| b.code[0] == code);
+        if chosen.is_none() {
+            let (navsys, _) = mrtk_nav::satpos::satsys(sat);
+            let sys = match navsys {
+                NavSys::Gps => mrtk_nav::has::SYS_GPS,
+                NavSys::Gal => mrtk_nav::has::SYS_GAL,
+                _ => mrtk_nav::has::SYS_NONE,
+            };
+            let sig = mrtk_nav::has::has_sel_biascode(sys, code);
+            if sig != 0 {
+                chosen = cand.iter().copied().rfind(|b| b.code[0] == sig);
+                if chosen.is_none() {
+                    for c in 1..=mrtk_io::bias_sinex::MAXCODE as u8 {
+                        if mrtk_nav::has::has_sel_biascode(sys, c) != sig {
+                            continue;
+                        }
+                        chosen = cand.iter().copied().rfind(|b| b.code[0] == c);
+                        if chosen.is_some() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        chosen.map(|b| -b.val)
+    }
+
+    /// strict receiver OSB selection. fidelity: corr_meas station branch —
+    /// satellite-specific station OSB first, then system-wide station OSB,
+    /// keyed by the original observation code (no signal fallback).
+    pub fn osb_receiver_strict(&self, sat: i32, code16: u16, time: Gtime) -> Option<f64> {
+        if self.staname.is_empty() {
+            return None;
+        }
+        let store = self.bias_store.as_ref()?;
+        let sta = store.sta.iter().find(|s| s.name == self.staname)?;
+        let code = crate::ssr_meas::packed_obs_code(code16);
+        if code == 0 {
+            return None;
+        }
+        let satidx = usize::try_from(sat - 1).ok()?;
+        if let Some(entries) = sta.satcb.get(satidx) {
+            let cand = Self::bias_candidates(entries, time, self.opt.maxbiasdt);
+            if let Some(b) = cand.iter().copied().rfind(|b| b.code[0] == code) {
+                return Some(-b.val);
+            }
+        }
+        let (navsys, _) = mrtk_nav::satpos::satsys(sat);
+        let sysidx = match navsys {
+            NavSys::Gps => 0,
+            NavSys::Glo => 1,
+            NavSys::Gal => 2,
+            NavSys::Qzs => 3,
+            NavSys::Cmp => 4,
+            NavSys::Irn => 5,
+            NavSys::Sbs => 6,
+        };
+        let entries = sta.syscb.get(sysidx)?;
+        let cand = Self::bias_candidates(entries, time, self.opt.maxbiasdt);
+        cand.iter()
+            .copied()
+            .rfind(|b| b.code[0] == code)
+            .map(|b| -b.val)
+    }
+
+    /// legacy exact-match satellite OSB lane retained for call paths that have
+    /// not yet been moved to the strict store. Returns None when absent.
+    pub fn osb_corr_legacy(&self, sat: i32, code16: u16, phase: bool) -> Option<f64> {
         let tbl = if phase {
             &self.osb_phase
         } else {
@@ -320,10 +441,18 @@ impl Ppp {
         for &(s2, c2, b) in tbl.iter() {
             // osb code is 3 bytes (e.g. C1C); obs packs the two suffix chars (1C)
             if s2 == sat && c2[1] as u16 == (code16 >> 8) && c2[2] as u16 == (code16 & 0xff) {
-                return b;
+                return Some(b);
             }
         }
-        0.0
+        None
+    }
+
+    pub fn osb_corr(&self, sat: i32, code16: u16, phase: bool, time: Gtime) -> Option<f64> {
+        if self.bias_store.is_some() {
+            self.osb_corr_strict(sat, code16, phase, time)
+        } else {
+            self.osb_corr_legacy(sat, code16, phase)
+        }
     }
 
     pub fn new(opt: PppOptions) -> Self {
@@ -340,6 +469,8 @@ impl Ppp {
             prev_time: None,
             osb_code: Vec::new(),
             osb_phase: Vec::new(),
+            bias_store: None,
+            staname: String::new(),
             ssat: {
                 let mut ssat = vec![PppSsat::default(); MAXSAT];
                 for ss in &mut ssat {
@@ -426,6 +557,20 @@ fn antenna_corrections(
 /// corr_meas measurement construction for the uncombined PPP lane. The base
 /// observation is converted to metres here; correction-source-specific bias and
 /// drop semantics then either return the corrected measurement or mark it absent.
+fn satid_str(sat: i32) -> String {
+    let (sys, prn) = mrtk_nav::satpos::satsys(sat);
+    let ch = match sys {
+        NavSys::Gps => 'G',
+        NavSys::Glo => 'R',
+        NavSys::Gal => 'E',
+        NavSys::Qzs => 'J',
+        NavSys::Cmp => 'C',
+        NavSys::Irn => 'I',
+        NavSys::Sbs => 'S',
+    };
+    format!("{ch}{prn:02}")
+}
+
 fn corrected_measurement(
     ppp: &Ppp,
     o: &Obs,
@@ -486,14 +631,77 @@ fn corrected_measurement(
             crate::ssr_meas::corr_meas_ssr(rec, o.time, sys, code, base, base, ppp.opt.correction);
         return if is_phase { corrected.l } else { corrected.p };
     }
+    if ppp.opt.correction != crate::ssr_meas::CORR_IGS {
+        /* fidelity: the OSB/uncombined measurement model is entered only for
+        CORR_IGS or CORR_IGS_RTS upstream. CORR_NONE instead has the separate
+        GPS/GLO P1-C1/P2-C2 DCB lane, which remains a documented gap; never
+        apply a Bias-SINEX product here merely because one was loaded.
+        CORR_IGS_RTS is not yet represented in the Rust correction enum. */
+        return Some(base);
+    }
     let noosb = std::env::var("PPP_NOOSB").is_ok() || ppp.opt.ionoopt == IONOOPT_IFLC;
-    Some(
-        base + if noosb {
-            0.0
-        } else {
-            ppp.osb_corr(sat, o.code[f], is_phase)
-        },
-    )
+    if noosb {
+        return Some(base);
+    }
+    if is_phase {
+        /* fidelity: corr_meas — satellite phase OSB is applied when present;
+        uncorrected phase measurements are retained even under unbias. */
+        return Some(base + ppp.osb_corr(sat, o.code[f], true, o.time).unwrap_or(0.0));
+    }
+    let code = crate::ssr_meas::packed_obs_code(o.code[f]);
+    if code == 0 {
+        if ppp.opt.unbias {
+            mrtk_core::trace::trace(
+                None,
+                4,
+                &format!(
+                    "corr_meas: {} invalid observation code. {}\n",
+                    mrtk_core::time::time2str(o.time, 3),
+                    satid_str(sat)
+                ),
+            );
+            return None;
+        }
+        return Some(base);
+    }
+    let mut out = base;
+    let mut valid_sat = false;
+    if let Some(b) = ppp.osb_corr(sat, o.code[f], false, o.time) {
+        out += b;
+        valid_sat = true;
+    }
+    if ppp.opt.unbias && !valid_sat {
+        mrtk_core::trace::trace(
+            None,
+            4,
+            &format!(
+                "corr_meas: {} satellite code bias does not exist. {} obscode=C{}\n",
+                mrtk_core::time::time2str(o.time, 3),
+                satid_str(sat),
+                mrtk_io::sigplan::code2obs(code)
+            ),
+        );
+        return None;
+    }
+    let mut valid_rcv = false;
+    if let Some(b) = ppp.osb_receiver_strict(sat, o.code[f], o.time) {
+        out += b;
+        valid_rcv = true;
+    }
+    if ppp.opt.unbias && !valid_rcv {
+        mrtk_core::trace::trace(
+            None,
+            4,
+            &format!(
+                "corr_meas: {} receiver code bias does not exist. {} obscode=C{}\n",
+                mrtk_core::time::time2str(o.time, 3),
+                satid_str(sat),
+                mrtk_io::sigplan::code2obs(code)
+            ),
+        );
+        return None;
+    }
+    Some(out)
 }
 
 /// Corrected iono-free phase/code pair. fidelity: corr_meas tail — slot 0 is

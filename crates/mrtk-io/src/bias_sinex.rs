@@ -129,6 +129,7 @@ fixed-width field validation, per-reason skip accounting, structural
 rejection (-1), satellite/station store layout */
 
 pub const MAXSAT: usize = 221;
+pub const MAXCODE: usize = 70;
 const MAXSTA: usize = 255;
 const NS2M: f64 = 299792458.0 / 1E9;
 
@@ -164,6 +165,28 @@ impl Biass {
             cb: vec![Vec::new(); MAXSAT],
             pb: vec![Vec::new(); MAXSAT],
             sta: Vec::new(),
+        }
+    }
+
+    /// merge another read into the process store. Satellite records append in
+    /// file order; station records merge by station name so repeated reads do
+    /// not split one station into two independent validity tables.
+    pub fn append_store(&mut self, other: &Biass) {
+        for i in 0..MAXSAT {
+            self.cb[i].extend(other.cb[i].iter().copied());
+            self.pb[i].extend(other.pb[i].iter().copied());
+        }
+        for sta in &other.sta {
+            if let Some(dst) = self.sta.iter_mut().find(|s| s.name == sta.name) {
+                for i in 0..dst.syscb.len() {
+                    dst.syscb[i].extend(sta.syscb[i].iter().copied());
+                }
+                for i in 0..MAXSAT {
+                    dst.satcb[i].extend(sta.satcb[i].iter().copied());
+                }
+            } else {
+                self.sta.push(sta.clone());
+            }
         }
     }
 }

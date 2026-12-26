@@ -99,6 +99,13 @@ fn extract_upstream_archive(dir: &Path) {
     for name in wanted {
         assert!(dir.join(name).exists(), "archive member {name} missing");
     }
+    /* receiver-OSB regression fixture is permanently tracked beside the
+    archive upstream rather than inside igs_testdata.tar.gz. */
+    std::fs::copy(
+        fixture_dir().join("COD0MGXFIN_2026021_01D_OSB_recvbias.BIA"),
+        dir.join("COD0MGXFIN_2026021_01D_OSB_recvbias.BIA"),
+    )
+    .unwrap();
 }
 
 fn load_prcopt(
@@ -231,6 +238,73 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
     assert!(rms < 0.01, "skip-30 3D RMS {rms}");
 }
 
+fn run_missing_unbias_lane() {
+    let data = std::env::temp_dir().join(format!(
+        "mrtk_igs_pppar_data_missing_{}",
+        std::process::id()
+    ));
+    extract_upstream_archive(&data);
+    let (popt, fopt) = load_prcopt(
+        &data,
+        &[
+            "rnx2rtkp_igspppar_gps.toml",
+            "rnx2rtkp_igspppar_unbias.toml",
+            "igs_3034_antenna.toml",
+        ],
+    );
+    assert!(
+        popt.unbias != 0,
+        "overlay did not enable drop_uncorrected_code"
+    );
+    let input = [
+        data.join("30340210.26o"),
+        data.join("BRDC00IGS_2026021_GE.rnx"),
+        data.join("COD0MGXFIN_2026021_05M_ORB.SP3"),
+        data.join("COD0MGXFIN_2026021_30S_CLK.CLK"),
+    ];
+    let input: Vec<&str> = input.iter().map(|p| p.to_str().unwrap()).collect();
+    let out_path = std::env::temp_dir().join(format!(
+        "mrtk_post_igs_pppar_missing_{}.pos",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&out_path);
+    let ctx = std::sync::Arc::new(mrtk_core::trace::TraceCtx::default());
+    mrtk_core::trace::set_global_ctx(ctx);
+    mrtk_core::trace::traceopen(None, &format!("{}.trace", out_path.display()));
+    mrtk_core::trace::tracelevel(None, 4);
+    let ts = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 0.0, 0.0, 0.0]);
+    let te = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 2.0, 0.0, 0.0]);
+    let stat = postpos(
+        ts,
+        te,
+        0.0,
+        0.0,
+        &popt,
+        &fopt,
+        &input,
+        out_path.to_str().unwrap(),
+        "",
+        "",
+    );
+    mrtk_core::trace::traceclose(None);
+    assert_eq!(stat, 0, "empty rejected session must succeed like upstream");
+    let text = std::fs::read_to_string(&out_path).unwrap();
+    assert!(
+        text.lines()
+            .all(|l| l.starts_with('%') || l.trim().is_empty()),
+        "unbias missing coverage emitted a solution row"
+    );
+    let trace = std::fs::read_to_string(format!("{}.trace", out_path.display())).unwrap();
+    assert!(
+        trace.contains("receiver code bias does not exist"),
+        "receiver-bias rejection missing from trace"
+    );
+    /* documented residual: upstream also logs satellite-code misses for the
+    unused third-band C5X slots because corr_meas prepares all compiled NFREQ
+    slots for CORR_IGS. Rust's measurement correction remains demand-driven in
+    the used slots, so that trace-only diagnostic is not reproduced yet. */
+}
+
 #[test]
 #[ignore = "two-hour IGS precise-products PPP-AR post matrix; run explicitly in release mode"]
 fn post_igs_precise_pppar_matches_upstream_oracles() {
@@ -250,4 +324,25 @@ fn post_igs_precise_pppar_matches_upstream_oracles() {
         "gps",
         false,
     );
+    run_lane(
+        &[
+            "rnx2rtkp_igspppar_gps_recvbias.toml",
+            "igs_pppar_semicodeless.toml",
+            "igs_3034_antenna.toml",
+        ],
+        "upstream_igs_pppar_gps_recvbias.pos",
+        "recvbias",
+        true,
+    );
+    run_lane(
+        &[
+            "rnx2rtkp_igspppar_gps_unbias.toml",
+            "igs_pppar_semicodeless.toml",
+            "igs_3034_antenna.toml",
+        ],
+        "upstream_igs_pppar_gps_recvbias.pos",
+        "unbias",
+        true,
+    );
+    run_missing_unbias_lane();
 }

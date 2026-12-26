@@ -42,6 +42,7 @@ fn post(args: &[String]) -> i32 {
     let mut nf: Option<i32> = None;
     let mut navsys: Option<i32> = None;
     let mut elmin: Option<f64> = None;
+    let mut trace_level: i32 = 0;
 
     let mut i = 0;
     while i < args.len() {
@@ -120,7 +121,14 @@ fn post(args: &[String]) -> i32 {
                     .map(|v| v.to_radians());
                 i += 1;
             }
-            "-x" | "-s" | "-d" | "-y" | "-v" => {
+            "-x" => {
+                trace_level = args
+                    .get(i + 1)
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .unwrap_or(0);
+                i += 1;
+            }
+            "-s" | "-d" | "-y" | "-v" => {
                 i += 1; // accepted but not applied yet; see the comment below
             }
             "-b" | "-c" | "-i" | "-h" | "-t" | "-u" | "-e" | "-a" | "-n" | "-g" | "-ign_chierr" => {
@@ -187,16 +195,45 @@ fn post(args: &[String]) -> i32 {
         return -1;
     }
     let refs: Vec<&str> = infile.iter().map(|s| s.as_str()).collect();
-    postpos(
-        ts,
-        te,
-        tint,
-        0.0,
-        &popt,
-        &sys.filopt,
-        &refs,
-        &outfile,
-        "",
-        "",
-    )
+    let ret = if trace_level > 0 {
+        /* fidelity: rnx2rtkp — -x writes `<outfile>.trace`; the CLI owns the
+        process-global trace context used by NULL-context library traces. */
+        let ctx = std::sync::Arc::new(mrtk_core::trace::TraceCtx::default());
+        mrtk_core::trace::set_global_ctx(ctx);
+        let tracefile = if outfile.is_empty() {
+            sys.filopt.trace.clone()
+        } else {
+            format!("{outfile}.trace")
+        };
+        mrtk_core::trace::traceopen(None, &tracefile);
+        mrtk_core::trace::tracelevel(None, trace_level);
+        let r = postpos(
+            ts,
+            te,
+            tint,
+            0.0,
+            &popt,
+            &sys.filopt,
+            &refs,
+            &outfile,
+            "",
+            "",
+        );
+        mrtk_core::trace::traceclose(None);
+        r
+    } else {
+        postpos(
+            ts,
+            te,
+            tint,
+            0.0,
+            &popt,
+            &sys.filopt,
+            &refs,
+            &outfile,
+            "",
+            "",
+        )
+    };
+    ret
 }

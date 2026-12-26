@@ -53,6 +53,8 @@ pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::
         pppopt: prc.pppopt.clone(),
         correction: prc.correction,
         ionoopt: prc.ionoopt,
+        unbias: prc.unbias != 0,
+        maxbiasdt: prc.maxbiasdt as f64,
         sigplan: prc.sigplan,
         maxinno: prc.maxinno,
         thresslip: prc.thresslip,
