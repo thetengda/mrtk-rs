@@ -165,8 +165,10 @@ fn main() {
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = (*bobs).clone();
         let time = robs[0].time;
         let seed = RtkSppSeed {
+            time: spp.time,
             rr: spp.rr,
             vel: spp.vel,
+            dtr: spp.dtr,
             sats: spobs
                 .iter()
                 .zip(spp.azels.iter().copied())

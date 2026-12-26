@@ -93,8 +93,10 @@ fn golden_rtk_series() {
         let rv: Vec<&mrtk_io::rinex_obs::Obs> = (*robs).clone();
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = (*bobs).clone();
         let seed = RtkSppSeed {
+            time: spp.time,
             rr: spp.rr,
             vel: spp.vel,
+            dtr: spp.dtr,
             sats: spobs
                 .iter()
                 .zip(spp.azels.iter().copied())

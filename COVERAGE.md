@@ -12,7 +12,7 @@
 - 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
 - ⚪：未系统审计。
 
-`cargo test --workspace` 的 839/0/43 ignored**不是** upstream matrix 通过率。43 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
+`cargo test --workspace` 的 840/0/43 ignored**不是** upstream matrix 通过率。43 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
 
 部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
 
@@ -56,7 +56,9 @@ CLI/rtksvr configuration gate：shared `resolve_correction` validity matrix 已�
 
 SPP geometry input surface：`satposs`现在在two-slot `SppObs`表示内按upstream用primary否则secondary pseudorange计算transmission-time geometry；measurement residual仍只看primary slot。post conventional RTK/SPP与realtime seed adapters保留primary-missing rows并携带physical secondary pseudorange；核心fallback与post adapter retention均有unit regression。`NFREQ=5`三slot及以上fallback仍受`SppObs`表示宽度限制。
 
-RTK relpos ordering surface：conventional post RTK现在按upstream消费强制SPP seed的position/velocity与rover `ssat.azel`；base `zdres`在satellite selection前执行，rover `zdres`只在measurement iteration的`xp`位置执行，且measurement az/el不再覆写`ssat.azel`。历元入口按canonical satellite number初始化全部`ssat.sys`、统一清空`vsat`并清`snr[1..]`；consumed SPP seed另按upstream `pntpos`清/写`ssat.vs`、primary `snr[0]`与az/el，temporal-update后的unconditional epilogue再为paired rover satellites写入uint16 0.001dBHz `ssat.snr`，并同步low-slip-bit `ssat.slipc`计数；120历元golden保持通过并新增逐种子az/el、dynamics velocity、GLONASS `ssat.sys`断言；ddres也按upstream six-group outer ordering消费`ssat.sys` pairing（mixed GPS/QZSS exact row-order regression通过），并在innovation gate前保存`ssat.resp/resc`、每次调用清 stale residual。SPP失败后的dynamics continuation与`SppObs`三slot及以上pseudorange geometry fallback仍在案；RTK `.stat` consumer/output lane另案。
+RTK relpos ordering surface：conventional post RTK现在按upstream消费强制SPP seed的position/velocity与rover `ssat.azel`；base `zdres`在satellite selection前执行，rover `zdres`只在measurement iteration的`xp`位置执行，且measurement az/el不再覆写`ssat.azel`。历元入口按canonical satellite number初始化全部`ssat.sys`、统一清空`vsat`并清`snr[1..]`；consumed SPP seed另按upstream `pntpos`清/写`ssat.vs`、primary `snr[0]`与az/el，temporal-update后的unconditional epilogue再为paired rover satellites写入uint16 0.001dBHz `ssat.snr`，并同步low-slip-bit `ssat.slipc`计数；120历元golden保持通过并新增逐种子az/el、dynamics velocity、GLONASS `ssat.sys`断言；ddres也按upstream six-group outer ordering消费`ssat.sys` pairing（mixed GPS/QZSS exact row-order regression通过），并在innovation gate前保存`ssat.resp/resc`、每次调用清 stale residual。SPP失败后的dynamics continuation与`SppObs`三slot及以上pseudorange geometry fallback仍在案。
+
+RTK `.stat` output surface：conventional post RTK现在生成upstream `$POS/$VELACC/$CLK`与level2 `$SAT` records；`sol.time/dtr`由强制SPP seed携带，非dynamics velocity保留SPP TDCP seed，`sol.ns`按valid L1 phase rows计数并可退化SOLQ_DGPS，fixed acceptance按upstream `manage_amb_LAMBDA>1`，fixed-solution postfit在`xa`重算ddres且不使用covariance innovation relaxation。b9bf RINEX3 level2 oracle共1860行，1859行strict byte-equal；唯一残余为00:39:30 float-state `$POS` z坐标0.1mm末位差，测试只normalize该精确token。此slice另定罪修复`restamb` ambiguity tail未真正用integer DD bias重建的隐藏缺陷。可选`$ION/$TROP/$HWBIAS` rows、`ssat.code` trailing field与RTK velocity covariance仍未闭合。
 
 Signal-plan surface：`utest_t_sigplan`已按b9bf逐断言闭合——per-solver plan独立性、卫星感知BDS-2 row lookup、identity resolver边界、entry accessors空槽归零、entry-code band推导，以及default/claslib layout下RINEX reader slot invariant。记录在案表示差异：RINEX `Obs.code`为packed two-character suffix而raw receiver lane使用canonical small integer，`canonical_obs_code`桥接；SNR以dBHz f64保存但保持upstream uint16 0.001dBHz quantum，`obs_snr_units`恢复upstream accessor units。upstream注明其他decoder的BDS-2/BDS-3 table行为不在该utest覆盖面。
 

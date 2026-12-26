@@ -316,8 +316,14 @@ impl RtkSppSeedSat {
 /// ssat_t state that upstream rtkpos receives from its mandatory pntpos seed.
 #[derive(Debug, Clone, Default)]
 pub struct RtkSppSeed {
+    /// receiver-clock-corrected solution time. fidelity: sol_t::time written
+    /// by the mandatory pntpos seed and preserved by rtkpos output.
+    pub time: mrtk_core::time::Gtime,
     pub rr: [f64; 3],
     pub vel: [f64; 3],
+    /// receiver clock biases in seconds. fidelity: sol_t::dtr seed state used
+    /// by conventional RTK `$CLK` solution-status output.
+    pub dtr: [f64; 7],
     /// Input-order satellite rows. The row shape avoids depending on whether
     /// the caller's SPP adapter dropped zero-pseudorange rows.
     pub sats: Vec<RtkSppSeedSat>,
@@ -339,6 +345,9 @@ pub struct Rtk {
     /// rover-satellite count and ECEF position covariance exposed in sol_t.
     /// Updated by process_epoch after the fixed/float solution is selected.
     pub sol_ns: usize,
+    /// upstream SOLQ value selected by relpos: FIX=1, FLOAT=2, DGPS=4,
+    /// NONE=0. process_epoch still returns the fixed bool for compatibility.
+    pub sol_stat: i32,
     pub sol_qr: [f64; 6],
     /// age of differential in seconds. fidelity: rtk_t.sol.age for a static
     /// base — raw rover observation time minus raw base observation time.
@@ -372,6 +381,7 @@ impl Rtk {
             nfix: 0,
             nb_ar: 0,
             sol_ns: 0,
+            sol_stat: 0,
             sol_qr: [0.0; 6],
             sol_age: 0.0,
             pcv_rover: None,
@@ -1183,7 +1193,7 @@ pub fn ddres_x(
     base: &[&Obs],
     dt: f64,
     xin: &[f64],
-    pmat: &[f64],
+    pmat: Option<&[f64]>,
     y: &[f64],
     e: &[f64],
     azel: &[f64],
@@ -1317,11 +1327,13 @@ pub fn ddres_x(
                 if thresh0 > 0.0 {
                     let mut threshadj = 1.0;
                     if f < nf {
-                        let ii = ib(sat[i], f);
-                        let jj = ib(sat[j], f);
-                        let s0 = rtk.opt.std[0] * rtk.opt.std[0];
-                        if pmat[ii + ii * NX] == s0 || pmat[jj + jj * NX] == s0 {
-                            threshadj = 10.0;
+                        if let Some(pmat) = pmat {
+                            let ii = ib(sat[i], f);
+                            let jj = ib(sat[j], f);
+                            let s0 = rtk.opt.std[0] * rtk.opt.std[0];
+                            if pmat[ii + ii * NX] == s0 || pmat[jj + jj * NX] == s0 {
+                                threshadj = 10.0;
+                            }
                         }
                     }
                     if vv.abs() > threshadj * thresh0 {
@@ -1754,31 +1766,35 @@ FRAC="
     nb as i32
 }
 
-/// fidelity: restamb — fill xa with fixed SD ambiguities reconstructed from DD biases
+/// fidelity: restamb — fill xa with fixed SD ambiguities reconstructed from
+/// DD biases. The reference satellite keeps its float absolute ambiguity;
+/// non-reference ambiguities are reference-minus-integer-DD-bias in the same
+/// constellation/frequency/satellite order as ddidx.
 fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
     for i in NR..NX {
         rtk.xa[i] = rtk.x[i];
     }
-    let mut nv = 0;
-    for f in 0..NFREQ {
-        let mut index = Vec::new();
-        for i in 0..MAXSAT {
-            if rtk.ssat[i].fix[f] != 2 {
+    let mut nv = 0usize;
+    // fidelity: upstream scans m<5 here (GPS/SBS/GLO/GAL/BDS/QZSS groups as
+    // indexed by test_sys); group 5 IRN is outside this restoration loop.
+    for m in 0..5usize {
+        for f in 0..NFREQ {
+            let mut index = Vec::new();
+            for i in 0..MAXSAT {
+                if !test_sys(rtk.ssat[i].sys, m) || rtk.ssat[i].fix[f] != 2 {
+                    continue;
+                }
+                index.push(ib(i as i32 + 1, f));
+            }
+            if index.len() < 2 {
                 continue;
             }
-            index.push(ib(i as i32 + 1, f));
-        }
-        if index.len() < 2 {
-            continue;
-        }
-        // xa[ref] = x[ref] (absolute ref ambiguity); others = ref - dd bias
-        let r0 = index[0];
-        // note: xa already copied from x for non-na states above; apply offsets
-        for _i in 1..index.len() {
-            let _ = r0;
-            if nv < bias.len() {
-                // xa[index[i]] = xa[index[0]] - bias[nv] — but xa values here are the
-                // integer-constrained ones via the transform; upstream uses bias directly
+            let reference = index[0];
+            rtk.xa[reference] = rtk.x[reference];
+            for &idx in index.iter().skip(1) {
+                // ddidx and this restoration scan use the same ordering; a short
+                // bias vector is an invariant violation and must fail loudly.
+                rtk.xa[idx] = rtk.xa[reference] - bias[nv];
                 nv += 1;
             }
         }
@@ -1818,6 +1834,76 @@ fn relpos_ssat_epilogue(
     count_cycle_slips(rtk);
 }
 
+/// Recompute rover/base UD residuals and DD residuals at the fixed solution.
+/// fidelity: the fixed-solution validation pass in relpos. Upstream passes
+/// P=NULL here, so freshly initialized ambiguities do not receive the 10x
+/// innovation-gate relaxation used in the float measurement update.
+#[allow(clippy::too_many_arguments)]
+fn fixed_postfit_ddres(
+    rtk: &mut Rtk,
+    time: mrtk_core::time::Gtime,
+    rover: &[&Obs],
+    base: &[&Obs],
+    rs: &[f64],
+    dts: &[f64],
+    y: &[f64],
+    e: &[f64],
+    azel: &[f64],
+    freq: &[f64],
+    sat: &[i32],
+    iu: &[usize],
+    ir: &[usize],
+    ns: usize,
+) -> Option<(Vec<f64>, Vec<f64>, usize, Vec<usize>)> {
+    let nu = rover.len();
+    // fidelity: upstream preserves the existing base-station half of y/e/azel/freq
+    // (including any time interpolation) and recomputes only the rover half at xa.
+    let mut y2 = y.to_vec();
+    let mut e2 = e.to_vec();
+    let mut az2 = azel.to_vec();
+    let mut fq2 = freq.to_vec();
+    let xa_pos = [rtk.xa[0], rtk.xa[1], rtk.xa[2]];
+    let mut yr = vec![0.0; nu * NFREQ * 2];
+    let mut er = vec![0.0; nu * 3];
+    let mut ar = vec![0.0; nu * 2];
+    let mut fr = vec![0.0; nu * NFREQ];
+    if !zdres(
+        time,
+        rover,
+        &rs[0..nu * 6],
+        &dts[0..nu * 2],
+        &xa_pos,
+        &mut yr,
+        &mut er,
+        &mut ar,
+        &mut fr,
+        0,
+        &rtk.opt.snrmask,
+        rtk.opt.elmin,
+        rtk.pcv_rover.as_ref(),
+    ) {
+        return None;
+    }
+    for i in 0..nu * NFREQ * 2 {
+        y2[i] = yr[i];
+    }
+    for i in 0..nu * 3 {
+        e2[i] = er[i];
+    }
+    for i in 0..nu * 2 {
+        az2[i] = ar[i];
+    }
+    for i in 0..nu * NFREQ {
+        fq2[i] = fr[i];
+    }
+    let dte = rover[0].time.timediff(&base[0].time);
+    let xa = rtk.xa.clone();
+    let (v, _h, r, nv, nb) = ddres_x(
+        rtk, rover, base, dte, &xa, None, &y2, &e2, &az2, &fq2, sat, iu, ir, ns,
+    );
+    Some((v, r, nv, nb))
+}
+
 /// per-epoch RTK processing. fidelity: rtkpos core chain for the current
 /// GPS/QZSS dual-frequency kinematic lane.
 /// rover/base: epoch observations; seed: the mandatory SPP position/velocity
@@ -1835,6 +1921,9 @@ pub fn process_epoch(
     if rover.is_empty() || base.is_empty() {
         return None;
     }
+    // fidelity: rtkpos suppresses the single-solution fallback before relpos
+    // in the default post-processing lane; a successful relpos overwrites this.
+    rtk.sol_stat = 0;
     // fidelity: rtkpos runs after the SPP seed; pntpos clears every ssat azel
     // and writes the seed solution's per-satellite geometry before relpos starts.
     // relpos itself never overwrites these values with its measurement zdres pass.
@@ -2119,7 +2208,20 @@ pub fn process_epoch(
         // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
         let dte = rover[0].time.timediff(&base[0].time);
         let (v, h, r, nv, _nb) = ddres_x(
-            rtk, rover, base, dte, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+            rtk,
+            rover,
+            base,
+            dte,
+            &xp,
+            Some(&pp),
+            &y,
+            &e,
+            &azel,
+            &freq,
+            &sat,
+            &iu,
+            &ir,
+            ns,
         );
         if std::env::var("NV_DEBUG").is_ok() {
             eprintln!(
@@ -2183,7 +2285,20 @@ pub fn process_epoch(
     }
     let dte2 = rover[0].time.timediff(&base[0].time);
     let (v, _h, r, nv, _nb) = ddres_x(
-        rtk, rover, base, dte2, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+        rtk,
+        rover,
+        base,
+        dte2,
+        &xp,
+        Some(&pp),
+        &y,
+        &e,
+        &azel,
+        &freq,
+        &sat,
+        &iu,
+        &ir,
+        ns,
     );
     if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
         rtk.nfix = 0;
@@ -2192,6 +2307,7 @@ pub fn process_epoch(
     }
     rtk.x.copy_from_slice(&xp);
     rtk.p.copy_from_slice(&pp);
+    let mut valid_l1 = 0usize;
     for i in 0..ns {
         let si = sat[i] as usize - 1;
         for f in 0..NFREQ {
@@ -2200,7 +2316,17 @@ pub fn process_epoch(
             }
             rtk.ssat[si].lock[f] += 1;
             rtk.ssat[si].outc[f] = 0;
+            if f == 0 {
+                valid_l1 += 1;
+            }
         }
+    }
+    // fidelity: upstream sol.ns counts valid L1 phase rows, not every common
+    // satellite; ns<4 degrades a float solution to SOLQ_DGPS rather than failing.
+    rtk.sol_ns = valid_l1;
+    let mut sol_stat = if rtk.opt.mode <= 1 { 4 } else { 2 };
+    if valid_l1 < 4 {
+        sol_stat = 4;
     }
     // fidelity: manage_amb_LAMBDA posvar gate — AR is skipped entirely when the mean
     // position variance exceeds thresar[1] (default 0.9999); ratio is zeroed in that case.
@@ -2276,130 +2402,56 @@ pub fn process_epoch(
         rtk.ratio = 0.0;
         0
     };
-    let mut fixed = nbfix > 0;
-    if fixed && rtk.opt.fixchi > 0.0 {
-        // fidelity: upstream post-fix chi-square validation (mrtk_vrs.c:2485-2502) —
-        // residuals are recomputed at the FIXED solution xa; wrong integer lanes
-        // inflate the post-fix carrier residuals and the fix is rejected.
-        // vrs_chisq = vv / chisqr[cnt-NP-1] with NP=3; accepted when < fixchi
-        // (upstream fix_chi_square=5.0)
-        let xa_pos = [rtk.xa[0], rtk.xa[1], rtk.xa[2]];
-        let mut y2 = vec![0.0; (nu + nr) * NFREQ * 2];
-        let mut e2 = vec![0.0; (nu + nr) * 3];
-        let mut az2 = vec![0.0; (nu + nr) * 2];
-        let mut fq2 = vec![0.0; (nu + nr) * NFREQ];
-        let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
-        let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
-        let rsb: Vec<f64> = rs[nu * 6..(nu + nr) * 6].to_vec();
-        let dtb: Vec<f64> = dts[nu * 2..(nu + nr) * 2].to_vec();
-        let mut okv = false;
-        {
-            let mut yr = vec![0.0; nu * NFREQ * 2];
-            let mut er = vec![0.0; nu * 3];
-            let mut ar = vec![0.0; nu * 2];
-            let mut fr = vec![0.0; nu * NFREQ];
-            if zdres(
-                time,
-                &rover_slice,
-                &rsr,
-                &dtr,
-                &xa_pos,
-                &mut yr,
-                &mut er,
-                &mut ar,
-                &mut fr,
-                0,
-                &rtk.opt.snrmask,
-                rtk.opt.elmin,
-                rtk.pcv_rover.as_ref(),
-            ) {
-                for i in 0..nu * NFREQ * 2 {
-                    y2[i] = yr[i];
-                }
-                for i in 0..nu * 3 {
-                    e2[i] = er[i];
-                }
-                for i in 0..nu * 2 {
-                    az2[i] = ar[i];
-                }
-                for i in 0..nu * NFREQ {
-                    fq2[i] = fr[i];
-                }
-                let mut yb = vec![0.0; nr * NFREQ * 2];
-                let mut eb = vec![0.0; nr * 3];
-                let mut ab = vec![0.0; nr * 2];
-                let mut fb = vec![0.0; nr * NFREQ];
-                let rbpos = [rtk.rb[0], rtk.rb[1], rtk.rb[2]];
-                if zdres(
-                    time,
-                    &base_slice,
-                    &rsb,
-                    &dtb,
-                    &rbpos,
-                    &mut yb,
-                    &mut eb,
-                    &mut ab,
-                    &mut fb,
-                    1,
-                    &rtk.opt.snrmask,
-                    rtk.opt.elmin,
-                    rtk.pcv_base.as_ref(),
-                ) {
-                    for i in 0..nr * NFREQ * 2 {
-                        y2[nu * NFREQ * 2 + i] = yb[i];
-                    }
-                    for i in 0..nr * 3 {
-                        e2[nu * 3 + i] = eb[i];
-                    }
-                    for i in 0..nr * 2 {
-                        az2[nu * 2 + i] = ab[i];
-                    }
-                    for i in 0..nr * NFREQ {
-                        fq2[nu * NFREQ + i] = fb[i];
-                    }
-                    okv = true;
-                }
+    // fidelity: upstream accepts a fixed solution only when manage_amb_LAMBDA
+    // returns more than one DD pair, then recomputes measurement residuals at xa.
+    // That recompute is unconditional in conventional RTK (not tied to the
+    // optional Rust/VRS chi gate) because it also owns the exported resp/resc state.
+    let mut fixed = nbfix > 1;
+    if fixed {
+        if let Some((v2, r2, nv2, nb2)) = fixed_postfit_ddres(
+            rtk, time, rover, base, &rs, &dts, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+        ) {
+            if nv2 >= 1 && !valpos(&v2, &r2, nv2, 4.0) {
+                fixed = false;
             }
-        }
-        if okv {
-            let dte3 = rover[0].time.timediff(&base[0].time);
-            let xa = rtk.xa.clone();
-            let pa = rtk.pa.clone();
-            let (v2, _h2, r2, nv2, nb2) = ddres_x(
-                rtk, rover, base, dte3, &xa, &pa, &y2, &e2, &az2, &fq2, &sat, &iu, &ir, ns,
-            );
-            let ncp: usize = nb2.iter().take(NFREQ).sum();
-            if ncp > 3 && nv2 >= ncp {
-                let mut vv = 0.0;
-                let mut cnt = 0usize;
-                // fidelity: upstream passes P=NULL in the validation recompute
-                // (mrtk_vrs.c:2487) — the covariance is the measurement covariance
-                // diagonal only, exactly as upstream
-                for i in 0..ncp {
-                    let q = r2[i + i * nv2];
-                    if q > 0.0 {
-                        vv += v2[i] * v2[i] / q;
-                        cnt += 1;
+            if fixed && rtk.opt.fixchi > 0.0 {
+                // fidelity: optional post-fix chi-square validation
+                // (mrtk_vrs.c:2485-2502) — wrong integer lanes inflate the
+                // post-fix carrier residuals and the fix is rejected.
+                let ncp: usize = nb2.iter().take(NFREQ).sum();
+                if ncp > 3 && nv2 >= ncp {
+                    let mut vv = 0.0;
+                    let mut cnt = 0usize;
+                    // upstream passes P=NULL in this validation recompute; the
+                    // covariance is the measurement covariance diagonal only.
+                    for i in 0..ncp {
+                        let q = r2[i + i * nv2];
+                        if q > 0.0 {
+                            vv += v2[i] * v2[i] / q;
+                            cnt += 1;
+                        }
                     }
-                }
-                if cnt > 3 {
-                    let dof = (cnt - 4).min(99);
-                    let chi = vv / CHISQR[dof];
-                    if std::env::var("CHI_DEBUG").is_ok() {
-                        eprintln!(
-                            "CHI cnt={} vv={:.2} chi={:.3} acc={}",
-                            cnt,
-                            vv,
-                            chi,
-                            chi < rtk.opt.fixchi
-                        );
-                    }
-                    if chi >= rtk.opt.fixchi {
-                        fixed = false;
-                        rtk.ratio = 0.0;
+                    if cnt > 3 {
+                        let dof = (cnt - 4).min(99);
+                        let chi = vv / CHISQR[dof];
+                        if std::env::var("CHI_DEBUG").is_ok() {
+                            eprintln!(
+                                "CHI cnt={} vv={:.2} chi={:.3} acc={}",
+                                cnt,
+                                vv,
+                                chi,
+                                chi < rtk.opt.fixchi
+                            );
+                        }
+                        if chi >= rtk.opt.fixchi {
+                            fixed = false;
+                            rtk.ratio = 0.0;
+                        }
                     }
                 }
             }
+        } else {
+            fixed = false;
         }
     }
     rtk.tt = time.sec as f64 + time.frac;
@@ -2458,8 +2510,11 @@ pub fn process_epoch(
         cov[1 + 2 * ld] as f32 as f64,
         cov[2] as f32 as f64,
     ];
+    if fixed {
+        sol_stat = 1;
+    }
+    rtk.sol_stat = sol_stat;
     relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
-    rtk.sol_ns = ns;
     rtk.sol_age = rover[0].time.timediff(&base[0].time);
     Some((rr, fixed))
 }

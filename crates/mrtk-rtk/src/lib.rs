@@ -5,6 +5,7 @@
 pub mod detslp_ll;
 pub mod holdamb;
 pub mod lambda;
+pub mod outstat;
 pub mod rtk;
 pub mod udpos_dyn;
 

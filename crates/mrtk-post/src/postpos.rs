@@ -1259,6 +1259,7 @@ fn procpos_rtk(
     base_pos: [f64; 3],
     pop: &PrcOpt,
     tint: f64,
+    mut statout: Option<&mut PostStatWriter>,
 ) -> Vec<Sol> {
     use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat};
     use std::collections::BTreeMap;
@@ -1374,8 +1375,10 @@ fn procpos_rtk(
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = bobs.clone();
         let time = robs[0].time;
         let spp_seed = RtkSppSeed {
+            time: spp.time,
             rr: spp.rr,
             vel: spp.vel,
+            dtr: spp.dtr,
             sats: spobs
                 .iter()
                 .zip(spp.azels.iter().copied())
@@ -1388,16 +1391,29 @@ fn procpos_rtk(
             rtk.sol_age = age;
         }
         if let Some((rr, fixed)) = epoch {
+            // fidelity: relpos writes only the three position components when
+            // dynamics is off, so the SPP-seeded TDCP velocity survives in
+            // sol_t::rr. Dynamics mode instead reads the filter velocity states.
+            let mut sol_rr = [rr[0], rr[1], rr[2], spp.vel[0], spp.vel[1], spp.vel[2]];
+            if rtk.opt.dynamics {
+                let state = if fixed { &rtk.xa } else { &rtk.x };
+                sol_rr[3] = state[3];
+                sol_rr[4] = state[4];
+                sol_rr[5] = state[5];
+            }
+            if let Some(statout) = statout.as_mut() {
+                statout.write_rtk(&rtk, spp_seed.time, rtk.sol_stat, sol_rr, spp_seed.dtr);
+            }
             out.push(Sol {
                 // fidelity: rtkpos preserves the receiver-clock-corrected sol.time
                 // written by the SPP seed rather than replacing it with raw obs time.
                 time: spp.time,
-                rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
+                rr: sol_rr,
                 qr: rtk.sol_qr,
                 // velocity covariance is not yet exposed by the Rust RTK engine;
                 // upstream dynamics/qv propagation remains documented debt.
                 qv: [0.0; 6],
-                stat: if fixed { 1 } else { 2 },
+                stat: rtk.sol_stat,
                 ns: rtk.sol_ns as i32,
                 // fidelity: sol_t::age/ratio are float in upstream rtkpos.
                 age: rtk.sol_age as f32 as f64,
@@ -1442,6 +1458,26 @@ impl PostStatWriter {
             level,
             writer: std::io::BufWriter::new(file),
         })
+    }
+
+    /// fidelity: conventional-RTK outsolstat. `$SAT` rows are emitted only at
+    /// statlevel>1; their trailing code field is empty because conventional RTK
+    /// does not record ssat_t.code upstream either.
+    fn write_rtk(
+        &mut self,
+        rtk: &mrtk_rtk::rtk::Rtk,
+        time: Gtime,
+        stat: i32,
+        rr: [f64; 6],
+        dtr: [f64; 7],
+    ) {
+        let mut text = mrtk_rtk::outstat::rtk_outstat(rtk, time, stat, rr, dtr);
+        if stat > 0 && self.level > 1 {
+            let nfreq = if rtk.opt.mode >= 1 { 2 } else { 1 };
+            text.push_str(&mrtk_rtk::outstat::rtk_satstat(rtk, time, nfreq));
+        }
+        use std::io::Write;
+        let _ = self.writer.write_all(text.as_bytes());
     }
 
     /// fidelity: rtkpos outsolstat for the supported PPP engines. State rows
@@ -2756,8 +2792,8 @@ pub fn postpos_with_solopt(
                     );
                 }
                 /* fidelity: execses opens outfile.stat before processing the unit.
-                Only the supported PPP engines currently write state records; SPP/RTK
-                status output remains a separate surface gap. */
+                PPP and conventional RTK engines write their supported state records;
+                SPP status output remains a separate surface gap. */
                 let mut statout = PostStatWriter::open(&unit_out_path, sopt.sstat);
                 /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
                 RTK mode and must not enter the PPP driver chain */
@@ -2786,13 +2822,41 @@ pub fn postpos_with_solopt(
                         fopt.soltype = 0;
                         let mut bopt = rtk_popt.clone();
                         bopt.soltype = 1;
-                        let forward =
-                            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &fopt, ti);
-                        let backward =
-                            procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &bopt, ti);
+                        let forward = procpos_rtk(
+                            obs,
+                            nav,
+                            us,
+                            ue,
+                            popt.navsys as u32,
+                            bpos,
+                            &fopt,
+                            ti,
+                            statout.as_mut(),
+                        );
+                        let backward = procpos_rtk(
+                            obs,
+                            nav,
+                            us,
+                            ue,
+                            popt.navsys as u32,
+                            bpos,
+                            &bopt,
+                            ti,
+                            statout.as_mut(),
+                        );
                         combine_forward_backward(&forward, &backward, popt.mode)
                     } else {
-                        procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &rtk_popt, ti)
+                        procpos_rtk(
+                            obs,
+                            nav,
+                            us,
+                            ue,
+                            popt.navsys as u32,
+                            bpos,
+                            &rtk_popt,
+                            ti,
+                            statout.as_mut(),
+                        )
                     }
                 };
                 // fidelity: upstream rereads/reprocesses each tu unit as its own

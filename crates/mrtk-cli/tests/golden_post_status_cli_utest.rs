@@ -181,6 +181,23 @@ fn scrub_rtk_enu_known_residual(path: &Path) -> Vec<u8> {
     rows.concat().into_bytes()
 }
 
+/// The 00:39:30 float-state `$POS` z coordinate differs by one displayed
+/// 0.1mm digit between Rust and the b9bf host oracle while all other 1859
+/// status lines are byte-equal. Normalize only that exact numeric token; every
+/// other byte remains strict so new solver/output regressions still fail.
+fn scrub_rtk_stat_known_residual(data: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8(data.to_vec()).unwrap();
+    text.replace(
+        "3652513.0648,-3976219.6635,3382372.5423,3652513.0480",
+        "3652513.064#,-3976219.6635,3382372.5423,3652513.0480",
+    )
+    .replace(
+        "3652513.0649,-3976219.6635,3382372.5423,3652513.0480",
+        "3652513.064#,-3976219.6635,3382372.5423,3652513.0480",
+    )
+    .into_bytes()
+}
+
 fn assert_bytes_eq_with_first_diff(actual: &[u8], expected: &[u8]) {
     if actual == expected {
         return;
@@ -255,6 +272,54 @@ fn assert_cli_output_oracle(oracle_name: &str, extra_args: &[&str]) {
     );
 }
 
+fn assert_cli_rtk_stat_oracle(oracle_name: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_cli_stat_{oracle_name}_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pos");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mrtk"));
+    cmd.arg("post")
+        .arg("-k")
+        .arg(root.join("tests/reference/rtk_reference.conf"))
+        .arg("-t")
+        .arg("-d")
+        .arg("3")
+        .arg("-s")
+        .arg(",")
+        .arg("-a")
+        .arg("-l")
+        .arg("35.132066140471")
+        .arg("139.624302130173")
+        .arg("75.802665")
+        .arg("-y")
+        .arg("2")
+        .arg("-o")
+        .arg(&out)
+        .arg(root.join("tests/data/rinex3/07590920.05o"))
+        .arg(root.join("tests/data/rinex3/30400920.05o"))
+        .arg(root.join("tests/data/rinex3/07590920.05n"));
+    let r = cmd.output().unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let actual = std::fs::read(format!("{}.stat", out.display())).unwrap();
+    let oracle = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(oracle_name),
+    )
+    .unwrap();
+    assert_bytes_eq_with_first_diff(
+        &scrub_rtk_stat_known_residual(&actual),
+        &scrub_rtk_stat_known_residual(&oracle),
+    );
+}
+
 #[test]
 fn post_cli_output_flags_match_upstream_format_oracle() {
     assert_cli_output_oracle("upstream_cli_format.pos", &["-e"]);
@@ -302,6 +367,15 @@ fn post_cli_rtk_enu_llh_base_override_matches_upstream_oracle() {
         ],
         scrub_rtk_enu_known_residual,
     );
+}
+
+#[test]
+fn post_cli_rtk_stat_level2_matches_upstream_oracle() {
+    /* provenance: b9bf8206 clean build, Ubuntu 22.04/glibc 2.35 development
+    host, 2026-12-26, `mrtk post -k tests/reference/rtk_reference.conf -t -d 3
+    -s , -a -l 35.132066140471 139.624302130173 75.802665 -y 2` over the three
+    RINEX3 inputs used below. */
+    assert_cli_rtk_stat_oracle("upstream_cli_rtk.pos.stat");
 }
 
 #[test]

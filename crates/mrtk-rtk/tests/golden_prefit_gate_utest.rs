@@ -59,7 +59,20 @@ fn run(var2: f64, zero_p: bool) -> (usize, u8) {
     let rover: Vec<&Obs> = rover_vec.iter().collect();
     let base: Vec<&Obs> = rover.clone();
     let (_v, _h, _r, _nv, nb) = ddres_x(
-        &mut rtk, &rover, &base, 0.0, &x, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+        &mut rtk,
+        &rover,
+        &base,
+        0.0,
+        &x,
+        Some(&pp),
+        &y,
+        &e,
+        &azel,
+        &freq,
+        &sat,
+        &iu,
+        &ir,
+        ns,
     );
     (nb[0], rtk.ssat[sat[1] as usize - 1].rejc[0])
 }
