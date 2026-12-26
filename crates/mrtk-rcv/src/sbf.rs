@@ -1326,6 +1326,44 @@ pub fn input_sbf(raw: &mut Raw, data: u8) -> i32 {
     decode_sbf(raw)
 }
 
+/// fidelity: input_sbff — frame-oriented file input with upstream's
+/// 4096-byte sync scan limit and block reads. EOF or a short frame read
+/// returns -2.
+pub fn input_sbff<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    if raw.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            raw.buff[0] = raw.buff[1];
+            raw.buff[1] = data[0];
+            if raw.buff[0] == 0x24 && raw.buff[1] == 0x40 {
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    if reader.read_exact(&mut raw.buff[2..8]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 8;
+    raw.len = u16::from_le_bytes([raw.buff[6], raw.buff[7]]) as usize;
+    if raw.len <= 8 || raw.len > raw.buff.len() {
+        raw.nbyte = 0;
+        return -1;
+    }
+    if reader.read_exact(&mut raw.buff[8..raw.len]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 0;
+    decode_sbf(raw)
+}
+
 /// fidelity: decode_qzsrawl6 — QZSRawL6/L6D/L6E shared header + 250-byte frame;
 /// routed by the L6 header service (not the Source field), parity failure is
 /// a frame error. The MADOCA L6E body decode runs through the hook.

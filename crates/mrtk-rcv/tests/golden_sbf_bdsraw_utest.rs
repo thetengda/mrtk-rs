@@ -112,3 +112,35 @@ fn sbf_bdsraw_d2_geo_ephemeris_matches_b9bf_oracle() {
     .unwrap();
     assert_eq!(oracle_lines(&bytes), oracle);
 }
+
+#[test]
+fn input_rawf_sbf_honors_upstream_scan_limit_and_frame_boundaries() {
+    /* upstream input_sbff returns 0 after the 4097th non-sync byte and also
+    returns decode_sbf's 0 at each non-output frame boundary; it is not a
+    transparent byte pump to the first ephemeris event. */
+    let valid = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/sbf_bdsraw141_frames.sbf"
+    ))
+    .unwrap();
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_SEPT, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_SEPT, &mut cur),
+        0
+    );
+    let mut first = 0;
+    for _ in 0..300 {
+        first = mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_SEPT, &mut cur);
+        if first != 0 {
+            break;
+        }
+    }
+    assert_eq!(first, 2);
+}

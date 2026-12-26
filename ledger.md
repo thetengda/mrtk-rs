@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## SBF input_rawf frame-oriented file input（12-25——task211落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_SEPT)`调用`input_sbff`；扫描到第4097个非sync字节返回0，然后读取SBF header/length指定的完整block并decode。decode返回0的非输出block也在frame boundary直接返回0。
+- 缺陷：SBF此前只能走byte-level fallback，4096-byte scan边界和frame-boundary零事件控制流均不一致。
+- 实现内容：新增`input_sbff`并让shared`input_rawf`对`STRFMT_SEPT`使用它；byte-level decoder不变。
+- oracle/证据：TDD红证据：4097垃圾字节+真实`sbf_bdsraw141_frames.sbf`时byte fallback第一次直接泵到首个ephemeris事件2；upstream语义要求扫描耗尽0、首个完整非输出frame也0，继续逐frame调用才到2。修复后断言通过。
+- 边界：该lane只闭合SBF file wrapper控制流；decode内容由既有SBF navigation/observation oracle负责。JAVAD/NVS/RT17等dedicated file wrappers仍未闭合。
+- 验证：`input_rawf_sbf_honors_upstream_scan_limit_and_frame_boundaries` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## Crescent/SkyTraq input_rawf frame-oriented file input（12-25——task210落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_CRES/STRFMT_STQ)`分别调用`input_cresf/input_stqf`；两者都在第4097个非sync字节返回0，随后读取完整frame并decode。file wrapper在decode返回0时也在frame boundary返回0，不会像透明byte-pump一样继续吞到下一个非零事件。
 - 缺陷：Crescent/SkyTraq此前只能走byte-level fallback，4096-byte scan边界和frame-boundary零事件控制流均不一致。
