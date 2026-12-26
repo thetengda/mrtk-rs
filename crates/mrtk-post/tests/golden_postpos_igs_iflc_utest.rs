@@ -55,7 +55,10 @@ fn extract_upstream_archive(dir: &Path) {
     }
 }
 
-fn load_prcopt(data: &Path, overlays: &[&str]) -> (mrtk_opt::types::PrcOpt, mrtk_opt::types::FilOpt) {
+fn load_prcopt(
+    data: &Path,
+    overlays: &[&str],
+) -> (mrtk_opt::types::PrcOpt, mrtk_opt::types::FilOpt) {
     let mut sys = SysOpts::default();
     let mut sweep = None;
     for name in overlays {
@@ -80,11 +83,8 @@ fn data_lines(path: &Path) -> Vec<String> {
 }
 
 fn run_lane(tag: &str, overlays: &[&str], oracle: &str, max_bytediffs: usize) {
-    let data = std::env::temp_dir().join(format!(
-        "mrtk_igs_iflc_data_{}_{}",
-        tag,
-        std::process::id()
-    ));
+    let data =
+        std::env::temp_dir().join(format!("mrtk_igs_iflc_data_{}_{}", tag, std::process::id()));
     extract_upstream_archive(&data);
     let (popt, fopt) = load_prcopt(&data, overlays);
     let input = [
@@ -153,24 +153,18 @@ fn post_igs_iflc_ppp_matches_upstream_oracles() {
         "base",
         &["rnx2rtkp_iflc_fallback.toml"],
         "upstream_igs_iflc_ppp.pos",
-        119,
+        23,
     );
     run_lane(
         "gal",
-        &[
-            "rnx2rtkp_iflc_fallback.toml",
-            "rnx2rtkp_iflc_galileo.toml",
-        ],
+        &["rnx2rtkp_iflc_fallback.toml", "rnx2rtkp_iflc_galileo.toml"],
         "upstream_igs_iflc_ppp_gal.pos",
         1,
     );
     run_lane(
         "glo",
-        &[
-            "rnx2rtkp_iflc_fallback.toml",
-            "rnx2rtkp_iflc_glonass.toml",
-        ],
+        &["rnx2rtkp_iflc_fallback.toml", "rnx2rtkp_iflc_glonass.toml"],
         "upstream_igs_iflc_ppp_glo.pos",
-        119,
+        0,
     );
 }

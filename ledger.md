@@ -8387,3 +8387,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 隔离证据：forward system matrix中GPS-only 119/119 rows byte-equal，GPS+BDS byte-equal，GPS+Gal+BDS仅1个0.1mm row；凡加入QZSS（GQ/EQ/GEJ）即出现cm-to-mm residual且q/ns/covariance一致。首历元upstream trace对照显示QZSS geometric distance差约1.1m而`dtsm`一致，指向QZSS satellite antenna/position correction而非PPP measurement weighting或clock-state layout。
 - 记录在案残余：base/glo oracle regression ceilings暂为119 byte-diff rows；这不是接受终态，只是为了防止修复前退化。upstream `$CLK` stat checks、IFLC第五slot宽度、antenna-missing variants仍未闭合。
 - 验证：`cargo test -p mrtk-post --test golden_postpos_igs_iflc_utest --release -- --ignored --nocapture` PASS；`cargo test -p mrtk-io -p mrtk-post -p mrtk-cli --quiet` PASS；package all-target clippy PASS。
+
+
+### 2026-12-26 QZSS ANTEX satellite-id numbering fix
+
+- red evidence：upstream `satid2no("J02")` interprets the two-digit RINEX/ANTEX constellation index as `prn + MINPRNQZS - 1` (J02→QZSS PRN194→canonical sat97); Rust previously passed `2` directly to `satno`, returned invalid, and therefore silently dropped every QZSS satellite ANTEX entry. Unit oracle `satid2no_uses_upstream_prn_offsets` failed before the fix and now covers G/R/E/J/C/I/S offset semantics.
+- 定位链条：IFLC forward system matrix isolated QZSS; upstream first-epoch trace showed QZSS geometric distance差约1.1m with unchanged satellite clock, consistent with missing satellite-APC correction. Fixing the ANTEX id mapping reduced base combined RMS from约0.00100m到0.0000407m（max 0.135mm）and made GLONASS-inclusive lane 119/119 rows byte-equal.
+- 当前残余：IFLC base仍23 rows存在最多0.1mm显示位差，gal仍1 row 0.1mm；q/ns/covariance序列均一致。该残余现在表现为递归滤波跨语言末位传播，而非卫星 antenna 系统误差；未声称完整byte parity。glo lane已byte-equal。

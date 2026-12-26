@@ -27,9 +27,6 @@ pub struct Pcv {
     pub var: [[f64; 19]; NFREQPCV],
 }
 
-/// fidelity: freq_num2ant_idx default-sigplan layout. simplified static mapping pending
-/// the sigplan milestone (ledger): GPS L1/L2/L5=0/1/2, GAL E1/E5a/E5b/E6/E5ab=0/1/2/3/4,
-/// QZS L1/L5/L2/L6=0/1/2/3, BDS B1I/B3/B2b/B1C/B2a=0/1/2/3/4, GLO G1/G2=0/1.
 // fidelity: mrtklib mrtk_nav.c:729 — upstream compaction shares slots across
 // constellations by frequency number (f1→0 for GPS/GAL/QZS/SBS/CMP/BD2 alike),
 // NOT the RTKLIB-standard per-system layout. this governs BOTH the ANTEX
@@ -258,22 +255,40 @@ fn parse_atx_time(line: &str) -> Option<Gtime> {
 
 /// satellite id string ("G01"/"R13"-ish) to internal sat number. fidelity: satid2no
 pub fn satid2no(id: &str) -> Option<i32> {
+    use mrtk_io::sig::{
+        MAXPRNGPS, MAXPRNQZS, MAXPRNSBS, MINPRNCMP, MINPRNGAL, MINPRNGLO, MINPRNGPS, MINPRNIRN,
+        MINPRNQZS, MINPRNSBS,
+    };
+    if let Ok(prn) = id.trim().parse::<i32>() {
+        let sys = if (MINPRNGPS..=MAXPRNGPS).contains(&prn) {
+            NavSys::Gps
+        } else if (MINPRNSBS..=MAXPRNSBS).contains(&prn) {
+            NavSys::Sbs
+        } else if (MINPRNQZS..=MAXPRNQZS).contains(&prn) {
+            NavSys::Qzs
+        } else {
+            return None;
+        };
+        let sat = mrtk_io::sig::satno(sys, prn);
+        return (sat != 0).then_some(sat);
+    }
     let b = id.as_bytes();
-    if b.len() < 3 {
+    if b.len() < 2 {
         return None;
     }
-    let prn: i32 = id[1..3.min(id.len())].trim().parse().ok()?;
-    let sys = match b[0] {
-        b'G' => NavSys::Gps,
-        b'R' => NavSys::Glo,
-        b'E' => NavSys::Gal,
-        b'C' => NavSys::Cmp,
-        b'J' => NavSys::Qzs,
-        b'S' => NavSys::Sbs,
-        b'I' => NavSys::Irn,
+    let prn: i32 = id[1..].trim().parse().ok()?;
+    let (sys, prn) = match b[0] {
+        b'G' => (NavSys::Gps, prn + MINPRNGPS - 1),
+        b'R' => (NavSys::Glo, prn + MINPRNGLO - 1),
+        b'E' => (NavSys::Gal, prn + MINPRNGAL - 1),
+        b'J' => (NavSys::Qzs, prn + MINPRNQZS - 1),
+        b'C' => (NavSys::Cmp, prn + MINPRNCMP - 1),
+        b'I' => (NavSys::Irn, prn + MINPRNIRN - 1),
+        b'S' => (NavSys::Sbs, prn + 100),
         _ => return None,
     };
-    Some(mrtk_io::sig::satno(sys, prn))
+    let sat = mrtk_io::sig::satno(sys, prn);
+    (sat != 0).then_some(sat)
 }
 
 /// fidelity: searchpcv — satellite match on sat+validity window; receiver match on

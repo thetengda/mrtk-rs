@@ -69,3 +69,16 @@ TEST-RECEIVER                                               TYPE / SERIAL NO
     assert_eq!(pcv.off[10], [0.005, 0.004, 0.006], "slot10 uses slot2");
     assert_eq!(pcv.var[10][0], 0.002, "slot10 var uses slot2");
 }
+
+#[test]
+fn satid2no_uses_upstream_prn_offsets() {
+    assert_eq!(satid2no("G01"), Some(1));
+    assert_eq!(satid2no("R01"), Some(33));
+    assert_eq!(satid2no("E01"), Some(60));
+    assert_eq!(satid2no("J02"), Some(97), "ANTEX J02 is QZSS PRN 194");
+    assert_eq!(satid2no("J10"), Some(105));
+    assert_eq!(satid2no("C01"), Some(106));
+    assert_eq!(satid2no("I01"), Some(169));
+    assert_eq!(satid2no("S20"), Some(183));
+    assert_eq!(satid2no("194"), Some(97), "numeric QZSS PRN");
+}

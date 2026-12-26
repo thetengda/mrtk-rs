@@ -701,12 +701,9 @@ fn read_inputs_span(
                         obs.append(&mut o);
                     } else {
                         let opt = &rnxopt[usize::from(rcv > 1)];
-                        let mut o = mrtk_io::rinex_obs::read_rinex_obs_file_opt_plan(
-                            &p,
-                            opt,
-                            Some(plan),
-                        )
-                        .ok()?;
+                        let mut o =
+                            mrtk_io::rinex_obs::read_rinex_obs_file_opt_plan(&p, opt, Some(plan))
+                                .ok()?;
                         obs.append(&mut o);
                     }
                     // fidelity: readobsnav — expanded files from one input pattern share
