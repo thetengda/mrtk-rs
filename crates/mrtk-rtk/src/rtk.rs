@@ -259,6 +259,10 @@ pub struct Ssat {
     /// fidelity: ssat_t.snr, written only for paired rover satellites in the
     /// successful relpos epilogue.
     pub snr: [u16; NFREQ],
+    /// latest DD pseudorange residuals in meters — fidelity: ssat_t.resp.
+    pub resp: [f64; NFREQ],
+    /// latest DD carrier-phase residuals in meters — fidelity: ssat_t.resc.
+    pub resc: [f64; NFREQ],
     /// previous phase time per receiver/frequency (seconds-of-week-scale f64,
     /// 0=unset) — fidelity: ssat_t.pt for the detslp_ll same-epoch guard
     pub pt: [[f64; NFREQ]; 2],
@@ -1165,6 +1169,13 @@ pub fn ddres_x(
     let mut rj = Vec::new();
     let mut nb = vec![0usize; nf * 2];
 
+    // fidelity: upstream ddres discards residuals from the previous call even
+    // when the satellite has no row in the current measurement set.
+    for ssat in rtk.ssat.iter_mut() {
+        ssat.resp = [0.0; NFREQ];
+        ssat.resc = [0.0; NFREQ];
+    }
+
     // fidelity: upstream per-constellation pairing — each system group forms
     // double differences against its own reference satellite.
     let sys_of = |rtk: &Rtk, sati: i32| -> u8 {
@@ -1251,6 +1262,14 @@ pub fn ddres_x(
                     vv -= CLIGHT / freqi * x[ib(sat[i], f)] - CLIGHT / freqj * x[ib(sat[j], f)];
                     row[ib(sat[i], f)] = CLIGHT / freqi;
                     row[ib(sat[j], f)] = -CLIGHT / freqj;
+                }
+                // fidelity: upstream stores the non-reference satellite residual
+                // before the innovation gate, so rejected rows remain visible in
+                // ssat_t and solution-status output.
+                if f < nf {
+                    rtk.ssat[sat[j] as usize - 1].resc[f] = vv;
+                } else {
+                    rtk.ssat[sat[j] as usize - 1].resp[f - nf] = vv;
                 }
                 // fidelity: upstream innovation gate — threshold per type with
                 // 10x relaxation when either phase bias is freshly initialized

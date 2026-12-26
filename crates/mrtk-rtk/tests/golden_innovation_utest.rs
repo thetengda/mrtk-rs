@@ -12,7 +12,7 @@
 use mrtk_io::rinex_obs::Obs;
 use mrtk_rtk::rtk::{ddres_x, ib, Rtk, RtkOptions, NFREQ, NX};
 
-fn nv_for(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64) -> usize {
+fn nv_for(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64) -> (usize, Rtk) {
     let mut opt = RtkOptions::default();
     opt.maxinno = maxinno;
     opt.maxinno_code = maxinno_code;
@@ -62,7 +62,7 @@ fn nv_for(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64) -> usize
     let (_v, _h, _r, nv, _nb) = ddres_x(
         &mut rtk, &rover, &base, 0.0, &x, &p, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
-    nv
+    (nv, rtk)
 }
 
 fn check(
@@ -75,10 +75,19 @@ fn check(
     code: bool,
 ) {
     let expected = 2 + usize::from(phase) + usize::from(code);
-    let got = nv_for(maxinno, maxinno_code, phase_dd, code_dd);
+    let (got, _rtk) = nv_for(maxinno, maxinno_code, phase_dd, code_dd);
     assert_eq!(
         got, expected,
         "{name}: rows {got}, expected {expected} (phase_row={phase} code_row={code})"
+    );
+}
+
+#[test]
+fn rejected_residual_remains_visible_in_ssat_like_upstream() {
+    let (_nv, rtk) = nv_for(30.0, -1.0, 50.0, 0.0);
+    assert_eq!(
+        rtk.ssat[1].resc[0], -50.0,
+        "upstream ddres stores the non-reference residual before the innovation gate"
     );
 }
 

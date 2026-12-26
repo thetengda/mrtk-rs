@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTK ddres `ssat.resp/resc` residual storage closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `ddres`每次调用先清空全部`ssat.resp/resc`；对non-reference satellite在innovation gate之前写入当前DD residual，因此被reject的row仍保留在`ssat_t`并可由solution-status output消费。
+- 缺口：Rust `Ssat`没有`resp/resc`字段，RTK `.stat`与上游状态语义缺少per-satellite residual storage。
+- 实现内容：`Ssat`新增`resp/resc:[f64;NFREQ]`；`ddres`入口清空全部卫星；在ionosphere/ambiguity correction之后、innovation gate之前按phase→`resc[f]`/code→`resp[f-nf]`写入non-reference residual。
+- red evidence：先在mixed GPS/QZSS ddres fixture加入reference/non-reference/stale residual断言，编译红为`Ssat`无`resp/resc`字段。
+- green evidence：`golden_ddres_sys_order_utest` 1/1 PASS，exact断言覆盖GPS/QZSS non-reference两频phase/code residual、reference保持0、stale satellite清零；`golden_innovation_utest`新增rejected 50m phase residual仍写入`ssat.resc[0]`断言，2/2 PASS。
+- boundary：本slice只闭合engine residual storage；conventional RTK `.stat` writer、`ssat.vs`/`slipc`/code-output lane仍未闭合。IFLC/multi-frequency布局另案。
+- 验证：完整workspace 225 suites/834 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## RTK ddres upstream constellation grouping/order closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `ddres` outer loop是constellation group m=0..5（GPS/SBS、GLO、GAL、BDS、QZS、IRN），inner loop才是frequency/code type；每组用epoch-start初始化的`ssat.sys`经`test_sys`选择reference与非reference satellite。
 - 缺口：Rust `ddres`用本地satellite-number inference而不是`ssat.sys`，且先frequency/type后system，导致mixed GPS/QZSS历元行顺序为GPSf0/QZSf0/GPSf1/QZSf1/...而非upstream的GPS全部rows后QZS全部rows；这不只是风格差异，会改变filter输入排序与浮点accumulation order。
