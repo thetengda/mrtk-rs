@@ -1,6 +1,6 @@
 //! fidelity: mrtk_rtcm3.c RTCM SSR correction decoders and rtcm_t.ssr storage.
 //! Classical SSR1-7 lanes are implemented; IGS type4076 currently covers
-//! subtype-dependent SSR1/2/4/5/6 orbit, clock, URA, and HR-clock messages.
+//! subtype-dependent SSR1-7 correction messages.
 
 use crate::frame::getbitu;
 use crate::msm::{adjday_glot, adjweek, getbits, satno_of};
@@ -364,12 +364,24 @@ fn ssr3_layout(sys: i32) -> Option<(usize, i32, &'static [u8; 32])> {
 
 /// fidelity: decode_ssr3 — RTCM SSR satellite code biases
 pub fn decode_ssr3(rtcm: &mut Rtcm, sys: i32) -> i32 {
-    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr2_head(rtcm, sys, 0) else {
+    decode_ssr3_sub(rtcm, sys, 0)
+}
+
+fn decode_ssr3_sub(rtcm: &mut Rtcm, sys: i32, subtype: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr2_head(rtcm, sys, subtype) else {
         return -1;
     };
-    let Some((np, offp, sigs)) = ssr3_layout(sys) else {
+    let Some((mut np, mut offp, sigs)) = ssr3_layout(sys) else {
         return if sync != 0 { 0 } else { 10 };
     };
+    if subtype > 0 {
+        np = 6;
+        if sys == crate::ephdec::SYS_CMP {
+            offp = 0;
+        } else if sys == crate::ephdec::SYS_SBS {
+            offp = 119;
+        }
+    }
     for _ in 0..nsat {
         if i + 5 + np > rtcm.len * 8 {
             break;
@@ -594,18 +606,30 @@ fn decode_ssr6_sub(rtcm: &mut Rtcm, sys: i32, subtype: i32) -> i32 {
 }
 
 /// fidelity: decode_ssr7_head for RTCM SSR subtype 0
-fn decode_ssr7_head(rtcm: &mut Rtcm, sys: i32) -> Option<(usize, i32, i32, f64, i32)> {
+fn decode_ssr7_head(
+    rtcm: &mut Rtcm,
+    sys: i32,
+    subtype: i32,
+) -> Option<(usize, i32, i32, f64, i32)> {
     let base = 24 + 12;
-    let ns = if sys == crate::ephdec::SYS_QZS { 4 } else { 6 };
-    let need = if sys == crate::ephdec::SYS_GLO {
-        54
+    let ns = if subtype == 0 && sys == crate::ephdec::SYS_QZS {
+        4
     } else {
-        51 + ns
+        6
+    };
+    let need = if subtype == 0 {
+        if sys == crate::ephdec::SYS_GLO {
+            54
+        } else {
+            51 + ns
+        }
+    } else {
+        3 + 8 + 51 + ns
     };
     if base + need > rtcm.len * 8 {
         return None;
     }
-    let mut i = decode_ssr_epoch(rtcm, sys, 0);
+    let mut i = decode_ssr_epoch(rtcm, sys, subtype);
     let udi = getbitu(&rtcm.buff, i, 4) as usize;
     i += 4;
     let sync = getbitu(&rtcm.buff, i, 1) as i32;
@@ -635,12 +659,24 @@ fn ssr7_layout(sys: i32) -> Option<(usize, i32, &'static [u8; 32])> {
 
 /// fidelity: decode_ssr7 — RTCM SSR phase biases
 pub fn decode_ssr7(rtcm: &mut Rtcm, sys: i32) -> i32 {
-    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr7_head(rtcm, sys) else {
+    decode_ssr7_sub(rtcm, sys, 0)
+}
+
+fn decode_ssr7_sub(rtcm: &mut Rtcm, sys: i32, subtype: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr7_head(rtcm, sys, subtype) else {
         return -1;
     };
-    let Some((np, offp, sigs)) = ssr7_layout(sys) else {
+    let Some((mut np, mut offp, sigs)) = ssr7_layout(sys) else {
         return if sync != 0 { 0 } else { 10 };
     };
+    if subtype > 0 {
+        np = 6;
+        if sys == crate::ephdec::SYS_CMP {
+            offp = 0;
+        } else if sys == crate::ephdec::SYS_SBS {
+            offp = 119;
+        }
+    }
     for _ in 0..nsat {
         if i + 5 + 17 + np > rtcm.len * 8 {
             break;
@@ -658,7 +694,7 @@ pub fn decode_ssr7(rtcm: &mut Rtcm, sys: i32) -> i32 {
         let mut vpbias = [0i32; MAXCODE];
         let mut discnt = [0i32; MAXCODE];
         for _ in 0..nbias {
-            if i + 49 > rtcm.len * 8 {
+            if i + if subtype == 0 { 49 } else { 32 } > rtcm.len * 8 {
                 break;
             }
             let mode = getbitu(&rtcm.buff, i, 5) as usize;
@@ -671,8 +707,13 @@ pub fn decode_ssr7(rtcm: &mut Rtcm, sys: i32) -> i32 {
             i += 4;
             let bias = getbits(&rtcm.buff, i, 20) as f64;
             i += 20;
-            let std = getbitu(&rtcm.buff, i, 17) as f64;
-            i += 17;
+            let std = if subtype == 0 {
+                let v = getbitu(&rtcm.buff, i, 17) as f64;
+                i += 17;
+                v
+            } else {
+                0.0
+            };
             let code = sigs[mode];
             if code != 0 {
                 let idx = (code - 1) as usize;
@@ -706,9 +747,8 @@ pub fn decode_ssr7(rtcm: &mut Rtcm, sys: i32) -> i32 {
 }
 
 /// fidelity: decode_type4076 — proprietary IGS SSR subtype dispatch.
-/// This slice implements subtype-dependent SSR1/2/4/5/6 lanes; code/phase-bias
-/// subtypes remain unsupported exactly as a partial port and return the upstream
-/// unsupported-message status 0.
+/// All upstream type4076 SSR1-7 subtype mappings are implemented, including the
+/// upstream SBS SSR7 no-decode quirk.
 pub fn decode_type4076(rtcm: &mut Rtcm) -> i32 {
     let mut i = 24 + 12;
     if i + 3 + 8 >= rtcm.len * 8 {
@@ -723,31 +763,43 @@ pub fn decode_type4076(rtcm: &mut Rtcm) -> i32 {
         22 => decode_ssr2_sub(rtcm, SYS_GPS, subtype),
         23 => decode_ssr4_sub(rtcm, SYS_GPS, subtype),
         24 => decode_ssr6_sub(rtcm, SYS_GPS, subtype),
+        25 => decode_ssr3_sub(rtcm, SYS_GPS, subtype),
+        26 => decode_ssr7_sub(rtcm, SYS_GPS, subtype),
         27 => decode_ssr5_sub(rtcm, SYS_GPS, subtype),
         41 => decode_ssr1_sub(rtcm, SYS_GLO, subtype),
         42 => decode_ssr2_sub(rtcm, SYS_GLO, subtype),
         43 => decode_ssr4_sub(rtcm, SYS_GLO, subtype),
         44 => decode_ssr6_sub(rtcm, SYS_GLO, subtype),
+        45 => decode_ssr3_sub(rtcm, SYS_GLO, subtype),
+        46 => decode_ssr7_sub(rtcm, SYS_GLO, subtype),
         47 => decode_ssr5_sub(rtcm, SYS_GLO, subtype),
         61 => decode_ssr1_sub(rtcm, SYS_GAL, subtype),
         62 => decode_ssr2_sub(rtcm, SYS_GAL, subtype),
         63 => decode_ssr4_sub(rtcm, SYS_GAL, subtype),
         64 => decode_ssr6_sub(rtcm, SYS_GAL, subtype),
+        65 => decode_ssr3_sub(rtcm, SYS_GAL, subtype),
+        66 => decode_ssr7_sub(rtcm, SYS_GAL, subtype),
         67 => decode_ssr5_sub(rtcm, SYS_GAL, subtype),
         81 => decode_ssr1_sub(rtcm, SYS_QZS, subtype),
         82 => decode_ssr2_sub(rtcm, SYS_QZS, subtype),
         83 => decode_ssr4_sub(rtcm, SYS_QZS, subtype),
         84 => decode_ssr6_sub(rtcm, SYS_QZS, subtype),
+        85 => decode_ssr3_sub(rtcm, SYS_QZS, subtype),
+        86 => decode_ssr7_sub(rtcm, SYS_QZS, subtype),
         87 => decode_ssr5_sub(rtcm, SYS_QZS, subtype),
         101 => decode_ssr1_sub(rtcm, SYS_CMP, subtype),
         102 => decode_ssr2_sub(rtcm, SYS_CMP, subtype),
         103 => decode_ssr4_sub(rtcm, SYS_CMP, subtype),
         104 => decode_ssr6_sub(rtcm, SYS_CMP, subtype),
+        105 => decode_ssr3_sub(rtcm, SYS_CMP, subtype),
+        106 => decode_ssr7_sub(rtcm, SYS_CMP, subtype),
         107 => decode_ssr5_sub(rtcm, SYS_CMP, subtype),
         121 => decode_ssr1_sub(rtcm, SYS_SBS, subtype),
         122 => decode_ssr2_sub(rtcm, SYS_SBS, subtype),
         123 => decode_ssr4_sub(rtcm, SYS_SBS, subtype),
         124 => decode_ssr6_sub(rtcm, SYS_SBS, subtype),
+        125 => decode_ssr3_sub(rtcm, SYS_SBS, subtype),
+        126 => decode_ssr7_sub(rtcm, SYS_SBS, subtype),
         127 => decode_ssr5_sub(rtcm, SYS_SBS, subtype),
         _ => 0,
     }

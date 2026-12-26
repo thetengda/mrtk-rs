@@ -352,3 +352,108 @@ fn rtcm_igs_ssr_combined_ura_hrclock_match_upstream_oracle() {
         }
     }
 }
+
+#[test]
+fn rtcm_igs_ssr_code_bias_match_upstream_oracle() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm_ssr4076_3_oracle.txt"
+    ))
+    .unwrap();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('|').collect();
+        let subtype: i32 = cols[0].parse().unwrap();
+        let frame = hexbytes(cols[1]);
+        let want_sat: i32 = cols[3].parse().unwrap();
+        let (idx1, idx2) = match subtype {
+            25 => (0usize, 13usize),
+            45 => (0, 1),
+            65 => (9, 23),
+            85 => (0, 6),
+            125 => (0, 23),
+            105 => (39, 26),
+            _ => unreachable!(),
+        };
+        let mut rtcm = Rtcm::default();
+        rtcm.time = Gtime::gpst(2400, 345600.0);
+        let mut ret = 0;
+        for b in frame {
+            let r = input_rtcm3(&mut rtcm, b);
+            if r != 0 {
+                ret = r;
+            }
+        }
+        assert_eq!(ret, 10, "4076 subtype {subtype}");
+        let ssr = &rtcm.ssr[(want_sat - 1) as usize];
+        assert_eq!(ssr.vendor, 1, "subtype {subtype} vendor");
+        assert_eq!(ssr.t0[4].sec, 1767830400, "subtype {subtype} bias epoch");
+        close(ssr.udi[4], 240.0, "igs ssr3 udi");
+        assert_eq!(ssr.iod[4], 7);
+        assert!(
+            (ssr.cbias[idx1] as f64 - 0.12).abs() < 1e-8,
+            "igs ssr3 cbias1"
+        );
+        assert!(
+            (ssr.cbias[idx2] as f64 + 0.34).abs() < 1e-8,
+            "igs ssr3 cbias2"
+        );
+        assert_eq!(ssr.vcbias[idx1], 1);
+        assert_eq!(ssr.vcbias[idx2], 1);
+    }
+}
+
+#[test]
+fn rtcm_igs_ssr_phase_bias_match_upstream_oracle() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm_ssr4076_7_oracle.txt"
+    ))
+    .unwrap();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('|').collect();
+        let subtype: i32 = cols[0].parse().unwrap();
+        let frame = hexbytes(cols[1]);
+        let want_sat: i32 = cols[3].parse().unwrap();
+        let (idx1, idx2) = match subtype {
+            26 => (0usize, 13usize),
+            46 => (0, 1),
+            66 => (9, 23),
+            86 => (0, 6),
+            106 => (39, 26),
+            126 => (0, 1),
+            _ => unreachable!(),
+        };
+        let mut rtcm = Rtcm::default();
+        rtcm.time = Gtime::gpst(2400, 345600.0);
+        let mut ret = 0;
+        for b in frame {
+            let r = input_rtcm3(&mut rtcm, b);
+            if r != 0 {
+                ret = r;
+            }
+        }
+        assert_eq!(ret, 10, "4076 subtype {subtype}");
+        let ssr = &rtcm.ssr[(want_sat - 1) as usize];
+        if subtype == 126 {
+            assert_eq!(ssr.vendor, 0, "upstream SSR7 lacks an SBS decode lane");
+            assert_eq!(ssr.t0[5].sec, 0);
+            assert_eq!(ssr.pbias[idx1], 0.0);
+            continue;
+        }
+        assert_eq!(ssr.vendor, 1, "subtype {subtype} vendor");
+        assert_eq!(ssr.t0[5].sec, 1767830400, "subtype {subtype} phase epoch");
+        close(ssr.udi[5], 300.0, "igs ssr7 udi");
+        assert_eq!(ssr.iod[5], 8);
+        close(ssr.yaw_ang, 90.0, "igs ssr7 yaw angle");
+        close(ssr.yaw_rate, 0.439453125, "igs ssr7 yaw rate");
+        close(ssr.pbias[idx1], 0.0123, "igs ssr7 pbias1");
+        close(ssr.pbias[idx2], -0.0234, "igs ssr7 pbias2");
+        assert_eq!(ssr.stdpb[idx1], 0.0, "IGS SSR7 omits std-dev bits");
+        assert_eq!(ssr.stdpb[idx2], 0.0, "IGS SSR7 omits std-dev bits");
+        assert_eq!(ssr.discnt[idx1], 3);
+        assert_eq!(ssr.discnt[idx2], 5);
+        assert_eq!(ssr.vpbias[idx1], 1);
+        assert_eq!(ssr.vpbias[idx2], 1);
+        assert_eq!(ssr.update, 0, "upstream SSR7 decode does not set update");
+    }
+}
