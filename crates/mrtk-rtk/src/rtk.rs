@@ -128,6 +128,9 @@ pub struct RtkOptions {
     /// fidelity: prcopt thresslip — geometry-free phase-jump slip threshold
     /// in meters (upstream default 0.05); zero disables the detector
     pub thresslip: f64,
+    /// fidelity: prcopt thresdop — Doppler/carrier-rate slip threshold in
+    /// cycle/s; zero disables the detector (upstream default)
+    pub thresdop: f64,
     pub minlock: i32,
     pub sclkstab: f64,
     /// fidelity: upstream prcopt.ionoopt. RTK variance uses IONOOPT_IFLC(3)
@@ -201,6 +204,7 @@ impl Default for RtkOptions {
             maxinno: 30.0,
             maxinno_code: -1.0,
             thresslip: 0.05,
+            thresdop: 0.0,
             minlock: 0,
             sclkstab: 5e-12,
             ionoopt: 0,
@@ -244,6 +248,9 @@ pub struct Ssat {
     /// previous single-difference geometry-free phase in meters for L1-L(k+1).
     /// fidelity: ssat_t.gf used by detslp_gf
     pub gf: [f64; NFREQ - 1],
+    /// previous carrier phase per receiver/frequency in cycles.
+    /// fidelity: ssat_t.ph used by detslp_dop
+    pub ph: [[f64; NFREQ]; 2],
     /// previous observation code per frequency/receiver (0:rover,1:base).
     /// fidelity: ssat_t.codeprev; values use the RINEX-facing packed two-byte
     /// suffix representation, so equality has the same tracking-change meaning.
@@ -754,10 +761,12 @@ fn udbias(
             rtk.ssat[sat[i] as usize - 1].slip[k] &= 0xFC;
         }
     }
+    detslp_dop(rtk, rover, iu, 1);
+    detslp_dop(rtk, base, ir, 2);
     // LLI slip detection — fidelity: detslp_ll bit-level state machine.
     // rover pass (rcv=1) then base pass (rcv=2). Rust currently saves pt inside
-    // these passes; upstream saves pt/ph for all observations at epoch end, a
-    // recorded boundary for the still-missing Doppler detector.
+    // these passes; upstream saves pt/ph for all observations near the end of
+    // relpos after zdres succeeds, a recorded boundary for dropout epochs.
     for i in 0..ns {
         let si = sat[i] as usize - 1;
         detslp_code(rtk, rover[iu[i]], 1);
@@ -777,6 +786,7 @@ fn udbias(
                 rtk.ssat[si].slip[k] = byte;
                 rtk.ssat[si].half[k] = half;
                 rtk.ssat[si].pt[0][k] = tsec;
+                rtk.ssat[si].ph[0][k] = rover[iu[i]].l[k];
             }
             if base[ir[i]].l[k] != 0.0 {
                 let tsec = base[ir[i]].time.sec as f64 + base[ir[i]].time.frac;
@@ -792,6 +802,7 @@ fn udbias(
                 rtk.ssat[si].slip[k] = byte;
                 rtk.ssat[si].half[k] = half;
                 rtk.ssat[si].pt[1][k] = tsec;
+                rtk.ssat[si].ph[1][k] = base[ir[i]].l[k];
             }
         }
     }
@@ -932,6 +943,51 @@ fn udbias(
                 rtk.opt.std[0] * rtk.opt.std[0],
                 ib(sat[i], k),
             );
+        }
+    }
+}
+
+/// detect cycle slip by Doppler/carrier-rate disagreement. fidelity:
+/// detslp_dop — remove the mean valid difference as the common receiver-clock
+/// jump before comparing each satellite with thresdop.
+fn detslp_dop(rtk: &mut Rtk, obs: &[&Obs], ix: &[usize], rcv: usize) {
+    if rtk.opt.thresdop <= 0.0 {
+        return;
+    }
+    let ns = ix.len();
+    let mut dopdif = vec![[0.0f64; NFREQ]; ns];
+    let mut mean_dop = 0.0;
+    let mut ndop = 0usize;
+    for (i, &ii) in ix.iter().enumerate() {
+        let sat = obs[ii].sat as usize - 1;
+        let tsec = obs[ii].time.sec as f64 + obs[ii].time.frac;
+        for f in 0..NFREQ {
+            if obs[ii].l[f] == 0.0 || obs[ii].d[f] == 0.0 || rtk.ssat[sat].ph[rcv - 1][f] == 0.0 {
+                continue;
+            }
+            let dt = tsec - rtk.ssat[sat].pt[rcv - 1][f];
+            if dt.abs() < crate::detslp_ll::DTTOL {
+                continue;
+            }
+            let dph = (obs[ii].l[f] - rtk.ssat[sat].ph[rcv - 1][f]) / dt;
+            let dpt = -obs[ii].d[f];
+            dopdif[i][f] = dph - dpt;
+            if dopdif[i][f].abs() < 3.0 * rtk.opt.thresdop {
+                mean_dop += dopdif[i][f];
+                ndop += 1;
+            }
+        }
+    }
+    if ndop == 0 {
+        return;
+    }
+    mean_dop /= ndop as f64;
+    for (i, &ii) in ix.iter().enumerate() {
+        let sat = obs[ii].sat as usize - 1;
+        for f in 0..NFREQ {
+            if dopdif[i][f] != 0.0 && (dopdif[i][f] - mean_dop).abs() > rtk.opt.thresdop {
+                rtk.ssat[sat].slip[f] |= 1;
+            }
         }
     }
 }
@@ -2305,7 +2361,8 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        detslp_code, detslp_gf, ib, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, NFREQ,
+        detslp_code, detslp_dop, detslp_gf, ib, udbias, upstream_sol_ratio, zdres_sat, Rtk,
+        RtkOptions, NFREQ,
     };
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
@@ -2363,6 +2420,58 @@ mod tests {
     fn packed_code(s: &str) -> u16 {
         let b = s.as_bytes();
         (b[0] as u16) << 8 | b[1] as u16
+    }
+
+    #[test]
+    fn detslp_dop_removes_mean_clock_jump_before_flagging() {
+        let mut opt = RtkOptions::default();
+        opt.thresdop = 0.1;
+        let mut rtk = Rtk::new([0.0; 3], opt);
+        let mut owned = Vec::new();
+        for n in 0..5 {
+            let sat = n + 1;
+            let mut obs = one_obs();
+            obs.sat = sat;
+            obs.time.sec = 1;
+            let jump = if sat == 5 { 0.25 } else { 0.0 };
+            obs.l[0] = 1_000.0 + 10.0 + jump;
+            obs.d[0] = -10.0;
+            rtk.ssat[sat as usize - 1].ph[0][0] = 1_000.0;
+            rtk.ssat[sat as usize - 1].pt[0][0] = 0.0;
+            owned.push(obs);
+        }
+        let obs: Vec<&mrtk_io::rinex_obs::Obs> = owned.iter().collect();
+        let ix: Vec<usize> = (0..obs.len()).collect();
+        detslp_dop(&mut rtk, &obs, &ix, 1);
+        for sat in 1..=4 {
+            assert_eq!(
+                rtk.ssat[sat - 1].slip[0] & 1,
+                0,
+                "ordinary satellites must not inherit the common clock jump"
+            );
+        }
+        assert_eq!(
+            rtk.ssat[4].slip[0] & 1,
+            1,
+            "only the jumping satellite slips"
+        );
+    }
+
+    #[test]
+    fn udbias_updates_previous_phase_memory_for_doppler() {
+        let mut rtk = Rtk::new([0.0; 3], RtkOptions::default());
+        let mut rover_o = one_obs();
+        let base_o = one_obs();
+        rover_o.time.sec = 5;
+        rover_o.l[0] = 123.25;
+        let rover = vec![&rover_o];
+        let base = vec![&base_o];
+        let sat = [1];
+        let iu = [0usize];
+        let ir = [0usize];
+        udbias(&mut rtk, 1.0, &rover, &base, &sat, &iu, &ir, 1);
+        assert_eq!(rtk.ssat[0].ph[0][0], 123.25);
+        assert_eq!(rtk.ssat[0].pt[0][0], 5.0);
     }
 
     #[test]

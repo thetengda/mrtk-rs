@@ -1269,6 +1269,7 @@ fn procpos_rtk(
         thresar1: pop.thresar[1],
         maxout: pop.maxout as u32,
         thresslip: pop.thresslip,
+        thresdop: pop.thresdop,
         minlock: pop.minlock,
         sclkstab: pop.sclkstab,
         ionoopt: pop.ionoopt,

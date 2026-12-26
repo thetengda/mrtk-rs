@@ -8782,3 +8782,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - upstream evidence：b9bf direct-include probe输出`code first slip 0 prev 1C`、`code change slip 1 prev 1S`、`code missing slip 0 prev 1S`、`code base first slip 0 prev 1C`；Rust unit逐断言复现同一状态序列。
 - boundary：upstream按sigplan resolve后的slot读取code；当前RTK固定dual-frequency layout直接读slot0/1，与该lane一致。`pt/ph` epoch-end全observation更新仍未闭合——Rust只在LLI pass内更新pt且尚无ph memory，这是后续`detslp_dop`必须先处理的结构性边界。
 - 终验：workspace 224 suites/825 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RTK Doppler slip detection closure
+
+- defect：upstream `detslp_dop`未实现，`pos2-thresdop`即使配置也不影响RTK；`ssat_t.ph` phase memory完全缺失。
+- fix：接入`thresdop`（保留upstream默认0=disabled），新增per-receiver/per-frequency `ph` memory，在LLI pass更新pt/ph；udbias按upstream顺序先对rover/base分别运行Doppler detector，再处理code/LLI/GF。算法复刻：有效L/D/旧phase/time-step后用`(L-Lprev)/dt - (-D)`求carrier-rate difference，先把小于3倍阈值的样本均值作为common receiver clock jump扣除，再按`thresdop`标记单星slip。
+- red/green：编译红证明`thresdop/ph/detslp_dop`均不存在；实现后五卫星vector只有+0.25cy/s跳变星slip，普通星不被common-clock mean误伤；udbias memory wiring测试确认pt/ph写入。
+- upstream evidence：b9bf direct-include probe同一五卫星vector输出`dop slips 0 0 0 0 1`，与Rust逐断言一致。
+- boundary：upstream在relpos后段对**所有输入observations**更新pt/ph；Rust目前仍在udbias的common-satellite LLI pass内更新。连续共同卫星车道等价，但卫星短暂退出common set后Doppler记忆跨度不同；完整epoch-end状态更新仍开。upstream sigplan slot resolve亦仍由固定dual-frequency layout替代。
+- 审计：`utest_t_snrmask`复核为upstream 9/9 CHECK逐断言完整复现，矩阵升✅；这不是新增代码。
+- 终验：workspace 224 suites/827 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
