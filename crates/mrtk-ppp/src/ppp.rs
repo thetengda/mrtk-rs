@@ -236,9 +236,10 @@ pub struct PppSsat {
     /// residual rejection counter, indexed upstream-style by measurement kind
     /// (0 phase, 1 code) rather than by frequency (fidelity: ssat.rejc writes)
     pub rejc: [u32; NFREQ],
-    /// observation code used by the latest valid phase residual per frequency
-    /// (fidelity: ssat.code; cleared at the start of every residual pass)
-    pub code: [u8; NFREQ],
+    /// observation code used by the latest valid phase residual per receiver
+    /// slot. Unlike the dual-frequency engine-state arrays, this status-only
+    /// table spans NOBSSLOT so an IFLC higher-slot fallback can record its pair.
+    pub code: [u8; NOBSSLOT],
     pub phw: f64,
     /// phase-derived iono delay memory for steering update (fidelity: ssat.ionc)
     pub ionc: f64,
@@ -770,7 +771,7 @@ fn iflc_corrected_pair(
     antcorr: &[f64; NOBSSLOT],
     ssr: Option<&[mrtk_nav::has::Ssr]>,
     phw: f64,
-) -> Option<(f64, f64)> {
+) -> Option<(f64, f64, usize)> {
     let mut lcorr = [0.0; NOBSSLOT];
     let mut pcorr = [0.0; NOBSSLOT];
     let mut freq = [0.0; NOBSSLOT];
@@ -806,6 +807,7 @@ fn iflc_corrected_pair(
     Some((
         c1 * lcorr[0] + c2 * lcorr[pair],
         c1 * pcorr[0] + c2 * pcorr[pair],
+        pair,
     ))
 }
 
@@ -1320,7 +1322,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             let mut bias = None;
             if ppp.opt.ionoopt == IONOOPT_IFLC {
                 let zero_ant = [0.0; NOBSSLOT];
-                if let Some((lc, pc)) = iflc_corrected_pair(
+                if let Some((lc, pc, _pair)) = iflc_corrected_pair(
                     ppp,
                     mrtk_nav::satpos::satsys(sat).0,
                     sat,
@@ -2408,7 +2410,7 @@ fn ppp_res(
         // fidelity: upstream ppp_res clears the observation-code record for all
         // slots at every pass, while resp/resc intentionally persist unless a
         // newly generated residual overwrites them.
-        ssat.code = [0; NFREQ];
+        ssat.code = [0; NOBSSLOT];
     }
     // fidelity: ppp_res consumes the fixed epoch displacement evaluated once
     // by pppos; it deliberately does not re-evaluate tide displacement from the
@@ -2521,8 +2523,9 @@ fn ppp_res(
             }
         }
         let iflc = ppp.opt.ionoopt == IONOOPT_IFLC;
+        let mut iflc_pair_idx = 1usize;
         let iflc_meas = if iflc {
-            let Some(pair) = iflc_corrected_pair(
+            let Some((lc, pc, pair_idx)) = iflc_corrected_pair(
                 ppp,
                 sat_sys0,
                 sat,
@@ -2533,7 +2536,8 @@ fn ppp_res(
             ) else {
                 continue;
             };
-            Some(pair)
+            iflc_pair_idx = pair_idx;
+            Some((lc, pc))
         } else {
             None
         };
@@ -2729,8 +2733,17 @@ fn ppp_res(
                 ppp.ssat[(sat - 1) as usize].vsat[f] = 1;
                 // fidelity: ppp_res records the resolved receiver observation
                 // code only for a phase row that survives prefit rejection.
-                ppp.ssat[(sat - 1) as usize].code[f] =
-                    crate::ssr_meas::packed_obs_code(obs[i].code[f]);
+                if iflc {
+                    /* fidelity: ppp_res #640 — IFLC records slot 0 and the
+                    actually paired slot so outsolstat can print code0+codepair. */
+                    ppp.ssat[(sat - 1) as usize].code[0] =
+                        crate::ssr_meas::packed_obs_code(obs[i].code[0]);
+                    ppp.ssat[(sat - 1) as usize].code[iflc_pair_idx] =
+                        crate::ssr_meas::packed_obs_code(obs[i].code[iflc_pair_idx]);
+                } else {
+                    ppp.ssat[(sat - 1) as usize].code[f] =
+                        crate::ssr_meas::packed_obs_code(obs[i].code[f]);
+                }
             }
             nv += 1;
         }
@@ -2835,7 +2848,9 @@ mod tests {
         let f0 = freq_of_obs(&ppp, NavSys::Gal, 60, &o, 0);
         let f2 = freq_of_obs(&ppp, NavSys::Gal, 60, &o, 2);
         assert!(f0 > 0.0 && f2 > 0.0, "fixture frequencies {f0}/{f2}");
-        let (lc, pc) = iflc_corrected_pair(&ppp, NavSys::Gal, 60, &o, &ant, None, 0.0).unwrap();
+        let (lc, pc, pair) =
+            iflc_corrected_pair(&ppp, NavSys::Gal, 60, &o, &ant, None, 0.0).unwrap();
+        assert_eq!(pair, 2);
         let c1 = (f0 * f0) / (f0 * f0 - f2 * f2);
         let c2 = -(f2 * f2) / (f0 * f0 - f2 * f2);
         let l0 = o.l[0] * CLIGHT / f0;
@@ -4122,7 +4137,27 @@ mod tests {
         assert_eq!(ssat.resp[1], v[3]);
         assert_eq!(ssat.vsat, [1, 1]);
         assert_eq!(
-            ssat.code,
+            ssat.code[..2],
+            [
+                mrtk_io::sigplan::obs2code("1C"),
+                mrtk_io::sigplan::obs2code("2W")
+            ]
+        );
+    }
+
+    #[test]
+    fn ppp_res_iflc_commits_pair_observation_code() {
+        /* fidelity: ppp_res #640 — an iono-free row records slot 0's code and
+        the code of the actually paired slot, so outsolstat can print 2I+6I. */
+        let (mut ppp, o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e9);
+        ppp.opt.ionoopt = IONOOPT_IFLC;
+        let (nv, _v, exc) = run_one_sat_prefit(&mut ppp, &o, &rs, &vel, &dts, &var_rs);
+        assert_eq!(nv, 2, "IFLC forms one phase row and one code row");
+        assert!(!exc[0]);
+        let ssat = ppp.ssat[0];
+        assert_eq!(ssat.vsat, [1, 0]);
+        assert_eq!(
+            ssat.code[..2],
             [
                 mrtk_io::sigplan::obs2code("1C"),
                 mrtk_io::sigplan::obs2code("2W")
@@ -4146,7 +4181,7 @@ mod tests {
         assert_eq!(ssat.resc[1], vhigh[2]);
         assert_eq!(ssat.resp[1], vhigh[3]);
         assert_eq!(ssat.vsat, [0, 0]);
-        assert_eq!(ssat.code, [0, 0]);
+        assert!(ssat.code.iter().all(|&c| c == 0));
         assert_eq!(ssat.rejc, [2, 2]);
     }
 
@@ -4293,7 +4328,7 @@ mod tests {
         empty.p = [0.0; mrtk_io::rinex_obs::NOBSSLOT];
         let (nv_empty, _v, _) = run_one_sat_prefit(&mut ppp, &empty, &rs, &vel, &dts, &var_rs);
         assert_eq!(nv_empty, 0);
-        assert_eq!(ppp.ssat[0].code, [0, 0]);
+        assert!(ppp.ssat[0].code.iter().all(|&c| c == 0));
         assert_eq!(ppp.ssat[0].resc[0], resc0);
         assert_eq!(ppp.ssat[0].resp[0], resp0);
     }

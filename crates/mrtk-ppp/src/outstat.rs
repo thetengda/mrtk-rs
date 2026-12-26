@@ -7,10 +7,10 @@
 //! and EST/uncombined `$SAT` formatting are anchored to direct upstream oracle
 //! strings for that supported layout; real-data residual-value parity still
 //! requires a full-hour oracle before it can be claimed.
-//! Upstream dynamics `$VELACC` and PPP-IFLC positioning `$SAT` generation
-//! remain separate layout work; the IFLC combined-code
-//! trailing-field formatter is implemented because outsolstat owns it
-//! independently of the positioning layout.
+//! Upstream dynamics `$VELACC` remains separate layout work. The IFLC
+//! combined-code trailing-field formatter and the ppp_res pair-code generation
+//! feeding it are implemented for the supported slot layout; the wider exact
+//! upstream multi-frequency state layout remains separate work.
 
 use crate::ppp::{clk_index, ic, igrad_e, igrad_n, ii, it, Ppp, NFREQ, PMODE_PPP_FIXED};
 use mrtk_core::coord::CLIGHT;
@@ -210,7 +210,7 @@ pub fn ppp_satstat(ppp: &Ppp, time: Gtime, nfreq: usize, iflc: bool) -> String {
         for j in 0..nfreq.min(crate::ppp::NFREQ) {
             let mut code = code2obs(ssat.code[j]).to_string();
             if iflc && j == 0 && ssat.code[0] != 0 {
-                for k in 1..crate::ppp::NFREQ {
+                for k in 1..ssat.code.len() {
                     if ssat.code[k] != 0 {
                         code = format!("{}+{}", code2obs(ssat.code[0]), code2obs(ssat.code[k]));
                         break;

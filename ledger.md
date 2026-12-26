@@ -8250,7 +8250,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 采收链：全部 upstream `62f07aa` CMake 命令原样执行——has convert/l6extract（13838 valid HAS records exact）、pvs convert（2599 MT32 frames of PRN122 exact）、b2b l6extract（13996 GEO correction records exact）、rt-malib post twin、handover×5 run_handover_post.py 全自动链；oracle gz+provenance 入库 `tests/data/rtksvr_{has,pvs,b2b,rt,handover}/`。
 - PASS：has（keys +0.000）、pvs（keys +0.000）、handover×5（tolerance 内，多 +0.000）。
 - RED 定量：rt-malib GLONASS coverage 0.000（rust realtime 全程零 R `$SAT` rows vs upstream post 15701）——probe 实证 SBF decode 完好（GLONav 4004→nav_geph 8 sats、GLO MeasEpoch 1755 rows/2MB），drop 在 decode 之后的 positioning 链；E/G/J keys 全 +0.000。**新线索**：rt fix-rate deep-water（32.34%）与 GLONASS 完全缺失可能同源——upstream mean_ns 28.9 含 GLO，rust 缺 R 后 ns/几何结构改变。调查入口：geph 进入 nav 后的 seleph/satpos/seed-vs 链（lg290p MADOCA lane byte-exact 证明 engine 本身能消费 GLO，差异在 SBF-input 路径或 corr_meas 门）。
-- RED 定量：b2b C1 2I+6I count -0.116 FAIL——与 C33 categorical-exclusion deep-water 一致（缺一颗星全小时计数）；coverage 1.000 ok。
+- RED 定量（后在2026-12-26推翻归类）：b2b `$SAT` code mismatch FAIL——当时误判为C33 categorical exclusion/positioning consumption；真因是IFLC pair-code bookkeeping，coverage本身1.000 ok。
 
 ### 2026-12-25 task98 定罪收口：GLONASS 零使用根因=SBF GLORawCA(4026) 解码缺失
 
@@ -8462,3 +8462,14 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - realtime rt回归：同slice后release replay official gates PASS（rows3637/common3046/missing0/rms3d 0.0322、fix82.53% vs ref83.72%、delta-1.18%，88.25s）。positional-Q mismatches变为1/3637：11:12:05 upstream因correction age=6掉到Q6，而本次Rust age=0保持Q1；这是已入账的wall-clock correction-vintage/scheduler边界，不是本次SNR-mask语义本身的定罪证据。
 - 终验：`cargo test --workspace --quiet` 771 passed/0 failed/38 ignored；`cargo clippy --workspace --all-targets -- -D warnings` 0；`cargo fmt --check` PASS。
 - 记录在案边界：本slice闭合的是config parsing + SPP seed的SNR-mask consumption及其empty_epoch oracle。upstream RTK/VRS/CLAS measurement-selection路径中的`testsnr`使用面仍需单独审计；不能据此声称所有SNR-mask consumers已对齐。 realtime rover conversion沿用现有slot1、Galileo/SBAS CLAS特例slot2选择；upstream `iflc_freq2_idx`的所有signal-plan fallback形态尚未泛化。
+
+
+### 2026-12-26 B2B sat_usage closure: IFLC pair-code bookkeeping, not positioning consumption
+
+- 复核推翻旧归类：12-25登记的“B2B positioning consumption / C33 categorical exclusion”不是定位消费缺失。repair前完整release replay官方位置判据已满足（epochs3451/3557 ratio0.970、Q6率100%、tail mean horiz0.142m/3d0.205m），system C coverage 1.000；真正FAIL是`$SAT` trailing code字段。
+- 根因证据链：直接解码realtime SBF输入，C33每个历元slot0=`2I`且slot1=`6I`的P/L/SNR/Doppler均存在；因此raw input和signal-slot decode完好。upstream b9bf `ppp_res`在IFLC相位行存活时写入`ssat.code[0]=code`并额外写入`ssat.code[pair]=obscode(...,pair)`；Rust只写slot0，导致realtime `$SAT`全程`2I`而upstream post为`2I+6I`。
+- 修复：`iflc_corrected_pair`返回实际pair slot；`ppp_res`按upstream在存活IFLC相位行记录slot0和实际pair slot。为避免IGS高位slot fallback越界，status-only `ssat.code`拓宽到NOBSSLOT；engine状态数组仍为当前双频布局，未借此声称完整多频状态空间对齐。`ppp_satstat`扫描该status表生成`code0+codepair`。
+- red/green：新增`ppp_res_iflc_commits_pair_observation_code`先红（code `[1,0]` vs `[1,20]`）后绿；`cargo test -p mrtk-ppp --lib` 47/47 PASS。
+- full-lane green：`cargo test --release -p mrtk-rtksvr --test golden_rtksvr_b2b_utest b2b296_lane_passes_upstream_behavioral_gates -- --ignored --nocapture` PASS（194.03s）：epochs rt3451/post3499/common3451、C coverage1.000、`C1 2I+6I` rt29700/post29700 diff +0.000，sat_usage PASS；upstream replay oracle `(Q,ns)` mismatches 0/3451。repair前同版本输入/判据为`2I` vs `2I+6I`双键in-use-only FAIL。
+- 记录在案边界：本slice闭合的是IFLC `$SAT` pair-code generation及其B2B sat_usage gate；它不声称B2B位置输出byte-exact，也不声称完整upstream NFREQ=5 IFLC布局。12-25 ledger中“count -0.116/C33 categorical exclusion”的表述应视为当时未定罪的错误归类；以此条为准。
+- 终验：修复后workspace 772/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。

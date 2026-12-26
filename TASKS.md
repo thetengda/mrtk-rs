@@ -20,6 +20,7 @@
 
 ### 12-25 已结案或降级的深水项
 
+- **B2B positioning consumption**：原归类错误；真因不是定位消费/C33排除，而是IFLC `$SAT` pair-code bookkeeping未按upstream记录第二频率。修复后b2b296 release lane official+sat_usage gates PASS、`C1 2I+6I` diff +0.000、upstream replay `(Q,ns)` mismatches 0/3451。
 - **empty_epoch lane RAIM/valsol numeric**：真因是SPP seed完全未消费upstream SNR mask；G28 L2 C/N0 29低于高仰角30门限。修复config parse/SPP slot-aware snrmask后完整798行NMEA与upstream oracle byte-equal，不再是深水项。
 
 - **realtime MADOCA GLONASS 零使用**：根因为 SBF GLORawCA(4026) raw-string 星历解码缺失；已移植，rt lane R coverage 0.929、十个 sat_usage keys 全 PASS。
@@ -29,11 +30,10 @@
 
 ### 当前最高价值深水区
 
-1. **B2B positioning consumption**：C1 2I+6I count -0.116 FAIL，与 C33 categorical exclusion 同族；coverage 本身已通。
-2. **realtime correction-input scheduling boundary**：rt_clas/rtcm3/sf1gap 有方向不一致的 one-epoch arrival-phase 证据；不能声称 scheduler parity。wall-clock race 与 systematic offset 尚未完全分离。
-3. **HAS/PVS position-parity 残余**：keys/sat_usage 已有 PASS 车道，但 tail300 mean3d 约 0.137 m 的记录仍不是显示级/逐位 parity；wall-clock correction-vintage 是主嫌疑。
-4. **legacy PPP-RTK 深水**：sf 单频 17.8 m、f9p 垂直约 +25 cm、l1cl5 稳态约 0.108、binex/rinex 双链互差。彼此独立，不要用“收敛深度已决胜”笼统覆盖。
-5. **`.stat`/output management 精确面**：PPP dynamics `$VELACC`、RTK-mode `rtkoutstat`、`SOLF_STAT`、full-hour residual-value exact oracle 仍未闭合。
+1. **realtime correction-input scheduling boundary**：rt_clas/rtcm3/sf1gap 有方向不一致的 one-epoch arrival-phase 证据；不能声称 scheduler parity。wall-clock race 与 systematic offset 尚未完全分离。
+2. **HAS/PVS position-parity 残余**：keys/sat_usage 已有 PASS 车道，但 tail300 mean3d 约 0.137 m 的记录仍不是显示级/逐位 parity；wall-clock correction-vintage 是主嫌疑。
+3. **legacy PPP-RTK 深水**：sf 单频 17.8 m、f9p 垂直约 +25 cm、l1cl5 稳态约 0.108、binex/rinex 双链互差。彼此独立，不要用“收敛深度已决胜”笼统覆盖。
+4. **`.stat`/output management 精确面**：PPP dynamics `$VELACC`、RTK-mode `rtkoutstat`、`SOLF_STAT`、full-hour residual-value exact oracle 仍未闭合。
 
 ## 队列（价值序）
 
