@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTK `ssat.sys` epoch initialization and bitmask-comment correction（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `relpos`每个历元先按`satsys(i+1)`初始化全部`rtk->ssat[i].sys`，同时清空`vsat`；upstream bit assignments为GPS=1/SBS=2/GLO=4/GAL=8/QZS=16/CMP=32/IRN=64。`ddres`本身不负责填充`sys`。
+- 缺口：Rust只在`ddres`内部为已配对GPS/QZSS卫星补写`sys`；未被当前lane处理的GLO/GAL槽位仍为0。结构注释还把QZS/CMP bitmask写反，`MAXSAT=105`注释也错误暗示canonical编号不包含Galileo。
+- 实现内容：`process_epoch`在历元入口用canonical `satno2sysprn`初始化全部`ssat.sys`，并合并执行`azel/vsat` epoch reset；删除`ddres`内非upstream职责的补写；修正bitmask与MAXSAT canonical-numbering注释。
+- red evidence：120历元golden新增`sat33`（首个GLONASS编号）必须为SYS_GLO=4断言，初次运行失败为left 0/right 4。
+- green evidence：`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS；`cargo test -p mrtk-rtk` PASS；完整workspace 224 suites/830 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+- boundary：Rust `Ssat`尚无upstream `ssat_t.snr` storage，因此upstream同一循环中的`snr[1..]=0`仍无法一对一复现；当前MAXSAT=105仅覆盖canonical GPS/GLO/GAL/QZSS编号，BDS/IRN/SBS engine lane仍不在conventional RTK范围内。
+
 ## RTK relpos SPP-seeded `ssat.azel` architecture closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `rtkpos`在每个相对定位历元前必须运行`pntpos` seed；`pntpos`清空并重写`rtk->ssat`的rover az/el，`relpos`只做base `zdres`后进行satellite selection，rover `zdres`首次发生在measurement iteration的`xp`位置，且从不把measurement az/el写回`ssat.azel`。dynamics初始化/大协方差reset使用`rtk->sol.rr[3..5]`的SPP velocity。
 - 缺口：Rust在selection前额外执行state-dependent preliminary rover `zdres`，随后把该az/el覆写进`ssat`；dynamics velocity还用`1e-6`非upstream hack seed，代码注释仍错误声称SPP lane没有velocity。

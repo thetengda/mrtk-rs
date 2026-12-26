@@ -54,7 +54,7 @@
 
 CLI/rtksvr configuration gate：shared `resolve_correction` validity matrix 已按 upstream 接线；`ppp-kine`+`correction=none` 的 stderr 与 exit status 254 均与 b9bf oracle 一致。direct `postpos` 的 CORR_AUTO inference仍是记录在案的 Rust library-layer 适配，不代表 upstream CLI 允许该组合。
 
-RTK relpos ordering surface：conventional post RTK现在按upstream消费强制SPP seed的position/velocity与rover `ssat.azel`；base `zdres`在satellite selection前执行，rover `zdres`只在measurement iteration的`xp`位置执行，且measurement az/el不再覆写`ssat.azel`。120历元golden保持通过并新增逐种子az/el、dynamics velocity断言；SPP失败后的dynamics continuation与primary-pseudorange adapter边界仍在案。
+RTK relpos ordering surface：conventional post RTK现在按upstream消费强制SPP seed的position/velocity与rover `ssat.azel`；base `zdres`在satellite selection前执行，rover `zdres`只在measurement iteration的`xp`位置执行，且measurement az/el不再覆写`ssat.azel`。历元入口也按canonical satellite number初始化全部`ssat.sys`并统一清空`vsat`；120历元golden保持通过并新增逐种子az/el、dynamics velocity、GLONASS `ssat.sys`断言。SPP失败后的dynamics continuation、primary-pseudorange adapter边界与`ssat.snr` storage仍在案。
 
 Signal-plan surface：`utest_t_sigplan`已按b9bf逐断言闭合——per-solver plan独立性、卫星感知BDS-2 row lookup、identity resolver边界、entry accessors空槽归零、entry-code band推导，以及default/claslib layout下RINEX reader slot invariant。记录在案表示差异：RINEX `Obs.code`为packed two-character suffix而raw receiver lane使用canonical small integer，`canonical_obs_code`桥接；SNR以dBHz f64保存但保持upstream uint16 0.001dBHz quantum，`obs_snr_units`恢复upstream accessor units。upstream注明其他decoder的BDS-2/BDS-3 table行为不在该utest覆盖面。
 

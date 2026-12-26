@@ -11,13 +11,26 @@
 use crate::lambda::lambda;
 use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_core::linalg::Mat;
-use mrtk_io::rinex_obs::Obs;
+use mrtk_io::{rinex_obs::Obs, sig::satno2sysprn, NavSys};
 use mrtk_models::atmos::{tropmapf, tropmodel};
 use mrtk_nav::satpos::satpos_eph;
 use mrtk_nav::Nav;
 
 pub const NFREQ: usize = 2;
-pub const MAXSAT: usize = 105; // through QZSS — Galileo deferred (E5b frequency machinery distinct)
+
+fn sysbit_for_sat(sat: i32) -> u8 {
+    match satno2sysprn(sat).map(|(sys, _)| sys) {
+        Some(NavSys::Gps) => 1,
+        Some(NavSys::Sbs) => 2,
+        Some(NavSys::Glo) => 4,
+        Some(NavSys::Gal) => 8,
+        Some(NavSys::Qzs) => 16,
+        Some(NavSys::Cmp) => 32,
+        Some(NavSys::Irn) => 64,
+        None => 0,
+    }
+}
+pub const MAXSAT: usize = 105; // canonical GPS/GLO/GAL/QZSS numbering; the current engine lane filters to GPS/QZSS
 /// highest GPS sat number in the currently indexed GPS/QZSS lane
 pub const MAXSATGPS: usize = 32;
 pub const NP: usize = 9;
@@ -231,8 +244,8 @@ impl Default for RtkOptions {
 /// per-satellite filter bookkeeping (subset of upstream ssat_t)
 #[derive(Clone, Copy, Default)]
 pub struct Ssat {
-    /// fidelity: ssat_t.sys — system id for test_sys constellation grouping in ddidx
-    /// (1=GPS 2=SBS 4=GLO 8=GAL 16=CMP 32=QZS per upstream bit assignments, exact-match semantics)
+    /// fidelity: ssat_t.sys — system bitmask for test_sys constellation grouping in ddidx
+    /// (1=GPS 2=SBS 4=GLO 8=GAL 16=QZS 32=CMP 64=IRN per upstream assignments)
     pub sys: u8,
     pub azel: [f64; 2],
     pub slip: [u8; NFREQ],
@@ -1288,12 +1301,6 @@ pub fn ddres_x(
                 if f >= nf {
                     rtk.ssat[sat[i] as usize - 1].vsat[f % nf] = 1;
                     rtk.ssat[sat[j] as usize - 1].vsat[f % nf] = 1;
-                    // sys bitmask per constellation — fidelity: upstream satsys.
-                    // GPS=1 QZSS=16 within this lane (mrtk sys bitmask convention)
-                    let sysi = if sat[i] <= 32 { 1u8 } else { 16u8 };
-                    let sysj = if sat[j] <= 32 { 1u8 } else { 16u8 };
-                    rtk.ssat[sat[i] as usize - 1].sys = sysi;
-                    rtk.ssat[sat[j] as usize - 1].sys = sysj;
                 }
                 v.push(vv);
                 h.extend_from_slice(&row);
@@ -1729,19 +1736,15 @@ pub fn process_epoch(
     // fidelity: rtkpos runs after the SPP seed; pntpos clears every ssat azel
     // and writes the seed solution's per-satellite geometry before relpos starts.
     // relpos itself never overwrites these values with its measurement zdres pass.
-    for ssat in rtk.ssat.iter_mut() {
+    for (i, ssat) in rtk.ssat.iter_mut().enumerate() {
+        ssat.sys = sysbit_for_sat(i as i32 + 1);
         ssat.azel = [0.0; 2];
+        ssat.vsat = [0; NFREQ];
     }
     for &(sat, az) in &seed.azels {
         if (1..=MAXSAT as i32).contains(&sat) {
             rtk.ssat[sat as usize - 1].azel = az;
         }
-    }
-    // fidelity: relpos clears every ssat.vsat lane before forming this epoch's
-    // residuals. Keeping stale flags let missing satellites remain in ddidx and
-    // continuity-preserved ratio across satellite-drop epochs.
-    for ssat in rtk.ssat.iter_mut() {
-        ssat.vsat = [0; NFREQ];
     }
     // fidelity: upstream sorts observations by satellite before processing —
     // the selsat merge-join requires ascending order; file-order input silently

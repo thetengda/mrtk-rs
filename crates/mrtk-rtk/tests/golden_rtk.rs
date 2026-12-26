@@ -118,6 +118,10 @@ fn golden_rtk_series() {
                     "upstream relpos consumes the SPP-seeded ssat azel without overwriting it"
                 );
             }
+            assert_eq!(
+                rtk.ssat[32].sys, 4,
+                "upstream relpos initializes every ssat.sys by satellite number (sat33 is GLONASS)"
+            );
             if !checked_unpaired_phase_memory {
                 let rover_sats: std::collections::HashSet<i32> = rv.iter().map(|o| o.sat).collect();
                 if let Some(base_only) = bv
