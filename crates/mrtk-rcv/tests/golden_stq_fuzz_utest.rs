@@ -48,3 +48,28 @@ fn stq_upstream_fuzz_corpus_event_surface_matches_b9bf() {
         assert_eq!(run(&bytes), oracle, "stq corpus {name}");
     }
 }
+
+#[test]
+fn input_rawf_stq_honors_upstream_sync_scan_limit_and_frame_read() {
+    /* upstream input_stqf returns 0 after the 4097th non-sync byte, then reads
+    one complete framed message on the next call. This corpus frame is known
+    checksum-invalid and must surface as -1 rather than being byte-pumped past
+    the scan-limit control-flow difference. */
+    let valid = std::fs::read(format!(
+        "{}/tests/data/corpus/stq/e0",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_STQ, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_STQ, &mut cur),
+        -1
+    );
+}

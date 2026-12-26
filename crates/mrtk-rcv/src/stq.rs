@@ -561,6 +561,42 @@ fn sync_stq(buff: &mut [u8], data: u8) -> bool {
     buff[0] == STQSYNC1 && buff[1] == STQSYNC2
 }
 
+/// fidelity: input_stqf — frame-oriented file input with upstream's
+/// 4096-byte sync scan limit and block reads. EOF or a short frame read
+/// returns -2.
+pub fn input_stqf<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    if raw.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            if sync_stq(&mut raw.buff[..2], data[0]) {
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    if reader.read_exact(&mut raw.buff[2..4]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 4;
+    raw.len = u2(&raw.buff, 2) as usize + 7;
+    if raw.len > MAXRAWLEN {
+        raw.nbyte = 0;
+        return -1;
+    }
+    if reader.read_exact(&mut raw.buff[4..raw.len]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 0;
+    decode_stq(raw)
+}
+
 /// fidelity: input_stq — sync a0 a1, big-endian payload length + 7, checksum
 /// and CRLF tail validation inside decode_stq.
 pub fn input_stq(raw: &mut Raw, data: u8) -> i32 {

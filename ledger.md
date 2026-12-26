@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## Crescent/SkyTraq input_rawf frame-oriented file input（12-25——task210落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_CRES/STRFMT_STQ)`分别调用`input_cresf/input_stqf`；两者都在第4097个非sync字节返回0，随后读取完整frame并decode。file wrapper在decode返回0时也在frame boundary返回0，不会像透明byte-pump一样继续吞到下一个非零事件。
+- 缺陷：Crescent/SkyTraq此前只能走byte-level fallback，4096-byte scan边界和frame-boundary零事件控制流均不一致。
+- 实现内容：新增`input_cresf/input_stqf`并让shared`input_rawf`对两个格式使用它们；byte-level decoder不变。
+- oracle/证据：TDD红证据：4097垃圾字节+真实Crescent corpus时byte fallback第一次直接返回1；upstream语义要求扫描耗尽返回0、首个完整Crescent frame即使是非输出消息也返回0，之后继续调用才到第一个observation事件1。SkyTraq fuzz corpus在upstream file lane第二调用读取完整checksum-invalid frame并返回-1。修复后两边断言均通过。
+- 边界：该lane只闭合两种file wrapper控制流；Crescent测试依赖既有真实corpus frame顺序，不新增新的decode数值oracle；SkyTraq使用已知checksum-invalid fuzz frame验证frame-read边界，positive decode仍由既有oracle lane负责。JAVAD/NVS/SBF/RT17等dedicated file wrappers仍未闭合。
+- 验证：`input_rawf_cres_honors_upstream_sync_scan_limit_and_event` PASS；`input_rawf_stq_honors_upstream_sync_scan_limit_and_frame_read` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## OEM3/OEM4 input_rawf frame-oriented file input（12-25——task209落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_OEM3/STRFMT_OEM4)`分别调用`input_oem3f/input_oem4f`；两者都在第4097个非sync字节返回0，随后按header/length整块读取frame。OEM4的`raw.len`不含4-byte CRC，file wrapper读取后得到`raw.len+4`总frame bytes；OEM3 malformed `len<12`在upstream file lane会导致不可能完成的大短读并返回-2，这与byte machine的提前decode路径不同。
 - 缺陷：OEM3/OEM4此前只能走byte-level fallback，4096-byte sync-scan边界与upstream file wrapper不一致。

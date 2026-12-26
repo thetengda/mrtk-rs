@@ -18,6 +18,7 @@ const CODE_L2P: u8 = 19;
 const CODE_NONE: u8 = 0;
 const NFREQ: usize = 5;
 const MAXOBS: usize = 64;
+const MAXRAWLEN: usize = 16384;
 
 fn u2(b: &[u8], off: usize) -> u16 {
     u16::from_le_bytes([b[off], b[off + 1]])
@@ -595,6 +596,46 @@ fn decode_cres(raw: &mut Raw) -> i32 {
         96 => decode_cresraw(raw),
         _ => 0,
     }
+}
+
+/// fidelity: input_cresf — frame-oriented file input with upstream's
+/// 4096-byte sync scan limit and block reads. EOF or a short frame read
+/// returns -2.
+pub fn input_cresf<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    if raw.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            let mut win = raw.cres_win;
+            let hit = sync_cres(&mut win, data[0]);
+            raw.cres_win = win;
+            if hit {
+                raw.buff[..4].copy_from_slice(b"$BIN");
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    if reader.read_exact(&mut raw.buff[4..8]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 8;
+    raw.len = u2(&raw.buff, 6) as usize + 12;
+    if raw.len > MAXRAWLEN {
+        raw.nbyte = 0;
+        return -1;
+    }
+    if reader.read_exact(&mut raw.buff[8..raw.len]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 0;
+    decode_cres(raw)
 }
 
 /// fidelity: input_cres — $BIN sync byte machine

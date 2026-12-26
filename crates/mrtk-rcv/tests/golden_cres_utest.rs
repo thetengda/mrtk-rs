@@ -269,3 +269,37 @@ fn cres_bin65_bin66_glonass_matches_b9bf_oracle() {
     .unwrap();
     assert_eq!(events, oracle);
 }
+
+#[test]
+fn input_rawf_cres_honors_upstream_sync_scan_limit_and_event() {
+    /* upstream input_cresf stops scanning at the 4097th non-sync byte. */
+    let valid = std::fs::read(format!(
+        "{}/tests/data/cres_head19932.bin",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_CRES, &mut cur),
+        0
+    );
+    /* the first complete Crescent frame is a valid non-output message, so
+    upstream file input returns 0 at the frame boundary instead of byte-pumping
+    ahead to the first observation. */
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_CRES, &mut cur),
+        0
+    );
+    let mut rets = Vec::new();
+    for _ in 0..10 {
+        let ret = mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_CRES, &mut cur);
+        if ret != 0 {
+            rets.push(ret);
+            break;
+        }
+    }
+    assert_eq!(rets, [1]);
+}

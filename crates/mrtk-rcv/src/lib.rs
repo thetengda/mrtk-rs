@@ -57,6 +57,8 @@ pub fn input_rawf<R: std::io::Read>(raw: &mut sbf::Raw, format: i32, reader: &mu
         STRFMT_SS2 => return ss2::input_ss2f(raw, reader),
         STRFMT_OEM3 => return novatel::input_oem3f(raw, reader),
         STRFMT_OEM4 => return novatel::input_oem4f(raw, reader),
+        STRFMT_CRES => return cres::input_cresf(raw, reader),
+        STRFMT_STQ => return stq::input_stqf(raw, reader),
         _ => {}
     }
     // simplified: formats without a dedicated file wrapper use the byte-level
