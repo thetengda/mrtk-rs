@@ -330,6 +330,7 @@ pub fn gen_rtcm3(rtcm: &mut Rtcm, type_: i32) -> i32 {
         2002..=2006 | 2012..=2016 => crate::lclcorr::encode_lcliono(rtcm, type_),
         1004 => crate::legacy::encode_type1004(rtcm, 0),
         1012 => crate::legacy::encode_type1012(rtcm, 0),
+        1230 => crate::ephdec::encode_type1230(rtcm),
         1074 => encode_msm4(rtcm, SYS_GPS, 0),
         1075 => encode_msm5(rtcm, SYS_GPS, 0),
         1076 => encode_msm6(rtcm, SYS_GPS, 0),

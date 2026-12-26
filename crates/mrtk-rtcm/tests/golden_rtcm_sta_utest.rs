@@ -88,3 +88,23 @@ fn rtcm1230_glonass_code_phase_bias_matches_upstream_oracle() {
     assert!((rtcm.sta_glo_cp_bias[3] + 2.0).abs() < 1e-12);
     assert_eq!(rtcm.nmsg3[230], 1);
 }
+
+#[test]
+fn rtcm1230_encoder_matches_upstream_frame_bytes() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm1230_glocp_oracle.txt"
+    ))
+    .unwrap();
+    let cols: Vec<&str> = text.trim().split('|').collect();
+    let mut rtcm = mrtk_rtcm::rtcm::Rtcm::default();
+    rtcm.staid = 7;
+    rtcm.sta_glo_cp_align = 1;
+    rtcm.sta_glo_cp_bias = [0.12, -0.34, 1.0, -2.0];
+    assert_eq!(mrtk_rtcm::rtcm::gen_rtcm3(&mut rtcm, 1230), 1);
+    let got = rtcm.buff[..rtcm.nbyte]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(got, cols[1]);
+}

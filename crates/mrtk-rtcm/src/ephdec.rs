@@ -3,7 +3,7 @@
 //! 1020 GLONASS, 1033 receiver+antenna descriptor; bit-level decode semantics
 //! including week adjustment, unchanged-message suppression and staid testing
 
-use crate::frame::getbitu;
+use crate::frame::{getbitu, setbitu};
 use crate::rtcm::Rtcm;
 use mrtk_core::time::Gtime;
 use mrtk_nav::eph::{Eph, Geph};
@@ -1003,4 +1003,34 @@ mod tests {
         assert_eq!(P2_59, 1.734723475976810E-18);
         assert_eq!(P2_66, 1.355252715606880E-20);
     }
+}
+
+/// fidelity: encode_type1230 — GLONASS L1/L2 code-phase biases
+pub fn encode_type1230(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 24usize;
+    let mut bias = [0i32; 4];
+    for (j, out) in bias.iter_mut().enumerate() {
+        let mut v = (rtcm.sta_glo_cp_bias[j] / 0.02).round() as i32;
+        if v <= -32768 || v > 32767 {
+            v = -32768;
+        }
+        *out = v;
+    }
+    setbitu(&mut rtcm.buff, i, 12, 1230);
+    i += 12;
+    setbitu(&mut rtcm.buff, i, 12, rtcm.staid as u64);
+    i += 12;
+    setbitu(&mut rtcm.buff, i, 1, rtcm.sta_glo_cp_align as u64);
+    i += 1;
+    setbitu(&mut rtcm.buff, i, 3, 0);
+    i += 3;
+    setbitu(&mut rtcm.buff, i, 4, 15);
+    i += 4;
+    for v in bias {
+        let bits = (v as i64) & 0xFFFF;
+        setbitu(&mut rtcm.buff, i, 16, bits as u64);
+        i += 16;
+    }
+    rtcm.nbit = i;
+    1
 }
