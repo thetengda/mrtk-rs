@@ -874,6 +874,10 @@ fn procpos_single(
         iono_off_error: pop.ionoopt == 0,
         trop_off_error: pop.tropopt == 0,
         err: pop.err,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
+            mask: pop.snrmask.mask,
+        },
         ..SppOptions::default()
     };
     let mut x0 = [0.0f64; 10];
@@ -1221,6 +1225,10 @@ fn procpos_rtk(
     let mut rtk = Rtk::new(base_pos, ropt);
     let opt = SppOptions {
         use_iflc: false,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
+            mask: pop.snrmask.mask,
+        },
         ..SppOptions::default()
     };
     let to_sppobs = |rows: &[&mrtk_io::rinex_obs::Obs]| -> Vec<SppObs> {
@@ -1480,6 +1488,10 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
         use_iflc: pop.nf > 1,
         trop_saas: true,
         err: pop.err,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
+            mask: pop.snrmask.mask,
+        },
         ..SppOptions::default()
     };
     let mut last_time: Option<Gtime> = None;
@@ -1935,6 +1947,10 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
         use_iflc: pop.nf > 1,
         trop_saas: true,
         err: pop.err,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
+            mask: pop.snrmask.mask,
+        },
         ..SppOptions::default()
     };
     let mut out = Vec::new();

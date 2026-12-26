@@ -203,3 +203,87 @@ fn post_igs_precise_ppp_matches_upstream_behavioral_gates() {
     assert_eq!(nsmis, 0, "satellite-count sequence mismatches");
     assert!(rms < 0.01, "skip-30 3D RMS {rms}");
 }
+
+fn load_prcopt_snrmask(data: &Path) -> (mrtk_opt::types::PrcOpt, mrtk_opt::types::FilOpt) {
+    let text = std::fs::read_to_string(fixture_dir().join("rnx2rtkp_ppp.toml"))
+        .unwrap()
+        .replace("./tests/data/igs", data.to_str().unwrap());
+    let mask = r#"
+[positioning.snr_mask]
+rover_enabled = true
+base_enabled = false
+L1 = [35, 35, 35, 35, 35, 35, 35, 35, 35]
+L2 = [35, 35, 35, 35, 35, 35, 35, 35, 35]
+L5 = [35, 35, 35, 35, 35, 35, 35, 35, 35]
+
+[positioning.corrections]
+"#;
+    let text = text.replace("[positioning.corrections]\n", mask);
+    let mut sys = SysOpts::default();
+    let mut sweep = None;
+    let out = loadopts_str(&text, true, &mut sys, &mut sweep);
+    assert!(out.ok, "config load warnings: {:?}", out.warnings);
+    finalize(&mut sys);
+    apply_obsdef(&mut sys.prcopt, MRTK_OBSDEF_PPPSIG);
+    (sys.prcopt, sys.filopt)
+}
+
+#[test]
+#[ignore = "two-hour IGS precise-products PPP SNR-mask oracle; run explicitly in release mode"]
+fn post_igs_precise_ppp_snrmask_matches_upstream_oracle() {
+    /* oracle evidence: upstream b9bf `mrtk post` with a flat 35 dB-Hz rover
+    mask. G10/G16-class measurements have healthy L1 C/N0 but semicodeless
+    L2W below threshold, so upstream's SPP seed rejects the whole satellite
+    before PPP can use the high-SNR L5 fallback. This makes the lane sensitive
+    to the upstream ordering `pntpos SNR gate -> ssat.vs -> PPP corr_meas`. */
+    let data = std::env::temp_dir().join(format!("mrtk_igs_ppp_snr_data_{}", std::process::id()));
+    extract_upstream_archive(&data);
+    let (popt, fopt) = load_prcopt_snrmask(&data);
+    let input = [
+        data.join("30340210.26o"),
+        data.join("BRDC00IGS_2026021_GE.rnx"),
+        data.join("COD0MGXFIN_2026021_05M_ORB.SP3"),
+        data.join("COD0MGXFIN_2026021_30S_CLK.CLK"),
+    ];
+    let input: Vec<&str> = input.iter().map(|p| p.to_str().unwrap()).collect();
+    let out_path = std::env::temp_dir().join(format!(
+        "mrtk_post_igs_ppp_snrmask_{}.pos",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&out_path);
+    let ts = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 0.0, 0.0, 0.0]);
+    let te = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 2.0, 0.0, 0.0]);
+    let stat = postpos(
+        ts,
+        te,
+        0.0,
+        0.0,
+        &popt,
+        &fopt,
+        &input,
+        out_path.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0, "postpos returned {stat}");
+
+    let data_lines = |path: &Path| {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with('%') && !l.trim().is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        data_lines(&out_path),
+        data_lines(&fixture_dir().join("upstream_igs_ppp_snrmask.pos")),
+        "SNR-masked PPP solution data rows differ from upstream oracle"
+    );
+    let got = read_pos(&out_path);
+    assert_eq!(got.len(), 241, "SNR-masked oracle row count");
+    assert!(
+        got.iter().any(|r| r.ns <= 10),
+        "flat 35 dB-Hz mask did not exercise upstream satellite rejection"
+    );
+}

@@ -8512,3 +8512,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red/green：在真实2019239Q G26 fixture/correction assembly回归中先因`MeasAssembler`无`snrmask`字段编译红；修复后同测试绿。测试将L2 row阈值设为40（fixture L2约34dB-Hz），证明L2 phase/code rows归零、L1保留、masked slot不记`zdres_code`，且CPC continuity仍提交。
 - validation：`cargo test -p mrtk-ppprtk` PASS（48 lib + integration suites全绿）；`golden_rtksvr_aligned_raw_clas_replay` PASS（122/122 rows、upstream replay `(Q,ns)`序列一致、sub-mm positional gate）。终验workspace 775/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。该replay config rover mask enabled，是CLAS生产路径无回归/oracle证据；unit regression是行为性mask证据。
 - VRS consumption harness同批补齐：`examples/vrs_rtk.rs`按upstream `rnx2rtkp_vrs.toml`启用rover L1/L2/L5 mask（base/VRS virtual side未启用），复用已闭合的conventional RTK `zdres` consumer。当前本地没有该example所需VRS obs数据集，未获得新的端到端oracle；realtime PMODE_VRS_RTK dispatch本身仍是已入账的大缺口。
+
+
+### 2026-12-26 postpos SPP-seed SNR-mask propagation and deterministic IGS oracle
+
+- 缺口定罪：PPP `corr_meas` 已消费 mask 仍不足以得到 upstream 行为。upstream顺序是先由`pntpos` SPP seed应用SNR mask并把最终`vsat`写入`ssat.vs`，PPP再只接受`vs`卫星；Rust postpos构造`SppOptions`时遗漏`prcopt.snrmask`，因此低L2 C/N0卫星仍通过seed，随后PPP错误地使用高SNR L5 fallback。postpos single/RTK seed构造也有同类遗漏。
+- oracle设计：在既有IGS precise-products PPP fixture上叠加flat 35 dB-Hz rover L1/L2/L5 mask。该fixture中G04/G16/G18/G27等L1 C/N0高于门限但semicodeless L2W低于门限；upstream因SPP seed排除整星，而不是让PPP改用L5。oracle由upstream b9bf `/tmp/mrtklib-b9bf-build/mrtk post -k <rnx2rtkp_ppp.toml+snr_mask> -ts 2026/01/21 00:00:00 -te 2026/01/21 02:00:00`生成，保存为`crates/mrtk-post/tests/data/igs/upstream_igs_ppp_snrmask.pos`。
+- red/green：新增`post_igs_precise_ppp_snrmask_matches_upstream_oracle`先红（首行即46.5056 vs upstream 46.5043，后续ns序列大量偏差；01:40 upstream ns10而Rust ns13）。修复postpos全部四个`SppOptions`构造点完整复制`snrmask`后同测试绿：241/241 solution data rows与upstream oracle byte-equal。既有无mask IGS oracle回归仍241/241 rows byte-equal、qmis/nsmis=0。
+- 终验：workspace 775/0/39 ignored（新ignored oracle计入）、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。
+- 边界：postpos `SppObs`转换仍固定`freq2_idx=1`/`snr2=slot1`/`p2=slot1`；upstream `iflc_freq2_idx`在slot1缺失时做data-driven高slot fallback，该缺失-slot形态未由本oracle覆盖，仍是记录在案缺口。本slice闭合的是“mask进入postpos SPP seed并约束PPP卫星可见性”的upstream ordering，不声称完整signal-plan fallback parity。
