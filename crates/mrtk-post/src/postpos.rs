@@ -2067,10 +2067,12 @@ pub fn postpos_with_solopt(
     }
     let mut all_sols = Vec::new();
     let mut any_err = false;
-    let mut first_unit_window = None;
-    let mut first_base_pos = None;
     let static_single_mode = sopt.solstatic != 0 && (popt.mode == 3 || popt.mode == 7);
-    let out_path = reppath_time(outfile, ts, rov, base).0;
+    // fidelity: upstream re-expands the output path at every unit start and
+    // carries outhead's one-shot flag across units. fopen("ab") semantics mean
+    // later no-keyword units append epochs without rewriting the header.
+    let mut output_header_flag = true;
+    let mut unit_outputs: Vec<(String, bool, String, Vec<Sol>)> = Vec::new();
     for i in 0..nunit.max(1) {
         let unit_start = if tu > 0.0 {
             mrtk_core::time::Gtime::gpst(week, tss + i as f64 * tu)
@@ -2096,10 +2098,12 @@ pub fn postpos_with_solopt(
         if ue.timediff(&us) < 0.0 {
             continue;
         }
-        if i == 0 {
-            first_unit_window = Some((us, ue));
-        }
         let input_time = us;
+        let (unit_out_path, unit_out_rep) = reppath_time(outfile, us, rov, base);
+        if unit_out_rep == 0 && i > 0 {
+            output_header_flag = false;
+        }
+        let write_unit_header = output_header_flag;
         let Some(inputs) = read_inputs_span(infile, us, ue, rov, base, &popt.rnxopt)
             .map(|inp| prepare_inputs(inp, input_time, rov, base, popt, fopt))
         else {
@@ -2123,9 +2127,6 @@ pub fn postpos_with_solopt(
         } else {
             None
         };
-        if i == 0 {
-            first_base_pos = unit_base_pos;
-        }
         /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
         RTK mode and must not enter the PPP driver chain */
         let sols = if (6..=8).contains(&popt.mode) {
@@ -2166,48 +2167,55 @@ pub fn postpos_with_solopt(
         // fidelity: upstream rereads/reprocesses each tu unit as its own
         // session, so solstatic aggregation is per unit rather than across the
         // merged multi-unit solution stream.
-        if static_single_mode {
-            if let Some(best) = select_static_single(&sols) {
-                all_sols.push(best);
-            }
+        let unit_out_sols: Vec<Sol> = if static_single_mode {
+            select_static_single(&sols).into_iter().collect()
         } else {
-            all_sols.extend(sols);
-        }
-    }
-    // write solution file — fidelity: outheader + outsolheads + per-epoch outsol
-    let base_header_pos = if (1..=5).contains(&popt.mode) && popt.mode != 4 {
-        first_base_pos
-    } else {
-        None
-    };
-    let out_sols: Vec<Sol> = all_sols.clone();
-    // fidelity: upstream rereads input observations for each processing unit.
-    // The single output header is written by the first session and therefore
-    // describes that session's screened observation span, not necessarily the
-    // full input span.
-    let header_obs_storage;
-    let header_obs: &[mrtk_io::rinex_obs::Obs] = if !unbounded {
-        if let Some((us, ue)) = first_unit_window {
-            header_obs_storage = first_inputs
+            sols
+        };
+        all_sols.extend(unit_out_sols.iter().copied());
+        let unit_ref_pos = if (1..=5).contains(&popt.mode) && popt.mode != 4 {
+            unit_base_pos
+        } else {
+            None
+        };
+        let unit_header_obs: Vec<mrtk_io::rinex_obs::Obs> = if unbounded {
+            inputs.obs.clone()
+        } else {
+            inputs
                 .obs
                 .iter()
                 .filter(|o| screent_input(o.time, us, ue, ti))
                 .copied()
-                .collect::<Vec<_>>();
-            &header_obs_storage
-        } else {
-            &first_inputs.obs
+                .collect()
+        };
+        let mut unit_header = String::new();
+        if write_unit_header {
+            unit_header = postheader(infile, &unit_header_obs, unit_ref_pos);
+            unit_header.push_str(&solhead());
         }
-    } else {
-        &first_inputs.obs
-    };
-    let mut text = postheader(infile, header_obs, base_header_pos);
-    text.push_str(&solhead());
-    for s in &out_sols {
-        text.push_str(&outsol(s));
+        unit_outputs.push((unit_out_path, write_unit_header, unit_header, unit_out_sols));
     }
-    if std::fs::write(&out_path, text).is_err() {
-        return -1;
+    // write per-unit solution files in processing order — fidelity: outhead
+    // fopen("wb") writes/overwrites a unit header, then procpos openfile
+    // fopen("ab") appends that unit's epochs. Units without input data never
+    // reach this stage; units with input but no epochs still create/append the
+    // output file even when it remains empty.
+    for (path, write_header, header, sols) in unit_outputs {
+        if write_header && std::fs::write(&path, header).is_err() {
+            return -1;
+        }
+        let mut body = String::new();
+        for sol in &sols {
+            body.push_str(&outsol(sol));
+        }
+        let appended = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, body.as_bytes()));
+        if appended.is_err() {
+            return -1;
+        }
     }
     if all_sols.is_empty() || (tu > 0.0 && any_err && nunit > 1) {
         return -1;

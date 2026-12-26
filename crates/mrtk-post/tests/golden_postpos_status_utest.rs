@@ -602,6 +602,61 @@ fn postpos_input_time_keywords_expand_across_session_span() {
 }
 
 #[test]
+fn postpos_output_time_keywords_split_solution_units() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_outsplit_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rov = format!("{}/07590920.05o", src.display());
+    let base = format!("{}/30400920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let pattern = dir
+        .join("split_%Y%m%d%h%M.pos")
+        .to_string_lossy()
+        .into_owned();
+    let first_path = dir.join("split_200504020000.pos");
+    let second_path = dir.join("split_200504020030.pos");
+    let mut popt = PrcOpt::default();
+    popt.mode = 2;
+    popt.navsys = 0x01;
+    popt.refpos = 3;
+    let stat = postpos(
+        epoch2time(&[2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]),
+        epoch2time(&[2005.0, 4.0, 2.0, 0.0, 59.0, 30.0]),
+        0.0,
+        1800.0,
+        &popt,
+        &Default::default(),
+        &[rov.as_str(), base.as_str(), nav.as_str()],
+        &pattern,
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    for (path, first, last, n) in [
+        (
+            &first_path,
+            "2005/04/02 00:00:00.000   35.160875019  139.613838551    70.2724   1   7   0.0058   0.0044   0.0136   0.0022  -0.0047  -0.0055   0.00   24.9",
+            "2005/04/02 00:29:30.000   35.160874999  139.613838577    70.2791   1   6   0.0066   0.0042   0.0142   0.0024  -0.0019   0.0035   0.00  151.4",
+            60,
+        ),
+        (
+            &second_path,
+            "2005/04/02 00:30:00.000   35.160875035  139.613838609    70.2798   1   6   0.0067   0.0042   0.0143   0.0024  -0.0018   0.0037   0.00   15.3",
+            "2005/04/02 00:59:30.000   35.160875203  139.613838563    70.2993   1   5   0.0684   0.0116   0.1739  -0.0268  -0.0430   0.1086   0.01  297.5",
+            60,
+        ),
+    ] {
+        let text = std::fs::read_to_string(path).unwrap_or_else(|_| panic!("missing {}", path.display()));
+        assert!(text.contains("% ref pos   :"), "{} lacks a unit header", path.display());
+        let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("2005/")).collect();
+        assert_eq!(rows.len(), n, "{} row count", path.display());
+        assert_eq!(rows.first().copied(), Some(first));
+        assert_eq!(rows.last().copied(), Some(last));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn postpos_refpos_pos_uses_explicit_ecef_base_position() {
     let src = rinex_dir();
     let dir = std::env::temp_dir().join(format!("mrtk_post_refpos_{}", std::process::id()));

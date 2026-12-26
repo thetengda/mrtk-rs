@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## postpos逐unit输出拆分与upstream append/header语义（12-25——task242落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos`在每个tu unit起点重新执行`reppath(outfile,...,tts)`；同一无关键字输出路径在i>0后清除`flag`，后续unit不再写header；`outhead`用`fopen(...,"wb")`写/覆盖header，`openfile`用`fopen(...,"ab")`追加该unit epochs。含时间关键字时不同unit落入不同输出文件；若关键字碰撞导致同一路径，upstream会因每个unit重写header而只保留最后unit。
+- 缺口：Rust只在session起点展开一次输出路径，把所有unit聚合后覆盖写入单文件，因此`%Y%m%d%h%M`等时间关键字输出不拆分，也不具备upstream append/header状态语义。
+- 实现内容：逐unit展开输出路径、维护跨unit header flag、按unit生成header/rows并按处理顺序write+append；无输入的unit仍不进入输出阶段。
+- 证据：直接upstream C oracle（2005-04-02 00:00-00:59:30、tu=1800、RTK/POSOPT_RINEX）生成`split_200504020000.pos`与`split_200504020030.pos`各60 rows，首末行逐字记录于`postpos_output_time_keywords_split_solution_units`。TDD红证据：Rust原先`split_200504020000.pos`聚合120 rows且第二文件缺失；现两个文件路径、header、row count、首末行均一致。
+- 边界：`.trace/.stat`逐unit文件管理、stdout模式、output-path目录创建、upstream input-file列表在header中使用逐unit time-expanded pattern等仍未闭合；同一路径keyword-collision覆盖quirk已按结构实现但无独立oracle。
+- 验证：`cargo test -p mrtk-post` PASS（含13个status/oracle tests）；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## postpos POSOPT_SINGLE avepos（12-25——task240落地）
 - upstream 语义/基线：`develop @ b9bf8206` `antpos`在`refpos=POSOPT_SINGLE(1)`时执行`avepos`：遍历base receiver observation epoch，按navsys/exsats过滤、`screent(...,0,0,1.0)`只接受integer-second grid，独立调用`pntpos`并平均成功ECEF解。`pntpos`对非PMODE_SINGLE强制trop Saastamoinen；MRTKLIB特异语义是relative modes（<=PMODE_FIXED）强制BRDC iono，只有PPP-family（>PMODE_FIXED）且nf>1强制IFLC。
 - 缺口：Rust `refpos=1`返回零base；也没有独立pntpos-per-epoch averaging路径。
