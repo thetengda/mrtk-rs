@@ -43,6 +43,7 @@ pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
         STRFMT_STQ => stq::input_stq(raw, data),
         STRFMT_RT17 => rt17::input_rt17(raw, data),
         STRFMT_SEPT => sbf::input_sbf(raw, data),
+        STRFMT_DGS => dgs::input_dgs_raw(raw, data),
         _ => 0,
     }
 }

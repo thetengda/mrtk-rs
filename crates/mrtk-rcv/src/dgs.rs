@@ -104,6 +104,71 @@ impl Default for DgsInput {
 
 const DGS_SYNC: [u8; 4] = [DGS_SYNC1, DGS_SYNC2, DGS_GROUP_RAW, DGS_ID_QZSSL6];
 
+fn align_raw(raw: &mut crate::sbf::Raw, from: usize) {
+    let mut i = from;
+    while i < raw.nbyte {
+        let n = (raw.nbyte - i).min(4);
+        if raw.buff[i..i + n] == DGS_SYNC[..n] {
+            break;
+        }
+        i += 1;
+    }
+    raw.buff.copy_within(i..raw.nbyte, 0);
+    raw.nbyte -= i;
+}
+
+/// fidelity: decode_dgs_l6 operating directly on the shared raw_t lane.
+fn decode_dgs_l6_raw(raw: &mut crate::sbf::Raw, dgs: &DgsL6<'_>) -> i32 {
+    if dgs.flag & DGS_FLAG_RS != 0 {
+        return -1;
+    }
+    if dgs.flag & DGS_FLAG_UNUSABLE != 0 {
+        return 0;
+    }
+    raw.l6frame.copy_from_slice(dgs.l6);
+    raw.time = mrtk_core::time::Gtime::gpst(dgs.week, dgs.tow);
+    raw.l6tag = dgs.week as f64 * 604800.0 + dgs.tow;
+    let (_ok, hdr) = l6_parse_header(dgs.l6);
+    let is_l6d = hdr.prn <= 202;
+    raw.mcssr.ftag = raw.l6tag;
+    let mut mc = std::mem::take(&mut raw.mcssr);
+    let mut ssr_store = std::mem::take(&mut raw.ssr);
+    let ret = {
+        let mut l6e =
+            |fr: &[u8]| -> i32 { crate::mcssr::decode_qzss_l6emsg(&mut mc, fr, &mut ssr_store) };
+        let hook: Option<&mut crate::l6route::L6eHook> = Some(&mut l6e);
+        decode_qzss_l6frame(dgs.l6, is_l6d, raw.l6tag, hook)
+    };
+    raw.mcssr = mc;
+    raw.ssr = ssr_store;
+    if ret == 10 || ret == 16 {
+        raw.ephsat = crate::mcssr::satno(crate::mcssr::SYS_QZS, hdr.prn as i32);
+    }
+    ret
+}
+
+/// fidelity: input_dgs operating directly on shared raw_t state. This is the
+/// STRFMT_DGS branch of upstream input_raw; the legacy DgsInput owner remains
+/// as a compatibility wrapper for existing callers.
+pub fn input_dgs_raw(raw: &mut crate::sbf::Raw, data: u8) -> i32 {
+    if raw.nbyte < raw.buff.len() {
+        raw.buff[raw.nbyte] = data;
+    }
+    raw.nbyte += 1;
+    align_raw(raw, 0);
+    if raw.nbyte < DGS_FRAME_LEN {
+        return 0;
+    }
+    let frame: Vec<u8> = raw.buff[..raw.nbyte].to_vec();
+    let Some(dgs) = dgs_decode_l6(&frame) else {
+        align_raw(raw, 1);
+        return 0;
+    };
+    raw.len = raw.nbyte;
+    raw.nbyte = 0;
+    decode_dgs_l6_raw(raw, &dgs)
+}
+
 impl DgsInput {
     fn align(&mut self, from: usize) {
         let mut i = from;

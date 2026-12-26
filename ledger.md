@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## DGS shared input_raw dispatch/Raw ABI（12-25——task214落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_raw(STRFMT_DGS)`调用`input_dgs(raw,rtcm,data)`；DGS frame assembly使用shared`raw->buff/nbyte/len`和`dgs_align` partial-sync realignment，usable frame写`raw->time/l6tag/ephsat`，L6 frame进入shared MADOCA/L6 correction lane；RS error返回-1，unusable time flags返回0。
+- 缺陷：Rust此前只有独立`DgsInput` owner，`STRFMT_DGS`没有接入shared`input_raw`/Raw ABI。
+- 实现内容：新增`input_dgs_raw`和shared-state`decode_dgs_l6_raw`，并接入`input_raw` dispatch；legacy`DgsInput`仍保留给既有调用者。
+- oracle/证据：TDD红证据：真实`l6route_ma10p.dgs`经shared`input_raw`首事件为0；修复后首frame返回10，`ephsat=satno(QZS,195)`，`time=GPST(2446,197986)`，`l6tag`一致。全真实capture进一步得到58个CLAS ret10、2个RS ret-1，末tag为`GPST(2446,198015)`，与既有frame oracle计数一致。
+- 边界：该lane闭合shared byte input dispatch，但尚未把rtksvr/legacy`DgsInput` callers统一迁移到shared Raw；`input_rawf` upstream本来没有`input_dgsf`分支，因此DGS file input仍正确返回-2。QGC shared-Raw ABI仍未闭合。
+- 验证：`shared_input_raw_dispatches_dgs_real_frame` PASS；`shared_input_raw_dgs_real_stream_matches_frame_oracle_counts` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## RT17/NVS input_rawf与unsupported-format边界（12-25——task213落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rt17f`例外地不是frame-block reader，而是对`input_rt17`的byte-pump，但每最多4096个file bytes无事件就返回0；`input_nvsf`使用独立DLE/ETX frame scan/destuff控制流并在scan计数耗尽时返回0。`input_rawf`对switch外的format立即返回-2，不消费文件。
 - 缺陷：RT17/NVS此前只能走通用byte fallback，4096-byte批次/scan边界不一致；unsupported formats也会被byte-scan到EOF而不是立即-2。

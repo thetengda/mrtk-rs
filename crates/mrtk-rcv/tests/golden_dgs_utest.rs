@@ -345,3 +345,45 @@ fn golden_dgs_input_rewrapped() {
         rd.n[15], rd.n[17], rd.nframe
     );
 }
+
+#[test]
+fn shared_input_raw_dispatches_dgs_real_frame() {
+    /* upstream input_raw STRFMT_DGS dispatches to input_dgs rather than
+    requiring a protocol-specific input object. */
+    let buf = data("l6route_ma10p.dgs");
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    let mut first = 0;
+    for &b in &buf {
+        first = mrtk_rcv::input_raw(&mut raw, mrtk_rcv::STRFMT_DGS, b);
+        if first != 0 {
+            break;
+        }
+    }
+    assert_eq!(first, 10);
+    assert_eq!(raw.ephsat, satno(SYS_QZS, 195));
+    assert_eq!(raw.time, Gtime::gpst(2446, 197986.0));
+    assert_eq!(raw.l6tag, 2446.0 * 604800.0 + 197986.0);
+}
+
+#[test]
+fn shared_input_raw_dgs_real_stream_matches_frame_oracle_counts() {
+    /* whole real capture through shared input_raw: the same 58 CLAS events and
+    two Reed-Solomon failures as the legacy input-owner lane. */
+    let buf = data("l6route_ma10p.dgs");
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    let mut n10 = 0;
+    let mut nerr = 0;
+    let mut last_tag = 0.0;
+    for &b in &buf {
+        match mrtk_rcv::input_raw(&mut raw, mrtk_rcv::STRFMT_DGS, b) {
+            10 => {
+                n10 += 1;
+                last_tag = raw.l6tag;
+            }
+            -1 => nerr += 1,
+            _ => {}
+        }
+    }
+    assert_eq!((n10, nerr), (58, 2));
+    assert_eq!(last_tag, 2446.0 * 604800.0 + 198015.0);
+}
