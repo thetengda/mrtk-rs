@@ -169,10 +169,17 @@ fn post(args: &[String]) -> i32 {
     }
     mrtk_opt::legacy::finalize(&mut sys);
     let mut popt = sys.prcopt.clone();
+    let mut solopt = sys.solopt.clone();
 
-    // cli baseline — fidelity: rnx2rtkp hardcoded override before explicit flags
-    if confs.is_empty() && mode.is_none() {
-        popt.mode = 3; // PMODE_KINEMA default for the cli
+    /* fidelity: rnx2rtkp's hardcoded no-config baseline. These assignments are
+    overwritten wholesale by getsysopts when any -k file is loaded, so they apply
+    only without a config; explicit CLI flags still override them below. */
+    if confs.is_empty() {
+        popt.mode = 2; // PMODE_KINEMA
+        popt.navsys = 0;
+        popt.refpos = 1; // POSOPT_SINGLE
+        popt.glomodear = 0;
+        solopt.timef = 0;
     }
 
     // explicit flags last
@@ -190,6 +197,11 @@ fn post(args: &[String]) -> i32 {
     }
     if let Some(ns) = navsys {
         popt.navsys = ns;
+    }
+    /* fidelity: rnx2rtkp falls back to GPS+GLONASS only when the effective
+    configuration still has no system mask. */
+    if popt.navsys == 0 {
+        popt.navsys = 0x01 | 0x04;
     }
     if let Some(el) = elmin {
         popt.elmin = el;
@@ -219,7 +231,6 @@ fn post(args: &[String]) -> i32 {
     }
 
     let refs: Vec<&str> = infile.iter().map(|s| s.as_str()).collect();
-    let mut solopt = sys.solopt.clone();
     if let Some(level) = sstat {
         solopt.sstat = level;
     }

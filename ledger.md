@@ -8599,3 +8599,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：CLI rejection stderr与upstream逐字节一致、exit status同为254；`post_cli_rejects_correction_none_for_ppp`与原`-y`测试2/2 PASS，opt correction单元测试2/2 PASS，rtksvr suites PASS。
 - 记录在案边界：application-level validity matrix已对齐；direct Rust `postpos`仍保留既有CORR_AUTO inference适配且不执行CLI validation（broadcast-only PPP oracle正是依赖该direct lane），不能把library API语义误述为upstream CLI语义。PVS矩阵逻辑已移植但尚无end-to-end PVS validation oracle。`-f`非法值等其余usage-error return code未在本slice统一审计。
 - 终验：workspace 221 suites/782 passed/0 failed/42 ignored；clippy all-targets `-D warnings` rc0；fmt rc0；`git diff --check` rc0。
+
+### 2026-12-26 rnx2rtkp no-config baseline and POSOPT_SINGLE failure semantics
+
+- red evidence：upstream b9bf `mrtk post -o out.pos 07590920.05o 07590920.05n`（无`-k`）exit status 255并输出`error : station pos computation`。原因是rnx2rtkp硬编码no-config baseline为`PMODE_KINEMA`且`refpos=POSOPT_SINGLE`；只有rover输入时base `avepos`无rcv=2 observations，`antpos` fatal。Rust此前把baseline误写成`mode=3`（PMODE_STATIC）并成功输出。新增`post_cli_no_config_uses_upstream_kinematic_baseline`先红（left Some(0), right Some(255)）。
+- 实现：CLI无config时按upstream设置mode=kinematic、navsys=0、refpos=single、glomodear=0、solopt.timef=0；effective navsys仍为0时fallback GPS+GLONASS。postpos `POSOPT_SINGLE` base-position failure不再静默归零：对upstream真正调用base `antpos`的dgps/kinematic/static/VRS modes作为fatal session error保留并打印upstream消息；moving-base/PMODE_FIXED等未oracle覆盖路径仍保留旧zero fallback并明确注释。
+- green evidence：Rust同命令exit status 255、stderr含`error : station pos computation`，与upstream一致；新增CLI oracle PASS。既有post/RTK POSOPT valid lanes在workspace中无回归。
+- 记录在案边界：闭合no-config baseline关键字段与POSOPT_SINGLE missing-base fatal语义。no-config prog/trace字符串、`POSOPT_FILE/RINEX`完整station-object错误文本、moving-base/PMODE_FIXED base-position engine语义仍未逐项oracle闭合。
+- 终验：workspace 221 suites/783 passed/0 failed/42 ignored；clippy all-targets `-D warnings` rc0；fmt rc0；`git diff --check` rc0。

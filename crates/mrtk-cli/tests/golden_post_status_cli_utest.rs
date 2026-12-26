@@ -92,3 +92,28 @@ fn post_cli_rejects_correction_none_for_ppp() {
         "unexpected stderr: {stderr}"
     );
 }
+
+#[test]
+fn post_cli_no_config_uses_upstream_kinematic_baseline() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/rinex3");
+    let dir = std::env::temp_dir().join(format!("mrtk_cli_noconf_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-o")
+        .arg(dir.join("out.pos"))
+        .arg(root.join("07590920.05o"))
+        .arg(root.join("07590920.05n"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        r.status.code(),
+        Some(255),
+        "upstream no-config kinematic baseline aborts without base-station observations"
+    );
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(
+        stderr.contains("error : station pos computation"),
+        "unexpected stderr: {stderr}"
+    );
+}

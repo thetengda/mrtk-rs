@@ -1030,15 +1030,16 @@ fn select_base_pos(
     rover_seed: Option<[f64; 3]>,
     popt: &PrcOpt,
     fopt: &FilOpt,
-) -> [f64; 3] {
+) -> Result<[f64; 3], String> {
     if popt.refpos == 0 {
-        return popt.rb;
+        return Ok(popt.rb);
     }
     if popt.refpos == 1 {
-        return ave_receiver_pos(inputs, 2, input_time, input_end, tint, popt).unwrap_or([0.0; 3]);
+        return ave_receiver_pos(inputs, 2, input_time, input_end, tint, popt)
+            .ok_or_else(|| "error : station pos computation".to_string());
     }
     if popt.refpos != 2 && popt.refpos != 3 {
-        return [0.0; 3];
+        return Ok([0.0; 3]);
     }
     /* POSOPT_RINEX: use the base receiver RINEX header. The rover is identified
     by a different APPROX POSITION than the rover seed, preserving the existing
@@ -1062,11 +1063,18 @@ fn select_base_pos(
     }
     if popt.refpos == 2 {
         if fopt.stapos.is_empty() || station_name.is_empty() {
-            return [0.0; 3];
+            return Err(format!(
+                "error : no position of {} in {}",
+                station_name, fopt.stapos
+            ));
         }
-        return getstapos(Path::new(&fopt.stapos), &station_name).unwrap_or([0.0; 3]);
+        return getstapos(Path::new(&fopt.stapos), &station_name)
+            .ok_or_else(|| format!("error : no position of {} in {}", station_name, fopt.stapos));
     }
-    bpos
+    if bpos.iter().all(|v| *v == 0.0) {
+        return Err("error : no position in rinex header".to_string());
+    }
+    Ok(bpos)
 }
 
 fn select_rover_pos(
@@ -2660,9 +2668,22 @@ pub fn postpos_with_solopt(
             );
         }
         let unit_base_pos = if popt.mode != 0 && !(6..=8).contains(&popt.mode) {
-            Some(select_base_pos(
+            /* fidelity: antpos failure is fatal only for the upstream fixed-base
+            modes (dgps/kinematic/static and VRS). Moving-base and PMODE_FIXED do
+            not invoke base antpos upstream; they retain the legacy zero fallback
+            here until their engine-level semantics are oracle-covered. */
+            let validate_base = (1..=3).contains(&popt.mode) || popt.mode == 12;
+            match select_base_pos(
                 &inputs, infile, input_time, ue, ti, rov, base, seed, popt, fopt,
-            ))
+            ) {
+                Ok(pos) => Some(pos),
+                Err(msg) if validate_base => {
+                    eprintln!("{msg}");
+                    any_err = true;
+                    continue;
+                }
+                Err(_) => Some([0.0; 3]),
+            }
         } else {
             None
         };
