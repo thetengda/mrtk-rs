@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## postpos reppaths跨session输入枚举（12-25——task237落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos`不用单个`reppath`读输入，而是`reppaths`按session `[tts,tte]`枚举时间关键字路径；minute/second关键字步进900s、hour关键字3600s、其余86400s，并去掉相邻重复路径。SP3/EPH输入end time延长3600s，文件名含`brdc`的broadcast nav延长7200s。
+- 缺口：task236只按unit/session start展开一次；跨hour/day的`%h/%Y`输入仍漏读，通配或显式缺失的中间时间路径也会提前使整个input read失败。
+- 实现内容：补齐`reppaths`时间枚举、SP3/EPH/brdc end-time extension、跨时间路径wildcard展开与dedup；每个tu unit按 clipped `[us,ue]`重新枚举输入；单个时间路径不存在不再提前失败，最终仍由no-obs/no-nav语义决定session错误。
+- 证据：TDD红证据为仅存在`2005040201.05o`时`%Y%m%d%h`跨00-01h session status left-1/right0；绿后该端到端lane有solution rows。task236的全关键字单元oracle和静态时间关键字端到端测试继续通过。
+- 边界：upstream输出路径也按unit重新展开并有append/header quirks；Rust仍汇总单一输出。首unit输入缺失即提前返回的问题仍未闭合。输入`reppaths`上限`MAXINFILE`截断未建模。
+- 验证：`cargo test -p mrtk-post` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
+
 ## postpos reppath时间关键字与逐unit输入重读（12-25——task236落地）
 - upstream 语义/基线：`develop @ b9bf8206` `reppath`支持`%Y/%y/%m/%d/%h/%M/%S/%n/%W/%D/%H/%ha/%hb/%hc/%t`时间关键字以及`%r/%b`；`postpos`每个tu unit作为独立`execses`重新`readobsnav`，输入/辅助文件按unit start展开。
 - 缺口：Rust `reppath`仅替换`%r/%b`；输入只在整个postpos调用开始时读取一次，注释却声称已按unit重读，属于文档/实现错乱。

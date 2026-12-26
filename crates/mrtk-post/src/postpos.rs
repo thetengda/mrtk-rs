@@ -118,6 +118,33 @@ fn reppath_time(path: &str, time: Gtime, rov: &str, base: &str) -> (String, i32)
     (out, i32::from(stat))
 }
 
+/// fidelity: mrtk_sys.c reppaths — enumerate distinct keyword-expanded paths
+/// across a session. The time step is 15 minutes for minute/second keys, one
+/// hour for hour keys, and one day otherwise.
+fn reppaths_time(path: &str, ts: Gtime, te: Gtime, rov: &str, base: &str) -> Vec<String> {
+    if ts.sec == 0 || te.sec == 0 || ts.timediff(&te) > 0.0 {
+        return Vec::new();
+    }
+    let tint = if path.contains("%S") || path.contains("%M") || path.contains("%t") {
+        900.0
+    } else if path.contains("%h") || path.contains("%H") {
+        3600.0
+    } else {
+        86400.0
+    };
+    let (week, tow) = ts.time2gpst();
+    let mut time = Gtime::gpst(week, (tow / tint).floor() * tint);
+    let mut out: Vec<String> = Vec::new();
+    while time.timediff(&te) <= 0.0 {
+        let path = reppath_time(path, time, rov, base).0;
+        if out.last() != Some(&path) {
+            out.push(path);
+        }
+        time = time.timeadd(tint);
+    }
+    out
+}
+
 fn reppath(path: &str, rov: &str, base: &str) -> String {
     reppath_time(path, Gtime::default(), rov, base).0
 }
@@ -378,9 +405,10 @@ fn prepare_inputs(
     inp
 }
 
-fn read_inputs_at(
+fn read_inputs_span(
     infile: &[&str],
-    time: Gtime,
+    ts: Gtime,
+    te: Gtime,
     rov: &str,
     base: &str,
     rnxopt: &[String; 2],
@@ -396,16 +424,31 @@ fn read_inputs_at(
     let mut l6e_file: Option<String> = None;
     let erp = None;
     for f in infile {
-        let path = reppath_time(f, time, rov, base).0;
-        let expanded = mrtk_io::ionex::expand_path(&path);
-        if expanded.is_empty() {
-            return None; // missing input or unmatched wildcard — upstream stat<0
+        let lower_pattern = f.to_ascii_lowercase();
+        let mut path_end = te;
+        if lower_pattern.ends_with(".sp3") || lower_pattern.ends_with(".eph") {
+            path_end = path_end.timeadd(3600.0);
+        } else if f.contains("brdc") {
+            path_end = path_end.timeadd(7200.0);
         }
+        let paths = if ts.sec != 0 && path_end.sec != 0 && ts.timediff(&path_end) <= 0.0 {
+            reppaths_time(f, ts, path_end, rov, base)
+        } else {
+            vec![reppath_time(f, ts, rov, base).0]
+        };
+        let mut expanded = Vec::new();
+        for path in &paths {
+            expanded.extend(mrtk_io::ionex::expand_path(path));
+        }
+        expanded.sort();
+        expanded.dedup();
         /* fidelity: readpreceph passes every input pattern through readsp3 and
         readrnxc. Those readers expand wildcards themselves; SP3 keeps its
         upstream .sp3/.eph extension filter, while RINEX CLK is content-driven. */
-        sp3.extend(mrtk_io::sp3::read_sp3_pattern(&path, 0));
-        clk.extend(mrtk_io::clk::read_clk_pattern(&path));
+        for path in &paths {
+            sp3.extend(mrtk_io::sp3::read_sp3_pattern(path, 0));
+            clk.extend(mrtk_io::clk::read_clk_pattern(path));
+        }
 
         /* fidelity: readrnxt expands each input wildcard and reads every concrete
         file with the same receiver index. rcv advances only between input
@@ -544,6 +587,17 @@ fn read_inputs_at(
         satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
         rcv_pcv: None,
     })
+}
+
+#[cfg(test)]
+fn read_inputs_at(
+    infile: &[&str],
+    time: Gtime,
+    rov: &str,
+    base: &str,
+    rnxopt: &[String; 2],
+) -> Option<Inputs> {
+    read_inputs_span(infile, time, time, rov, base, rnxopt)
 }
 
 fn screent_input(time: Gtime, ts: Gtime, te: Gtime, tint: f64) -> bool {
@@ -1797,13 +1851,25 @@ pub fn postpos_with_solopt(
     } else {
         1
     };
-    let first_input_time = if tu > 0.0 {
-        mrtk_core::time::Gtime::gpst(week, tss)
+    let (first_input_time, first_input_end) = if tu > 0.0 {
+        let start = mrtk_core::time::Gtime::gpst(week, tss);
+        let end = start.timeadd(tu - INPUT_DTTOL);
+        (
+            if start.timediff(&ts) < 0.0 { ts } else { start },
+            if end.timediff(&te) > 0.0 { te } else { end },
+        )
     } else {
-        ts
+        (ts, te)
     };
-    let read = read_inputs_at(infile, first_input_time, rov, base, &popt.rnxopt)
-        .map(|inp| prepare_inputs(inp, first_input_time, rov, base, popt, fopt));
+    let read = read_inputs_span(
+        infile,
+        first_input_time,
+        first_input_end,
+        rov,
+        base,
+        &popt.rnxopt,
+    )
+    .map(|inp| prepare_inputs(inp, first_input_time, rov, base, popt, fopt));
     if std::env::var("POSTDBG").is_ok() {
         eprintln!("dbg: read_inputs ok={}", read.is_some());
     }
@@ -1876,8 +1942,8 @@ pub fn postpos_with_solopt(
         if i == 0 {
             first_unit_window = Some((us, ue));
         }
-        let input_time = if tu > 0.0 { unit_start } else { ts };
-        let Some(inputs) = read_inputs_at(infile, input_time, rov, base, &popt.rnxopt)
+        let input_time = us;
+        let Some(inputs) = read_inputs_span(infile, us, ue, rov, base, &popt.rnxopt)
             .map(|inp| prepare_inputs(inp, input_time, rov, base, popt, fopt))
         else {
             any_err = true;

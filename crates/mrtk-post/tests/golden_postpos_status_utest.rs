@@ -562,3 +562,36 @@ fn postpos_expands_input_and_output_time_keywords() {
     assert!(count_sol(&out_concrete) > 0);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn postpos_input_time_keywords_expand_across_session_span() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_timespan_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    /* upstream reppaths enumerates keyword-expanded input names across the
+    session, so the hour-01 path is read even though the data inside the copy
+    is the same hour-00 RINEX stream. */
+    std::fs::copy(src.join("07590920.05o"), dir.join("2005040201.05o")).unwrap();
+    let obs_pattern = dir.join("%Y%m%d%h.05o").to_string_lossy().into_owned();
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = dir.join("span.pos");
+    let out_s = out.to_string_lossy().into_owned();
+    let mut popt = PrcOpt::default();
+    popt.mode = 0;
+    popt.navsys = 0x01;
+    let stat = postpos(
+        epoch2time(&[2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]),
+        epoch2time(&[2005.0, 4.0, 2.0, 1.0, 0.0, 0.0]),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[obs_pattern.as_str(), nav.as_str()],
+        &out_s,
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    assert!(count_sol(&out) > 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
