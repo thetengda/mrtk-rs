@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTCM SSR7 phase bias（12-25——task227落地）
+- upstream 语义/基线：`develop @ b9bf8206` `decode_ssr7`处理draft 1265-1268与tentative 11-14；覆盖GPS/GLO/GAL/QZS/BDS decode lanes（无SBAS），含dispersive/MW consistency bits、yaw angle/rate、signal-mode映射、20bit×0.0001m phase bias、17bit×0.0001m stddev与discontinuity counter。
+- 缺口：SSR phase-bias输入仍被丢弃， classical RTCM SSR1-7 decode矩阵未闭合。
+- 实现内容：补齐SSR7 header/layout、yaw换算、pbias/stdpb/vpbias/discnt数组重置与写入、invalid-sat skip、ret10/sync语义；接入11/12/13/14与1265/1266/1267/1268 dispatch。
+- 证据：上游C encoder→decoder oracle生成GPS/GAL/QZS/BDS四帧（upstream encoder对SSR7只生成tentative 11-14，GLO encode msgno=0不能生成）；Rust decode ret、epoch、udi/iod、yaw、pbias/stdpb/discnt/vpbias与oracle一致。TDD红证据为type11 ret left0/right10。
+- upstream quirk：`decode_ssr7`按原文不写`update=1`，oracle witness update=0；本仓镜像。SSR7 oracle未覆盖unsupported mode/截断nbias/GLO真实帧/draft1265-1268线（decode路径相同但message number不同）。
+- 边界：4076 IGS SSR subtype仍未实现；SSR correction仍未接入rtksvr/post positioning consumption，classical SSR decode面闭合不等于定位消费闭合。
+- 验证：`cargo test -p mrtk-rtcm` PASS（含40-frame classical SSR oracle）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## RTCM SSR3 satellite code bias（12-25——task226落地）
 - upstream 语义/基线：`develop @ b9bf8206` `decode_ssr3`处理GPS 1059、GLO 1065、GAL 1242、QZS 1248、SBAS 1254、BDS 1260；5bit RTCM signal mode经per-system`ssr_sig_*`表映射到`CODE_L*`，写入`cbias[code-1]`并把`vcbias`置1。
 - 缺口：SSR correction code-bias输入仍被丢弃。

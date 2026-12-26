@@ -189,3 +189,57 @@ fn rtcm_ssr_code_bias_match_upstream_oracle() {
         assert_eq!(ssr.vcbias[idx2], 1);
     }
 }
+
+#[test]
+fn rtcm_ssr_phase_bias_match_upstream_oracle() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm_ssr7_oracle.txt"
+    ))
+    .unwrap();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('|').collect();
+        let type_: i32 = cols[0].parse().unwrap();
+        let frame = hexbytes(cols[1]);
+        let want_sat: i32 = cols[3].parse().unwrap();
+        let (idx1, idx2) = match type_ {
+            11 => (0usize, 13usize),
+            12 => (9, 23),
+            13 => (0, 6),
+            14 => (39, 26),
+            _ => unreachable!(),
+        };
+        let mut rtcm = Rtcm::default();
+        rtcm.time = Gtime::gpst(2400, 345600.0);
+        let mut ret = 0;
+        for b in frame {
+            let r = input_rtcm3(&mut rtcm, b);
+            if r != 0 {
+                ret = r;
+            }
+        }
+        assert_eq!(ret, 10, "type {type_}");
+        let ssr = &rtcm.ssr[(want_sat - 1) as usize];
+        assert_eq!(ssr.vendor, 1, "type {type_} vendor");
+        assert_eq!(ssr.t0[5].sec, 1767830400, "type {type_} phase-bias epoch");
+        close(ssr.udi[5], 300.0, "ssr7 udi");
+        assert_eq!(ssr.iod[5], 8);
+        close(ssr.yaw_ang, 90.0, "ssr7 yaw angle");
+        close(ssr.yaw_rate, 0.439453125, "ssr7 yaw rate");
+        close(ssr.pbias[idx1], 0.0123, "ssr7 pbias1");
+        close(ssr.pbias[idx2], -0.0234, "ssr7 pbias2");
+        assert!(
+            (ssr.stdpb[idx1] as f64 - 0.0012).abs() < 1e-8,
+            "ssr7 stdpb1"
+        );
+        assert!(
+            (ssr.stdpb[idx2] as f64 - 0.0034).abs() < 1e-8,
+            "ssr7 stdpb2"
+        );
+        assert_eq!(ssr.discnt[idx1], 3);
+        assert_eq!(ssr.discnt[idx2], 5);
+        assert_eq!(ssr.vpbias[idx1], 1);
+        assert_eq!(ssr.vpbias[idx2], 1);
+        assert_eq!(ssr.update, 0, "upstream SSR7 decode does not set update");
+    }
+}

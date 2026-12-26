@@ -493,3 +493,115 @@ pub fn decode_ssr6(rtcm: &mut Rtcm, sys: i32) -> i32 {
         10
     }
 }
+
+/// fidelity: decode_ssr7_head for RTCM SSR subtype 0
+fn decode_ssr7_head(rtcm: &mut Rtcm, sys: i32) -> Option<(usize, i32, i32, f64, i32)> {
+    let base = 24 + 12;
+    let ns = if sys == crate::ephdec::SYS_QZS { 4 } else { 6 };
+    let need = if sys == crate::ephdec::SYS_GLO {
+        54
+    } else {
+        51 + ns
+    };
+    if base + need > rtcm.len * 8 {
+        return None;
+    }
+    let mut i = decode_ssr_epoch(rtcm, sys);
+    let udi = getbitu(&rtcm.buff, i, 4) as usize;
+    i += 4;
+    let sync = getbitu(&rtcm.buff, i, 1) as i32;
+    i += 1;
+    let iod = getbitu(&rtcm.buff, i, 4) as i32;
+    i += 4 + 16 + 4;
+    let _dispe = getbitu(&rtcm.buff, i, 1);
+    i += 1;
+    let _mw = getbitu(&rtcm.buff, i, 1);
+    i += 1;
+    let nsat = getbitu(&rtcm.buff, i, ns) as i32;
+    i += ns;
+    Some((i, sync, iod, SSRUDINT[udi], nsat))
+}
+
+fn ssr7_layout(sys: i32) -> Option<(usize, i32, &'static [u8; 32])> {
+    use crate::ephdec::*;
+    match sys {
+        SYS_GPS => Some((6, 0, &SSR_SIG_GPS)),
+        SYS_GLO => Some((5, 0, &SSR_SIG_GLO)),
+        SYS_GAL => Some((6, 0, &SSR_SIG_GAL)),
+        SYS_QZS => Some((4, 192, &SSR_SIG_QZS)),
+        SYS_CMP => Some((6, 1, &SSR_SIG_CMP)),
+        _ => None,
+    }
+}
+
+/// fidelity: decode_ssr7 — RTCM SSR phase biases
+pub fn decode_ssr7(rtcm: &mut Rtcm, sys: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr7_head(rtcm, sys) else {
+        return -1;
+    };
+    let Some((np, offp, sigs)) = ssr7_layout(sys) else {
+        return if sync != 0 { 0 } else { 10 };
+    };
+    for _ in 0..nsat {
+        if i + 5 + 17 + np > rtcm.len * 8 {
+            break;
+        }
+        let prn = getbitu(&rtcm.buff, i, np) as i32 + offp;
+        i += np;
+        let nbias = getbitu(&rtcm.buff, i, 5) as usize;
+        i += 5;
+        let yaw_ang = getbitu(&rtcm.buff, i, 9) as i32;
+        i += 9;
+        let yaw_rate = getbits(&rtcm.buff, i, 8) as i32;
+        i += 8;
+        let mut pbias = [0.0f64; MAXCODE];
+        let mut stdpb = [0.0f32; MAXCODE];
+        let mut vpbias = [0i32; MAXCODE];
+        let mut discnt = [0i32; MAXCODE];
+        for _ in 0..nbias {
+            if i + 49 > rtcm.len * 8 {
+                break;
+            }
+            let mode = getbitu(&rtcm.buff, i, 5) as usize;
+            i += 5;
+            let _sii = getbitu(&rtcm.buff, i, 1);
+            i += 1;
+            let _swl = getbitu(&rtcm.buff, i, 2);
+            i += 2;
+            let sdc = getbitu(&rtcm.buff, i, 4) as i32;
+            i += 4;
+            let bias = getbits(&rtcm.buff, i, 20) as f64;
+            i += 20;
+            let std = getbitu(&rtcm.buff, i, 17) as f64;
+            i += 17;
+            let code = sigs[mode];
+            if code != 0 {
+                let idx = (code - 1) as usize;
+                pbias[idx] = bias * 0.0001;
+                stdpb[idx] = (std * 0.0001) as f32;
+                discnt[idx] = sdc;
+                vpbias[idx] = 1;
+            }
+        }
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let ssr = &mut rtcm.ssr[(sat - 1) as usize];
+        ssr.vendor = SSR_VENDOR_RTCM;
+        ssr.t0[5] = rtcm.time;
+        ssr.udi[5] = udint;
+        ssr.iod[5] = iod;
+        ssr.yaw_ang = yaw_ang as f64 / 256.0 * 180.0;
+        ssr.yaw_rate = yaw_rate as f64 / 8192.0 * 180.0;
+        ssr.pbias = pbias;
+        ssr.stdpb = stdpb;
+        ssr.vpbias = vpbias;
+        ssr.discnt = discnt;
+    }
+    if sync != 0 {
+        0
+    } else {
+        10
+    }
+}

@@ -173,6 +173,14 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
     let type_ = getbitu(&rtcm.buff, 24, 12) as i32;
     use crate::msm::*;
     match type_ {
+        11 => crate::ssr::decode_ssr7(rtcm, SYS_GPS),
+        12 => crate::ssr::decode_ssr7(rtcm, SYS_GAL),
+        13 => crate::ssr::decode_ssr7(rtcm, SYS_QZS),
+        14 => crate::ssr::decode_ssr7(rtcm, SYS_CMP),
+        1265 => crate::ssr::decode_ssr7(rtcm, SYS_GPS),
+        1266 => crate::ssr::decode_ssr7(rtcm, SYS_GLO),
+        1267 => crate::ssr::decode_ssr7(rtcm, SYS_GAL),
+        1268 => crate::ssr::decode_ssr7(rtcm, SYS_QZS),
         2001 | 2011 => crate::lclcorr::decode_lcltrop(rtcm, type_),
         2002..=2006 | 2012..=2016 => crate::lclcorr::decode_lcliono(rtcm, type_),
         1004 => crate::legacy::decode_type1004(rtcm),
