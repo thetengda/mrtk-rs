@@ -8698,3 +8698,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - implementation：broadcast PPP regression gate先接受完全byte-equal；否则逐字段比较，date/time/Q/ns/age/ratio严格一致，lat/lon限5e-8deg，height限2e-3m，sd/neu covariance仍限2e-4m，并打印first mismatch。upstream oracle files仍保留在repo作为开发主机byte-level oracle。初版2e-9deg/2e-4m gate在CI与本地Ubuntu 26.04 Docker复现仍失败；Docker全量扫描显示最大漂移forward lat/lon/height=4e-9/1e-8deg/0.6mm，backward=8e-9/1.9e-8deg/0.9mm，combined=7e-9/1.2e-8deg/0.6mm，covariance仅0.1mm末位；因此最终fallback门限按实测毫米级平台上限设置。
 - 记录在案边界：因此“broadcast PPP 120/120 rows byte-equal”是开发主机/oracle-host证据；跨host CI gate不是byte-exact solver proof，也不是display-precision proof，只是严格非数值字段+毫米级数值回归门。upstream自身在该病态lane上同样不具备跨glibc/LAPACK byte稳定性；不能把CI PASS误述为跨平台逐位一致。该边界与此前nonzero-Doppler velocity CI平台容差同类但更宽，需保留。
 - 终验：开发host focused 3/3 PASS；Ubuntu 26.04 Docker focused 3/3 PASS；workspace 221 suites/812 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 utest_nf_reject assertion lane closure
+
+- red evidence：扩展既有CLI regression到upstream `utest_nf_reject.c`完整oracle后，`--freq 0`失败：进程非零但stderr为空，因为Rust CLI只识别短`-f`，未识别upstream long `--freq`；同时`-f 1` valid-range sanity lane暴露no-input报文为`no input files`，与upstream `error : no input file`不一致。
+- implementation：CLI `post`接受`-f|--freq`同一lane，no-input usage message改为upstream singular。新增postpos library direct oracle（nf=0/-1/6均return -1）和rtksvrstart library direct oracle（nf=0/-1/6均Err且message含`outside 1..`、server state保持0）。既有postpos/rtksvrstart validation实现本身已存在，本slice补齐upstream assertion-level证据并修正CLI gap。
+- green evidence：`cargo test -p mrtk-cli --test golden_nf_reject_utest` 2/2 PASS；`cargo test -p mrtk-rtksvr --test golden_nf_reject_utest` 1/1 PASS。
+- 记录在案边界：本slice只闭合`utest_nf_reject.c`的车道；CLI其他long-option surface未因此声称全覆盖。`-f 1` oracle只要求通过range gate并到达upstream no-input usage error，不要求无输入处理成功。
+- 终验：workspace 222 suites/814 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。

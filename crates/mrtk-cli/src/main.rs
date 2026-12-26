@@ -145,7 +145,7 @@ fn post(args: &[String]) -> i32 {
                 mode = args.get(i + 1).and_then(|s| s.parse().ok());
                 i += 1;
             }
-            "-f" => {
+            "-f" | "--freq" => {
                 nf = args.get(i + 1).and_then(|s| s.parse().ok());
                 i += 1;
             }
@@ -346,7 +346,7 @@ fn post(args: &[String]) -> i32 {
     }
 
     if infile.is_empty() {
-        eprintln!("error : no input files");
+        eprintln!("error : no input file");
         return -2;
     }
     /* fidelity: rnx2rtkp resolves and validates the correction source before
