@@ -65,3 +65,27 @@ fn rtksvr_rtcm_ssr_iode_mismatch_is_not_copied_but_consumes_update() {
     assert_eq!(svr.rtcm[0].ssr[4].update, 0, "input update flag consumed");
     assert_eq!(svr.nmsg[0][7], 1);
 }
+
+#[test]
+fn rtksvr_rtcm_ssr_transfer_preserves_full_upstream_fields() {
+    let mut svr = mrtk_rtksvr::svr::RtkSvr::new();
+    let input = &mut svr.rtcm[0].ssr[4];
+    input.update = 1;
+    input.iod[0] = 3;
+    input.iod[1] = 3;
+    input.iode = 5;
+    input.iodcrc = 7;
+    input.refd = 1;
+    input.stdpb[0] = 0.0012;
+    input.yaw_ang = 90.0;
+    input.yaw_rate = 0.439453125;
+    svr.nav_eph[4].iode = 5;
+    svr.update_ssr(0);
+
+    let ssr = &svr.nav_ssr_ch[4];
+    assert_eq!(ssr.iodcrc, 7);
+    assert_eq!(ssr.refd, 1);
+    assert!((ssr.stdpb[0] - 0.0012).abs() < 1e-9);
+    assert_eq!(ssr.yaw_ang, 90.0);
+    assert_eq!(ssr.yaw_rate, 0.439453125);
+}

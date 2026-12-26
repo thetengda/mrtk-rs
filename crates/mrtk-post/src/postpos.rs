@@ -1238,8 +1238,8 @@ fn mcssr_to_nav_ssr(src: &mrtk_rcv::mcssr::Ssr) -> mrtk_nav::has::Ssr {
     for k in 0..mrtk_nav::has::MAXCODE {
         dst.cbias[k] = src.cbias[k];
         dst.pbias[k] = src.pbias[k] as f64;
-        dst.vcbias[k] = src.vcbias[k];
-        dst.vpbias[k] = src.vpbias[k];
+        dst.vcbias[k] = src.vcbias[k] as i32;
+        dst.vpbias[k] = src.vpbias[k] as i32;
         dst.discnt[k] = src.discnt[k];
     }
     dst

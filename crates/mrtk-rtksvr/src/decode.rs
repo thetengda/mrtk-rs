@@ -239,8 +239,9 @@ impl RtkSvr {
     }
 
     /// Rust representation adaptation for upstream's shared ssr_t. The receiver
-    /// MADOCA decoder carries two extra observation-code slots and yaw fields;
-    /// the navigation table is the 70-code subset consumed by positioning.
+    /// MADOCA decoder carries 72 Rust observation-code slots and float32 phase
+    /// biases; the navigation table follows upstream's 70-code double-precision
+    /// ssr_t layout.
     fn mcssr_to_nav_ssr(src: &mrtk_rcv::mcssr::Ssr) -> mrtk_nav::has::Ssr {
         let mut dst = mrtk_nav::has::Ssr {
             t0: src.t0,
@@ -257,8 +258,8 @@ impl RtkSvr {
         for k in 0..mrtk_nav::has::MAXCODE {
             dst.cbias[k] = src.cbias[k];
             dst.pbias[k] = src.pbias[k] as f64;
-            dst.vcbias[k] = src.vcbias[k];
-            dst.vpbias[k] = src.vpbias[k];
+            dst.vcbias[k] = src.vcbias[k] as i32;
+            dst.vpbias[k] = src.vpbias[k] as i32;
             dst.discnt[k] = src.discnt[k];
         }
         dst
@@ -305,19 +306,22 @@ impl RtkSvr {
     }
 
     /// Rust representation adaptation for upstream rtcm_t.ssr to the navigation
-    /// correction table. RTCM-only refd/iodcrc/stdpb/yaw fields are retained in
-    /// the input object but are not part of the positioning consumer table.
+    /// correction table; both now use the full upstream ssr_t field surface.
     fn rtcmssr_to_nav_ssr(src: &mrtk_rtcm::ssr::Ssr) -> mrtk_nav::has::Ssr {
         let mut dst = mrtk_nav::has::Ssr {
             t0: src.t0,
             udi: src.udi,
             iod: src.iod,
             iode: src.iode,
+            iodcrc: src.iodcrc,
+            ura: src.ura,
+            refd: src.refd,
             deph: src.deph,
             ddeph: src.ddeph,
             dclk: src.dclk,
             hrclk: src.hrclk,
-            ura: src.ura,
+            yaw_ang: src.yaw_ang,
+            yaw_rate: src.yaw_rate,
             update: src.update,
             vendor: src.vendor,
             ..Default::default()
@@ -325,9 +329,10 @@ impl RtkSvr {
         for k in 0..mrtk_nav::has::MAXCODE {
             dst.cbias[k] = src.cbias[k];
             dst.pbias[k] = src.pbias[k];
-            dst.vcbias[k] = src.vcbias[k] as u8;
-            dst.vpbias[k] = src.vpbias[k] as u8;
+            dst.vcbias[k] = src.vcbias[k] as i32;
+            dst.vpbias[k] = src.vpbias[k] as i32;
             dst.discnt[k] = src.discnt[k];
+            dst.stdpb[k] = src.stdpb[k];
         }
         dst
     }

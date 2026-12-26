@@ -174,24 +174,29 @@ fn popcount_field(buff: &[u8], pos: usize, len: usize) -> usize {
     cnt
 }
 
-/// fidelity: ssr_t correction record (subset lane — full-width arrays)
+/// fidelity: ssr_t correction record (full-width arrays)
 #[derive(Clone)]
 pub struct Ssr {
     pub t0: [Gtime; 6],
     pub udi: [f64; 6],
     pub iod: [i32; 6],
     pub iode: i32,
+    pub iodcrc: i32,
+    pub ura: i32,
+    pub refd: i32,
     pub deph: [f64; 3],
     pub ddeph: [f64; 3],
     pub dclk: [f64; 3],
     pub hrclk: f64,
     pub cbias: [f32; MAXCODE],
     pub pbias: [f64; MAXCODE],
-    pub vcbias: [u8; MAXCODE],
-    pub vpbias: [u8; MAXCODE],
+    pub stdpb: [f32; MAXCODE],
+    pub vcbias: [i32; MAXCODE],
+    pub vpbias: [i32; MAXCODE],
     pub discnt: [i32; MAXCODE],
+    pub yaw_ang: f64,
+    pub yaw_rate: f64,
     pub update: u8,
-    pub ura: i32,
     pub vendor: i32,
 }
 
@@ -202,17 +207,22 @@ impl Default for Ssr {
             udi: [0.0; 6],
             iod: [0; 6],
             iode: 0,
+            iodcrc: 0,
+            ura: 0,
+            refd: 0,
             deph: [0.0; 3],
             ddeph: [0.0; 3],
             dclk: [0.0; 3],
             hrclk: 0.0,
             cbias: [0.0; MAXCODE],
             pbias: [0.0; MAXCODE],
+            stdpb: [0.0; MAXCODE],
             vcbias: [0; MAXCODE],
             vpbias: [0; MAXCODE],
             discnt: [0; MAXCODE],
+            yaw_ang: 0.0,
+            yaw_rate: 0.0,
             update: 0,
-            ura: 0,
             vendor: 0,
         }
     }
@@ -949,7 +959,7 @@ pub fn has_sel_biascode(sys: i32, code: u8) -> u8 {
 
 /// fidelity: has_sel_bias — pick the valid bias signal for an obs code
 pub fn has_sel_bias(ssr: &Ssr, sys: i32, code: u8, phase: bool) -> u8 {
-    let valid: &[u8; MAXCODE] = if phase { &ssr.vpbias } else { &ssr.vcbias };
+    let valid: &[i32; MAXCODE] = if phase { &ssr.vpbias } else { &ssr.vcbias };
     let sig = has_sel_biascode(sys, code);
     if sig == CODE_NONE {
         return CODE_NONE;
