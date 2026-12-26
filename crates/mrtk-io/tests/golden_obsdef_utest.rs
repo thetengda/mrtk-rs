@@ -49,7 +49,31 @@ fn obsdef_vectors() {
     );
     // and so does a NULL plan
     assert!(
-        gal(None, 1) == 5 && gps(None, 2) == 5,
+        gal(None, 1) == 5 && gal(None, 4) == 8 && gps(None, 2) == 5,
         "null plan = default"
     );
+    // upstream #600 independence/frequency lookup assertions
+    apply_pppsig(&mut plan, &[1, 0, 1, 0, 0]);
+    assert!(
+        freq_num2freq_idx(SYS_GPS, 5, Some(&plan)) == 1
+            && freq_num2freq_idx(SYS_GPS, 5, Some(&other)) == 2
+            && freq_num2freq_idx(SYS_GPS, 2, Some(&plan)) == -1,
+        "freq_num2freq_idx follows its own plan"
+    );
+    assert!(
+        freq_num2freq(SYS_GPS, 2, 0, Some(&plan)) == 0.0
+            && freq_num2freq(SYS_GPS, 2, 0, Some(&other)) == FREQ2
+            && freq_num2freq(SYS_GPS, 2, 0, None) == FREQ2,
+        "freq_num2freq follows its own plan"
+    );
+    // mrtk_sigplan_default restores the full multi-band layout from any state
+    let plan = SigPlan::default_layout();
+    assert!(
+        gal(Some(&plan), 1) == 5
+            && gal(Some(&plan), 2) == 7
+            && gal(Some(&plan), 3) == 6
+            && gal(Some(&plan), 4) == 8,
+        "default restores GAL multi-band layout"
+    );
+    assert_eq!(gps(Some(&plan), 2), 5, "default restores GPS L5");
 }

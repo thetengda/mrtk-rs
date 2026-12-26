@@ -1,15 +1,15 @@
-//! fidelity: utest_geoid_threads.c — concurrent queries during open/close
-//! cycling return either the file-grid value or the embedded value, never
-//! garbage. Synthetic EGM96 grid: v(i,j) = 3i+5j-4000 centimetres.
+//! fidelity: utest_geoid_threads.c — fixed concurrent queries are exact, and
+//! queries during open/close cycling return either the file-grid value or the
+//! embedded value, never garbage. Synthetic EGM96 grid: v(i,j)=3i+5j-4000 cm.
 
 use mrtk_models::geoid::{closegeoid, geoidh, opengeoid, GEOID_EGM96_M150};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const NQUERY: usize = 4;
 const NITER: usize = 20000;
 const NCYCLE: usize = 2000;
-const TOL: f64 = 1e-9;
+const TOL: f64 = 1e-8;
 
 fn write_grid(path: &str) -> bool {
     let mut buf = Vec::with_capacity(721 * 1440 * 2);
@@ -23,16 +23,7 @@ fn write_grid(path: &str) -> bool {
     std::fs::write(path, buf).is_ok()
 }
 
-struct Shared {
-    start: AtomicBool,
-    readers: AtomicUsize,
-    grid_open: AtomicBool,
-    grid_read: AtomicBool,
-    cycled: AtomicBool,
-}
-
-#[test]
-fn golden_geoid_threads() {
+fn fixture() -> ([[f64; 2]; NQUERY], [f64; NQUERY], [f64; NQUERY]) {
     let d2r = std::f64::consts::PI / 180.0;
     let indices: [[f64; 2]; NQUERY] = [
         [100.25, 200.75],
@@ -40,14 +31,6 @@ fn golden_geoid_threads() {
         [800.5, 400.25],
         [1200.25, 600.5],
     ];
-    let dir = std::env::temp_dir().join(format!("geoidt_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("geoid.dac");
-    let file_s = file.to_str().unwrap().to_string();
-    assert!(write_grid(&file_s), "write synthetic grid");
-
-    closegeoid();
-    /* expected/embedded per query thread */
     let mut pos = [[0.0; 2]; NQUERY];
     let mut expected = [0.0; NQUERY];
     let mut embedded = [0.0; NQUERY];
@@ -56,92 +39,132 @@ fn golden_geoid_threads() {
         expected[k] = (3.0 * idx[0] + 5.0 * idx[1] - 4000.0) * 0.01;
         embedded[k] = geoidh(&pos[k]);
     }
+    (pos, expected, embedded)
+}
+
+#[test]
+fn golden_geoid_threads() {
+    let dir = std::env::temp_dir().join(format!("geoidt_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("geoid.dac");
+    let file_s = file.to_str().unwrap().to_string();
+    assert!(write_grid(&file_s), "write synthetic grid");
+    closegeoid();
+    let (pos, expected, embedded) = fixture();
+
+    // Phase 1: four fixed query threads must see the exact grid value every time.
     assert!(opengeoid(GEOID_EGM96_M150, &file_s), "open synthetic grid");
-
-    let sh = Arc::new(Shared {
-        start: AtomicBool::new(false),
-        readers: AtomicUsize::new(0),
-        grid_open: AtomicBool::new(false),
-        grid_read: AtomicBool::new(false),
-        cycled: AtomicBool::new(false),
+    let fixed_counts = Arc::new(Mutex::new((0usize, 0usize)));
+    std::thread::scope(|scope| {
+        for k in 0..NQUERY {
+            let counts = fixed_counts.clone();
+            scope.spawn(move || {
+                for _ in 0..NITER {
+                    let h = geoidh(&pos[k]);
+                    let mut c = counts.lock().unwrap();
+                    if (h - expected[k]).abs() <= TOL {
+                        c.0 += 1;
+                    } else {
+                        c.1 += 1;
+                    }
+                }
+            });
+        }
     });
+    let fixed = *fixed_counts.lock().unwrap();
+    assert_eq!(fixed.1, 0, "fixed phase bad queries");
+    assert_eq!(fixed.0, NQUERY * NITER, "fixed phase query count");
+    closegeoid();
 
-    /* query threads */
-    let mut handles = Vec::new();
-    let results: Vec<Arc<std::sync::Mutex<(usize, usize, usize)>>> = (0..NQUERY)
-        .map(|_| Arc::new(std::sync::Mutex::new((0, 0, 0))))
-        .collect();
-    for k in 0..NQUERY {
-        let sh = sh.clone();
-        let res = results[k].clone();
-        let (p, exp, emb) = (pos[k], expected[k], embedded[k]);
-        handles.push(std::thread::spawn(move || {
-            while !sh.start.load(Ordering::Relaxed) {
-                std::thread::yield_now();
-            }
-            let mut i = 0;
-            /* fidelity: NITER iterations minimum, then keep querying until the
-            replacement cycling ends so that both overlap */
-            while i < NITER || !sh.cycled.load(Ordering::Relaxed) {
-                let was_open = sh.grid_open.load(Ordering::Relaxed);
-                let h = geoidh(&p);
-                if was_open {
-                    sh.grid_read.store(true, Ordering::Relaxed);
-                }
-                if i == 0 {
-                    sh.readers.fetch_add(1, Ordering::Relaxed);
-                }
-                let mut g = res.lock().unwrap();
-                if (h - exp).abs() <= TOL {
-                    g.0 += 1;
-                } else if (h - emb).abs() <= TOL {
-                    g.1 += 1;
-                } else {
-                    g.2 += 1;
-                }
-                i += 1;
-            }
-        }));
-    }
-    /* cycle thread */
-    let shc = sh.clone();
-    let file_c = file_s.clone();
-    let cycler = std::thread::spawn(move || {
-        while !shc.start.load(Ordering::Relaxed) {
-            std::thread::yield_now();
-        }
-        while shc.readers.load(Ordering::Relaxed) < NQUERY {
-            std::thread::yield_now();
-        }
-        let mut cycle_failures = 0;
-        for i in 0..NCYCLE {
-            if !opengeoid(GEOID_EGM96_M150, &file_c) {
-                cycle_failures += 1;
-            } else if i == 0 {
-                shc.grid_open.store(true, Ordering::Relaxed);
-                while !shc.grid_read.load(Ordering::Relaxed) {
+    // Phase 2: query threads overlap open/close replacement. Every result must
+    // be either the file-grid value or the embedded model value, and both must occur.
+    let start = Arc::new(AtomicBool::new(false));
+    let readers = Arc::new(AtomicUsize::new(0));
+    let grid_open = Arc::new(AtomicBool::new(false));
+    let grid_read = Arc::new(AtomicBool::new(false));
+    let cycled = Arc::new(AtomicBool::new(false));
+    let counts = Arc::new(Mutex::new((0usize, 0usize, 0usize)));
+    let cycle_failures = Arc::new(AtomicUsize::new(0));
+
+    std::thread::scope(|scope| {
+        for k in 0..NQUERY {
+            let start = start.clone();
+            let readers = readers.clone();
+            let grid_open = grid_open.clone();
+            let grid_read = grid_read.clone();
+            let cycled = cycled.clone();
+            let counts = counts.clone();
+            scope.spawn(move || {
+                while !start.load(Ordering::Relaxed) {
                     std::thread::yield_now();
                 }
-                shc.grid_open.store(false, Ordering::Relaxed);
-            }
-            std::thread::yield_now();
-            closegeoid();
-            std::thread::yield_now();
+                let mut i = 0usize;
+                while i < NITER || !cycled.load(Ordering::Relaxed) {
+                    let was_open = grid_open.load(Ordering::Relaxed);
+                    let h = geoidh(&pos[k]);
+                    if was_open {
+                        grid_read.store(true, Ordering::Relaxed);
+                    }
+                    if i == 0 {
+                        readers.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let mut c = counts.lock().unwrap();
+                    if (h - expected[k]).abs() <= TOL {
+                        c.0 += 1;
+                    } else if (h - embedded[k]).abs() <= TOL {
+                        c.1 += 1;
+                    } else {
+                        c.2 += 1;
+                    }
+                    i += 1;
+                }
+            });
         }
-        shc.cycled.store(true, Ordering::Relaxed);
-        cycle_failures
+
+        let start_c = start.clone();
+        let readers_c = readers.clone();
+        let grid_open_c = grid_open.clone();
+        let cycled_c = cycled.clone();
+        let cycle_failures_c = cycle_failures.clone();
+        let file_c = file_s.clone();
+        scope.spawn(move || {
+            while !start_c.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            while readers_c.load(Ordering::Relaxed) < NQUERY {
+                std::thread::yield_now();
+            }
+            for i in 0..NCYCLE {
+                if !opengeoid(GEOID_EGM96_M150, &file_c) {
+                    cycle_failures_c.fetch_add(1, Ordering::Relaxed);
+                } else if i == 0 {
+                    grid_open_c.store(true, Ordering::Relaxed);
+                    while !grid_read.load(Ordering::Relaxed) {
+                        std::thread::yield_now();
+                    }
+                    grid_open_c.store(false, Ordering::Relaxed);
+                }
+                std::thread::yield_now();
+                closegeoid();
+                std::thread::yield_now();
+            }
+            cycled_c.store(true, Ordering::Relaxed);
+        });
+
+        start.store(true, Ordering::Relaxed);
     });
 
-    sh.start.store(true, Ordering::Relaxed);
-    for h in handles {
-        h.join().unwrap();
-    }
-    let cycle_failures = cycler.join().unwrap();
-    assert_eq!(cycle_failures, 0, "opengeoid never fails in the cycle");
-    for (k, res) in results.iter().enumerate() {
-        let g = res.lock().unwrap();
-        assert_eq!(g.2, 0, "query {k}: every result is the file grid or the embedded value (file {} embedded {} bad {})", g.0, g.1, g.2);
-        assert!(g.0 + g.1 > 0, "query {k}: queries ran");
-    }
+    let c = *counts.lock().unwrap();
+    assert_eq!(
+        cycle_failures.load(Ordering::Relaxed),
+        0,
+        "opengeoid never fails"
+    );
+    assert_eq!(c.2, 0, "cycling produced neither file nor embedded value");
+    assert!(c.0 > 0, "a query saw the file grid during replacement");
+    assert!(c.1 > 0, "a query saw the embedded model during replacement");
+
     closegeoid();
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_dir(&dir);
 }

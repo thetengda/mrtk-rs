@@ -8824,3 +8824,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - upstream/green evidence：`utest_t_geoid`逐断言闭合——open invalid/missing/file/embedded assertions、19个embedded grid点（<1m）、3个off-grid点（<10m）、6/6 model×truncated-row组合均PASS；synthetic two-row 10m grid返回10.0。`cargo test -p mrtk-models --test golden_geoid_utest` 1/1 PASS。
 - boundary：EGM2008_M10与M25共享同一参数化reader，但upstream utest没有单独覆盖M10 truncated matrix；文件读取按little-endian host/grid lane，非little-endian host不作为当前支持面。
 - 终验：workspace 224 suites/829 passed/0 failed/43 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 signal-plan and geoid-thread utest exactness batch
+
+- audit/fix：`utest_t_obsdef`原先漏掉upstream #600末尾的per-plan frequency lookup与default-restore断言；补齐`freq_num2freq_idx`/`freq_num2freq`/multi-band restore assertions后PASS，未改生产代码。`utest_t_obsdef_clas`复核确认现有golden逐断言覆盖upstream #535矩阵。
+- defect：`utest_geoid_threads`原先只做open/close cycling smoke，没有upstream phase-1 fixed-grid exactness，也没有断言cycling中file value与embedded value都实际出现；因此并发替换可能退化成单侧路径仍被误计PASS。
+- implementation：按upstream重写两阶段并发oracle：phase1四个线程各20000次查询必须全部等于synthetic grid；phase2在2000次open/close replacement中允许file或embedded值但bad必须为0，并显式要求两类值均出现、open failure为0。
+- green evidence：`cargo test -p mrtk-models --test golden_geoid_threads_utest` 1/1 PASS；`cargo test -p mrtk-io --test golden_obsdef_utest` 1/1 PASS；`utest_sta_limit`复核为upstream MAXSTA fill/overflow scenarios逐断言完整复现，矩阵升✅，未改代码。
+- 终验：workspace 224 suites/829 passed/0 failed/43 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
