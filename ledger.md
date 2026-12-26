@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## BINEX input_rawf frame-oriented file input（12-25——task207落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_BINEX)`调用`input_bnxf`；扫描到第4097个非sync字节返回0，然后按BNX variable-length header整块读frame并decode；EOF/短读返回-2。
+- 缺陷：BINEX此前只能走byte-level fallback，4096-byte sync-scan边界与upstream file wrapper不一致。
+- 实现内容：新增`input_bnxf`并让shared`input_rawf`对`STRFMT_BINEX`使用它；byte-level`input_bnx`不变。
+- oracle/证据：TDD红证据：4097垃圾字节+真实`bnx03.bin`时byte fallback第一次返回2；upstream语义要求第一次0、第二次2。修复后两项测试通过；纯`bnx03.bin`连续调用返回2后EOF为-2。
+- 边界：该lane只闭合BINEX file wrapper；其他协议的dedicated`input_*f`仍为byte-level fallback。测试使用现有小型BNX positive corpus，不声称大文件短读/部分I/O矩阵完整覆盖。
+- 验证：`input_rawf_binex_honors_upstream_sync_scan_limit_and_event` PASS；`input_rawf_binex_reads_valid_file_to_eof` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## UBX input_rawf frame-oriented file input（12-25——task206落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_UBX)`调用`input_ubxf`；该file wrapper不是透明byte-pump，而是先扫描UBX sync，扫描到第4097个非sync字节（循环`i=4096`）返回0，随后按header/length整块读frame并decode；EOF返回-2。
 - 缺陷：Rust没有`input_rawf`。若只用shared byte machine替代，长垃圾前缀下会继续扫描并直接吞掉upstream应在4096-byte sync-scan limit处返回0的控制流差异。

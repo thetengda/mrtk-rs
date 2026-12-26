@@ -51,8 +51,10 @@ pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
 /// reader and return the first nonzero decoder event. EOF or an I/O/format read
 /// failure maps to upstream's -2 return.
 pub fn input_rawf<R: std::io::Read>(raw: &mut sbf::Raw, format: i32, reader: &mut R) -> i32 {
-    if format == STRFMT_UBX {
-        return ubx::input_ubxf(raw, reader);
+    match format {
+        STRFMT_UBX => return ubx::input_ubxf(raw, reader),
+        STRFMT_BINEX => return binex::input_bnxf(raw, reader),
+        _ => {}
     }
     // simplified: formats without a dedicated file wrapper use the byte-level
     // input machine; their upstream 4096-byte frame-scan/file-block edge

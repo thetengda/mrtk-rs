@@ -264,3 +264,39 @@ fn binex_sbas_ephemeris_matches_b9bf_oracle() {
     .unwrap();
     assert_eq!(lines, oracle);
 }
+
+#[test]
+fn input_rawf_binex_honors_upstream_sync_scan_limit_and_event() {
+    /* upstream input_bnxf is frame-oriented like input_ubxf: the 4097th
+    non-sync byte returns 0, and the next call resumes scanning. */
+    let valid =
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/bnx03.bin")).unwrap();
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_BINEX, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_BINEX, &mut cur),
+        2
+    );
+}
+
+#[test]
+fn input_rawf_binex_reads_valid_file_to_eof() {
+    let valid =
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/bnx03.bin")).unwrap();
+    let mut cur = std::io::Cursor::new(valid);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_BINEX, &mut cur),
+        2
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_BINEX, &mut cur),
+        -2
+    );
+}

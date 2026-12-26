@@ -893,6 +893,46 @@ pub fn input_bnx(raw: &mut Raw, data: u8) -> i32 {
     decode_bnx(raw)
 }
 
+/// fidelity: input_bnxf — frame-oriented file input with upstream's 4096-byte
+/// sync scan limit and block reads. EOF or a short frame read returns -2.
+pub fn input_bnxf<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    if raw.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            let mut win = [raw.buff[0], raw.buff[1]];
+            let hit = sync_bnx(&mut win, data[0]);
+            raw.buff[..2].copy_from_slice(&win);
+            if hit {
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    if reader.read_exact(&mut raw.buff[2..6]).is_err() {
+        return -2;
+    }
+    let (len_h, len) = getbnxi(&raw.buff[2..]);
+    raw.len = len as usize + len_h + 2;
+    if raw.len - 1 > 4096 {
+        raw.nbyte = 0;
+        return -1;
+    }
+    let len_c = if raw.len - 1 < 128 { 1 } else { 2 };
+    let need = raw.len + len_c;
+    if need < 6 || reader.read_exact(&mut raw.buff[6..need]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 0;
+    decode_bnx(raw)
+}
+
 /* --------------------------------------------------------------------------
  * 0x7f-05 obs subrecord — fidelity: decode_bnx_7f_05/_obs
  * per-system binex code index tables (upstream verbatim)
