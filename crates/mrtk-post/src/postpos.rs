@@ -1268,6 +1268,7 @@ fn procpos_rtk(
         arthres: pop.thresar[0],
         thresar1: pop.thresar[1],
         maxout: pop.maxout as u32,
+        thresslip: pop.thresslip,
         minlock: pop.minlock,
         sclkstab: pop.sclkstab,
         ionoopt: pop.ionoopt,

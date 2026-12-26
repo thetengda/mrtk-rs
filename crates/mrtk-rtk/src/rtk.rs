@@ -125,6 +125,9 @@ pub struct RtkOptions {
     pub maxinno: f64,
     /// fidelity: opt.maxinno_code — code-specific threshold; <0 falls back to maxinno
     pub maxinno_code: f64,
+    /// fidelity: prcopt thresslip — geometry-free phase-jump slip threshold
+    /// in meters (upstream default 0.05); zero disables the detector
+    pub thresslip: f64,
     pub minlock: i32,
     pub sclkstab: f64,
     /// fidelity: upstream prcopt.ionoopt. RTK variance uses IONOOPT_IFLC(3)
@@ -197,6 +200,7 @@ impl Default for RtkOptions {
             maxout: 5,
             maxinno: 30.0,
             maxinno_code: -1.0,
+            thresslip: 0.05,
             minlock: 0,
             sclkstab: 5e-12,
             ionoopt: 0,
@@ -237,6 +241,9 @@ pub struct Ssat {
     /// previous phase time per receiver/frequency (seconds-of-week-scale f64,
     /// 0=unset) — fidelity: ssat_t.pt for the detslp_ll same-epoch guard
     pub pt: [[f64; NFREQ]; 2],
+    /// previous single-difference geometry-free phase in meters for L1-L(k+1).
+    /// fidelity: ssat_t.gf used by detslp_gf
+    pub gf: [f64; NFREQ - 1],
 }
 
 pub struct Rtk {
@@ -781,10 +788,9 @@ fn udbias(
             }
         }
     }
-    // geometry-free slip detection (dual freq)
+    // geometry-free slip detection uses the rover/base single difference.
     for i in 0..ns {
-        detslp_gf(rtk, rover[iu[i]], sat[i]);
-        detslp_gf(rtk, base[ir[i]], sat[i]);
+        detslp_gf(rtk, rover[iu[i]], base[ir[i]], sat[i]);
     }
     // fidelity: udion (mrtk_vrs.c:533-588) — per-satellite ionosphere state
     // lifecycle: init 1e-6/std[1]^2 on first observation, elevation-scaled
@@ -923,23 +929,68 @@ fn udbias(
     }
 }
 
-/// geometry-free cycle slip detection. fidelity: detslp_gf (simplified L1/L2)
-fn detslp_gf(rtk: &mut Rtk, obs: &Obs, sat: i32) {
-    let l1 = obs.l[0];
-    let l2 = obs.l[1];
-    if l1 == 0.0 || l2 == 0.0 {
+/// geometry-free observables in meters. fidelity: gfobs — frequencies are
+/// resolved from the rover observation code through the same obsdef table used
+/// by zdres. Complete upstream sigplan/nav GLONASS dispatch remains outside
+/// the current GPS/QZSS lane.
+fn gfobs(rover: &Obs, base: &Obs, k: usize) -> f64 {
+    if k == 0 || k >= NFREQ {
+        return 0.0;
+    }
+    let sys: u32 = if (1..=32).contains(&rover.sat) {
+        0x01 // SYS_GPS
+    } else if (96..=105).contains(&rover.sat) {
+        0x10 // SYS_QZS
+    } else {
+        0x01
+    };
+    // fidelity: upstream sat2freq of the rover observation code. The
+    // RINEX-facing representation packs the two suffix characters; its first
+    // digit is the same frequency digit upstream derives through obscodes[].
+    // GLONASS fcn threading still belongs to the incomplete multi-GNSS lane;
+    // fcn=0 is exact for the currently indexed GPS/QZSS satellites.
+    let freq_num = |code16: u16| {
+        if code16 == 0 {
+            0
+        } else {
+            ((code16 >> 8) as u8 as char).to_digit(10).unwrap_or(0) as i32
+        }
+    };
+    let freq1 = mrtk_io::sigplan::freq_num2freq(sys, freq_num(rover.code[0]), 0, None);
+    let freq2 = mrtk_io::sigplan::freq_num2freq(sys, freq_num(rover.code[k]), 0, None);
+    let l1 = sdobs(rover, base, 0);
+    let l2 = sdobs(rover, base, k);
+    if freq1 == 0.0 || freq2 == 0.0 || l1 == 0.0 || l2 == 0.0 {
+        return 0.0;
+    }
+    l1 * mrtk_io::sigplan::CLIGHT / freq1 - l2 * mrtk_io::sigplan::CLIGHT / freq2
+}
+
+/// geometry-free cycle-slip detection. fidelity: detslp_gf — compare the
+/// rover/base single-difference GF phase with its previous epoch, skip when a
+/// slip is already flagged on any frequency, and mark both compared slots.
+fn detslp_gf(rtk: &mut Rtk, rover: &Obs, base: &Obs, sat: i32) {
+    if rtk.opt.thresslip == 0.0 {
         return;
     }
-    let f1 = 1.57542e9f64;
-    let f2 = 1.2276e9f64;
-    let gf = l1 - l2 * f1 / f2; // cycles-of-L1 scaled GF combination
     let idx = sat as usize - 1;
-    // simple jump detector against stored previous value in lock[0] slot reuse — use dedicated storage
-    // current simplification: the upstream GF-rate memory chain is not implemented
-    let prev = rtk.ssat[idx].half[0];
-    let _ = prev;
-    // LLI-driven detection dominates on the currently exercised datasets
-    let _ = gf;
+    for k in 0..NFREQ {
+        if rtk.ssat[idx].slip[k] & 1 != 0 {
+            return;
+        }
+    }
+    for k in 1..NFREQ {
+        let g1 = gfobs(rover, base, k);
+        if g1 == 0.0 {
+            continue;
+        }
+        let g0 = rtk.ssat[idx].gf[k - 1];
+        rtk.ssat[idx].gf[k - 1] = g1;
+        if g0 != 0.0 && (g1 - g0).abs() > rtk.opt.thresslip {
+            rtk.ssat[idx].slip[0] |= 1;
+            rtk.ssat[idx].slip[k] |= 1;
+        }
+    }
 }
 
 /// fidelity: ddres — DD measurement rows, noise covariance, outlier rejection
@@ -2226,7 +2277,7 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ib, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, NFREQ};
+    use super::{detslp_gf, ib, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, NFREQ};
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
         mrtk_io::rinex_obs::Obs {
@@ -2265,6 +2316,67 @@ mod tests {
             udbias(&mut rtk, 1.0, &[], &[], &[], &[], &[], 0);
         }
         (rtk.x[j], rtk.ssat[0].lock[0])
+    }
+
+    fn gf_obs_pair(sd_l1: f64, sd_l2: f64) -> (mrtk_io::rinex_obs::Obs, mrtk_io::rinex_obs::Obs) {
+        let mut rover = one_obs();
+        let mut base = one_obs();
+        base.l[0] = 10_000.0;
+        base.l[1] = 20_000.0;
+        rover.code[0] = (b'1' as u16) << 8 | b'C' as u16;
+        rover.code[1] = (b'2' as u16) << 8 | b'W' as u16;
+        base.code = rover.code;
+        rover.l[0] = base.l[0] + sd_l1;
+        rover.l[1] = base.l[1] + sd_l2;
+        (rover, base)
+    }
+
+    #[test]
+    fn detslp_gf_uses_single_difference_phase_memory() {
+        let mut opt = RtkOptions::default();
+        opt.thresslip = 0.05;
+        let mut rtk = Rtk::new([0.0; 3], opt);
+        let (rover, base) = gf_obs_pair(1.0, 2.0);
+        detslp_gf(&mut rtk, &rover, &base, 1);
+        assert_eq!(
+            rtk.ssat[0].slip[0] & 1,
+            0,
+            "first epoch only seeds GF memory"
+        );
+        assert!(
+            (rtk.ssat[0].gf[0] - -0.2981267540507716).abs() < 1e-12,
+            "matches the upstream b9bf direct-include probe seed memory"
+        );
+
+        let (rover, base) = gf_obs_pair(2.0, 2.0);
+        detslp_gf(&mut rtk, &rover, &base, 1);
+        assert!(
+            (rtk.ssat[0].gf[0] - -0.10783308125240676).abs() < 1e-12,
+            "matches the upstream b9bf direct-include probe after the jump"
+        );
+        assert_eq!(rtk.ssat[0].slip[0] & 1, 1, "one-cycle L1 jump must slip L1");
+        assert_eq!(
+            rtk.ssat[0].slip[1] & 1,
+            1,
+            "GF detector also marks the compared frequency"
+        );
+    }
+
+    #[test]
+    fn detslp_gf_uses_qzss_slot_frequency() {
+        let mut opt = RtkOptions::default();
+        opt.thresslip = 0.05;
+        let mut rtk = Rtk::new([0.0; 3], opt);
+        let (mut rover, mut base) = gf_obs_pair(1.0, 2.0);
+        rover.sat = 96;
+        base.sat = 96;
+        rover.code[1] = (b'5' as u16) << 8 | b'X' as u16; // QZSS default slot1 is L5, not L2
+        base.code[1] = rover.code[1];
+        detslp_gf(&mut rtk, &rover, &base, 96);
+        assert!(
+            (rtk.ssat[95].gf[0] - -0.31936242478334287).abs() < 1e-12,
+            "matches the upstream b9bf direct-include QZSS probe"
+        );
     }
 
     #[test]

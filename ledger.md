@@ -8766,3 +8766,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - upstream oracle：用b9bf clean build生成`tests/reference/rtk_instantaneous_reference_c.pos`（RINEX2 120历元，kinematic L1+L2 instantaneous）。Rust CLI post现在120/120行Q/ns与upstream一致、first Q=2同为00:43:30、117/120 rows byte-equal；三行残余仅为1e-9°lat、0.0001m height或0.1 ratio末位显示差，已保留为oracle容差外显式残余而不是隐藏。
 - boundary：upstream IFLC下跨频率slip merge（`slip |= slip[f2]`）仍未实现，因为RTK IONOOPT_IFLC主zdres/layout本身未闭合；这不是本lane声称范围。
 - 终验：workspace 224 suites/822 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RTK geometry-free slip detection closure
+
+- defect：原`detslp_gf`是stub/错误架构：分别用rover、base单方observation调用，未形成upstream要求的rover/base single difference，也没有`ssat_t.gf`跨历元memory或`thresslip`接线；因此GF phase jump实际从不触发。
+- fix：按upstream b9bf `gfobs/detslp_gf`实现single-difference相位GF量（米）、逐satellite memory、任一频率已有slip时跳过、跳变超过`thresslip`同时标记L1和被比较频率；`RtkOptions`/postpos接入upstream默认0.05m。频率从RINEX-facing packed code的首位frequency digit经obsdef解析，覆盖QZSS默认slot1=L5而不是误用L2。
+- upstream evidence：b9bf direct-include probe（`NFREQ=5/NEXOBS=5`）GPS seed memory `-0.2981267540507716`、一跳后`-0.10783308125240676`且slip0/slip1均置1；QZSS L1/L5 seed memory `-0.31936242478334287`。Rust内部逐断言复现这些数值。
+- boundary：GLONASS FCN需要完整`nav_t/sat2freq` threading，当前RTK production lane仍过滤在GPS/QZSS；`detslp_code`与`detslp_dop`仍是upstream slip-detection缺口，尤其Doppler detector还要求修正`pt/ph` epoch-end更新顺序。
+- 终验：workspace 224 suites/824 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
