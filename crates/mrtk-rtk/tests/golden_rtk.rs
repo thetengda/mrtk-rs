@@ -7,7 +7,7 @@ use mrtk_core::coord::ecef2pos;
 use mrtk_io::rinex2_nav::read_rinex2_nav;
 use mrtk_io::rinex2_obs::read_rinex2_obs;
 use mrtk_nav::satpos::NavSys;
-use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
+use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -63,6 +63,7 @@ fn golden_rtk_series() {
     };
     let mut results = Vec::new();
     let mut checked_unpaired_phase_memory = false;
+    let mut checked_dynamics_seed = false;
     for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {
         let spobs: Vec<SppObs> = robs
             .iter()
@@ -88,7 +89,35 @@ fn golden_rtk_series() {
         };
         let rv: Vec<&mrtk_io::rinex_obs::Obs> = (*robs).clone();
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = (*bobs).clone();
-        if let Some((rr, fixed)) = process_epoch(&mut rtk, robs[0].time, &rv, &bv, &nav, &spp.rr) {
+        let seed = RtkSppSeed {
+            rr: spp.rr,
+            vel: spp.vel,
+            azels: spobs
+                .iter()
+                .map(|o| o.sat)
+                .zip(spp.azels.iter().copied())
+                .collect(),
+        };
+        if !checked_dynamics_seed {
+            let mut dynopt = RtkOptions::default();
+            dynopt.modear = 1;
+            dynopt.mode = 2;
+            dynopt.dynamics = true;
+            let mut dynrtk = Rtk::new(rb, dynopt);
+            let _ = process_epoch(&mut dynrtk, robs[0].time, &rv, &bv, &nav, &seed);
+            assert_eq!(dynrtk.x[3], seed.vel[0]);
+            assert_eq!(dynrtk.x[4], seed.vel[1]);
+            assert_eq!(dynrtk.x[5], seed.vel[2]);
+            checked_dynamics_seed = true;
+        }
+        if let Some((rr, fixed)) = process_epoch(&mut rtk, robs[0].time, &rv, &bv, &nav, &seed) {
+            for &(sat, azel) in &seed.azels {
+                assert_eq!(
+                    rtk.ssat[sat as usize - 1].azel,
+                    azel,
+                    "upstream relpos consumes the SPP-seeded ssat azel without overwriting it"
+                );
+            }
             if !checked_unpaired_phase_memory {
                 let rover_sats: std::collections::HashSet<i32> = rv.iter().map(|o| o.sat).collect();
                 if let Some(base_only) = bv
@@ -111,6 +140,10 @@ fn golden_rtk_series() {
         }
     }
     assert_eq!(results.len(), 120, "all epochs should produce solutions");
+    assert!(
+        checked_dynamics_seed,
+        "fixture must exercise the SPP velocity seed"
+    );
     assert!(
         checked_unpaired_phase_memory,
         "fixture must contain an unpaired base observation with carrier phase"
@@ -229,7 +262,18 @@ fn phase_memory_saved_when_ddres_fails_after_udbias() {
     bv_input.push(&unsupported);
     let mut rtk = Rtk::new(rb, ropt);
     assert!(
-        process_epoch(&mut rtk, time, &rv, &bv_input, &nav, &rb).is_none(),
+        process_epoch(
+            &mut rtk,
+            time,
+            &rv,
+            &bv_input,
+            &nav,
+            &RtkSppSeed {
+                rr: rb,
+                ..RtkSppSeed::default()
+            },
+        )
+        .is_none(),
         "masking every rover measurement must leave too few DD residuals"
     );
     let si = base_only.sat as usize - 1;

@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTK relpos SPP-seeded `ssat.azel` architecture closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `rtkpos`在每个相对定位历元前必须运行`pntpos` seed；`pntpos`清空并重写`rtk->ssat`的rover az/el，`relpos`只做base `zdres`后进行satellite selection，rover `zdres`首次发生在measurement iteration的`xp`位置，且从不把measurement az/el写回`ssat.azel`。dynamics初始化/大协方差reset使用`rtk->sol.rr[3..5]`的SPP velocity。
+- 缺口：Rust在selection前额外执行state-dependent preliminary rover `zdres`，随后把该az/el覆写进`ssat`；dynamics velocity还用`1e-6`非upstream hack seed，代码注释仍错误声称SPP lane没有velocity。
+- 实现内容：新增`RtkSppSeed{rr,vel,azels}`并贯通postpos、examples与golden harness；`process_epoch`按upstream先清空再写入SPP-seeded rover `ssat.azel`，删除preliminary rover `zdres`与覆写块，dynamics velocity初始化/reset改用`seed.vel`。同时清理QZSS注释中已被后续修复否定的过期half-cycle叙述。
+- red evidence：先在120历元golden中接入seed并断言`ssat.azel`逐种子保持，编译红为`process_epoch`只接受6个参数而upstream需要第7项seed状态；velocity lane的旧代码审查红为常量`1e-6`而非SPP velocity。
+- green evidence：`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS（120/120 fixed、mean/max 0.0001m不变；新增逐种子az/el保持与dynamics velocity seed断言）；`cargo test -p mrtk-post` PASS；`post_cli_rtk_enu_llh_base_override_matches_upstream_oracle` PASS；完整`golden_post_status_cli_utest` 15/15 PASS。
+- boundary：本slice闭合的是Rust conventional RTK `process_epoch/postpos` lane的seed/zdres ordering。upstream dynamics允许SPP seed失败后继续用既有solution state，而Rust postpos仍`continue`跳过该历元；SPP adapter对primary-pseudorange缺失但其他频率可用的observation仍不等价；multi-GNSS DD pairing、IFLC state/measurement layout与realtime VRS engine不属于本closure。
+- 验证：完整workspace 224 suites/830 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## signal-plan resolver/entry-accessor utest exactness（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `tests/utest/t_sigplan.c`覆盖#600/#604：per-solver plan独立、卫星感知`mrtk_sigplan_freq_num`（含BDS-2 pseudo-system row）、identity `mrtk_sigplan_resolve`边界、entry accessors空槽归零、`mrtk_obs_entry_freq_num`由观测code推导band，并用一颗/系统的RINEX3.04 synthetic file在default与claslib layout下验证reader slot invariant。
 - 缺口：Rust只有default-plan近似invariant和少量freq vector；缺少卫星感知lookup、resolver、entry accessor surface，clas-layout invariant也被注释为等待reader plan injection（实际reader API已支持）。

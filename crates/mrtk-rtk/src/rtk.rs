@@ -257,6 +257,17 @@ pub struct Ssat {
     pub codeprev: [[u16; 2]; NFREQ],
 }
 
+/// Per-epoch SPP seed consumed by relative positioning. fidelity: the sol_t and
+/// ssat_t state that upstream rtkpos receives from its mandatory pntpos seed.
+#[derive(Debug, Clone, Default)]
+pub struct RtkSppSeed {
+    pub rr: [f64; 3],
+    pub vel: [f64; 3],
+    /// (satellite, azimuth/elevation) rows in radians. The map shape avoids
+    /// depending on whether the caller's SPP adapter dropped zero-pseudorange rows.
+    pub azels: Vec<(i32, [f64; 2])>,
+}
+
 pub struct Rtk {
     pub opt: RtkOptions,
     pub x: Vec<f64>,
@@ -1699,19 +1710,32 @@ fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
 }
 
 /// per-epoch RTK processing. fidelity: rtkpos core chain for the current
-/// GPS/QZSS dual-frequency kinematic lane
-/// rover/base: epoch observations. returns (position, is_fixed)
+/// GPS/QZSS dual-frequency kinematic lane.
+/// rover/base: epoch observations; seed: the mandatory SPP position/velocity
+/// and ssat azimuth/elevation state upstream rtkpos receives from pntpos.
+/// returns (position, is_fixed)
 pub fn process_epoch(
     rtk: &mut Rtk,
     time: mrtk_core::time::Gtime,
     rover: &[&Obs],
     base: &[&Obs],
     nav: &Nav,
-    spp_rr: &[f64; 3],
+    seed: &RtkSppSeed,
 ) -> Option<([f64; 3], bool)> {
     // merge obs arrays: rover first then base (upstream layout)
     if rover.is_empty() || base.is_empty() {
         return None;
+    }
+    // fidelity: rtkpos runs after the SPP seed; pntpos clears every ssat azel
+    // and writes the seed solution's per-satellite geometry before relpos starts.
+    // relpos itself never overwrites these values with its measurement zdres pass.
+    for ssat in rtk.ssat.iter_mut() {
+        ssat.azel = [0.0; 2];
+    }
+    for &(sat, az) in &seed.azels {
+        if (1..=MAXSAT as i32).contains(&sat) {
+            rtk.ssat[sat as usize - 1].azel = az;
+        }
     }
     // fidelity: relpos clears every ssat.vsat lane before forming this epoch's
     // residuals. Keeping stale flags let missing satellites remain in ddidx and
@@ -1725,16 +1749,8 @@ pub fn process_epoch(
     // 26/29/32 of 6 valid GPS sats, 12-23)
     // the current lane processes GPS+QZSS (identical L1/L2 frequencies); Galileo needs
     // the E5b frequency machinery — deferred to the Galileo expansion ticket.
-    // beyond-range sats would corrupt the ssat/state indexing
-    // QZSS expansion scaffolding landed but is opt-in: converged float
-    // ambiguities show systematic half-cycle-scale deviations (~±0.5cy on
-    // several DD pairs incl. GPS L1 when QZSS participates) — ratio 1.7 vs
-    // 5.2 GPS-only. upstream reference_type=CLAS/ISB handling of the
-    // semicodeless half-cycle states is the open investigation (12-23)
-    // QZSS graduated to default-on (12-23): per-constellation pairing + iono
-    // states made the multi-GNSS lane strictly best — skip-90 RMS 0.083 vs
-    // 0.096 GPS-only, integer vectors matching upstream exactly. NO_QZS kept
-    // as an ablation probe
+    // beyond-range sats would corrupt the ssat/state indexing. NO_QZS is an
+    // ablation probe, not an upstream configuration surface.
     let qzs_on = std::env::var("NO_QZS").is_err();
     let input_rover = rover;
     let input_base = base;
@@ -1769,53 +1785,11 @@ pub fn process_epoch(
     let mut e = vec![0.0; all.len() * 3];
     let mut azel = vec![0.0; all.len() * 2];
     let mut freq = vec![0.0; all.len() * NFREQ];
-    // rover UD residuals at current estimate (or spp position first epoch)
-    let ru = if rtk.x[0] != 0.0 {
-        [rtk.x[0], rtk.x[1], rtk.x[2]]
-    } else {
-        *spp_rr
-    };
     let rover_slice: Vec<&Obs> = rover.to_vec();
     let base_slice: Vec<&Obs> = base.to_vec();
-    // NOTE upstream zdres operates on split arrays with shared y/e/azel layout;
-    // here we compute rover part then base part into the combined arrays.
-    {
-        let mut yr = vec![0.0; nu * NFREQ * 2];
-        let mut er = vec![0.0; nu * 3];
-        let mut ar = vec![0.0; nu * 2];
-        let mut fr = vec![0.0; nu * NFREQ];
-        let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
-        let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
-        if !zdres(
-            time,
-            &rover_slice,
-            &rsr,
-            &dtr,
-            &ru,
-            &mut yr,
-            &mut er,
-            &mut ar,
-            &mut fr,
-            0,
-            &rtk.opt.snrmask,
-            rtk.opt.elmin,
-            rtk.pcv_rover.as_ref(),
-        ) {
-            return None;
-        }
-        for i in 0..nu * NFREQ * 2 {
-            y[i] = yr[i];
-        }
-        for i in 0..nu * 3 {
-            e[i] = er[i];
-        }
-        for i in 0..nu * 2 {
-            azel[i] = ar[i];
-        }
-        for i in 0..nu * NFREQ {
-            freq[i] = fr[i];
-        }
-    }
+    // fidelity: upstream relpos computes only the base UD residuals before
+    // satellite selection; rover zdres first occurs inside the measurement
+    // iteration at xp, never as a preliminary state-dependent pass.
     {
         let mut yb = vec![0.0; nr * NFREQ * 2];
         let mut eb = vec![0.0; nr * 3];
@@ -1926,16 +1900,11 @@ pub fn process_epoch(
     // fidelity: upstream udpos full mechanics (mrtk_rtkpos.c:545-660)
     if rtk.opt.mode != 5 && rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0 {
         for k in 0..3 {
-            initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+            initx(&mut rtk.x, &mut rtk.p, seed.rr[k], VAR_POS, k);
         }
         if rtk.opt.dynamics {
             for k in 3..6 {
-                // deviation on record: upstream seeds velocity from the SPP Doppler
-                // solution (sol.rr[3..6]); our spp lane has no velocity yet, so a
-                // small nonzero seed keeps the state inside the filter ix-compression
-                // (x==0 states are excluded). the filter converges it through the
-                // pos-vel coupling
-                initx(&mut rtk.x, &mut rtk.p, 1e-6, VAR_VEL, k);
+                initx(&mut rtk.x, &mut rtk.p, seed.vel[k - 3], VAR_VEL, k);
             }
             for k in 6..9 {
                 initx(&mut rtk.x, &mut rtk.p, 1e-6, VAR_ACC, k);
@@ -1954,7 +1923,7 @@ pub fn process_epoch(
         // covariance information across epochs.
     } else if !rtk.opt.dynamics {
         for k in 0..3 {
-            initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+            initx(&mut rtk.x, &mut rtk.p, seed.rr[k], VAR_POS, k);
         }
     } else {
         let mut var = 0.0;
@@ -1965,10 +1934,10 @@ pub fn process_epoch(
         if var > VAR_POS {
             // fidelity: upstream reset — large variance reinitializes all nine
             for k in 0..3 {
-                initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
+                initx(&mut rtk.x, &mut rtk.p, seed.rr[k], VAR_POS, k);
             }
             for k in 3..6 {
-                initx(&mut rtk.x, &mut rtk.p, 1e-6, VAR_VEL, k);
+                initx(&mut rtk.x, &mut rtk.p, seed.vel[k - 3], VAR_VEL, k);
             }
             for k in 6..9 {
                 initx(&mut rtk.x, &mut rtk.p, 1e-6, VAR_ACC, k);
@@ -1984,15 +1953,6 @@ pub fn process_epoch(
                 rtk.opt.thresar1,
             );
         }
-    }
-    // store rover azel in ssat — fidelity: upstream increments lock ONLY in the
-    // post-filter ambiguity-control block (rtkpos.c:2150/vrs.c:2406); a second
-    // increment here doubled the rate and pairing opened ~2x early (epoch-1 fix
-    // vs upstream epoch-5)
-    for i in 0..ns {
-        let si = sat[i] as usize - 1;
-        rtk.ssat[si].azel[0] = azel[iu[i] * 2];
-        rtk.ssat[si].azel[1] = azel[1 + iu[i] * 2];
     }
     udbias(rtk, tt, rover, base, &sat, &iu, &ir, ns);
     // measurement update on local copies, iterating zdres+ddres+filter (fidelity: relpos)

@@ -1239,7 +1239,7 @@ fn procpos_rtk(
     pop: &PrcOpt,
     tint: f64,
 ) -> Vec<Sol> {
-    use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
+    use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed};
     use std::collections::BTreeMap;
     let inwin = |t: &Gtime| screent_input(*t, ts, te, tint);
     let mut re: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
@@ -1374,7 +1374,16 @@ fn procpos_rtk(
         let rv: Vec<&mrtk_io::rinex_obs::Obs> = robs.clone();
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = bobs.clone();
         let time = robs[0].time;
-        let epoch = process_epoch(&mut rtk, time, &rv, &bv, nav, &spp.rr);
+        let spp_seed = RtkSppSeed {
+            rr: spp.rr,
+            vel: spp.vel,
+            azels: spobs
+                .iter()
+                .map(|o| o.sat)
+                .zip(spp.azels.iter().copied())
+                .collect(),
+        };
+        let epoch = process_epoch(&mut rtk, time, &rv, &bv, nav, &spp_seed);
         if let Some(age) = moveb_age {
             rtk.sol_age = age;
         }

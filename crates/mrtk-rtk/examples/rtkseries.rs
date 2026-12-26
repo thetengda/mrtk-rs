@@ -2,7 +2,7 @@ use mrtk_core::coord::ecef2pos;
 use mrtk_io::rinex2_nav::read_rinex2_nav;
 use mrtk_io::rinex2_obs::read_rinex2_obs;
 use mrtk_nav::satpos::NavSys;
-use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions};
+use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -64,7 +64,16 @@ fn main() {
         let rv: Vec<&mrtk_io::rinex_obs::Obs> = (*robs).clone();
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = (*bobs).clone();
         let time = robs[0].time;
-        if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, &nav, &spp.rr) {
+        let seed = RtkSppSeed {
+            rr: spp.rr,
+            vel: spp.vel,
+            azels: spobs
+                .iter()
+                .map(|o| o.sat)
+                .zip(spp.azels.iter().copied())
+                .collect(),
+        };
+        if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, &nav, &seed) {
             let pos = ecef2pos(&rr);
             let (_w, tow) = time.time2gpst();
             println!(
