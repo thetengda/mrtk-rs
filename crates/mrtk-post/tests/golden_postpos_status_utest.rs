@@ -795,6 +795,100 @@ fn postpos_fixed_mode_rovpos_rinex_and_file_match_upstream_oracle() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+fn write_delta_copy(src: &Path, dst: &Path, h: f64, e: f64, n: f64) {
+    let text = std::fs::read_to_string(src).unwrap();
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.contains("ANTENNA: DELTA H/E/N") {
+            lines.push(format!(
+                "{h:14.4}{e:14.4}{n:14.4}                  ANTENNA: DELTA H/E/N"
+            ));
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    std::fs::write(
+        dst,
+        lines.join(
+            "
+",
+        ) + "
+",
+    )
+    .unwrap();
+}
+
+#[test]
+fn postpos_rinex_positions_apply_antenna_delta_hen() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_antdelta_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rov_copy = dir.join("rov.05o");
+    let base_copy = dir.join("base.05o");
+    write_delta_copy(&src.join("07590920.05o"), &rov_copy, 1.0, 0.5, -0.25);
+    write_delta_copy(&src.join("30400920.05o"), &base_copy, 2.0, -0.5, 0.75);
+    let rov = rov_copy.to_string_lossy().into_owned();
+    let base = base_copy.to_string_lossy().into_owned();
+    let nav = format!("{}/07590920.05n", src.display());
+
+    let mut fixed_opt = PrcOpt::default();
+    fixed_opt.mode = 5;
+    fixed_opt.navsys = 0x01;
+    fixed_opt.rovpos = 3;
+    fixed_opt.refpos = 0;
+    fixed_opt.rb = [-3978242.4348, 3382841.1715, 3649902.7667];
+    let fixed_out = dir.join("fixed_delta.pos");
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &fixed_opt,
+        &Default::default(),
+        &[rov.as_str(), base.as_str(), nav.as_str()],
+        fixed_out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&fixed_out).unwrap();
+    let first = text.lines().find(|l| l.starts_with("2005/")).unwrap();
+    assert_eq!(
+        first,
+        "2005/04/02 00:00:00.000   35.160872785  139.613842741    71.1535   2   7   0.0001   0.0001   0.0001   0.0000  -0.0000  -0.0000   0.00    1.1"
+    );
+
+    let mut kin_opt = PrcOpt::default();
+    kin_opt.mode = 2;
+    kin_opt.navsys = 0x01;
+    kin_opt.refpos = 3;
+    let kin_out = dir.join("kin_base_delta.pos");
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &kin_opt,
+        &Default::default(),
+        &[rov.as_str(), base.as_str(), nav.as_str()],
+        kin_out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&kin_out).unwrap();
+    assert!(text.contains(
+        "% ref pos   : 35.132072901  139.624296644    77.8027
+"
+    ));
+    let first = text.lines().find(|l| l.starts_with("2005/")).unwrap();
+    assert_eq!(
+        first,
+        "2005/04/02 00:00:00.000   35.160881769  139.613833066    72.2711   1   7   0.0058   0.0044   0.0136   0.0022  -0.0047  -0.0055   0.00   24.7"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn postpos_output_time_keywords_split_solution_units() {
     let src = rinex_dir();

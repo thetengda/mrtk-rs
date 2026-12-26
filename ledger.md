@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RINEX ANTENNA DELTA H/E/N station-position offset（12-25——task246落地）
+- upstream 语义/基线：`develop @ b9bf8206` RINEX `decode_obsh`把fixed-width H/E/N映射为`sta.del`的E/N/U；`antpos`对`POSOPT_RINEX`用`enu2ecef`把该offset加到APPROX POSITION XYZ。`ANTENNA: DELTA X/Y/Z`在RINEX reader中仍被忽略；RINEX reader不写`sta.hgt`。
+- 缺口：Rust只读APPROX POSITION XYZ，完全忽略H/E/N，base/rover RINEX position在含非零天线offset时错位；代码注释还声称该处理未移植。
+- 实现内容：新增fixed-width H/E/N parser与ECEF offset合成，接入base/rover `POSOPT_RINEX` selection；过期注释同步修正。
+- 证据：直接upstream C synthetic oracle：rover H/E/N=1/0.5/-0.25时fixed-mode首行变为`35.160872785 139.613842741 71.1535/Q2/ns7/ratio1.1`；base H/E/N=2/-0.5/0.75时kinematic ref pos变为`35.132072901 139.624296644 77.8027`、首行变为`35.160881769 139.613833066 72.2711/ratio24.7`。TDD红证据：Rust仍输出无offset旧值；现`postpos_rinex_positions_apply_antenna_delta_hen`两lane均通过。
+- 边界：raw/BINEX完整`sta_t`（deltype、hgt、antsetup等）仍未建模，因此非RINEX输入的额外hgt/XYZ分支未闭合；upstream RINEX `DELTA X/Y/Z`忽略行为已匹配但未单独oracle。另核查：upstream `POSOPT_RTCM`只在rtksvr路径消费，postpos `antpos`没有该分支，因此postposrefpos/rovpos=4的“未特殊处理”并非相对upstream的缺失。
+- 验证：`cargo test -p mrtk-post` PASS（18/18 status tests）；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## PMODE_FIXED/rovpos与valpos upstream不拒绝quirk（12-25——task245落地）
 - upstream 语义/基线：`develop @ b9bf8206` `udpos`对`PMODE_FIXED`在任何初始/传播分支前返回，只用`prcopt.ru`以`1e-8`方差初始化3个position states；`execses`对fixed mode调用`antpos(rcvno=1)`，支持`POSOPT_POS/SINGLE/FILE/RINEX` rover position。`valpos`是upstream quirk/疑似bug：它只记录large post-fit residual，`stat`恒为1，从不拒绝该epoch。
 - 缺口：Rust fixed mode仍按kinematic/no-dynamics分支从SPP seed重播位置；`rovpos`完全未接线；Rust `valpos`额外做全协方差chi-square拒绝，导致fixed/低高度角end epochs被非upstream地丢弃。

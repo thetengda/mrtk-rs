@@ -209,6 +209,38 @@ fn read_approx_pos(path: &Path) -> Option<[f64; 3]> {
     None
 }
 
+/// RINEX ANTENNA: DELTA H/E/N — fidelity: decode_obsh maps the fixed-width
+/// H/E/N fields into sta.del as E/N/U. hgt is not populated by the RINEX reader.
+fn read_antenna_delta_enu(path: &Path) -> Option<[f64; 3]> {
+    let text = String::from_utf8_lossy(&mrtk_io::read_file_maybe_gz(path).ok()?).into_owned();
+    for line in text.lines().take(80) {
+        if line
+            .get(60..)
+            .is_some_and(|label| label.contains("ANTENNA: DELTA H/E/N"))
+        {
+            let mut hen = [0.0f64; 3];
+            for (i, item) in hen.iter_mut().enumerate() {
+                let lo = i * 14;
+                *item = line.get(lo..lo + 14)?.trim().parse().ok()?;
+            }
+            return Some([hen[1], hen[2], hen[0]]);
+        }
+        if line.contains("END OF HEADER") {
+            break;
+        }
+    }
+    None
+}
+
+fn rinex_antenna_position(path: &Path, pos: [f64; 3]) -> [f64; 3] {
+    let Some(del) = read_antenna_delta_enu(path) else {
+        return pos;
+    };
+    let llh = mrtk_core::coord::ecef2pos(&pos);
+    let dr = mrtk_core::coord::enu2ecef(&llh, &del);
+    [pos[0] + dr[0], pos[1] + dr[1], pos[2] + dr[2]]
+}
+
 /// RINEX MARKER NAME — fidelity: decode_obsh setstr(sta->name, buff, 60)
 fn read_marker_name(path: &Path) -> Option<String> {
     let text = String::from_utf8_lossy(&mrtk_io::read_file_maybe_gz(path).ok()?).into_owned();
@@ -843,7 +875,8 @@ fn select_base_pos(
     }
     /* POSOPT_RINEX: use the base receiver RINEX header. The rover is identified
     by a different APPROX POSITION than the rover seed, preserving the existing
-    Rust receiver-order heuristic; antenna delta/hgt handling remains unported. */
+    Rust receiver-order heuristic. RINEX ANTENNA: DELTA H/E/N is applied as
+    upstream E/N/U antenna offset. */
     let mut bpos = [0.0f64; 3];
     let mut station_name = String::new();
     for f in infile {
@@ -852,9 +885,9 @@ fn select_base_pos(
             if !matches!(detect_rinex(&pp), RnxKind::Obs) {
                 continue;
             }
-            if let Some(bp) = read_approx_pos(&pp) {
-                if Some(bp) != rover_seed {
-                    bpos = bp;
+            if let Some(bp_raw) = read_approx_pos(&pp) {
+                if Some(bp_raw) != rover_seed {
+                    bpos = rinex_antenna_position(&pp, bp_raw);
                     station_name = read_marker_name(&pp).unwrap_or_default();
                 }
             }
@@ -890,7 +923,8 @@ fn select_rover_pos(
         return [0.0; 3];
     }
     /* POSOPT_RINEX/FILE: the rover station is the first observation input
-    (rcv1 in upstream stas). antenna delta/hgt handling remains unported. */
+    (rcv1 in upstream stas). RINEX ANTENNA: DELTA H/E/N is applied as upstream
+    E/N/U antenna offset. */
     let mut rpos = [0.0f64; 3];
     let mut station_name = String::new();
     'outer: for f in infile {
@@ -900,7 +934,7 @@ fn select_rover_pos(
                 continue;
             }
             if let Some(rp) = read_approx_pos(&pp) {
-                rpos = rp;
+                rpos = rinex_antenna_position(&pp, rp);
                 station_name = read_marker_name(&pp).unwrap_or_default();
                 break 'outer;
             }
