@@ -118,13 +118,13 @@ fn is_rinex_clock(text: &str) -> bool {
             .and_then(|v| v.trim().parse::<f64>().ok())
             .unwrap_or(2.10);
         let bytes = line.as_bytes();
-        // fidelity: readrnxh — RINEX 3.04 clock uses column 21 as a special
-        // clock marker; older versions use the ordinary type column 20.
-        return if ver >= 3.04 {
-            bytes.get(21) == Some(&b'C')
-        } else {
-            bytes.get(20) == Some(&b'C')
-        };
+        /* fidelity: readrnxh — the 3.04 column-21 clock marker is an
+        additional special case, not a replacement for the ordinary type column:
+        upstream falls through to column 20 when column 21 is not `C`. */
+        if ver >= 3.04 && bytes.get(21) == Some(&b'C') {
+            return true;
+        }
+        return bytes.get(20) == Some(&b'C');
     }
     false
 }
@@ -157,6 +157,15 @@ pub fn read_clk_pattern(pattern: &str) -> Vec<Pclk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rinex304_column20_clock_header_is_accepted() {
+        // fidelity/red evidence: COD0MGXFIN RINEX 3.04 clock products place C in
+        // the ordinary type column 20 while the 3.04-specific column-21 clock
+        // marker is blank. Upstream readrnxh still accepts column 20.
+        let line = "3.04                C                     M                      RINEX VERSION / TYPE\n";
+        assert!(is_rinex_clock(line));
+    }
 
     #[test]
     fn clk_entry_parses() {

@@ -8309,3 +8309,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 修复：Rust `rtk.ratio` 现在在赋值点完成 float quantization+cap，后续 hold/control/output读取与 upstream surface一致；新增 `upstream_sol_ratio_floats_and_caps` regression。
 - 验证：`cargo test -p mrtk-rtk` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS。
 - 残余在案：RINEX2 forward/combined oracle仍各有 row91/row119 一个 ratio 末位差（213.8/213.9、390.7/390.6）。探测显示这不是输出端float转换缺失——Rust raw quotient约213.85047/390.64925，跨printf一位小数边界的方向相反；残余来自更上游 LAMBDA/滤波数值路径的微小 quotient 差，未在本刀闭合。
+
+### 2026-12-25 IGS precise-clock input fidelity
+
+- upstream evidence：b9bf `readrnxh` 对 RINEX 3.04 clock 只在第 21 列为 `C` 时走特殊分支；该列为空时仍回退读取普通 type 第 20 列。COD `COD0MGXFIN_2026021_30S_CLK.CLK` 正是第 20 列 `C`、21 列空白。
+- 红绿证据：Rust 之前把 3.04 第 21 列特殊标记当成替代条件，导致整个 CLK 文件被拒绝、PPP 实际回落到 SP3 embedded clock；新增 header regression 后修复。修复后直接插值验证 G29/G31 transmit-time precise clock 与 upstream 推导值一致。
+- 端到端定量：forward `est-stec` IGS probe 由 RMS 0.038879m 变为 0.000000m（241/241 rows、qmis/nsmis 0）；官方 combined `dual-freq` probe 由 0.101353m 改善到 0.017789m 但仍红，残余归因于尚未实现 upstream `IONOOPT_IFLC` 的精确测量/状态布局，不是本输入缺陷。
