@@ -235,7 +235,7 @@ fn assign_slots(
 /// Parse the leading `%lf`-style decimal token of an option value. upstream
 /// uses sscanf and therefore accepts a valid numeric prefix rather than
 /// requiring the remainder of the option to end at the number.
-fn scanf_float_prefix(s: &str) -> Option<f64> {
+pub(crate) fn scanf_float_prefix(s: &str) -> Option<f64> {
     let s = s.trim_start();
     let bytes = s.as_bytes();
     let mut end = 0;

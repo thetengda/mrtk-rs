@@ -1,6 +1,8 @@
-//! RINEX 2.x observation file reading (GPS-focused legacy format).
-//! fidelity: mrtk_rinex.c RINEX 2 branch semantics — obs type table maps
-//! L1/C1/P1/L2/P2/D1/D2/S1/S2 onto canonical slots; blank fields are 0.0.
+//! RINEX 2.x observation file reading.
+//! fidelity: mrtk_rinex.c RINEX 2 branch semantics — convcode converts labels
+//! per constellation, set_index applies signal priority/extended assignment,
+//! ver<=2.11 pseudorange collisions are selected per epoch after reading the
+//! values, and blank fields are 0.0 before any phase-shift option is added.
 
 use crate::rinex_obs::Obs;
 use crate::sig::satno;
@@ -145,23 +147,6 @@ fn navsys_bits(sys: NavSys) -> u32 {
     }
 }
 
-/// type-label -> (kind, slot). RINEX 2 GPS types.
-fn slot2(label: &str) -> Option<(u8, usize)> {
-    match label {
-        "C1" => Some((b'C', 0)),
-        "P1" => Some((b'C', 0)),
-        "L1" => Some((b'L', 0)),
-        "D1" => Some((b'D', 0)),
-        "S1" => Some((b'S', 0)),
-        "C2" => Some((b'C', 1)),
-        "P2" => Some((b'C', 1)),
-        "L2" => Some((b'L', 1)),
-        "D2" => Some((b'D', 1)),
-        "S2" => Some((b'S', 1)),
-        _ => None,
-    }
-}
-
 fn parse_types_header(line: &str, lines: &mut std::str::Lines) -> Vec<String> {
     // "     4    L1    C1    L2    P2  # / TYPES OF OBSERV" — 6-char fields from col 6
     let mut types = Vec::new();
@@ -216,12 +201,250 @@ fn field16(line: &str, idx: usize) -> (f64, u8, u8) {
 }
 
 pub fn read_rinex2_obs(path: &Path) -> Result<Vec<Obs>, MrtkError> {
+    read_rinex2_obs_file_opt_plan(path, "", None)
+}
+
+/// fidelity: readrnxfile opt path for RINEX 2 observations.
+pub fn read_rinex2_obs_file_opt(path: &Path, opt: &str) -> Result<Vec<Obs>, MrtkError> {
+    read_rinex2_obs_file_opt_plan(path, opt, None)
+}
+
+/// fidelity: readrnxfp with nav->sigplan for RINEX 2 observations.
+pub fn read_rinex2_obs_file_opt_plan(
+    path: &Path,
+    opt: &str,
+    plan: Option<&crate::sigplan::SigPlan>,
+) -> Result<Vec<Obs>, MrtkError> {
     let bytes = crate::read_file_maybe_gz(path)?;
     let text = String::from_utf8_lossy(&bytes);
-    read_rinex2_obs_str(&text)
+    read_rinex2_obs_str_opt_plan(&text, opt, plan)
 }
 
 pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
+    read_rinex2_obs_str_opt(text, "")
+}
+
+#[derive(Debug, Clone)]
+struct Rnx2TypeIndex {
+    kind: u8,
+    code: u8,
+    idx: i32,
+    pri: i32,
+    pos: i32,
+    shift: f64,
+}
+
+#[derive(Debug, Clone)]
+struct Rnx2SystemIndex {
+    types: Vec<Rnx2TypeIndex>,
+}
+
+fn shift_prefix(sysbits: u32) -> Option<&'static str> {
+    use crate::sigplan::{SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
+    match sysbits {
+        SYS_GPS => Some("GL"),
+        SYS_GLO => Some("RL"),
+        SYS_GAL => Some("EL"),
+        SYS_QZS => Some("JL"),
+        SYS_SBS => Some("SL"),
+        SYS_CMP => Some("CL"),
+        SYS_IRN => Some("IL"),
+        /* fidelity: upstream set_index has no SYS_BD2 case in its phase-shift
+         * option switch, so BDS-2 rows never receive -CLnn shifts. */
+        _ => None,
+    }
+}
+
+/// fidelity: set_index for one RINEX 2 system. The converted type strings are
+/// system-dependent, but priority competition and extended assignment are the
+/// same upstream algorithm as RINEX 3. `conv_sysbits` is the system used by
+/// convcode; `eval_sysbits` is the system whose signal plan/priorities are
+/// evaluated (they differ for upstream's BDS-2 pseudo-system).
+fn build_system_index(
+    ver: i32,
+    conv_sysbits: u32,
+    eval_sysbits: u32,
+    labels: &[String],
+    opt: &str,
+    plan: Option<&crate::sigplan::SigPlan>,
+) -> Rnx2SystemIndex {
+    use crate::sig::{NEXOBS, NFREQ};
+    use crate::sigplan::{code2freq_idx, code2obs, getcodepri, obs2code};
+    let n = labels.len();
+    let mut out = Vec::with_capacity(n);
+    for label in labels {
+        let conv = convcode(ver, conv_sysbits, label).unwrap_or(*b"   ");
+        let suffix = [conv[1] as char, conv[2] as char]
+            .iter()
+            .collect::<String>();
+        let code = obs2code(suffix.trim_end());
+        let kind = if matches!(conv[0], b'C' | b'L' | b'D' | b'S') {
+            conv[0]
+        } else {
+            b'C'
+        };
+        out.push(Rnx2TypeIndex {
+            kind,
+            code,
+            idx: code2freq_idx(eval_sysbits, code, plan),
+            pri: getcodepri(eval_sysbits, code, opt, plan),
+            pos: -1,
+            shift: 0.0,
+        });
+    }
+    if let Some(prefix) = shift_prefix(eval_sysbits) {
+        for (dash, _) in opt.match_indices('-') {
+            let rest = &opt[dash + 1..];
+            let Some(rest) = rest.strip_prefix(prefix) else {
+                continue;
+            };
+            if rest.len() < 3 || !rest.as_bytes()[2..].starts_with(b"=") {
+                continue;
+            }
+            let sig = &rest.as_bytes()[..2];
+            let Some(value) = crate::rinex_obs::scanf_float_prefix(&rest[3..]) else {
+                continue;
+            };
+            for entry in out.iter_mut() {
+                if code2obs(entry.code).as_bytes() == sig {
+                    entry.shift = value;
+                }
+            }
+        }
+    }
+    for slot in 0..NFREQ as i32 {
+        let mut k: i32 = -1;
+        for j in 0..n {
+            if out[j].idx == slot && out[j].pri != 0 && (k < 0 || out[j].pri > out[k as usize].pri)
+            {
+                k = j as i32;
+            }
+        }
+        if k < 0 {
+            continue;
+        }
+        let winning_code = out[k as usize].code;
+        for j in 0..n {
+            if out[j].code == winning_code {
+                out[j].pos = slot;
+            }
+        }
+    }
+    for ext in 0..NEXOBS {
+        let mut first = n;
+        for j in 0..n {
+            if out[j].code != 0 && out[j].pri != 0 && out[j].pos < 0 {
+                first = j;
+                break;
+            }
+        }
+        if first >= n {
+            break;
+        }
+        let first_code = out[first].code;
+        for k in 0..n {
+            if out[k].code == first_code {
+                out[k].pos = (NFREQ + ext) as i32;
+            }
+        }
+    }
+    Rnx2SystemIndex { types: out }
+}
+
+fn rinex2_indexes(
+    ver: i32,
+    labels: &[String],
+    opt: &str,
+    plan: Option<&crate::sigplan::SigPlan>,
+) -> Vec<(u32, Rnx2SystemIndex)> {
+    use crate::sigplan::{SYS_BD2, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_QZS, SYS_SBS};
+    /* fidelity: decode_obsh convcode fills only GPS/GLO/GAL/QZS/SBS/CMP tables;
+     * upstream then evaluates the CMP-converted table once as CMP and once as
+     * the BD2 pseudo-system. */
+    [
+        (SYS_GPS, SYS_GPS),
+        (SYS_GLO, SYS_GLO),
+        (SYS_GAL, SYS_GAL),
+        (SYS_QZS, SYS_QZS),
+        (SYS_SBS, SYS_SBS),
+        (SYS_CMP, SYS_CMP),
+        (SYS_CMP, SYS_BD2),
+    ]
+    .into_iter()
+    .map(|(conv, eval)| (eval, build_system_index(ver, conv, eval, labels, opt, plan)))
+    .collect()
+}
+
+fn sat_system_bits(sat: i32) -> Option<u32> {
+    let (sys, prn) = crate::sig::satno2sysprn(sat)?;
+    if sys == NavSys::Cmp && mrtk_nav::bds::is_bds2prn(prn) {
+        return Some(crate::sigplan::SYS_BD2);
+    }
+    Some(navsys_bits(sys))
+}
+
+fn adjust_rinex2_collision(p: &mut [i32], types: &[Rnx2TypeIndex], val: &[f64], ver: i32) {
+    use crate::sig::{NEXOBS, NFREQ};
+    if ver > 211 {
+        return;
+    }
+    for band in 0..=1i32 {
+        let mut candidates = Vec::new();
+        for (i, entry) in types.iter().enumerate() {
+            if entry.kind == b'C' && p[i] == band {
+                candidates.push(i);
+                if candidates.len() == 2 {
+                    break;
+                }
+            }
+        }
+        if candidates.len() < 2 {
+            continue;
+        }
+        let (a, b) = (candidates[0], candidates[1]);
+        if val[a] == 0.0 && val[b] == 0.0 {
+            p[a] = -1;
+            p[b] = -1;
+        } else if val[a] != 0.0 && val[b] == 0.0 {
+            p[a] = band;
+            p[b] = -1;
+        } else if val[a] == 0.0 && val[b] != 0.0 {
+            p[a] = -1;
+            p[b] = band;
+        } else if types[b].pri > types[a].pri {
+            p[b] = band;
+            p[a] = if band == 0 && NEXOBS >= 1 {
+                NFREQ as i32
+            } else if band == 1 && NEXOBS >= 2 {
+                (NFREQ + 1) as i32
+            } else {
+                -1
+            };
+        } else {
+            p[a] = band;
+            p[b] = if band == 0 && NEXOBS >= 1 {
+                NFREQ as i32
+            } else if band == 1 && NEXOBS >= 2 {
+                (NFREQ + 1) as i32
+            } else {
+                -1
+            };
+        }
+    }
+}
+
+/// fidelity: readrnx opt path for RINEX 2 observations. `opt` carries the
+/// upstream -xLnn priority/phase-shift options into set_index.
+pub fn read_rinex2_obs_str_opt(text: &str, opt: &str) -> Result<Vec<Obs>, MrtkError> {
+    read_rinex2_obs_str_opt_plan(text, opt, None)
+}
+
+/// fidelity: readrnxobs with the caller-owned signal plan for RINEX 2.
+pub fn read_rinex2_obs_str_opt_plan(
+    text: &str,
+    opt: &str,
+    plan: Option<&crate::sigplan::SigPlan>,
+) -> Result<Vec<Obs>, MrtkError> {
     let mut lines = text.lines();
     let mut types: Vec<String> = Vec::new();
     let ver = text
@@ -252,6 +475,7 @@ pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
     if types.is_empty() {
         return Err(MrtkError::Parse("rinex2: no obs types".into()));
     }
+    let indexes = rinex2_indexes(ver, &types, opt, plan);
 
     let mut out = Vec::new();
     let mut lines = text.lines().peekable();
@@ -261,6 +485,8 @@ pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
             break;
         }
     }
+    // fidelity: saveslips/restslips — shared upstream cache for both RINEX 2 and 3
+    let mut slips = vec![vec![0u8; crate::rinex_obs::NOBSSLOT]; 221];
     while let Some(line) = lines.next() {
         // epoch line: " 05  4  2  0  0  0.0000000  0  8G 3G 7..." or with year 2-digit
         let b = line.as_bytes();
@@ -335,40 +561,82 @@ pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
             let mut blob = String::new();
             for _ in 0..nlines {
                 let Some(ol) = lines.next() else { break };
-                blob.push_str(&format!("{ol:<80}"));
+                let truncated: String = ol.chars().take(80).collect();
+                blob.push_str(&format!("{truncated:<80}"));
             }
             let mut obs = Obs {
                 time,
                 sat: *sat,
                 ..Default::default()
             };
-            for (ti, tlabel) in types.iter().enumerate() {
-                let Some((kind, slot)) = slot2(tlabel) else {
-                    continue;
-                };
-                let (val, lli, ss) = field16(&blob, ti);
-                if val == 0.0 {
+            let Some(sysbits) = sat_system_bits(*sat) else {
+                continue;
+            };
+            let Some((_, index)) = indexes.iter().find(|(bits, _)| *bits == sysbits) else {
+                continue;
+            };
+            let ntypes = types.len();
+            let mut val = vec![0.0; ntypes];
+            let mut lli = vec![0u8; ntypes];
+            for (i, entry) in index.types.iter().enumerate() {
+                let (raw, li, _ss) = field16(&blob, i);
+                val[i] = raw + entry.shift;
+                lli[i] = li & 3;
+            }
+            let mut p = Vec::with_capacity(ntypes);
+            for entry in &index.types {
+                p.push(if ver <= 211 { entry.idx } else { entry.pos });
+            }
+            adjust_rinex2_collision(&mut p, &index.types, &val, ver);
+            for (i, entry) in index.types.iter().enumerate() {
+                let slot = p[i];
+                if slot < 0 || slot as usize >= crate::rinex_obs::NOBSSLOT {
                     continue;
                 }
-                match kind {
-                    b'C' => obs.p[slot] = val,
+                let slot = slot as usize;
+                if val[i] == 0.0 {
+                    if entry.kind == b'L' {
+                        obs.lli[slot] |= lli[i] & 1;
+                    }
+                    continue;
+                }
+                match entry.kind {
+                    b'C' => {
+                        obs.p[slot] = val[i];
+                        let cb = crate::sigplan::code2obs(entry.code).as_bytes();
+                        if cb.len() >= 2 {
+                            obs.code[slot] = ((cb[0] as u16) << 8) | cb[1] as u16;
+                        }
+                    }
                     b'L' => {
-                        obs.l[slot] = val;
-                        obs.lli[slot] = lli & 3;
+                        obs.l[slot] = val[i];
+                        obs.lli[slot] = lli[i];
                     }
                     // fidelity: upstream obsd_t stores Doppler as float even
                     // though phase/pseudorange are double.
-                    b'D' => obs.d[slot] = (val as f32) as f64,
-                    b'S' => {
-                        let _ = ss;
-                        obs.snr[slot] = crate::rinex_obs::obsd_snr_dbhz(val);
-                    }
+                    b'D' => obs.d[slot] = (val[i] as f32) as f64,
+                    b'S' => obs.snr[slot] = crate::rinex_obs::obsd_snr_dbhz(val[i]),
                     _ => {}
                 }
-                if let Some((sys, _prn)) = crate::sig::satno2sysprn(obs.sat) {
-                    if let Some(conv) = convcode(ver, navsys_bits(sys), tlabel) {
-                        obs.code[slot] = ((conv[1] as u16) << 8) | conv[2] as u16;
+            }
+            // fidelity: saveslips then restslips — harvest slip bits (including
+            // blank-phase ones), move pending slips to the next valid phase.
+            let si = (obs.sat - 1) as usize;
+            if si < slips.len() {
+                for f in 0..crate::rinex_obs::NOBSSLOT {
+                    if obs.lli[f] & 1 != 0 {
+                        slips[si][f] |= 1;
                     }
+                }
+                for f in 0..crate::rinex_obs::NOBSSLOT {
+                    if obs.l[f] == 0.0 {
+                        obs.lli[f] = 0;
+                        continue;
+                    }
+                    if slips[si][f] & 1 != 0 {
+                        obs.lli[f] |= 1;
+                    }
+                    slips[si][f] = 0;
                 }
             }
             out.push(obs);
@@ -379,7 +647,7 @@ pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{convcode, read_rinex2_obs_str};
+    use super::{convcode, read_rinex2_obs_str, read_rinex2_obs_str_opt};
     use crate::sigplan::SYS_GPS;
 
     #[test]
@@ -447,5 +715,119 @@ mod tests {
                 .unwrap_or_else(|| "   ".to_string());
             assert_eq!(got, want, "ver={ver} sys={sys} label={label}");
         }
+    }
+    fn packed2(s: &str) -> u16 {
+        let b = s.as_bytes();
+        ((b[0] as u16) << 8) | b[1] as u16
+    }
+
+    #[test]
+    fn rinex2_dynamic_collision_matches_upstream_slots() {
+        /* upstream b9bf readrnx oracle on rinex2_dynamic_collision.obs, ver2.10:
+         * C1/P1 and C2/P2 compete per epoch after reading the measurement values.
+         * With both present, C1 wins slot0 but P2 wins slot1; losers spill to the
+         * fixed extended slots NFREQ and NFREQ+1. If one side is blank the
+         * nonblank side takes the primary slot. */
+        let obs = read_rinex2_obs_str(include_str!("../tests/data/rinex2_dynamic_collision.obs"))
+            .unwrap();
+        assert_eq!(obs.len(), 3);
+        assert_eq!(obs[0].p[0], 20_000_000.0);
+        assert_eq!(obs[0].code[0], packed2("1C"));
+        assert_eq!(obs[0].p[1], 21_000_001.0);
+        assert_eq!(obs[0].code[1], packed2("2W"));
+        assert_eq!(obs[0].p[5], 20_000_001.0);
+        assert_eq!(obs[0].code[5], packed2("1W"));
+        assert_eq!(obs[0].p[6], 21_000_000.0);
+        assert_eq!(obs[0].code[6], packed2("2X"));
+        assert_eq!(obs[0].l[0], 100_000.0);
+        assert_eq!(obs[0].d[0], -100.0f32 as f64);
+        assert_eq!(obs[0].snr[0], 40.0);
+        assert_eq!(obs[1].p[0], 20_000_011.0);
+        assert_eq!(obs[1].code[0], packed2("1W"));
+        assert_eq!(obs[1].p[1], 21_000_011.0);
+        assert_eq!(obs[1].code[1], packed2("2W"));
+        assert_eq!(obs[1].p[5], 0.0);
+        assert_eq!(obs[1].p[6], 0.0);
+        assert_eq!(obs[2].p[0], 20_000_021.0);
+        assert_eq!(obs[2].code[0], packed2("1C"));
+        assert_eq!(obs[2].p[1], 21_000_021.0);
+        assert_eq!(obs[2].code[1], packed2("2X"));
+    }
+
+    #[test]
+    fn rinex2_shift_is_applied_before_dynamic_collision() {
+        /* upstream b9bf readrnx oracle with `-GL1W=0.25`: shift is added before
+         * the blank/value test and before the dynamic C1/P1 competition. It hits
+         * every measurement kind whose converted code is 1W, so blank P1 becomes
+         * 0.25 and can win the primary slot. */
+        let obs = read_rinex2_obs_str_opt(
+            include_str!("../tests/data/rinex2_dynamic_collision.obs"),
+            "-GL1W=0.25",
+        )
+        .unwrap();
+        assert_eq!(obs[0].p[0], 20_000_001.25);
+        assert_eq!(obs[0].code[0], packed2("1W"));
+        assert_eq!(obs[0].l[0], 100_000.25);
+        assert_eq!(obs[0].d[0], -99.75f32 as f64);
+        assert_eq!(obs[0].snr[0], 40.25);
+        assert_eq!(obs[0].p[5], 20_000_000.0);
+        assert_eq!(obs[0].code[5], packed2("1C"));
+        assert_eq!(obs[2].p[0], 0.25);
+        assert_eq!(obs[2].code[0], packed2("1W"));
+        assert_eq!(obs[2].l[0], 100_020.25);
+        assert_eq!(obs[2].d[0], -101.75f32 as f64);
+        assert_eq!(obs[2].snr[0], 40.45);
+        assert_eq!(obs[2].p[5], 20_000_021.0);
+        assert_eq!(obs[2].code[5], packed2("1C"));
+
+        /* `-GL1C=0.25` does not shift L1/D1/S1 in ver2.10 because upstream's
+         * integer-scaled `ver >= 2.12` comparison is always true and maps those
+         * generic labels to 1W. It does turn blank C1 into 0.25, making C1 win. */
+        let shifted_c1 = read_rinex2_obs_str_opt(
+            include_str!("../tests/data/rinex2_dynamic_collision.obs"),
+            "-GL1C=0.25",
+        )
+        .unwrap();
+        assert_eq!(shifted_c1[1].p[0], 0.25);
+        assert_eq!(shifted_c1[1].code[0], packed2("1C"));
+        assert_eq!(shifted_c1[1].l[0], 100_010.0);
+        assert_eq!(shifted_c1[1].d[0], -101.0f32 as f64);
+        assert_eq!(shifted_c1[1].snr[0], 40.1);
+        assert_eq!(shifted_c1[1].p[5], 20_000_011.0);
+        assert_eq!(shifted_c1[1].code[5], packed2("1W"));
+    }
+    #[test]
+    fn rinex2_ver212_uses_static_extended_assignment() {
+        /* upstream b9bf readrnx oracle on rinex2_static212.obs: ver>=2.12 uses
+         * the header-time pos[] assignment, not the ver<=2.11 per-epoch value
+         * competition. CA/1C wins slot0; P1+L1 share 1W and spill together to
+         * slot5 even when CA/LA are blank. */
+        let obs = read_rinex2_obs_str(include_str!("../tests/data/rinex2_static212.obs")).unwrap();
+        assert_eq!(obs.len(), 2);
+        assert_eq!(obs[0].p[0], 20_000_000.0);
+        assert_eq!(obs[0].code[0], packed2("1C"));
+        assert_eq!(obs[0].l[0], 100_000.0);
+        assert_eq!(obs[0].p[5], 20_000_001.0);
+        assert_eq!(obs[0].code[5], packed2("1W"));
+        assert_eq!(obs[0].l[5], 100_001.0);
+        assert_eq!(obs[1].p[0], 0.0);
+        assert_eq!(obs[1].code[0], 0);
+        assert_eq!(obs[1].l[0], 0.0);
+        assert_eq!(obs[1].p[5], 20_000_011.0);
+        assert_eq!(obs[1].code[5], packed2("1W"));
+        assert_eq!(obs[1].l[5], 100_011.0);
+    }
+    #[test]
+    fn rinex2_blank_phase_slip_is_restored_on_next_valid_phase() {
+        /* upstream b9bf readrnx oracle on rinex2_blank_slip.obs: the slip bit on
+         * a blank L1 is cached and re-applied to the next valid phase epoch. */
+        let obs = read_rinex2_obs_str(include_str!("../tests/data/rinex2_blank_slip.obs")).unwrap();
+        assert_eq!(obs.len(), 3);
+        assert_eq!(obs[0].l[0], 0.0);
+        assert_eq!(obs[0].lli[0], 0);
+        assert_eq!(obs[1].l[0], 100_000.0);
+        assert_eq!(obs[1].lli[0] & 1, 1);
+        assert_eq!(obs[2].l[0], 100_010.0);
+        assert_eq!(obs[2].lli[0] & 1, 0);
     }
 }

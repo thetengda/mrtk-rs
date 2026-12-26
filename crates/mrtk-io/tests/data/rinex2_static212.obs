@@ -1,0 +1,7 @@
+     2.12           OBSERVATION DATA    G (GPS)             RINEX VERSION / TYPE
+     4    CA    P1    LA    L1                              # / TYPES OF OBSERV
+                                                            END OF HEADER
+ 05  4  2  0  0  0.0000000  0  1G01
+  20000000.000    20000001.000      100000.000      100001.000  
+ 05  4  2  0  0 30.0000000  0  1G01
+                  20000011.000                      100011.000  

@@ -750,11 +750,13 @@ fn read_inputs_span(
                     // rinex2 reader into the same Obs stream
                     let prev_len = obs.len();
                     let ver = rinex_version(&p);
+                    let opt = &rnxopt[usize::from(rcv > 1)];
                     if ver < 3.0 {
-                        let mut o = mrtk_io::rinex2_obs::read_rinex2_obs(&p).ok()?;
+                        let mut o =
+                            mrtk_io::rinex2_obs::read_rinex2_obs_file_opt_plan(&p, opt, Some(plan))
+                                .ok()?;
                         obs.append(&mut o);
                     } else {
-                        let opt = &rnxopt[usize::from(rcv > 1)];
                         let mut o =
                             mrtk_io::rinex_obs::read_rinex_obs_file_opt_plan(&p, opt, Some(plan))
                                 .ok()?;

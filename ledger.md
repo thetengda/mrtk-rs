@@ -8688,9 +8688,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 
 - red evidence：b9bf upstream C harness在synthetic RINEX2.10 input上显示逐历元value-dependent竞争：两码同存时slot0=`C1`/20000000、slot5=`P1`/20000001，slot1=`P2`/21000001、slot6=`C2`/21000000；C1 blank时P1上移slot0。Rust新增oracle先红，slot0误为20000001且无spill。`-GL1W=0.25` upstream oracle显示shift在blank检测和dynamic competition前加到C/L/D/S所有同code字段，blank P1变0.25并可赢得slot0；Rust原完全未消费RINEX2 opt。
 - implementation：RINEX2 reader不再使用硬编码GPS `slot2`表，而是按upstream `convcode`为GPS/GLO/GAL/QZS/SBS/CMP生成system-dependent类型表，并按CMP-converted表另建BD2 pseudo-system index；每个系统执行upstream `set_index` priority/extended assignment。ver<=2.11按`idx[]`初始化并在读取measurement values后执行C1/P1、C2/P2 collision arbitration；ver>=2.12直接使用静态`pos[]`。RINEX2 reader现在接收rnxopt/sigplan并接入postpos input path；同时补齐upstream共享的blank-phase slip cache与80-character line truncation。
-- green evidence：三个upstream synthetic oracle unit lanes PASS：ver2.10 dynamic collision、`-GL1W/-GL1C` shift-before-dynamic quirks、ver2.12 static extended assignment。`cargo test -p mrtk-io --lib` 21/21 PASS；RINEX epoch-merge golden、RTK golden series均PASS。
+- green evidence：四个upstream synthetic oracle unit lanes PASS：ver2.10 dynamic collision、`-GL1W/-GL1C` shift-before-dynamic quirks、ver2.12 static extended assignment、blank-phase slip cache restoration。`cargo test -p mrtk-io --lib` 22/22 PASS；RINEX epoch-merge golden、RTK golden series均PASS。
 - 记录在案边界：闭合的是RINEX2 observation type assignment、fixed spill和shift option consumption。upstream convcode把integer-scaled `ver`（210/212）与2.12比较，导致generic L1/D1/S1在2.10也进入P(Y)-era映射，这是记录在案的上游quirk；shift在blank detection前应用并改变collision winner同样是上游quirk。upstream `set_index`没有SYS_BD2 shift-option case，BDS-2不收`-CLnn=shift`。`scanf %lf`病态hex/nan词法仍按此前边界记录。RINEX2完整station metadata、raw-station object和satellite-list异常形态不属于本slice。
-- 终验：workspace结果commit前补记；clippy/fmt/diff同。
+- 终验：workspace 221 suites/812 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
 
 ### 2026-12-26 broadcast PPP oracle host-sensitive CI gate
 
