@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## IGS receiver antenna wildcard station substitution（12-25——task252落地）
+- upstream 语义/基线：`develop @ b9bf8206` postpos `setpcv`对`ant1-anttype="*"`用RINEX station header的`ANT # / TYPE`替换receiver antenna type，并把`ANTENNA: DELTA H/E/N`转换后的ENU delta复制到`prcopt.antdel[0]`；radome无校准时按`searchpcv`规则回落到同名天线首个条目。upstream注释指出该receiver antenna model会把IGS static float PPP的3D 95%误差从约8.25cm降到0.76cm。
+- 缺口：Rust只用字面`"*"`查ANTEX，必然找不到receiver PCV；RINEX header类型/增量也没有进入postpos measurement correction。
+- 实现内容：postpos读取并合并rover RINEX observation header的fixed-width antenna type与H/E/N delta；`prepare_inputs`按upstream wildcard规则生成effective receiver antenna type/delta，PPP precise/SSR driver改用该effective delta。显式antenna type不被station header覆写。
+- 证据：单元测试覆盖fixed-width type+H/E/N解析、wildcard替换与显式类型优先；真实IGS probe在使用同一upstream oracle时从skip-30 3D RMS 0.124965m改善到0.101353m，但仍未通过，说明这只是必要而非充分的 fidelity 修复。
+- 边界：完整upstream `sta_t`仍未建模；当前只保留rover RINEX type/delta，未覆盖multi-receiver/raw station metadata、`deltype=xyz`转换或base antenna wildcard。IGS conventional precise-products lane仍受更大缺口限制：PPP引擎尚无IONOOPT_IFLC measurement model，且`tropopt=est-ztdgrad`的3态troposphere gradient尚未实现；该probe未作为通过oracle入库。
+- 验证：`cargo test -p mrtk-post` PASS（unit22、integration/status lanes全绿）；`cargo test --workspace` PASS（749/0/34 ignored）；`cargo clippy --workspace --all-targets -- -D warnings` PASS。
+
 ## MADOCA L6E SSR post positioning oracle（12-25——task251落地）
 - upstream 语义/基线：`develop @ b9bf8206` postpos PPP driver把完整`prcopt_t`传入定位上下文；MADOCA `brdc+ssrapc` lane逐历元从L6E correction input更新SSR表，经SSR orbit/clock/bias与天线/潮汐/相位缠绕改正后运行持久PPP/PPP-AR filter。
 - 缺口：Rust已有SSR driver，但postpos手工复制的`PppOptions`遗漏signal plan、process noise、innovation/slip outage gates、satellite/receiver antenna correction switches等字段；SSR driver还没有把`file-satantfile`/`file-rcvantp`准备出的PCV表和receiver antenna delta交给PPP。realtime mapper同样遗漏integer tide mode与两类天线开关。

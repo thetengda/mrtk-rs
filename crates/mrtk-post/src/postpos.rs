@@ -209,27 +209,57 @@ fn read_approx_pos(path: &Path) -> Option<[f64; 3]> {
     None
 }
 
-/// RINEX ANTENNA: DELTA H/E/N — fidelity: decode_obsh maps the fixed-width
-/// H/E/N fields into sta.del as E/N/U. hgt is not populated by the RINEX reader.
-fn read_antenna_delta_enu(path: &Path) -> Option<[f64; 3]> {
-    let text = String::from_utf8_lossy(&mrtk_io::read_file_maybe_gz(path).ok()?).into_owned();
+#[derive(Clone, Default)]
+struct RinexStationHeader {
+    antdes: Option<String>,
+    del: Option<[f64; 3]>,
+}
+
+/// RINEX rover station header fields consumed by upstream setpcv/antpos.
+/// fidelity: decode_obsh setstr fixed-width fields; DELTA H/E/N maps to
+/// sta.del as E/N/U, while RINEX DELTA X/Y/Z is intentionally ignored.
+fn read_rinex_station_header(path: &Path) -> RinexStationHeader {
+    let mut out = RinexStationHeader::default();
+    let Ok(bytes) = mrtk_io::read_file_maybe_gz(path) else {
+        return out;
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     for line in text.lines().take(80) {
-        if line
-            .get(60..)
-            .is_some_and(|label| label.contains("ANTENNA: DELTA H/E/N"))
-        {
+        let label = line.get(60..).unwrap_or("");
+        if label.contains("ANT # / TYPE") {
+            let value = line.get(20..40).unwrap_or("").trim_end();
+            if !value.is_empty() {
+                out.antdes = Some(value.to_string());
+            }
+        } else if label.contains("ANTENNA: DELTA H/E/N") {
             let mut hen = [0.0f64; 3];
+            let mut ok = true;
             for (i, item) in hen.iter_mut().enumerate() {
                 let lo = i * 14;
-                *item = line.get(lo..lo + 14)?.trim().parse().ok()?;
+                match line
+                    .get(lo..lo + 14)
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                {
+                    Some(v) => *item = v,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
             }
-            return Some([hen[1], hen[2], hen[0]]);
+            if ok {
+                out.del = Some([hen[1], hen[2], hen[0]]);
+            }
         }
         if line.contains("END OF HEADER") {
             break;
         }
     }
-    None
+    out
+}
+
+fn read_antenna_delta_enu(path: &Path) -> Option<[f64; 3]> {
+    read_rinex_station_header(path).del
 }
 
 fn rinex_antenna_position(path: &Path, pos: [f64; 3]) -> [f64; 3] {
@@ -341,6 +371,13 @@ pub struct Inputs {
     pub satpcv: Vec<Option<mrtk_models::antenna::Pcv>>,
     /// rover receiver antenna PCV selected from file-rcvantp at the processing epoch
     pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
+    /// rover RINEX antenna type/delta merged across input files and used to
+    /// resolve ant1-anttype="*" in upstream setpcv. Full multi-receiver/raw
+    /// sta_t retention is still a gap.
+    pub rover_sta_antdes: Option<String>,
+    pub rover_sta_del: Option<[f64; 3]>,
+    /// effective receiver antenna delta after wildcard station substitution (ENU)
+    pub rcv_antdel: [f64; 3],
     /// time-keyword-expanded input patterns for this processing unit. fidelity:
     /// upstream postpos passes these reppaths results as `ifile` to outheader;
     /// shell wildcards remain unexpanded here exactly as upstream.
@@ -460,6 +497,23 @@ fn read_bnx_input(
     Some(out)
 }
 
+fn resolve_receiver_antenna(
+    popt: &PrcOpt,
+    rover_sta_antdes: Option<&str>,
+    rover_sta_del: Option<[f64; 3]>,
+) -> (String, [f64; 3]) {
+    // fidelity: setpcv — anttype="*" is replaced from the rover station
+    // header and the RINEX ENU antenna delta becomes opt.antdel[0].
+    if popt.anttype[0] == "*" {
+        (
+            rover_sta_antdes.unwrap_or("").to_string(),
+            rover_sta_del.unwrap_or([0.0; 3]),
+        )
+    } else {
+        (popt.anttype[0].clone(), popt.antdel[0])
+    }
+}
+
 fn prepare_inputs(
     mut inp: Inputs,
     time: Gtime,
@@ -487,9 +541,13 @@ fn prepare_inputs(
     if !fopt.rcvantp.is_empty() {
         let path = reppath_time(&fopt.rcvantp, time, rov, base).0;
         if let Ok(pcvs) = mrtk_models::antenna::read_antex(Path::new(&path)) {
-            inp.rcv_pcv =
-                mrtk_models::antenna::searchpcv(0, &popt.anttype[0], pcv_time, &pcvs).cloned();
+            let (anttype, antdel) =
+                resolve_receiver_antenna(popt, inp.rover_sta_antdes.as_deref(), inp.rover_sta_del);
+            inp.rcv_antdel = antdel;
+            inp.rcv_pcv = mrtk_models::antenna::searchpcv(0, &anttype, pcv_time, &pcvs).cloned();
         }
+    } else {
+        inp.rcv_antdel = popt.antdel[0];
     }
     inp
 }
@@ -512,6 +570,8 @@ fn read_inputs_span(
     let mut rcv = 1u8;
     let mut l6e_file: Option<String> = None;
     let mut input_files = Vec::new();
+    let mut rover_sta_antdes = None;
+    let mut rover_sta_del = None;
     let erp = None;
     for f in infile {
         let lower_pattern = f.to_ascii_lowercase();
@@ -602,6 +662,17 @@ fn read_inputs_span(
             }
             match detect_rinex(&p) {
                 RnxKind::Obs => {
+                    if rcv == 1 {
+                        // fidelity: readrnx uses one sta_t per receiver across input
+                        // files; later headers overwrite fields they carry.
+                        let sta = read_rinex_station_header(&p);
+                        if sta.antdes.is_some() {
+                            rover_sta_antdes = sta.antdes;
+                        }
+                        if sta.del.is_some() {
+                            rover_sta_del = sta.del;
+                        }
+                    }
                     // fidelity: readrnx version dispatch — v2 files parse through the
                     // rinex2 reader into the same Obs stream
                     let prev_len = obs.len();
@@ -677,6 +748,9 @@ fn read_inputs_span(
         erp,
         satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
         rcv_pcv: None,
+        rover_sta_antdes,
+        rover_sta_del,
+        rcv_antdel: [0.0; 3],
         input_files,
     })
 }
@@ -1335,7 +1409,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
     ppp.erp = inputs.erp.clone();
     ppp.satpcv = inputs.satpcv.clone();
     ppp.rcv_pcv = inputs.rcv_pcv.clone();
-    ppp.rcv_antdel = pop.antdel[0];
+    ppp.rcv_antdel = inputs.rcv_antdel;
     // fidelity: udsatcb/udsatpb — OSB values negated at load, converted ns->m
     for b in &inputs.bia {
         let bm = -b.bias * CLIGHT / 1e9;
@@ -1787,7 +1861,7 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
     ppp.erp = inputs.erp.clone();
     ppp.satpcv = inputs.satpcv.clone();
     ppp.rcv_pcv = inputs.rcv_pcv.clone();
-    ppp.rcv_antdel = pop.antdel[0];
+    ppp.rcv_antdel = inputs.rcv_antdel;
     for b in &inputs.bia {
         let bm = -b.bias * mrtk_core::coord::CLIGHT / 1e9;
         if b.code1[0] == b'C' {
@@ -2560,6 +2634,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn rinex_station_header_reads_fixed_width_antenna_type_and_enu_delta() {
+        let dir = std::env::temp_dir().join(format!("mrtk_post_sta_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rover.obs");
+        let type_line = format!(
+            "{:<20}{:<20}{:<20}{}",
+            "", "TRM159900.00    GSI6", "", "ANT # / TYPE"
+        );
+        let delta_line = format!(
+            "{:14.4}{:14.4}{:14.4}{:<18}{}",
+            0.0100, 0.0200, 0.0300, "", "ANTENNA: DELTA H/E/N"
+        );
+        std::fs::write(
+            &path,
+            format!(
+                "{}\n{}\n{}\n",
+                type_line,
+                delta_line,
+                " ".repeat(60) + "END OF HEADER"
+            ),
+        )
+        .unwrap();
+        let sta = read_rinex_station_header(&path);
+        assert_eq!(sta.antdes.as_deref(), Some("TRM159900.00    GSI6"));
+        assert_eq!(sta.del, Some([0.02, 0.03, 0.01]));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wildcard_receiver_antenna_uses_rinex_station_header_like_b9bf() {
+        let mut popt = PrcOpt::default();
+        popt.anttype[0] = "*".to_string();
+        popt.antdel[0] = [9.0, 9.0, 9.0];
+        let (anttype, antdel) = resolve_receiver_antenna(
+            &popt,
+            Some("TRM159900.00    GSI6"),
+            Some([0.001, 0.002, 0.003]),
+        );
+        assert_eq!(anttype, "TRM159900.00    GSI6");
+        assert_eq!(antdel, [0.001, 0.002, 0.003]);
+    }
+
+    #[test]
+    fn explicit_receiver_antenna_ignores_rinex_station_header_like_b9bf() {
+        let mut popt = PrcOpt::default();
+        popt.anttype[0] = "EXPLICIT".to_string();
+        popt.antdel[0] = [0.1, 0.2, 0.3];
+        let (anttype, antdel) = resolve_receiver_antenna(
+            &popt,
+            Some("TRM159900.00    GSI6"),
+            Some([0.001, 0.002, 0.003]),
+        );
+        assert_eq!(anttype, "EXPLICIT");
+        assert_eq!(antdel, [0.1, 0.2, 0.3]);
+    }
+
     fn empty_inputs() -> Inputs {
         Inputs {
             obs: Vec::new(),
@@ -2572,6 +2703,9 @@ mod tests {
             erp: None,
             satpcv: Vec::new(),
             rcv_pcv: None,
+            rover_sta_antdes: None,
+            rover_sta_del: None,
+            rcv_antdel: [0.0; 3],
             input_files: Vec::new(),
         }
     }
