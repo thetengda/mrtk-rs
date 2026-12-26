@@ -398,6 +398,23 @@ fn search_amb_lambda(
     na
 }
 
+/// test entry matching the private upstream search_amb_lambda lane. Hidden
+/// because production code should continue through ppp_amb_ils.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn search_amb_lambda_entry(
+    ppp: &mut Ppp,
+    sat1s: &[i32],
+    sat2s: &[i32],
+    q: &[f64],
+    a: &[f64],
+    nn: &mut [f64],
+    na: usize,
+    exc_sat_flag: &mut [bool],
+) -> usize {
+    search_amb_lambda(ppp, sat1s, sat2s, q, a, nn, na, exc_sat_flag)
+}
+
 /// variance of one integer-constraint pseudo-measurement. fidelity: the
 /// system/frequency de-weighting table in upstream update_states.
 fn constraint_variance(

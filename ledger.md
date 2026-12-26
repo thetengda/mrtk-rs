@@ -8741,3 +8741,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：`cargo test -p mrtk-rtk --test golden_glo_ar_utest` 1/1 PASS；`cargo test -p mrtk-rtk` 18/0/0 PASS。
 - boundary：`utest_rtk_iflc`仍不升✅：Rust只有`seliflc`+IFLC组合helper测试，upstream utest实际打穿`zdres_sat` integration；Rust RTK主`zdres`尚未实现IONOOPT_IFLC单组合state/measurement layout。
 - 终验：package 18/0/0 PASS；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 PPP-AR exc_sat/wavelength utest exactness closure
+
+- test：`utest_ppp_ar_exc_sat`原先只直接调用`exc_sat_par`，漏掉upstream关键场景——`search_amb_lambda`必须先清空全表stale exclusion flags，再只给被搜索subset的卫星置flag。新增hidden test entry后复现upstream三组失败向量：LD factorisation error、zero residual、NaN ambiguity；三者在stale lowest-outside-subset flag存在时均排除subset最低高度pair，与upstream一致。
+- audit：`utest_ppp_ar_wavelength`现有Rust golden已逐项覆盖upstream断言：observed L5Q覆盖plan slot、未观测slot回退plan L2/L5、卫星缺失回退plan。
+- green evidence：red为`search_amb_lambda_entry`未导出编译失败；暴露entry后`cargo test -p mrtk-ppp --test golden_exc_sat_utest` 2/2 PASS；`cargo test -p mrtk-ppp` 77/0/1 ignored PASS。
+- 终验：package 77/0/1 ignored PASS；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
