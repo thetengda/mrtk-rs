@@ -542,3 +542,32 @@ fn shared_qgc_embedded_rtcm_station_copyback_matches_upstream() {
     assert!((raw.sta_pos[2] - 4882422.5432).abs() < 5e-5);
     assert!((raw.sta_hgt - 1.2345).abs() < 5e-5);
 }
+
+#[test]
+fn shared_qgc_embedded_rtcm_type1230_copyback_matches_upstream() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/rtcm1230_glocp_oracle.txt"),
+    )
+    .unwrap();
+    let line = text.lines().next().unwrap();
+    let hex = line.split('|').nth(1).unwrap();
+    let frame: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    let mut rets = Vec::new();
+    for b in frame {
+        let ret = mrtk_rcv::input_raw(&mut raw, mrtk_rcv::STRFMT_QGC, b);
+        if ret != 0 {
+            rets.push(ret);
+        }
+    }
+    assert_eq!(rets, [5]);
+    assert_eq!(raw.sta_glo_cp_align, 1);
+    assert!((raw.sta_glo_cp_bias[0] - 0.12).abs() < 1e-12);
+    assert!((raw.sta_glo_cp_bias[1] + 0.34).abs() < 1e-12);
+    assert!((raw.sta_glo_cp_bias[2] - 1.0).abs() < 1e-12);
+    assert!((raw.sta_glo_cp_bias[3] + 2.0).abs() < 1e-12);
+}

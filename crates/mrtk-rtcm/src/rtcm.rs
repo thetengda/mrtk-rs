@@ -58,6 +58,9 @@ pub struct Rtcm {
     pub sta_rectype: String,
     pub sta_recver: String,
     pub sta_recsno: String,
+    /// fidelity: rtcm->sta GLONASS code-phase alignment/bias fields of type1230
+    pub sta_glo_cp_align: i32,
+    pub sta_glo_cp_bias: [f64; 4],
     /// fidelity: rtcm->sta position/delta fields of type 1005/1006
     pub sta_itrf: i32,
     pub sta_deltype: i32,
@@ -103,6 +106,8 @@ impl Default for Rtcm {
             sta_rectype: String::new(),
             sta_recver: String::new(),
             sta_recsno: String::new(),
+            sta_glo_cp_align: 0,
+            sta_glo_cp_bias: [0.0; 4],
             sta_itrf: 0,
             sta_deltype: 0,
             sta_pos: [0.0; 3],
@@ -230,6 +235,7 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
         1007 => crate::ephdec::decode_type1007(rtcm),
         1008 => crate::ephdec::decode_type1008(rtcm),
         1033 => crate::ephdec::decode_type1033(rtcm),
+        1230 => crate::ephdec::decode_type1230(rtcm),
         1057 => crate::ssr::decode_ssr1(rtcm, SYS_GPS),
         1058 => crate::ssr::decode_ssr2(rtcm, SYS_GPS),
         1059 => crate::ssr::decode_ssr3(rtcm, SYS_GPS),

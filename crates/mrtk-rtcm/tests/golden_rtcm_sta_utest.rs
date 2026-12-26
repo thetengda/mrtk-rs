@@ -57,3 +57,34 @@ fn rtcm3_station_messages_match_upstream_oracle() {
         }
     }
 }
+
+#[test]
+fn rtcm1230_glonass_code_phase_bias_matches_upstream_oracle() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm1230_glocp_oracle.txt"
+    ))
+    .unwrap();
+    let cols: Vec<&str> = text.trim().split('|').collect();
+    let hex = cols[1];
+    let frame: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut rtcm = mrtk_rtcm::rtcm::Rtcm::default();
+    let mut ret = 0;
+    for b in frame {
+        let r = mrtk_rtcm::rtcm::input_rtcm3(&mut rtcm, b);
+        if r != 0 {
+            ret = r;
+        }
+    }
+    assert_eq!(ret, 5);
+    assert_eq!(rtcm.staid, 7);
+    assert_eq!(rtcm.sta_glo_cp_align, 1);
+    assert!((rtcm.sta_glo_cp_bias[0] - 0.12).abs() < 1e-12);
+    assert!((rtcm.sta_glo_cp_bias[1] + 0.34).abs() < 1e-12);
+    assert!((rtcm.sta_glo_cp_bias[2] - 1.0).abs() < 1e-12);
+    assert!((rtcm.sta_glo_cp_bias[3] + 2.0).abs() < 1e-12);
+    assert_eq!(rtcm.nmsg3[230], 1);
+}

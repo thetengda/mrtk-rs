@@ -68,7 +68,7 @@
 - RTCM SSR1-7 classical correction decode与type4076 IGS SSR全subtype decode已闭合（合成upstream oracle）；MADOCA decoder精确ssr_t与end-to-end positioning parity仍缺；navigation ssr_t完整字段/RTCM transfer已闭合；rtksvr RTCM SSR transfer/IODE gate已闭合。
 - RTCM2/RTCM3 upstream file-input wrappers已闭合：first-event、4096-byte batch与EOF=-2语义均有regression。
 - RTCM3 NavIC/IRNSS type1041 ephemeris、type1029 Unicode text与decoded-message counters已闭合；`msgtype`/`msmtype`字符串surface仍缺。
-- RTCM3 station message decode/copyback已部分闭合：type1005/1006/1007/1008均有upstream encoder+decoder oracle，QGC embedded ret5 station copyback已验证；完整`sta_t` marker/ISB/GLO cp-bias仍缺；rtksvr POSOPT_RTCM type1006 consumption已有direct RTCM3/QGC embedded regression。
+- RTCM3 station message decode/copyback已部分闭合：type1005/1006/1007/1008均有upstream encoder+decoder oracle，QGC embedded ret5 station copyback已验证；完整`sta_t` marker/ISB仍缺；GLO cp-bias type1230 decode/QGC copyback已闭合；rtksvr POSOPT_RTCM type1006 consumption已有direct RTCM3/QGC embedded regression。
 - receiver command generator surfaces已闭合：UBX 37-command table有45行upstream oracle exact-match，SkyTraq/NVS配置生成分别有13/11个upstream oracle case exact-match；buffer-size safety差异与`atof` hex-float边界已立案。
 - QGC proprietary/embedded-RTCM3 stream已接入shared`input_raw`/Raw ABI：NAV-TIME+PPP-B2b shared事件oracle为`[14]`，`input_qgcf` 4096-byte batch边界有regression，rtksvr删除手工mirror后embedded RTCM obs/time/ephemeris integration仍PASS。完整`sta_t` ret5 copy仍缺。
 - `checkpri` 的两个 upstream 可疑分支（GPS `-GL2S`/`CODE_L2X`、BDS `-CL7D`/`idx==0`）按原文镜像并在 ledger task103 立案，未擅自修正。

@@ -807,6 +807,39 @@ fn read_cstr_bits(buff: &[u8], i: &mut usize, len: usize) -> String {
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
+/// fidelity: decode_type1230 — GLONASS L1/L2 code-phase biases
+pub fn decode_type1230(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 24 + 12;
+    if i + 20 >= rtcm.len * 8 {
+        return -1;
+    }
+    let staid = getbitu(&rtcm.buff, i, 12) as i32;
+    i += 12;
+    let align = getbitu(&rtcm.buff, i, 1) as i32;
+    i += 1 + 3;
+    let mask = getbitu(&rtcm.buff, i, 4) as i32;
+    i += 4;
+    if !test_staid(rtcm, staid) {
+        return -1;
+    }
+    rtcm.sta_glo_cp_align = align;
+    rtcm.sta_glo_cp_bias = [0.0; 4];
+    for j in 0..4 {
+        if i + 16 > rtcm.len * 8 {
+            break;
+        }
+        if mask & (1 << (3 - j)) == 0 {
+            continue;
+        }
+        let bias = getbits(&rtcm.buff, i, 16);
+        i += 16;
+        if bias != -32768 {
+            rtcm.sta_glo_cp_bias[j] = bias as f64 * 0.02;
+        }
+    }
+    5
+}
+
 /// fidelity: decode_type1005 — stationary RTK reference station ARP
 pub fn decode_type1005(rtcm: &mut Rtcm) -> i32 {
     let mut i = 24 + 12usize;
