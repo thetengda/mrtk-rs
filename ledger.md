@@ -8755,5 +8755,14 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - fix：`RtkOptions`新增upstream语义的`modear`（默认0/off），AR gate改为`mode>PMODE_DGPS && modear!=ARMODE_OFF && thresar[0]>=1`；postpos把`pop.modear`传入RTK。显式参考车道更新为kinematic continuous AR，VRS example按fix-and-hold/forensic no-hold分别使用modear3/1。
 - red/green：新增`golden_modear_utest`先因`RtkOptions.modear`不存在编译红；实现后DGPS+continuous仍错误fixed、单断言红；补齐mode gate后3/3 PASS——kinematic continuous 120/120 solutions且≥115 fixed、kinematic modear off 20/20 float、DGPS continuous 20/20 float。
 - audit：`utest_t_lambda` Rust golden已逐项复现upstream 6维/10维LAMBDA vectors，F逐元素和s均在upstream 1e-4容差内，可升✅；同批复核`utest_navic_l5_tgd`、`utest_msm_bds_b2b`、`utest_msm_half_lli`、`utest_msm_unselected_band`、`utest_legacy_l2_slot`均已有逐断言upstream reproduction（含RTCM/Crescent两段legacy lane），对照矩阵同步升✅。
-- boundary：ARMODE_INST每历元ambiguity reset、GLO fix-and-hold second pass/gpsmodear/qzsmodear完整矩阵仍未实现；`fixhold` bool目前仍是Rust内部派生便利字段，必须与modear一致地由调用侧设置。
+- boundary：ARMODE_INST每历元ambiguity reset在后续instantaneous slice闭合；GLO fix-and-hold second pass/gpsmodear/qzsmodear完整矩阵仍未实现；`fixhold` bool目前仍是Rust内部派生便利字段，必须与modear一致地由调用侧设置。
 - 终验：workspace 223 suites/820 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RTK ARMODE_INST reset semantics + post oracle closure
+
+- defect：`modear=instantaneous`只被前一slice用作AR开关，udbias未执行upstream两条instantaneous语义：每历元先清除既有phase-bias状态，且后续slip/rejc reset分支直接绕过（因为bias已经reset）。因此instantaneous实际退化成continuous-like状态记忆，违反上游AR模式语义。
+- fix：按`mrtk_rtkpos.c` udbias逐行补齐：`ARMODE_INST`在all-satellite reset pass中`initx(0,0)`既有bias；outage lock penalty只在非INST模式执行；slip/rejc loop在INST模式直接continue。
+- red/green：内部state-machine红证据为INST下旧bias 12.5未清零；修复后INST清零、continuous保持、INST slip/rejc不再写`-minlock`。
+- upstream oracle：用b9bf clean build生成`tests/reference/rtk_instantaneous_reference_c.pos`（RINEX2 120历元，kinematic L1+L2 instantaneous）。Rust CLI post现在120/120行Q/ns与upstream一致、first Q=2同为00:43:30、117/120 rows byte-equal；三行残余仅为1e-9°lat、0.0001m height或0.1 ratio末位显示差，已保留为oracle容差外显式残余而不是隐藏。
+- boundary：upstream IFLC下跨频率slip merge（`slip |= slip[f2]`）仍未实现，因为RTK IONOOPT_IFLC主zdres/layout本身未闭合；这不是本lane声称范围。
+- 终验：workspace 224 suites/822 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。

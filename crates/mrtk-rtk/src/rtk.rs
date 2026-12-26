@@ -150,7 +150,8 @@ pub struct RtkOptions {
     pub bdsmodear: i32,
     /// fidelity: prcopt modear — ambiguity-resolution mode (0:off,
     /// 1:continuous, 2:instantaneous, 3:fix-and-hold). Upstream gates the whole
-    /// LAMBDA lane on modear != ARMODE_OFF; mode 2 reset semantics remain open.
+    /// LAMBDA lane on modear != ARMODE_OFF; mode 2 instantaneous reset is
+    /// implemented in udbias. IFLC cross-frequency slip merging remains open.
     pub modear: i32,
     /// fidelity: prcopt minfixsats — minimum satellites of the DD search
     pub minfixsats: i32,
@@ -859,11 +860,13 @@ fn udbias(
         for i in 1..=MAXSAT {
             rtk.ssat[i - 1].outc[k] += 1;
             let reset = rtk.ssat[i - 1].outc[k] > rtk.opt.maxout;
-            if reset && rtk.x[ib(i as i32, k)] != 0.0 {
+            if rtk.opt.modear == 2 && rtk.x[ib(i as i32, k)] != 0.0 {
+                initx(&mut rtk.x, &mut rtk.p, 0.0, 0.0, ib(i as i32, k));
+            } else if reset && rtk.x[ib(i as i32, k)] != 0.0 {
                 initx(&mut rtk.x, &mut rtk.p, 0.0, 0.0, ib(i as i32, k));
                 rtk.ssat[i - 1].outc[k] = 0;
             }
-            if reset {
+            if rtk.opt.modear != 2 && reset {
                 rtk.ssat[i - 1].lock[k] = -rtk.opt.minlock;
             }
         }
@@ -873,7 +876,7 @@ fn udbias(
             rtk.p[j + j * NX] += rtk.opt.prn[0] * rtk.opt.prn[0] * tt.abs();
             let slip = rtk.ssat[sat[i] as usize - 1].slip[k];
             let rejc = rtk.ssat[sat[i] as usize - 1].rejc[k];
-            if (slip & 1) == 0 && rejc < 2 {
+            if rtk.opt.modear == 2 || ((slip & 1) == 0 && rejc < 2) {
                 continue;
             }
             rtk.x[j] = 0.0;
@@ -2223,7 +2226,67 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{upstream_sol_ratio, zdres_sat, NFREQ};
+    use super::{ib, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, NFREQ};
+
+    fn one_obs() -> mrtk_io::rinex_obs::Obs {
+        mrtk_io::rinex_obs::Obs {
+            time: mrtk_core::time::Gtime::default(),
+            sat: 1,
+            l: [0.0; mrtk_io::rinex_obs::NOBSSLOT],
+            p: [0.0; mrtk_io::rinex_obs::NOBSSLOT],
+            d: [0.0; mrtk_io::rinex_obs::NOBSSLOT],
+            snr: [0.0; mrtk_io::rinex_obs::NOBSSLOT],
+            lli: [0; mrtk_io::rinex_obs::NOBSSLOT],
+            code: [0; mrtk_io::rinex_obs::NOBSSLOT],
+            rcv: 1,
+            facility: 0,
+        }
+    }
+
+    fn run_udbias_with_modear(modear: i32, slip: u8, rejc: u8, observed: bool) -> (f64, i32) {
+        let mut opt = RtkOptions::default();
+        opt.modear = modear;
+        opt.minlock = 7;
+        let mut rtk = Rtk::new([0.0; 3], opt);
+        let j = ib(1, 0);
+        rtk.x[j] = 12.5;
+        rtk.ssat[0].slip[0] = slip;
+        rtk.ssat[0].rejc[0] = rejc;
+        let rover_o = one_obs();
+        let base_o = one_obs();
+        let rover = vec![&rover_o];
+        let base = vec![&base_o];
+        let sat = [1];
+        let iu = [0usize];
+        let ir = [0usize];
+        if observed {
+            udbias(&mut rtk, 1.0, &rover, &base, &sat, &iu, &ir, 1);
+        } else {
+            udbias(&mut rtk, 1.0, &[], &[], &[], &[], &[], 0);
+        }
+        (rtk.x[j], rtk.ssat[0].lock[0])
+    }
+
+    #[test]
+    fn armode_inst_resets_bias_and_bypasses_slip_reset() {
+        /* with no current satellite the phase-code coherency loop cannot mask
+        persistence: the first all-satellite reset pass is isolated directly */
+        assert_eq!(
+            run_udbias_with_modear(2, 0, 0, false).0,
+            0.0,
+            "instantaneous AR drops the prior bias every epoch"
+        );
+        assert_ne!(
+            run_udbias_with_modear(1, 0, 0, false).0,
+            0.0,
+            "continuous AR keeps the prior bias absent an outage/slip"
+        );
+        assert_eq!(
+            run_udbias_with_modear(2, 1, 2, true).1,
+            0,
+            "instantaneous AR bypasses slip/rejc lock reset because the bias was already reset"
+        );
+    }
 
     #[test]
     fn upstream_sol_ratio_floats_and_caps() {
