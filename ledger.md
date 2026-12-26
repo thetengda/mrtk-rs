@@ -8394,3 +8394,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red evidence：upstream `satid2no("J02")` interprets the two-digit RINEX/ANTEX constellation index as `prn + MINPRNQZS - 1` (J02→QZSS PRN194→canonical sat97); Rust previously passed `2` directly to `satno`, returned invalid, and therefore silently dropped every QZSS satellite ANTEX entry. Unit oracle `satid2no_uses_upstream_prn_offsets` failed before the fix and now covers G/R/E/J/C/I/S offset semantics.
 - 定位链条：IFLC forward system matrix isolated QZSS; upstream first-epoch trace showed QZSS geometric distance差约1.1m with unchanged satellite clock, consistent with missing satellite-APC correction. Fixing the ANTEX id mapping reduced base combined RMS from约0.00100m到0.0000407m（max 0.135mm）and made GLONASS-inclusive lane 119/119 rows byte-equal.
 - 当前残余：IFLC base仍23 rows存在最多0.1mm显示位差，gal仍1 row 0.1mm；q/ns/covariance序列均一致。该残余现在表现为递归滤波跨语言末位传播，而非卫星 antenna 系统误差；未声称完整byte parity。glo lane已byte-equal。
+
+
+### 2026-12-26 PPP-AR constraint-variance/BD2-system surface alignment
+
+- upstream evidence：b9bf `mrtk_ppp_ar.c` 的SD系统循环为 `{SYS_GPS,SYS_GAL,SYS_CMP,SYS_QZS,SYS_BD2}`，其中 `SYS_BD2=0x100`；Rust误写0x80，导致BDS-2永远不会进入PPP-AR候选。`update_states` 还按系统/频率/步骤使用 `CONST_AMB=0.01`、BDS `0.05`、BDS B2a/GAL E6/EWL `0.10` 的约束方差；Rust此前一律0.01。
+- 修复：AR候选系统循环改为0x100；`update_states`接入satellite/frequency/step-aware variance；`armaxiter`循环/失败耗尽后的`age`语义对齐upstream C for-loop计数。
+- 红绿证据：新增 `constraint_variance_matches_upstream_system_frequency_table`，先因缺少实现编译失败，后PASS；验证：`cargo test -p mrtk-ppp` PASS；`cargo clippy -p mrtk-ppp --all-targets -- -D warnings` PASS。当前MALIB rt lane无BDS卫星且无EWL（nf=2），所以这不是rt fix-rate残余的候选解释。
+- 额外文档纠正：rt replay fixture `.tag` 已在采集侧约x4.9时间压缩且720000ms回绕；`::x10`实际约75s完成而非注释旧称370s。

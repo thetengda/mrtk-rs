@@ -13,11 +13,22 @@ const CONST_AMB: f64 = 0.01;
 const MAX_STD_FIX: f64 = 0.15;
 const MIN_MATCH_RATE: f64 = 0.10;
 const REL_MATCH_RATE: f64 = 0.90;
+const CONST_AMB_BDS: f64 = 0.05;
+const CONST_AMB_BDS_B2A: f64 = 0.10;
+const CONST_AMB_GAL_E6: f64 = 0.10;
+const CONST_AMB_EWL: f64 = 0.10;
+const STEP_EWL: usize = 0;
+const STEP_WL: usize = 1;
+const STEP_NL: usize = 2;
 const MAX_FRAC_WL_FIX: f64 = 0.20;
 const MAX_STD_WL_FIX: f64 = 1.00;
 
 fn sqr(x: f64) -> f64 {
     x * x
+}
+
+fn ar_time(ppp: &Ppp) -> String {
+    crate::ppp::fmt_time_short(ppp.sol_time)
 }
 
 /// fidelity: norm(std,3) where std[i]=sqrt(P[ii]) and upstream dot()
@@ -82,7 +93,7 @@ fn gen_sat_sd(
     el1: &mut [f64],
     el2: &mut [f64],
 ) -> usize {
-    let sysloops = [0x01i32, 0x08, 0x20, 0x10, 0x80]; // GPS,GAL,CMP,QZS,BD2
+    let sysloops = [0x01i32, 0x08, 0x20, 0x10, 0x100]; // GPS,GAL,CMP,QZS,BD2
     let n = obs.len();
     let mut ns = 0usize;
     for &sysbit in &sysloops {
@@ -194,8 +205,13 @@ fn search_amb_wl(
         if x[j1] == 0.0 || x[j2] == 0.0 || x[k1] == 0.0 || x[k2] == 0.0 {
             if std::env::var("PPP_AR_DEBUG").is_ok() {
                 eprintln!(
-                    "ar: wl excl sat{} x=zero ({:.3} {:.3} {:.3} {:.3})",
-                    sat1[i], x[j1], x[j2], x[k1], x[k2]
+                    "ar: {} wl excl sat{} x=zero ({:.3} {:.3} {:.3} {:.3})",
+                    ar_time(ppp),
+                    sat1[i],
+                    x[j1],
+                    x[j2],
+                    x[k1],
+                    x[k2]
                 );
             }
             sat1[i] = 0;
@@ -205,7 +221,7 @@ fn search_amb_wl(
         let lam = sat_lam(ppp, sat1[i], obs);
         if lam[0] == 0.0 || lam[1] == 0.0 {
             if std::env::var("PPP_AR_DEBUG").is_ok() {
-                eprintln!("ar: wl excl sat{} lam=zero", sat1[i]);
+                eprintln!("ar: {} wl excl sat{} lam=zero", ar_time(ppp), sat1[i]);
             }
             sat1[i] = 0;
             sat2[i] = 0;
@@ -221,7 +237,8 @@ fn search_amb_wl(
         if var.sqrt() > MAX_STD_WL_FIX || frac > MAX_FRAC_WL_FIX {
             if std::env::var("PPP_AR_DEBUG").is_ok() {
                 eprintln!(
-                    "ar: wl excl sat{} sig={:.4} frac={:.4}",
+                    "ar: {} wl excl sat{} sig={:.4} frac={:.4}",
+                    ar_time(ppp),
                     sat1[i],
                     var.sqrt(),
                     frac
@@ -294,8 +311,12 @@ fn gen_sd_matrix_n1(
         if std::env::var("PPP_AR_DEBUG").is_ok() {
             let frac = a[jj] - a[jj].round();
             eprintln!(
-                "ar: n1 sat{}-{} a={:.3} frac={:+.3}",
-                sat1s[jj], sat2s[jj], a[jj], frac
+                "ar: {} n1 sat{}-{} a={:.3} frac={:+.3}",
+                ar_time(ppp),
+                sat1s[jj],
+                sat2s[jj],
+                a[jj],
+                frac
             );
         }
         for ii in jj..na {
@@ -358,7 +379,8 @@ fn search_amb_lambda(
     ppp.ratio = (s[1] / s[0]).min(999.9) as f32;
     if std::env::var("PPP_AR_DEBUG").is_ok() {
         eprintln!(
-            "ar: nl na={} ratio={:.2} thres={:.2} rate={:.2} fracs={:?}",
+            "ar: {} nl na={} ratio={:.2} thres={:.2} rate={:.2} fracs={:?}",
+            ar_time(ppp),
             na,
             s[1] / s[0],
             thres,
@@ -376,8 +398,57 @@ fn search_amb_lambda(
     na
 }
 
+/// variance of one integer-constraint pseudo-measurement. fidelity: the
+/// system/frequency de-weighting table in upstream update_states.
+fn constraint_variance(
+    sat: i32,
+    frq: usize,
+    step: usize,
+    plan: Option<&mrtk_io::sigplan::SigPlan>,
+) -> f64 {
+    let (navsys, prn) = mrtk_nav::satpos::satsys(sat);
+    let sys = if navsys == NavSys::Cmp {
+        mrtk_nav::bds::satsys_bd2_cmp(prn)
+    } else {
+        match navsys {
+            NavSys::Gps => 0x01,
+            NavSys::Gal => 0x08,
+            NavSys::Qzs => 0x10,
+            NavSys::Glo => 0x04,
+            NavSys::Sbs => 0x02,
+            NavSys::Irn => 0x40,
+            NavSys::Cmp => 0x20,
+        }
+    };
+    let mut var = sqr(CONST_AMB);
+    if sys & mrtk_nav::bds::SYS_BD2 != 0 {
+        var = sqr(CONST_AMB_BDS);
+    }
+    if sys & mrtk_nav::bds::SYS_CMP != 0 {
+        var = sqr(CONST_AMB_BDS);
+        if mrtk_io::sigplan::freq_idx2freq_num(mrtk_io::sigplan::SYS_CMP, frq, plan) == 5 {
+            var = sqr(CONST_AMB_BDS_B2A);
+        }
+    }
+    if step == STEP_EWL {
+        if sys & 0x01 != 0 {
+            var = sqr(CONST_AMB_EWL);
+        } else if sys & 0x10 != 0 {
+            // QZSS keeps CONST_AMB in the upstream switch fall-through.
+        } else if sys & (mrtk_nav::bds::SYS_CMP | mrtk_nav::bds::SYS_BD2) != 0 {
+            var = sqr(CONST_AMB_EWL);
+        } else if sys & 0x08 != 0
+            && mrtk_io::sigplan::freq_idx2freq_num(mrtk_io::sigplan::SYS_GAL, frq, plan) == 6
+        {
+            var = sqr(CONST_AMB_GAL_E6);
+        }
+    }
+    var
+}
+
 /// fidelity: update_states — integer constraints as pseudo-measurements, b=N-a,
-/// R=CONST_AMB^2 diagonal, one filter update
+/// R diagonal with upstream system/frequency-dependent variances, one filter update
+#[allow(clippy::too_many_arguments)]
 fn update_states(
     x: &mut [f64],
     p: &mut [f64],
@@ -385,15 +456,19 @@ fn update_states(
     nn: &[f64],
     a: &[f64],
     na: usize,
+    sats: &[i32],
+    frqs: &[usize],
+    step: usize,
 ) -> bool {
     if na == 0 {
         return true;
     }
+    let plan = mrtk_io::sigplan::SigPlan::default_layout();
     let mut b = vec![0.0; na];
     let mut r = vec![0.0; na * na];
     for i in 0..na {
         b[i] = nn[i] - a[i];
-        r[i + i * na] = sqr(CONST_AMB);
+        r[i + i * na] = constraint_variance(sats[i], frqs[i], step, Some(&plan));
     }
     filter_update(x, p, d, &b, &r, na)
 }
@@ -462,13 +537,14 @@ pub fn ppp_amb_ils(
         ppp, obs, exc, azel, &mut sat1, &mut sat2, &mut el1, &mut el2,
     );
     if std::env::var("PPP_AR_DEBUG").is_ok() {
-        eprintln!("ar: ns={} wl-next", ns);
+        eprintln!("ar: {} ns={} wl-next", ar_time(ppp), ns);
     }
     if ns == 0 {
         return 0;
     }
     let mut sat1s = [0i32; MAXPAIR];
     let mut sat2s = [0i32; MAXPAIR];
+    let mut frqs = [0usize; MAXPAIR];
     let mut a = [0.0f64; MAXPAIR];
     let mut nn = [0.0f64; MAXPAIR * 2];
     let mut d = vec![0.0f64; nx * MAXPAIR];
@@ -479,13 +555,16 @@ pub fn ppp_amb_ils(
         ppp, obs, x, p, &mut sat1, &mut sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut nn, &mut d,
     );
     if std::env::var("PPP_AR_DEBUG").is_ok() {
-        eprintln!("ar: wl na={}", na);
+        eprintln!("ar: {} wl na={}", ar_time(ppp), na);
     }
     if na == 0 {
         ppp.age = 0.0;
         return 0;
     }
-    if !update_states(x, p, &d, &nn, &a, na) {
+    for f in frqs.iter_mut().take(na) {
+        *f = 1;
+    }
+    if !update_states(x, p, &d, &nn, &a, na, &sat1s, &frqs, STEP_WL) {
         return 0;
     }
     let xp = x.to_vec();
@@ -494,34 +573,48 @@ pub fn ppp_amb_ils(
     // narrow-lane gate on position std — fidelity: norm(std)<thresar[1]
     let std3 = norm_pos_std(p, nx);
     if std::env::var("PPP_AR_DEBUG").is_ok() {
-        eprintln!("ar: nl gate std3={:.4} thres={}", std3, ppp.opt.thresar[1]);
+        eprintln!(
+            "ar: {} nl gate std3={:.4} thres={}",
+            ar_time(ppp),
+            std3,
+            ppp.opt.thresar[1]
+        );
     }
     if std3 >= ppp.opt.thresar[1] {
         return 1;
     }
     let mut na = 0usize;
     let mut iter = 0;
+    let mut exhausted = true;
     let mut exc_sat_flag = vec![false; ppp.ssat.len()];
-    for it in 0..ppp.opt.armaxiter.max(1) {
+    for it in 0..ppp.opt.armaxiter {
         iter = it;
         let na1 = gen_sd_matrix_n1(
             ppp, obs, x, p, &sat1, &sat2, ns, &mut sat1s, &mut sat2s, &mut a, &mut q, &mut d,
         );
         if na1 < MIN_AMB_RES {
             na = 0;
+            exhausted = false;
             break;
         }
         na = search_amb_lambda(ppp, &sat1s, &sat2s, &q, &a, &mut nn, na1, &mut exc_sat_flag);
         if na > 0 {
+            exhausted = false;
             break;
         }
         exc_sat_par(&mut sat1, &mut sat2, &el1, ns, &exc_sat_flag);
+    }
+    if exhausted && ppp.opt.armaxiter > 0 {
+        iter = ppp.opt.armaxiter;
     }
     ppp.age = iter as f32;
     if na == 0 {
         return 1;
     }
-    if !update_states(x, p, &d, &nn, &a, na) {
+    for f in frqs.iter_mut().take(na) {
+        *f = 0;
+    }
+    if !update_states(x, p, &d, &nn, &a, na, &sat1s, &frqs, STEP_NL) {
         return 1;
     }
     // std test post-fix — revert to pre-NL state on failure (fidelity: matcpy back)
@@ -584,5 +677,31 @@ pub fn get_wavelength(sat: i32, obs: &[&Obs], lam: &mut [f64]) {
             let freq = freq_num2freq(sysbits, fnum, 0, Some(&plan));
             *l = if freq > 0.0 { CLIGHT / freq } else { 0.0 };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constraint_variance_matches_upstream_system_frequency_table() {
+        let plan = mrtk_io::sigplan::SigPlan::default_layout();
+        assert_eq!(
+            constraint_variance(1, 1, STEP_WL, Some(&plan)),
+            sqr(CONST_AMB)
+        );
+        assert_eq!(
+            constraint_variance(106, 1, STEP_WL, Some(&plan)),
+            sqr(CONST_AMB_BDS)
+        );
+        assert_eq!(
+            constraint_variance(1, 2, STEP_EWL, Some(&plan)),
+            sqr(CONST_AMB_EWL)
+        );
+        assert_eq!(
+            constraint_variance(97, 2, STEP_EWL, Some(&plan)),
+            sqr(CONST_AMB)
+        );
     }
 }

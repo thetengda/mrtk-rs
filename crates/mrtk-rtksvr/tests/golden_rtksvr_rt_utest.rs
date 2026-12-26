@@ -124,10 +124,12 @@ fn run_lane(out: &Path, stat: Option<&Path>) {
         );
     }
     svr.start_with_config(&cfg).unwrap();
-    /* upstream replays at x10 (3660 epochs in about 370 wall-clock seconds).
-    On a loaded VM the time-tag pacing falls behind wall-clock; the deadline
-    covers the observed slow rate. EOF exits early through the output
-    stabilization below. */
+    /* The fixture's .tag files are already time-compressed by about x4.9
+    (roughly 732 capture-wall seconds for the one-hour data span) and wrap at
+    720000 ms, so the configured x10 replay completes in about 75 wall-clock
+    seconds, not 370. On a loaded VM the time-tag pacing can fall further
+    behind wall-clock; the deadline covers the observed slow rate. EOF exits
+    early through the output stabilization below. */
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1500);
     let mut last_len = 0u64;
     let mut last_change = std::time::Instant::now();
