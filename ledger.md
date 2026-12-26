@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTCM3 type1041 NavIC星历（12-25——task222落地）
+- upstream 语义/基线：`develop @ b9bf8206` `decode_type1041`解码NavIC/IRNSS LNAV星历，按当前接收时间展开GPS week，半周跨界调整，`iode==iodc`且未变时抑制ret2。
+- 缺口：Rust RTCM3 dispatch此前没有type1041，NavIC RTCM星历帧被静默丢弃。
+- 实现内容：移植type1041 bit layout/scale/order（含15bit谐波系数、`P2_41`角速率scale、crc/crs顺序、跳过IODEC保留位、L5+Sflag两位健康值），接入RTCM3 dispatch和canonical IRN sat=169-182。
+- 证据：上游C encoder→decoder oracle `/tests/data/rtcm1041_irn_oracle.txt`覆盖ret、sat、week、iode/iodc、toe/A/e/i0/OMG/omg/M0/deln/idot/OMGd/crs/crc/cus/cuc/cis/cic/f0/f1/f2/tgd；TDD红证据为ret left 0/right 2，绿后字段级全过，并验证重复帧按upstream unchanged语义返回0。
+- 边界：oracle是上游encoder合成帧而非真实NavIC接收流；`adjgpsweek`沿用upstream依赖进程当前日期，因此oracle week锚定2026-12上下文。type1029文本消息与SSR correction消息族仍未实现。
+- 验证：`cargo test -p mrtk-rtcm` PASS（含新增type1041 oracle与repeat suppression）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## rtksvr UBX shared-Raw迁移（12-25——task221落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_raw(STRFMT_UBX)`调用`input_ubx(raw,rtcm,data)`，observation/ephemeris/SBAS/iono-UTC/L6 correction state都直接写在同一个raw/rtcm ABI内。
 - 缺陷：task210已把UBX接入shared`input_raw`，但rtksvr仍保留并行`UbxInput`数组并在decoder层手工复制obs/time、单slot ephemeris、SBAS、ion/UTC和L6 tag/frame；`update_ssr`与mcssr初始化也读parallel owner，形成双真相。

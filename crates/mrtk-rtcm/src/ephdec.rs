@@ -13,11 +13,13 @@ const P2_5: f64 = 0.03125;
 const P2_11: f64 = 4.882812500000000E-04;
 const P2_19: f64 = 1.907348632812500E-06;
 const P2_20: f64 = 9.536743164062500E-07;
+const P2_28: f64 = 3.725290298461914E-09;
 const P2_29: f64 = 1.862645149230957E-09;
 const P2_30: f64 = 9.313225746154785E-10;
 const P2_31: f64 = 4.656612873077393E-10;
 const P2_33: f64 = 1.164153218269348E-10;
 const P2_40: f64 = 9.094947017729280E-13;
+const P2_41: f64 = 4.547473508864641E-13;
 const P2_43: f64 = 1.136868377216160E-13;
 const P2_55: f64 = 2.775557561562891E-17;
 const P2_6: f64 = 0.015625;
@@ -44,6 +46,7 @@ pub const SYS_GLO: i32 = 4;
 pub const SYS_GAL: i32 = 8;
 pub const SYS_QZS: i32 = 16;
 pub const SYS_CMP: i32 = 32;
+pub const SYS_IRN: i32 = 64;
 
 /// fidelity: getbitg — GLONASS sign-magnitude bits
 pub fn getbitg(buff: &[u8], pos: usize, len: usize) -> f64 {
@@ -336,6 +339,74 @@ fn finish_gpslike_eph(rtcm: &mut Rtcm, mut eph: Eph, week: i32, toc: f64, sqrt_a
     rtcm.ephsat = eph.sat;
     rtcm.ephset = 0;
     2
+}
+
+/// fidelity: decode_type1041 — NavIC/IRNSS LNAV ephemeris
+pub fn decode_type1041(rtcm: &mut Rtcm) -> i32 {
+    let mut eph = Eph::default();
+    let mut i = 24 + 12usize;
+    if i + 482 - 12 > rtcm.len * 8 {
+        return -1;
+    }
+    let prn = getbitu(&rtcm.buff, i, 6) as i32;
+    i += 6;
+    let week = getbitu(&rtcm.buff, i, 10) as i32;
+    i += 10;
+    eph.f0 = getbits(&rtcm.buff, i, 22) as f64 * P2_31;
+    i += 22;
+    eph.f1 = getbits(&rtcm.buff, i, 16) as f64 * P2_43;
+    i += 16;
+    eph.f2 = getbits(&rtcm.buff, i, 8) as f64 * P2_55;
+    i += 8;
+    eph.sva = getbitu(&rtcm.buff, i, 4) as i32;
+    i += 4;
+    let toc = getbitu(&rtcm.buff, i, 16) as f64 * 16.0;
+    i += 16;
+    eph.tgd[0] = getbits(&rtcm.buff, i, 8) as f64 * P2_31;
+    i += 8;
+    eph.deln = getbits(&rtcm.buff, i, 22) as f64 * P2_41 * SC2RAD;
+    i += 22;
+    eph.iode = getbitu(&rtcm.buff, i, 8) as i32;
+    i += 8 + 10;
+    eph.svh = getbitu(&rtcm.buff, i, 2) as i32;
+    i += 2;
+    eph.cuc = getbits(&rtcm.buff, i, 15) as f64 * P2_28;
+    i += 15;
+    eph.cus = getbits(&rtcm.buff, i, 15) as f64 * P2_28;
+    i += 15;
+    eph.cic = getbits(&rtcm.buff, i, 15) as f64 * P2_28;
+    i += 15;
+    eph.cis = getbits(&rtcm.buff, i, 15) as f64 * P2_28;
+    i += 15;
+    eph.crc = getbits(&rtcm.buff, i, 15) as f64 * 0.0625;
+    i += 15;
+    eph.crs = getbits(&rtcm.buff, i, 15) as f64 * 0.0625;
+    i += 15;
+    eph.idot = getbits(&rtcm.buff, i, 14) as f64 * P2_43 * SC2RAD;
+    i += 14;
+    eph.m0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.toes = getbitu(&rtcm.buff, i, 16) as f64 * 16.0;
+    i += 16;
+    eph.e = getbitu(&rtcm.buff, i, 32) as f64 * P2_33;
+    i += 32;
+    let sqrt_a = getbitu(&rtcm.buff, i, 32) as f64 * P2_19;
+    i += 32;
+    eph.omg0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.omg = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.omgd = getbits(&rtcm.buff, i, 22) as f64 * P2_41 * SC2RAD;
+    i += 22;
+    eph.i0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    let sat = crate::msm::satno_of(SYS_IRN, prn);
+    if sat == 0 {
+        return -1;
+    }
+    eph.sat = sat;
+    eph.type_ = 0;
+    eph.iodc = eph.iode;
+    finish_gpslike_eph(rtcm, eph, week, toc, sqrt_a)
 }
 
 /// fidelity: decode_type1044 — QZSS ephemeris

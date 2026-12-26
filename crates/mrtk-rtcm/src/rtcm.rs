@@ -159,6 +159,7 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
         1012 => crate::legacy::decode_type1012(rtcm),
         1019 => crate::ephdec::decode_type1019(rtcm),
         1020 => crate::ephdec::decode_type1020(rtcm),
+        1041 => crate::ephdec::decode_type1041(rtcm),
         1042 | 63 => crate::ephdec::decode_type1042(rtcm),
         1044 => crate::ephdec::decode_type1044(rtcm),
         1045 => crate::ephdec::decode_type1045(rtcm),
