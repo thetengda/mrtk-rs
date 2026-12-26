@@ -6,7 +6,7 @@
 
 use mrtk_core::time::epoch2time;
 use mrtk_opt::conf::loadopts_str;
-use mrtk_post::postpos::postpos;
+use mrtk_post::postpos::postpos_with_solopt;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -42,6 +42,7 @@ fn post(args: &[String]) -> i32 {
     let mut nf: Option<i32> = None;
     let mut navsys: Option<i32> = None;
     let mut elmin: Option<f64> = None;
+    let mut sstat: Option<i32> = None;
     let mut trace_level: i32 = 0;
 
     let mut i = 0;
@@ -128,7 +129,11 @@ fn post(args: &[String]) -> i32 {
                     .unwrap_or(0);
                 i += 1;
             }
-            "-s" | "-d" | "-y" | "-v" => {
+            "-y" => {
+                sstat = args.get(i + 1).and_then(|v| v.parse::<i32>().ok());
+                i += 1;
+            }
+            "-s" | "-d" | "-v" => {
                 i += 1; // accepted but not applied yet; see the comment below
             }
             "-b" | "-c" | "-i" | "-h" | "-t" | "-u" | "-e" | "-a" | "-n" | "-g" | "-ign_chierr" => {
@@ -206,6 +211,10 @@ fn post(args: &[String]) -> i32 {
         return -1;
     }
     let refs: Vec<&str> = infile.iter().map(|s| s.as_str()).collect();
+    let mut solopt = sys.solopt.clone();
+    if let Some(level) = sstat {
+        solopt.sstat = level;
+    }
     let ret = if trace_level > 0 {
         /* fidelity: rnx2rtkp — -x writes `<outfile>.trace`; the CLI owns the
         process-global trace context used by NULL-context library traces. */
@@ -218,12 +227,13 @@ fn post(args: &[String]) -> i32 {
         };
         mrtk_core::trace::traceopen(None, &tracefile);
         mrtk_core::trace::tracelevel(None, trace_level);
-        let r = postpos(
+        let r = postpos_with_solopt(
             ts,
             te,
             tint,
             0.0,
             &popt,
+            &solopt,
             &sys.filopt,
             &refs,
             &outfile,
@@ -233,12 +243,13 @@ fn post(args: &[String]) -> i32 {
         mrtk_core::trace::traceclose(None);
         r
     } else {
-        postpos(
+        postpos_with_solopt(
             ts,
             te,
             tint,
             0.0,
             &popt,
+            &solopt,
             &sys.filopt,
             &refs,
             &outfile,

@@ -3,9 +3,9 @@
 //! Implemented scope: forward processing for single-point, relative-positioning,
 //! precise-product PPP, and the MADOCA SSR PPP path, plus tu-unit period
 //! splitting, %-keyword expansion, RTK backward/combined smoothing, static
-//! solution aggregation, and upstream-style failure semantics for missing
-//! inputs. Not yet aligned: moving-base combined correction, most per-epoch
-//! correction-file update paths, per-unit output-file splitting, and full
+//! solution aggregation, per-unit output-file splitting, and upstream-style
+//! failure semantics for missing inputs. Not yet aligned: moving-base combined
+//! correction, most per-epoch correction-file update paths, and full
 //! postprocessing PPP-RTK/VRS dispatch.
 
 use crate::sol::{outsol, postheader, solhead, Sol};
@@ -1395,6 +1395,55 @@ fn procpos_rtk(
     out
 }
 
+struct PostStatWriter {
+    level: i32,
+    writer: std::io::BufWriter<std::fs::File>,
+}
+
+impl PostStatWriter {
+    fn open(outfile: &str, level: i32) -> Option<Self> {
+        if level <= 0 {
+            return None;
+        }
+        let file = std::fs::File::create(format!("{outfile}.stat")).ok()?;
+        Some(Self {
+            level,
+            writer: std::io::BufWriter::new(file),
+        })
+    }
+
+    /// fidelity: rtkpos outsolstat for the supported PPP engines. State rows
+    /// are emitted for forward and backward passes independently; combined
+    /// processing therefore repeats epochs, exactly as upstream.
+    fn write_ppp(&mut self, ppp: &mrtk_ppp::ppp::Ppp, stat: i32, rr: [f64; 6], pop: &PrcOpt) {
+        let mut text = mrtk_ppp::outstat::ppp_outstat(
+            ppp,
+            ppp.sol_time,
+            stat,
+            rr,
+            pop.dynamics != 0,
+            pop.tropopt,
+            pop.ionoopt,
+        );
+        if self.level > 1 {
+            let iflc = pop.ionoopt == mrtk_ppp::outstat::IONOOPT_IFLC;
+            let nfreq = if iflc {
+                1
+            } else {
+                pop.nf.clamp(1, mrtk_ppp::ppp::NFREQ as i32) as usize
+            };
+            text.push_str(&mrtk_ppp::outstat::ppp_satstat(
+                ppp,
+                ppp.sol_time,
+                nfreq,
+                iflc,
+            ));
+        }
+        use std::io::Write;
+        let _ = self.writer.write_all(text.as_bytes());
+    }
+}
+
 fn ppp_output_meta(
     ppp: &mrtk_ppp::ppp::Ppp,
     obs: &[&mrtk_io::rinex_obs::Obs],
@@ -1470,7 +1519,14 @@ fn ppp_options_from_prcopt(pop: &PrcOpt) -> mrtk_ppp::ppp::PppOptions {
 /// ppp pass — fidelity: procpos for PMODE_PPP-family; precise orbits/clocks per
 /// epoch (pephpos/pephclk on sp3+clk), precise-spp seed (pntpos_ext), continuous
 /// ppp filter. driver pattern ported from crates/mrtk-ppp/examples/pppseries.rs
-fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -> Vec<Sol> {
+fn procpos_ppp(
+    inputs: &Inputs,
+    ts: Gtime,
+    te: Gtime,
+    tint: f64,
+    pop: &PrcOpt,
+    mut statout: Option<&mut PostStatWriter>,
+) -> Vec<Sol> {
     use mrtk_core::coord::CLIGHT;
     use mrtk_nav::peph::Peph;
     use mrtk_ppp::ppp::{ppp_epoch, Ppp};
@@ -1785,6 +1841,7 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
                 and azel for temporal ionospheric process noise. */
                 for ss in &mut ppp.ssat {
                     ss.vs = false;
+                    ss.azel = [0.0; 2];
                     ss.azel_el = 0.0;
                 }
                 for (row, o) in spobs.iter().enumerate() {
@@ -1792,7 +1849,9 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
                         continue;
                     }
                     let ss = &mut ppp.ssat[(o.sat - 1) as usize];
-                    ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
+                    let azel = s.azels.get(row).copied().unwrap_or([0.0; 2]);
+                    ss.azel = azel;
+                    ss.azel_el = azel[1];
                     ss.vs = s.vsat.get(row).copied().unwrap_or(false);
                 }
                 (s.rr, s.xclk)
@@ -1848,6 +1907,9 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
             }
             last_time = Some(time);
             let (qr, stat, ns, age, ratio) = ppp_output_meta(&ppp, &used, q);
+            if let Some(st) = statout.as_deref_mut() {
+                st.write_ppp(&ppp, stat, [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0], pop);
+            }
             out.push(Sol {
                 // fidelity: ppppos preserves the receiver-clock-corrected sol.time
                 // written by the SPP seed rather than replacing it with raw obs time.
@@ -1984,7 +2046,14 @@ fn update_rtcm(
 /// persistent ppp filter, mirroring the realtime rtkpos_ppp driver whose
 /// display parity is proven on the LG290P lane. The precise-products driver
 /// above remains the sp3/clk lane.
-fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -> Vec<Sol> {
+fn procpos_ppp_ssr(
+    inputs: &Inputs,
+    ts: Gtime,
+    te: Gtime,
+    tint: f64,
+    pop: &PrcOpt,
+    mut statout: Option<&mut PostStatWriter>,
+) -> Vec<Sol> {
     use mrtk_ppp::ppp::{ppp_epoch, Ppp};
     use mrtk_spp::{pntpos_ext, SatData};
     let obs = &inputs.obs;
@@ -2223,6 +2292,7 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
                 upstream semantics include it. */
                 for ss in &mut ppp.ssat {
                     ss.vs = false;
+                    ss.azel = [0.0; 2];
                     ss.azel_el = 0.0;
                 }
                 for (row, o) in spobs.iter().enumerate() {
@@ -2230,7 +2300,9 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
                         continue;
                     }
                     let ss = &mut ppp.ssat[(o.sat - 1) as usize];
-                    ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
+                    let azel = s.azels.get(row).copied().unwrap_or([0.0; 2]);
+                    ss.azel = azel;
+                    ss.azel_el = azel[1];
                     ss.vs = s.vsat.get(row).copied().unwrap_or(false);
                 }
                 warm_rr = s.rr;
@@ -2283,6 +2355,9 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
             position—is the next epoch's estpos warm start. */
             warm_rr = rr;
             let (qr, stat, ns, age, ratio) = ppp_output_meta(&ppp, &ppp_obs, q);
+            if let Some(st) = statout.as_deref_mut() {
+                st.write_ppp(&ppp, stat, [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0], pop);
+            }
             out.push(Sol {
                 // fidelity: ppppos preserves the receiver-clock-corrected sol.time
                 // written by the SPP seed rather than replacing it with raw obs time.
@@ -2560,11 +2635,15 @@ pub fn postpos_with_solopt(
             rtk_popt.ru =
                 select_rover_pos(&inputs, infile, input_time, ue, ti, rov, base, popt, fopt);
         }
+        /* fidelity: execses opens outfile.stat before processing the unit.
+        Only the supported PPP engines currently write state records; SPP/RTK
+        status output remains a separate surface gap. */
+        let mut statout = PostStatWriter::open(&unit_out_path, sopt.sstat);
         /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
         RTK mode and must not enter the PPP driver chain */
         let sols = if (6..=8).contains(&popt.mode) {
             if inputs.l6e_file.is_some() || inputs.rtcm_file.is_some() {
-                procpos_ppp_ssr(&inputs, us, ue, ti, popt)
+                procpos_ppp_ssr(&inputs, us, ue, ti, popt, statout.as_mut())
             } else if popt.soltype == 2 {
                 // fidelity: execses combined — independent forward/backward
                 // filters, then combres covariance smoothing in time order.
@@ -2572,11 +2651,11 @@ pub fn postpos_with_solopt(
                 fopt.soltype = 0;
                 let mut bopt = popt.clone();
                 bopt.soltype = 1;
-                let forward = procpos_ppp(&inputs, us, ue, ti, &fopt);
-                let backward = procpos_ppp(&inputs, us, ue, ti, &bopt);
+                let forward = procpos_ppp(&inputs, us, ue, ti, &fopt, statout.as_mut());
+                let backward = procpos_ppp(&inputs, us, ue, ti, &bopt, statout.as_mut());
                 combine_forward_backward(&forward, &backward, popt.mode)
             } else {
-                procpos_ppp(&inputs, us, ue, ti, popt)
+                procpos_ppp(&inputs, us, ue, ti, popt, statout.as_mut())
             }
         } else if popt.mode == 0 {
             procpos_single(obs, nav, us, ue, popt.navsys as u32, seed, popt, ti, true)
