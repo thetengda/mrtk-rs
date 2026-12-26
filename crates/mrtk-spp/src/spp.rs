@@ -254,7 +254,11 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
                 var: 0.0,
                 ok: false,
             };
-            if o.p == 0.0 {
+            // fidelity: upstream satposs scans pseudorange slots only for the
+            // transmission-time geometry. SppObs is a two-slot representation, so
+            // the secondary slot is the farthest this representation can fall back.
+            let pr = if o.p != 0.0 { o.p } else { o.p2 };
+            if pr == 0.0 {
                 return out;
             }
             // fidelity: satposs — ephemeris selection at the EPOCH time (teph),
@@ -269,7 +273,7 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
                 if geph.taun.abs() > 1.0 {
                     return out;
                 }
-                let mut t = o.time.timeadd(-o.p / CLIGHT);
+                let mut t = o.time.timeadd(-pr / CLIGHT);
                 let dt = mrtk_nav::satpos::geph2clk(t, geph);
                 t = t.timeadd(-dt);
                 let (rs, rsv, dts, ddts, var) =
@@ -285,7 +289,7 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
             let Some(eph) = nav.eph_for(o.sat, o.time) else {
                 return out;
             };
-            let mut t = o.time.timeadd(-o.p / CLIGHT);
+            let mut t = o.time.timeadd(-pr / CLIGHT);
             let Some(dt) = mrtk_nav::ephclk::ephclk_with(t, eph) else {
                 return out;
             };
@@ -1454,6 +1458,31 @@ fn pntpos_core(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn satposs_searches_secondary_pseudorange_when_primary_is_absent() {
+        // fidelity: upstream satposs scans all pseudorange slots only to compute
+        // transmission-time satellite geometry; measurement selection still uses
+        // the resolver-selected primary slot. The two-slot SppObs representation
+        // can exactly cover the common L1-missing/L2-present case.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mrtk-io/tests/data/07590920.05n");
+        let nav = mrtk_io::rinex2_nav::read_rinex2_nav(&path).expect("rinex2 nav");
+        let eph = nav.eph.iter().find(|e| e.sat == 1).expect("G01 ephemeris");
+        let obs = SppObs {
+            time: eph.toe,
+            sat: 1,
+            sys: NavSys::Gps,
+            p: 0.0,
+            p2: 21_000_000.0,
+            ..Default::default()
+        };
+        let sd = satposs(&[obs], &nav);
+        assert!(
+            sd[0].ok,
+            "upstream satposs searches any pseudorange for satellite geometry"
+        );
+    }
 
     #[test]
     fn iflc_prange_matches_upstream_galileo_fnnav_tgd_oracle() {

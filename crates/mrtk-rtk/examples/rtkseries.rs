@@ -41,7 +41,6 @@ fn main() {
         // spp for rover initial position
         let spobs: Vec<SppObs> = robs
             .iter()
-            .filter(|o| o.p[0] != 0.0)
             .map(|o| SppObs {
                 time: o.time,
                 sat: o.sat,
@@ -49,7 +48,7 @@ fn main() {
                 p: o.p[0],
                 code: 0,
                 code2: 0,
-                p2: 0.0,
+                p2: o.p[1],
                 snr: o.snr[0],
                 snr2: o.snr[1],
                 freq2_idx: 1,

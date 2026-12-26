@@ -142,7 +142,6 @@ fn main() {
     for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {
         let spobs: Vec<SppObs> = robs
             .iter()
-            .filter(|o| o.p[0] != 0.0)
             .map(|o| SppObs {
                 time: o.time,
                 sat: o.sat,
@@ -150,9 +149,9 @@ fn main() {
                 p: o.p[0],
                 code: 0,
                 code2: 0,
-                p2: 0.0,
+                p2: o.p[1],
                 snr: o.snr[0],
-                snr2: 0.0,
+                snr2: o.snr[1],
                 freq2_idx: 1,
                 l: o.l[0],
                 d: o.d[0],

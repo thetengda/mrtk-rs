@@ -356,11 +356,9 @@ impl RtkSvr {
                     freq2_idx: second,
                     code: d.code[0],
                     code2: d.code[second],
-                    p2: if self.prcopt.nf >= 2 && seed_uses_iflc(&self.prcopt) {
-                        d.p[second]
-                    } else {
-                        0.0
-                    },
+                    // Physical secondary pseudorange; measurement consumption is
+                    // solver-mode gated, while satposs may use it for geometry.
+                    p2: d.p[second],
                     l: d.l[0],
                     d: d.d[0],
                     lli: d.lli[0],

@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## SPP `satposs` secondary-pseudorange geometry fallback（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `satposs`为计算transmission-time satellite geometry会扫描任意可用pseudorange slot；measurement residual仍由`prange`/resolver-selected primary slot独立决定。primary缺失、secondary存在时，卫星几何和最终`ssat.azel`仍可存在，但该卫星不贡献pseudorange measurement。
+- 缺口：Rust `satposs`只用`SppObs.p`计算transmission time，post RTK/SPP adapter还预先丢弃`p[0]==0` rows或按processing mode把physical secondary pseudorange清零，导致SPP seed geometry/`ssat.azel`缺行。realtime adapter同样按IFLC consumption抑制physical `p2`。
+- 实现内容：`satposs`在two-slot `SppObs`表示内用`p`否则`p2`计算transmission time；post conventional RTK/SPP与realtime seed adapter保留primary-missing rows并始终携带physical secondary pseudorange。post RTK conversion提取为`rtk_spp_obs`并有adapter retention test；RTK examples/golden harness同步。
+- red evidence：新增`satposs_searches_secondary_pseudorange_when_primary_is_absent`初次真实失败（`sd[0].ok=false`）；adapter缺口由调用点源码直接定罪，未伪造测试红证据。
+- green evidence：`cargo test -p mrtk-spp --lib satposs_searches_secondary` PASS；`rtk_spp_obs_adapter_tests::primary_missing_secondary_present_row_is_retained_for_geometry` PASS；`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS；`cargo test -p mrtk-post` PASS；`golden_post_status_cli_utest` 15/15 PASS；`cargo test -p mrtk-rtksvr --lib` 22/22 PASS。
+- boundary：`SppObs`仍只表示primary+secondary两个pseudorange slot，不能完整覆盖upstream `NFREQ=5`任意slot扫描；若primary/secondary均缺失但更高slot存在，geometry fallback仍不对等。`pntpos_ext` precise/SSR seed lane由调用方传入precomputed `SatData`，本slice不改变其measurement filtering。
+- 验证：完整workspace 224 suites/832 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## RTK `ssat.sys` epoch initialization and bitmask-comment correction（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `relpos`每个历元先按`satsys(i+1)`初始化全部`rtk->ssat[i].sys`，同时清空`vsat`；upstream bit assignments为GPS=1/SBS=2/GLO=4/GAL=8/QZS=16/CMP=32/IRN=64。`ddres`本身不负责填充`sys`。
 - 缺口：Rust只在`ddres`内部为已配对GPS/QZSS卫星补写`sys`；未被当前lane处理的GLO/GAL槽位仍为0。结构注释还把QZS/CMP bitmask写反，`MAXSAT=105`注释也错误暗示canonical编号不包含Galileo。

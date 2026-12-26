@@ -897,9 +897,6 @@ fn procpos_single(
         if !input_navsys_allows(sys, o.sat, navsys) {
             continue;
         }
-        if o.p[0] == 0.0 {
-            continue;
-        }
         let key = (o.time.sec, (o.time.frac * 1e9) as i64);
         let second = post_spp_second_slot(o, sys, pop.ionoopt == 3, pop.correction, nav);
         epochs.entry(key).or_default().push(SppObs {
@@ -912,9 +909,9 @@ fn procpos_single(
             freq2_idx: second,
             code: unpack_obscode(o.code[0]),
             code2: unpack_obscode(o.code[second]),
-            // fidelity: nf=1 is single-frequency — the second frequency enters the
-            // ionosphere-free combination only when nf >= 2 (upstream prcopt.nf)
-            p2: if pop.nf >= 2 { o.p[second] } else { 0.0 },
+            // Physical secondary pseudorange. The solver consumes it only for ionoopt=IFLC;
+            // satposs may independently use it as geometry fallback exactly like upstream.
+            p2: o.p[second],
             l: o.l[0],
             d: o.d[0],
             lli: o.lli[0],
@@ -1228,6 +1225,30 @@ fn combine_forward_backward(forward: &[Sol], backward: &[Sol], mode: i32) -> Vec
     out
 }
 
+fn rtk_spp_obs(rows: &[&mrtk_io::rinex_obs::Obs]) -> Vec<SppObs> {
+    rows.iter()
+        .filter_map(|o| {
+            satno2sysprn(o.sat).map(|(sys, _)| SppObs {
+                time: o.time,
+                sat: o.sat,
+                sys,
+                p: o.p[0],
+                code: unpack_obscode(o.code[0]),
+                code2: unpack_obscode(o.code[1]),
+                // Physical secondary pseudorange. Measurement use remains solver-mode
+                // gated; satposs may use it only for geometry, like upstream satposs.
+                p2: o.p[1],
+                snr: o.snr[0],
+                snr2: o.snr[1],
+                freq2_idx: 1,
+                l: o.l[0],
+                d: o.d[0],
+                lli: o.lli[0],
+            })
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)] // fidelity-shaped rover/base processing driver
 fn procpos_rtk(
     obs: &[mrtk_io::rinex_obs::Obs],
@@ -1306,28 +1327,6 @@ fn procpos_rtk(
         },
         ..SppOptions::default()
     };
-    let to_sppobs = |rows: &[&mrtk_io::rinex_obs::Obs]| -> Vec<SppObs> {
-        rows.iter()
-            .filter(|o| o.p[0] != 0.0)
-            .filter_map(|o| {
-                satno2sysprn(o.sat).map(|(sys, _)| SppObs {
-                    time: o.time,
-                    sat: o.sat,
-                    sys,
-                    p: o.p[0],
-                    code: unpack_obscode(o.code[0]),
-                    code2: unpack_obscode(o.code[1]),
-                    p2: 0.0,
-                    snr: o.snr[0],
-                    snr2: o.snr[1],
-                    freq2_idx: 1,
-                    l: o.l[0],
-                    d: o.d[0],
-                    lli: o.lli[0],
-                })
-            })
-            .collect()
-    };
     let mut out = Vec::new();
     let mut pairs: Vec<_> = re.values().zip(be.values()).collect();
     // fidelity: execses soltype=backward starts inputobs at the final rover/base
@@ -1336,7 +1335,7 @@ fn procpos_rtk(
         pairs.reverse();
     }
     for (robs, bobs) in pairs {
-        let spobs = to_sppobs(robs);
+        let spobs = rtk_spp_obs(robs);
         let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
             continue;
         };
@@ -1345,7 +1344,7 @@ fn procpos_rtk(
             // fidelity: PMODE_MOVEB — rtkpos estimates the base station by an
             // independent pntpos each epoch, rejects |age| > 0.05 s, and uses the
             // Doppler-estimated base velocity to time-synchronize rb to the rover.
-            let bspobs = to_sppobs(bobs);
+            let bspobs = rtk_spp_obs(bobs);
             let mut bx = [0.0; mrtk_spp::spp::NX];
             let mut bstate = mrtk_spp::spp::SppTdcpState::default();
             let bprev = mrtk_spp::spp::SppPrevSolution::default();
@@ -3287,5 +3286,24 @@ mod tests_reppath {
         assert_eq!(stat, -1);
         assert_eq!(out, "file_%Y.pos");
         assert_eq!(reppath_time("plain.pos", Gtime::default(), "", "").1, 0);
+    }
+}
+
+#[cfg(test)]
+mod rtk_spp_obs_adapter_tests {
+    use super::rtk_spp_obs;
+    use mrtk_io::rinex_obs::Obs;
+
+    #[test]
+    fn primary_missing_secondary_present_row_is_retained_for_geometry() {
+        let mut o = Obs::default();
+        o.sat = 1;
+        o.p[0] = 0.0;
+        o.p[1] = 22_000_000.0;
+        let rows = [&o];
+        let out = rtk_spp_obs(&rows);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].p, 0.0);
+        assert_eq!(out[0].p2, 22_000_000.0);
     }
 }
