@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## SS2 input_rawf frame-oriented file input（12-25——task208落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_SS2)`调用`input_ss2f`；扫描到第4097个非sync字节返回0，然后按SOH/type/len frame整块读取并decode；EOF/短读返回-2。
+- 缺陷：SS2此前只能走byte-level fallback，4096-byte sync-scan边界与upstream file wrapper不一致。
+- 实现内容：新增`input_ss2f`并让shared`input_rawf`对`STRFMT_SS2`使用它；byte-level`input_ss2`不变。
+- oracle/证据：TDD红证据：4097垃圾字节+真实`ss2_20080517.log`时byte fallback第一次直接进入首个frame并返回-1；upstream语义要求第一次扫描耗尽返回0、第二次读取首个frame返回-1。修复后断言通过。
+- 边界：该lane只闭合SS2 file wrapper的scan/block-read控制流；真实corpus首frame本身checksum失败，所以本lane不新增positive ephemeris/observation oracle，既有SS2 corpus oracle仍负责decode内容。其他协议的dedicated`input_*f`仍为byte-level fallback。
+- 验证：`input_rawf_ss2_honors_upstream_sync_scan_limit_and_event` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## BINEX input_rawf frame-oriented file input（12-25——task207落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_BINEX)`调用`input_bnxf`；扫描到第4097个非sync字节返回0，然后按BNX variable-length header整块读frame并decode；EOF/短读返回-2。
 - 缺陷：BINEX此前只能走byte-level fallback，4096-byte sync-scan边界与upstream file wrapper不一致。

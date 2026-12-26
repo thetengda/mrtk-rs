@@ -262,6 +262,44 @@ fn sync_ss2(win: &mut [u8; 3], data: u8) -> bool {
     win[0] == SS2SOH && (win[1] ^ win[2]) == 0xFF
 }
 
+/// fidelity: input_ss2f — frame-oriented file input with upstream's 4096-byte
+/// sync scan limit and block reads. EOF or a short frame read returns -2.
+pub fn input_ss2f<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    if raw.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            let mut win = [raw.buff[0], raw.buff[1], raw.buff[2]];
+            let hit = sync_ss2(&mut win, data[0]);
+            raw.buff[..3].copy_from_slice(&win);
+            if hit {
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    if reader.read_exact(&mut raw.buff[3..4]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 4;
+    raw.len = raw.buff[3] as usize + 6;
+    if raw.len > MAXRAWLEN {
+        raw.nbyte = 0;
+        return -1;
+    }
+    if reader.read_exact(&mut raw.buff[4..raw.len]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 0;
+    decode_ss2(raw)
+}
+
 /// fidelity: input_ss2 — byte-level frame machine
 pub fn input_ss2(raw: &mut Raw, data: u8) -> i32 {
     if raw.nbyte == 0 {

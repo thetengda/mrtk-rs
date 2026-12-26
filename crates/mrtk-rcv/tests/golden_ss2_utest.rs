@@ -127,3 +127,26 @@ fn ss2_corpus_matches_b9bf_oracle() {
     .unwrap();
     assert_eq!(events, oracle);
 }
+
+#[test]
+fn input_rawf_ss2_honors_upstream_sync_scan_limit_and_event() {
+    /* upstream input_ss2f is frame-oriented: the 4097th non-sync byte returns
+    0; the following call resumes scanning and decodes the next valid frame. */
+    let valid = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/ss2_20080517.log"
+    ))
+    .unwrap();
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_SS2, &mut cur),
+        0
+    );
+    assert_ne!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_SS2, &mut cur),
+        0
+    );
+}

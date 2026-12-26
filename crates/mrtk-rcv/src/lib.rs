@@ -54,6 +54,7 @@ pub fn input_rawf<R: std::io::Read>(raw: &mut sbf::Raw, format: i32, reader: &mu
     match format {
         STRFMT_UBX => return ubx::input_ubxf(raw, reader),
         STRFMT_BINEX => return binex::input_bnxf(raw, reader),
+        STRFMT_SS2 => return ss2::input_ss2f(raw, reader),
         _ => {}
     }
     // simplified: formats without a dedicated file wrapper use the byte-level
