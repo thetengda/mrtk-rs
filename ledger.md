@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## PMODE_FIXED/rovpos与valpos upstream不拒绝quirk（12-25——task245落地）
+- upstream 语义/基线：`develop @ b9bf8206` `udpos`对`PMODE_FIXED`在任何初始/传播分支前返回，只用`prcopt.ru`以`1e-8`方差初始化3个position states；`execses`对fixed mode调用`antpos(rcvno=1)`，支持`POSOPT_POS/SINGLE/FILE/RINEX` rover position。`valpos`是upstream quirk/疑似bug：它只记录large post-fit residual，`stat`恒为1，从不拒绝该epoch。
+- 缺口：Rust fixed mode仍按kinematic/no-dynamics分支从SPP seed重播位置；`rovpos`完全未接线；Rust `valpos`额外做全协方差chi-square拒绝，导致fixed/低高度角end epochs被非upstream地丢弃。
+- 实现内容：`RtkOptions`增加`ru`并按upstream fixed分支逐epoch pin住；postpos按`rovpos`选择explicit/average-SPP/station-file/RINEX rover position；`avepos`泛化到rcv1/rcv2；`valpos`改为upstream不拒绝语义。
+- 证据：直接upstream C oracle（RINEX2 rover/base/nav、PMODE_FIXED、explicit rb）四条lane均120 rows：rovpos POS首行`35.160875039 139.613837253 70.1535/Q2/ns7/ratio1.2`；rovpos SINGLE首行`35.160875726 139.613835483 70.6039/Q2/ns7/ratio1.1`；rovpos RINEX与FILE与POS首行一致。TDD红证据：fixed POS原输出是kinematic首行`70.2724/ns7/ratio24.9`；rovpos SINGLE原status=-1。修正`valpos`前SINGLE lane在00:57后缺5 rows，修正后三组oracle全通过。
+- 边界：RINEX antenna delta/hgt仍未加入rcv位置；`rovpos=POSOPT_RTCM`、moving-base和完整`sta_t`未闭合。fixed oracle只覆盖GPS/RINEX2/default dynamics off；dynamics-on fixed interaction虽按upstream结构跳过初始化/传播但无数值oracle。
+- 验证：`cargo test -p mrtk-rtk` PASS；`cargo test -p mrtk-post` PASS（含3条fixed-mode oracle regression）；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## postpos header逐unit input-file expanded list（12-25——task244落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos`在单位循环内对每个输入pattern执行`reppaths`，把得到的`ifile`数组传给`execses/outheader`；因此`sol` header的`inp file`行是该unit time-keyword-expanded输入路径，包括不存在但属于session枚举的文件；shell wildcard仍保持字面pattern，不展开成具体文件。
 - 缺口：Rust output header直接打印调用方原始`infile`字符串，time-keyed input暴露`%Y`等未展开pattern，也不列出跨session枚举出的缺失input path。

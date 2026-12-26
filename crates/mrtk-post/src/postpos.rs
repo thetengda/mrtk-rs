@@ -766,15 +766,20 @@ fn procpos_single(
     out
 }
 
-fn ave_base_pos(
+fn ave_receiver_pos(
     inputs: &Inputs,
+    rcv: u8,
     ts: Gtime,
     te: Gtime,
     tint: f64,
     popt: &PrcOpt,
 ) -> Option<[f64; 3]> {
-    let base_obs: Vec<mrtk_io::rinex_obs::Obs> =
-        inputs.obs.iter().filter(|o| o.rcv == 2).copied().collect();
+    let base_obs: Vec<mrtk_io::rinex_obs::Obs> = inputs
+        .obs
+        .iter()
+        .filter(|o| o.rcv == rcv)
+        .copied()
+        .collect();
     if base_obs.is_empty() {
         return None;
     }
@@ -831,7 +836,7 @@ fn select_base_pos(
         return popt.rb;
     }
     if popt.refpos == 1 {
-        return ave_base_pos(inputs, input_time, input_end, tint, popt).unwrap_or([0.0; 3]);
+        return ave_receiver_pos(inputs, 2, input_time, input_end, tint, popt).unwrap_or([0.0; 3]);
     }
     if popt.refpos != 2 && popt.refpos != 3 {
         return [0.0; 3];
@@ -862,6 +867,52 @@ fn select_base_pos(
         return getstapos(Path::new(&fopt.stapos), &station_name).unwrap_or([0.0; 3]);
     }
     bpos
+}
+
+fn select_rover_pos(
+    inputs: &Inputs,
+    infile: &[&str],
+    input_time: Gtime,
+    input_end: Gtime,
+    tint: f64,
+    rov: &str,
+    base: &str,
+    popt: &PrcOpt,
+    fopt: &FilOpt,
+) -> [f64; 3] {
+    if popt.rovpos == 0 {
+        return popt.ru;
+    }
+    if popt.rovpos == 1 {
+        return ave_receiver_pos(inputs, 1, input_time, input_end, tint, popt).unwrap_or([0.0; 3]);
+    }
+    if popt.rovpos != 2 && popt.rovpos != 3 {
+        return [0.0; 3];
+    }
+    /* POSOPT_RINEX/FILE: the rover station is the first observation input
+    (rcv1 in upstream stas). antenna delta/hgt handling remains unported. */
+    let mut rpos = [0.0f64; 3];
+    let mut station_name = String::new();
+    'outer: for f in infile {
+        let p = reppath_time(f, input_time, rov, base).0;
+        for pp in mrtk_io::ionex::expand_path(&p) {
+            if !matches!(detect_rinex(&pp), RnxKind::Obs) {
+                continue;
+            }
+            if let Some(rp) = read_approx_pos(&pp) {
+                rpos = rp;
+                station_name = read_marker_name(&pp).unwrap_or_default();
+                break 'outer;
+            }
+        }
+    }
+    if popt.rovpos == 2 {
+        if fopt.stapos.is_empty() || station_name.is_empty() {
+            return [0.0; 3];
+        }
+        return getstapos(Path::new(&fopt.stapos), &station_name).unwrap_or([0.0; 3]);
+    }
+    rpos
 }
 
 /// relative positioning pass — fidelity: procpos for PMODE_DGPS/KINEMA-family;
@@ -1012,6 +1063,7 @@ fn procpos_rtk(
         bdsmodear: pop.bdsmodear,
         minfixsats: pop.minfixsats,
         mode: pop.mode,
+        ru: pop.ru,
         alphaar: 6,
         dynamics: pop.dynamics != 0,
         armaxdelsat: 0,
@@ -2133,6 +2185,11 @@ pub fn postpos_with_solopt(
         } else {
             None
         };
+        let mut rtk_popt = popt.clone();
+        if popt.mode == 5 {
+            rtk_popt.ru =
+                select_rover_pos(&inputs, infile, input_time, ue, ti, rov, base, popt, fopt);
+        }
         /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
         RTK mode and must not enter the PPP driver chain */
         let sols = if (6..=8).contains(&popt.mode) {
@@ -2156,15 +2213,15 @@ pub fn postpos_with_solopt(
         } else {
             let bpos = unit_base_pos.unwrap_or_default();
             if popt.soltype == 2 {
-                let mut fopt = popt.clone();
+                let mut fopt = rtk_popt.clone();
                 fopt.soltype = 0;
-                let mut bopt = popt.clone();
+                let mut bopt = rtk_popt.clone();
                 bopt.soltype = 1;
                 let forward = procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &fopt, ti);
                 let backward = procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &bopt, ti);
                 combine_forward_backward(&forward, &backward, popt.mode)
             } else {
-                procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, popt, ti)
+                procpos_rtk(obs, nav, us, ue, popt.navsys as u32, bpos, &rtk_popt, ti)
             }
         };
         if tu > 0.0 && sols.is_empty() {

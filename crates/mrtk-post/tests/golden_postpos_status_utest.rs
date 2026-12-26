@@ -2,7 +2,7 @@
 //! (units without data are errors), %-keyword path expansion for rover/base.
 
 use mrtk_core::time::epoch2time;
-use mrtk_opt::types::PrcOpt;
+use mrtk_opt::types::{FilOpt, PrcOpt};
 use mrtk_post::postpos::{postpos, postpos_with_solopt};
 use std::path::Path;
 
@@ -649,6 +649,149 @@ fn postpos_first_empty_unit_still_appends_later_rows_without_header() {
         rows.first().copied(),
         Some("2005/04/02 00:00:00.000   35.160868346  139.613825769    83.8246   5   7   5.8171   4.4367  12.7659   1.7120  -5.1463  -3.1490   0.00    0.0")
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn postpos_fixed_mode_pins_explicit_rover_position() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_fixed_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rov = format!("{}/07590920.05o", src.display());
+    let base = format!("{}/30400920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = dir.join("fixed.pos");
+    let mut popt = PrcOpt::default();
+    popt.mode = 5; // PMODE_FIXED
+    popt.navsys = 0x01;
+    popt.rovpos = 0; // POSOPT_POS — explicit ECEF ru
+    popt.refpos = 0; // POSOPT_POS — explicit ECEF rb
+    popt.ru = [-3976219.5082, 3382372.5671, 3652512.9849];
+    popt.rb = [-3978242.4348, 3382841.1715, 3649902.7667];
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[rov.as_str(), base.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains(
+        "% ref pos   : 35.132066140  139.624302130    75.8027
+"
+    ));
+    let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("2005/")).collect();
+    assert_eq!(rows.len(), 120);
+    assert_eq!(
+        rows[0],
+        "2005/04/02 00:00:00.000   35.160875039  139.613837253    70.1535   2   7   0.0001   0.0001   0.0001   0.0000  -0.0000  -0.0000   0.00    1.2"
+    );
+    assert!(
+        rows.iter()
+            .all(|l| l.split_whitespace().skip(2).take(3).collect::<Vec<_>>()
+                == rows[0]
+                    .split_whitespace()
+                    .skip(2)
+                    .take(3)
+                    .collect::<Vec<_>>()),
+        "upstream fixed mode keeps the rover position pinned at the explicit position"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn postpos_fixed_mode_rovpos_single_averages_rover_spp_position() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_fixedave_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rov = format!("{}/07590920.05o", src.display());
+    let base = format!("{}/30400920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = dir.join("fixedave.pos");
+    let mut popt = PrcOpt::default();
+    popt.mode = 5;
+    popt.navsys = 0x01;
+    popt.rovpos = 1; // POSOPT_SINGLE — upstream avepos over rover observations
+    popt.refpos = 0;
+    popt.rb = [-3978242.4348, 3382841.1715, 3649902.7667];
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[rov.as_str(), base.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&out).unwrap();
+    let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("2005/")).collect();
+    assert_eq!(rows.len(), 120);
+    assert_eq!(
+        rows[0],
+        "2005/04/02 00:00:00.000   35.160875726  139.613835483    70.6039   2   7   0.0001   0.0001   0.0001   0.0000  -0.0000  -0.0000   0.00    1.1"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn postpos_fixed_mode_rovpos_rinex_and_file_match_upstream_oracle() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_fixedsrc_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rov = format!("{}/07590920.05o", src.display());
+    let base = format!("{}/30400920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let stapos = dir.join("stations.pos");
+    std::fs::write(
+        &stapos,
+        "35.160875038803 139.613837252781 70.153460297734 0759
+",
+    )
+    .unwrap();
+    for (rovpos, name) in [(3, "rinex"), (2, "file")] {
+        let out = dir.join(format!("fixed_{name}.pos"));
+        let mut popt = PrcOpt::default();
+        popt.mode = 5;
+        popt.navsys = 0x01;
+        popt.rovpos = rovpos;
+        popt.refpos = 0;
+        popt.rb = [-3978242.4348, 3382841.1715, 3649902.7667];
+        let fopt = FilOpt {
+            stapos: stapos.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let stat = postpos(
+            Default::default(),
+            Default::default(),
+            0.0,
+            0.0,
+            &popt,
+            &fopt,
+            &[rov.as_str(), base.as_str(), nav.as_str()],
+            out.to_str().unwrap(),
+            "",
+            "",
+        );
+        assert_eq!(stat, 0, "{name}");
+        let text = std::fs::read_to_string(&out).unwrap();
+        let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("2005/")).collect();
+        assert_eq!(rows.len(), 120, "{name}");
+        assert_eq!(
+            rows[0],
+            "2005/04/02 00:00:00.000   35.160875039  139.613837253    70.1535   2   7   0.0001   0.0001   0.0001   0.0000  -0.0000  -0.0000   0.00    1.2",
+            "{name}"
+        );
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -150,6 +150,10 @@ pub struct RtkOptions {
     /// fidelity: prcopt.mode — static mode keeps the position state fixed after
     /// first initialization instead of re-seeding it every epoch (udpos).
     pub mode: i32,
+    /// fidelity: prcopt.ru — fixed-mode rover antenna position (ECEF m). PMODE_FIXED
+    /// reinitializes the three position states to this position with 1e-8 variance
+    /// every epoch before any other udpos branch.
+    pub ru: [f64; 3],
     /// fidelity: prcopt.dynamics — kinematic-with-dynamics propagates position
     /// states (init once, process noise); without dynamics upstream re-seeds the
     /// position from the per-epoch single solution EVERY epoch (mrtk_rtkpos.c:578)
@@ -192,6 +196,7 @@ impl Default for RtkOptions {
             bdsmodear: 0,
             minfixsats: 0,
             mode: 0,
+            ru: [0.0; 3],
             dynamics: false,
             fixhold: false,
             elmaskhold: 0.0,
@@ -1657,7 +1662,7 @@ pub fn process_epoch(
     // information (posvar pinned at 300-600 m² for 39 minutes, AR blocked by the
     // posvar gate, 12-27)
     // fidelity: upstream udpos full mechanics (mrtk_rtkpos.c:545-660)
-    if rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0 {
+    if rtk.opt.mode != 5 && rtk.x[0] == 0.0 && rtk.x[1] == 0.0 && rtk.x[2] == 0.0 {
         for k in 0..3 {
             initx(&mut rtk.x, &mut rtk.p, spp_rr[k], VAR_POS, k);
         }
@@ -1675,7 +1680,13 @@ pub fn process_epoch(
             }
         }
     }
-    if rtk.opt.mode == 3 {
+    if rtk.opt.mode == 5 {
+        // fidelity: udpos fixed mode — upstream returns before all other position
+        // temporal-update branches after pinning x/P to the explicit rover position.
+        for k in 0..3 {
+            initx(&mut rtk.x, &mut rtk.p, rtk.opt.ru[k], 1e-8, k);
+        }
+    } else if rtk.opt.mode == 3 {
         // fidelity: udpos static mode — after first initialization the position
         // state is neither re-seeded nor propagated, so measurements accumulate
         // covariance information across epochs.
@@ -2092,23 +2103,10 @@ pub fn process_epoch(
 }
 
 /// fidelity: valpos — chi-square validation of residuals
-fn valpos(v: &[f64], r: &[f64], nv: usize, thres: f64) -> bool {
-    if nv == 0 {
-        return false;
-    }
-    let mut rm = Mat::from_col_major(nv, nv, r.to_vec());
-    if mrtk_core::linalg::matinv(&mut rm).is_err() {
-        return false;
-    }
-    let mut chi = 0.0;
-    for i in 0..nv {
-        let mut acc = 0.0;
-        for j in 0..nv {
-            acc += rm.get(i, j) * v[j];
-        }
-        chi += v[i] * acc;
-    }
-    chi / nv as f64 <= thres * thres
+fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
+    // fidelity: upstream valpos never rejects — it logs any large post-fit
+    // residual but unconditionally returns stat=1 (mrtk_rtkpos.c:1993-2014).
+    true
 }
 
 #[cfg(test)]
