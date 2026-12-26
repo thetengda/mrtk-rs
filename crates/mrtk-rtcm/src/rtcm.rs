@@ -5,6 +5,7 @@ use crate::frame::crc24q;
 use crate::frame::{getbitu, setbitu};
 use crate::lclcorr::LclBlock;
 use crate::msm::{sigplan_default, Obs, SigPlan};
+use crate::ssr::Ssr;
 use mrtk_core::time::Gtime;
 use mrtk_nav::eph::{Eph, Geph};
 
@@ -23,6 +24,8 @@ pub struct Rtcm {
     /// iono/trop corrections; lazily allocated on the first 2001-2016 message
     pub lclblk: Option<Box<LclBlock>>,
     pub obs: Obs,
+    /// fidelity: rtcm->ssr — output SSR correction store indexed sat-1
+    pub ssr: Vec<Ssr>,
     pub sigplan: SigPlan,
     pub staid: i32,
     pub staid_recv: i32,
@@ -69,6 +72,7 @@ impl Default for Rtcm {
             time: Gtime::default(),
             nbit: 0,
             obs: Obs::default(),
+            ssr: (0..231).map(|_| Ssr::default()).collect(),
             sigplan: sigplan_default(),
             staid: 0,
             staid_recv: 0,
@@ -185,6 +189,18 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
         1007 => crate::ephdec::decode_type1007(rtcm),
         1008 => crate::ephdec::decode_type1008(rtcm),
         1033 => crate::ephdec::decode_type1033(rtcm),
+        1057 => crate::ssr::decode_ssr1(rtcm, SYS_GPS),
+        1058 => crate::ssr::decode_ssr2(rtcm, SYS_GPS),
+        1063 => crate::ssr::decode_ssr1(rtcm, SYS_GLO),
+        1064 => crate::ssr::decode_ssr2(rtcm, SYS_GLO),
+        1240 => crate::ssr::decode_ssr1(rtcm, SYS_GAL),
+        1241 => crate::ssr::decode_ssr2(rtcm, SYS_GAL),
+        1246 => crate::ssr::decode_ssr1(rtcm, SYS_QZS),
+        1247 => crate::ssr::decode_ssr2(rtcm, SYS_QZS),
+        1252 => crate::ssr::decode_ssr1(rtcm, SYS_SBS),
+        1253 => crate::ssr::decode_ssr2(rtcm, SYS_SBS),
+        1258 => crate::ssr::decode_ssr1(rtcm, SYS_CMP),
+        1259 => crate::ssr::decode_ssr2(rtcm, SYS_CMP),
         1074 => decode_msm4(rtcm, SYS_GPS),
         1075 => decode_msm5(rtcm, SYS_GPS),
         1076 => decode_msm6(rtcm, SYS_GPS),

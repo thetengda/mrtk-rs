@@ -18,3 +18,4 @@ pub mod rtcm;
 pub mod c2r;
 pub mod ephdec;
 pub mod rtcm2;
+pub mod ssr;

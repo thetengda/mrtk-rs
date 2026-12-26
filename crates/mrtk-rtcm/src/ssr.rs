@@ -1,0 +1,264 @@
+//! fidelity: mrtk_rtcm3.c RTCM SSR correction decoders and rtcm_t.ssr storage.
+//! This slice covers SSR1 orbit and SSR2 clock messages; combined/bias/URA/HR
+//! clock families are intentionally not claimed yet.
+
+use crate::frame::getbitu;
+use crate::msm::{adjday_glot, adjweek, getbits, satno_of};
+use crate::rtcm::Rtcm;
+use mrtk_core::time::Gtime;
+
+pub const MAXCODE: usize = 70;
+pub const SSR_VENDOR_RTCM: i32 = 1;
+const SSRUDINT: [f64; 16] = [
+    1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 240.0, 300.0, 600.0, 900.0, 1800.0, 3600.0,
+    7200.0, 10800.0,
+];
+
+/// fidelity: upstream ssr_t storage layout
+pub struct Ssr {
+    pub t0: [Gtime; 6],
+    pub udi: [f64; 6],
+    pub iod: [i32; 6],
+    pub iode: i32,
+    pub iodcrc: i32,
+    pub ura: i32,
+    pub refd: i32,
+    pub deph: [f64; 3],
+    pub ddeph: [f64; 3],
+    pub dclk: [f64; 3],
+    pub hrclk: f64,
+    pub cbias: [f32; MAXCODE],
+    pub pbias: [f64; MAXCODE],
+    pub stdpb: [f32; MAXCODE],
+    pub vcbias: [i32; MAXCODE],
+    pub vpbias: [i32; MAXCODE],
+    pub discnt: [i32; MAXCODE],
+    pub yaw_ang: f64,
+    pub yaw_rate: f64,
+    pub update: u8,
+    pub vendor: i32,
+}
+
+impl Default for Ssr {
+    fn default() -> Self {
+        Self {
+            t0: [Gtime::default(); 6],
+            udi: [0.0; 6],
+            iod: [0; 6],
+            iode: 0,
+            iodcrc: 0,
+            ura: 0,
+            refd: 0,
+            deph: [0.0; 3],
+            ddeph: [0.0; 3],
+            dclk: [0.0; 3],
+            hrclk: 0.0,
+            cbias: [0.0; MAXCODE],
+            pbias: [0.0; MAXCODE],
+            stdpb: [0.0; MAXCODE],
+            vcbias: [0; MAXCODE],
+            vpbias: [0; MAXCODE],
+            discnt: [0; MAXCODE],
+            yaw_ang: 0.0,
+            yaw_rate: 0.0,
+            update: 0,
+            vendor: 0,
+        }
+    }
+}
+
+fn decode_ssr_epoch(rtcm: &mut Rtcm, sys: i32) -> usize {
+    let mut i = 24 + 12;
+    if sys == crate::ephdec::SYS_GLO {
+        let tod = getbitu(&rtcm.buff, i, 17) as f64;
+        adjday_glot(rtcm, tod);
+    } else {
+        let tow = getbitu(&rtcm.buff, i, 20) as f64;
+        adjweek(rtcm, tow);
+    }
+    i += if sys == crate::ephdec::SYS_GLO {
+        17
+    } else {
+        20
+    };
+    i
+}
+
+/// fidelity: decode_ssr1_head for RTCM SSR subtype 0
+fn decode_ssr1_head(rtcm: &mut Rtcm, sys: i32) -> Option<(usize, i32, i32, f64, i32, i32)> {
+    let base = 24 + 12;
+    let ns = if sys == crate::ephdec::SYS_QZS { 4 } else { 6 };
+    let need = if sys == crate::ephdec::SYS_GLO {
+        53
+    } else {
+        50 + ns
+    };
+    if base + need > rtcm.len * 8 {
+        return None;
+    }
+    let mut i = decode_ssr_epoch(rtcm, sys);
+    let udi = getbitu(&rtcm.buff, i, 4) as usize;
+    i += 4;
+    let sync = getbitu(&rtcm.buff, i, 1) as i32;
+    i += 1;
+    let refd = getbitu(&rtcm.buff, i, 1) as i32;
+    i += 1;
+    let iod = getbitu(&rtcm.buff, i, 4) as i32;
+    i += 4 + 16 + 4;
+    let nsat = getbitu(&rtcm.buff, i, ns) as i32;
+    i += ns;
+    Some((i, sync, iod, SSRUDINT[udi], refd, nsat))
+}
+
+/// fidelity: decode_ssr2_head for RTCM SSR subtype 0
+fn decode_ssr2_head(rtcm: &mut Rtcm, sys: i32) -> Option<(usize, i32, i32, f64, i32)> {
+    let base = 24 + 12;
+    let ns = if sys == crate::ephdec::SYS_QZS { 4 } else { 6 };
+    let need = if sys == crate::ephdec::SYS_GLO {
+        52
+    } else {
+        49 + ns
+    };
+    if base + need > rtcm.len * 8 {
+        return None;
+    }
+    let mut i = decode_ssr_epoch(rtcm, sys);
+    let udi = getbitu(&rtcm.buff, i, 4) as usize;
+    i += 4;
+    let sync = getbitu(&rtcm.buff, i, 1) as i32;
+    i += 1;
+    let iod = getbitu(&rtcm.buff, i, 4) as i32;
+    i += 4 + 16 + 4;
+    let nsat = getbitu(&rtcm.buff, i, ns) as i32;
+    i += ns;
+    Some((i, sync, iod, SSRUDINT[udi], nsat))
+}
+
+fn ssr1_layout(sys: i32) -> Option<(usize, usize, usize, i32)> {
+    use crate::ephdec::*;
+    match sys {
+        SYS_GPS => Some((6, 8, 0, 0)),
+        SYS_GLO => Some((5, 8, 0, 0)),
+        SYS_GAL => Some((6, 10, 0, 0)),
+        SYS_QZS => Some((4, 8, 0, 192)),
+        SYS_CMP => Some((6, 10, 24, 1)),
+        SYS_SBS => Some((6, 9, 24, 120)),
+        _ => None,
+    }
+}
+
+fn ssr2_layout(sys: i32) -> Option<(usize, i32)> {
+    use crate::ephdec::*;
+    match sys {
+        SYS_GPS => Some((6, 0)),
+        SYS_GLO => Some((5, 0)),
+        SYS_GAL => Some((6, 0)),
+        SYS_QZS => Some((4, 192)),
+        SYS_CMP => Some((6, 1)),
+        SYS_SBS => Some((6, 120)),
+        _ => None,
+    }
+}
+
+/// fidelity: decode_ssr1 — RTCM SSR orbit corrections
+pub fn decode_ssr1(rtcm: &mut Rtcm, sys: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, refd, nsat)) = decode_ssr1_head(rtcm, sys) else {
+        return -1;
+    };
+    let Some((np, ni, nj, offp)) = ssr1_layout(sys) else {
+        return if sync != 0 { 0 } else { 10 };
+    };
+    for _ in 0..nsat {
+        if i + 121 + np + ni + nj > rtcm.len * 8 {
+            break;
+        }
+        let prn = getbitu(&rtcm.buff, i, np) as i32 + offp;
+        i += np;
+        let mut iode = getbitu(&rtcm.buff, i, ni) as i32;
+        i += ni;
+        if sys == crate::ephdec::SYS_CMP {
+            iode *= 8;
+        }
+        let iodcrc = if nj != 0 {
+            let v = getbitu(&rtcm.buff, i, nj) as i32;
+            i += nj;
+            v
+        } else {
+            0
+        };
+        let mut deph = [0.0; 3];
+        let mut ddeph = [0.0; 3];
+        deph[0] = getbits(&rtcm.buff, i, 22) as f64 * 1E-4;
+        i += 22;
+        deph[1] = getbits(&rtcm.buff, i, 20) as f64 * 4E-4;
+        i += 20;
+        deph[2] = getbits(&rtcm.buff, i, 20) as f64 * 4E-4;
+        i += 20;
+        ddeph[0] = getbits(&rtcm.buff, i, 21) as f64 * 1E-6;
+        i += 21;
+        ddeph[1] = getbits(&rtcm.buff, i, 19) as f64 * 4E-6;
+        i += 19;
+        ddeph[2] = getbits(&rtcm.buff, i, 19) as f64 * 4E-6;
+        i += 19;
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let ssr = &mut rtcm.ssr[(sat - 1) as usize];
+        ssr.vendor = SSR_VENDOR_RTCM;
+        ssr.t0[0] = rtcm.time;
+        ssr.udi[0] = udint;
+        ssr.iod[0] = iod;
+        ssr.iode = iode;
+        ssr.iodcrc = iodcrc;
+        ssr.refd = refd;
+        ssr.deph = deph;
+        ssr.ddeph = ddeph;
+        ssr.update = 1;
+    }
+    if sync != 0 {
+        0
+    } else {
+        10
+    }
+}
+
+/// fidelity: decode_ssr2 — RTCM SSR clock corrections
+pub fn decode_ssr2(rtcm: &mut Rtcm, sys: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr2_head(rtcm, sys) else {
+        return -1;
+    };
+    let Some((np, offp)) = ssr2_layout(sys) else {
+        return if sync != 0 { 0 } else { 10 };
+    };
+    for _ in 0..nsat {
+        if i + 70 + np > rtcm.len * 8 {
+            break;
+        }
+        let prn = getbitu(&rtcm.buff, i, np) as i32 + offp;
+        i += np;
+        let mut dclk = [0.0; 3];
+        dclk[0] = getbits(&rtcm.buff, i, 22) as f64 * 1E-4;
+        i += 22;
+        dclk[1] = getbits(&rtcm.buff, i, 21) as f64 * 1E-6;
+        i += 21;
+        dclk[2] = getbits(&rtcm.buff, i, 27) as f64 * 2E-8;
+        i += 27;
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let ssr = &mut rtcm.ssr[(sat - 1) as usize];
+        ssr.vendor = SSR_VENDOR_RTCM;
+        ssr.t0[1] = rtcm.time;
+        ssr.udi[1] = udint;
+        ssr.iod[1] = iod;
+        ssr.dclk = dclk;
+        ssr.update = 1;
+    }
+    if sync != 0 {
+        0
+    } else {
+        10
+    }
+}

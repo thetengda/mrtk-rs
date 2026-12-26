@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTCM SSR1/2 orbit+clock correction decode（12-25——task224落地）
+- upstream 语义/基线：`develop @ b9bf8206` `decode_ssr1/decode_ssr2`处理GPS 1057/1058、GLO 1063/1064、GAL 1240/1241、QZS 1246/1247、SBAS 1252/1253、BDS 1258/1259；解码结果写入`rtcm->ssr[sat-1]`，非sync末尾返回ret10。
+- 缺口：Rust RTCM之前完全没有SSR correction存储与decode dispatch，RTCM SSR orbit/clock帧被静默丢弃。
+- 实现内容：新增upstream-layout`Ssr`存储并挂到`Rtcm.ssr`；移植SSR epoch/week或GLONASS day rollover、header、per-system PRN width/offset、IODE/IODCRC、orbit/clock bit scales、invalid-sat skip、sync/ret10语义；接入12个RTCM3 message type。
+- 证据：TDD红证据为compile error E0609（`Rtcm`无`ssr`字段）；上游C encoder→decoder oracle生成12帧（六系统orbit+clock），Rust decode后ret、sat、epoch、UDI/IOD/refd、deph/ddeph/dclk、vendor与oracle一致。
+- upstream不一致/疑似缺陷：BDS type1258 oracle中上游encoder写入iode=5，但上游decoder按规范 lane 将读取值乘8，得到iode=40；本仓按decoder原文镜像并在测试中锁定该witness，不擅自修正encoder/decoder不对称。SSR1/2 upstream frame由合成encoder生成，尚非真实SSR服务流。
+- 边界：SSR3 combined bias、SSR4 code bias、SSR5 URA、SSR6 high-rate clock、SSR7 phase bias及4076 IGS SSR subtype仍未实现；SSR correction尚未接入positioning consumption，存储面不等于定位消费闭合。type1029文本和nmsg计数器也仍缺。
+- 验证：`cargo test -p mrtk-rtcm` PASS（含12-frame SSR oracle）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## RTCM2/3 file-input wrappers（12-25——task223落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rtcm2f/input_rtcm3f`逐字节泵输入，任一nonzero decode event立即返回；每4096 bytes无event返回0；EOF返回-2。
 - 缺口：Rust只暴露byte输入`input_rtcm2/input_rtcm3`，没有upstream file-input parity surface。

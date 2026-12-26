@@ -631,7 +631,7 @@ pub fn decode_msm_head(rtcm: &mut Rtcm, sys: i32) -> Option<(MsmH, i32, i32, usi
 
 /// fidelity: adjday_glot — daily rollover of GLONASS time. Current simplification:
 /// it uses the same week machinery pending broader GLONASS lanes
-fn adjday_glot(rtcm: &mut Rtcm, mut tod: f64) {
+pub fn adjday_glot(rtcm: &mut Rtcm, mut tod: f64) {
     if rtcm.time.sec == 0 {
         // upstream falls back to cpu time; realtime input seeds NAV-TIME here
     }
