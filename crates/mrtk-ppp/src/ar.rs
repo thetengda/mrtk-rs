@@ -3,7 +3,7 @@
 //! Three-step ILS cascade: extra wide-lane (nf>=3 only), wide-lane (L1-L2 rounding),
 //! narrow-lane (full LAMBDA search with ratio test and partial-AR exclusion). Fixed
 //! integers enter the filter as pseudo-measurement constraints with CONST_AMB variance.
-use crate::ppp::{filter_update, ib, Ppp, NX};
+use crate::ppp::{filter_update, ib, Ppp};
 use mrtk_core::coord::CLIGHT;
 use mrtk_io::rinex_obs::Obs;
 use mrtk_nav::satpos::NavSys;
@@ -169,6 +169,7 @@ fn search_amb_wl(
     nn: &mut [f64],
     d: &mut [f64],
 ) -> usize {
+    let nx = x.len();
     let mut na = 0usize;
     for i in 0..ns {
         if sat1[i] <= 0 || sat2[i] <= 0 {
@@ -201,10 +202,10 @@ fn search_amb_wl(
         let b = (x[j1] / lam[0] - x[j2] / lam[1]) - (x[k1] / lam[0] - x[k2] / lam[1]);
         let n = b.round();
         let frac = (n - b).abs();
-        let mut var = p[j1 + j1 * NX] / sqr(lam[0]) + p[j2 + j2 * NX] / sqr(lam[1])
-            - 2.0 * p[j1 + j2 * NX] / (lam[0] * lam[1]);
-        var += p[k1 + k1 * NX] / sqr(lam[0]) + p[k2 + k2 * NX] / sqr(lam[1])
-            - 2.0 * p[k1 + k2 * NX] / (lam[0] * lam[1]);
+        let mut var = p[j1 + j1 * nx] / sqr(lam[0]) + p[j2 + j2 * nx] / sqr(lam[1])
+            - 2.0 * p[j1 + j2 * nx] / (lam[0] * lam[1]);
+        var += p[k1 + k1 * nx] / sqr(lam[0]) + p[k2 + k2 * nx] / sqr(lam[1])
+            - 2.0 * p[k1 + k2 * nx] / (lam[0] * lam[1]);
         if var.sqrt() > MAX_STD_WL_FIX || frac > MAX_FRAC_WL_FIX {
             if std::env::var("PPP_AR_DEBUG").is_ok() {
                 eprintln!(
@@ -222,10 +223,10 @@ fn search_amb_wl(
         sat2s[na] = sat2[i];
         a[na] = b;
         nn[na] = n;
-        d[j1 + na * NX] = 1.0 / lam[0];
-        d[j2 + na * NX] = -1.0 / lam[1];
-        d[k1 + na * NX] = -1.0 / lam[0];
-        d[k2 + na * NX] = 1.0 / lam[1];
+        d[j1 + na * nx] = 1.0 / lam[0];
+        d[j2 + na * nx] = -1.0 / lam[1];
+        d[k1 + na * nx] = -1.0 / lam[0];
+        d[k2 + na * nx] = 1.0 / lam[1];
         ppp.ssat[(sat1s[na] - 1) as usize].fix[1] = 1;
         ppp.ssat[(sat2s[na] - 1) as usize].fix[1] = 1;
         na += 1;
@@ -249,6 +250,7 @@ fn gen_sd_matrix_n1(
     q: &mut [f64],
     d: &mut [f64],
 ) -> usize {
+    let nx = x.len();
     for v in d.iter_mut() {
         *v = 0.0;
     }
@@ -269,14 +271,14 @@ fn gen_sd_matrix_n1(
         }
         sat1s[na] = sat1[i];
         sat2s[na] = sat2[i];
-        d[j + na * NX] = 1.0 / lam[0];
-        d[k + na * NX] = -1.0 / lam[0];
+        d[j + na * nx] = 1.0 / lam[0];
+        d[k + na * nx] = -1.0 / lam[0];
         ind.push((j, k));
         na += 1;
     }
     for jj in 0..na {
         let (j0, j1) = ind[jj];
-        a[jj] = d[j0 + jj * NX] * x[j0] + d[j1 + jj * NX] * x[j1];
+        a[jj] = d[j0 + jj * nx] * x[j0] + d[j1 + jj * nx] * x[j1];
         if std::env::var("PPP_AR_DEBUG").is_ok() {
             let frac = a[jj] - a[jj].round();
             eprintln!(
@@ -286,10 +288,10 @@ fn gen_sd_matrix_n1(
         }
         for ii in jj..na {
             let (i0, i1) = ind[ii];
-            let mut qq = d[i0 + ii * NX] * p[i0 + j0 * NX] * d[j0 + jj * NX];
-            qq += d[i0 + ii * NX] * p[i0 + j1 * NX] * d[j1 + jj * NX];
-            qq += d[i1 + ii * NX] * p[i1 + j0 * NX] * d[j0 + jj * NX];
-            qq += d[i1 + ii * NX] * p[i1 + j1 * NX] * d[j1 + jj * NX];
+            let mut qq = d[i0 + ii * nx] * p[i0 + j0 * nx] * d[j0 + jj * nx];
+            qq += d[i0 + ii * nx] * p[i0 + j1 * nx] * d[j1 + jj * nx];
+            qq += d[i1 + ii * nx] * p[i1 + j0 * nx] * d[j0 + jj * nx];
+            qq += d[i1 + ii * nx] * p[i1 + j1 * nx] * d[j1 + jj * nx];
             q[ii + jj * na] = qq;
             q[jj + ii * na] = qq;
         }
@@ -439,6 +441,7 @@ pub fn ppp_amb_ils(
     p: &mut [f64],
 ) -> i32 {
     const MAXPAIR: usize = 64;
+    let nx = x.len();
     let mut sat1 = [0i32; MAXPAIR];
     let mut sat2 = [0i32; MAXPAIR];
     let mut el1 = [0.0f64; MAXPAIR];
@@ -456,7 +459,7 @@ pub fn ppp_amb_ils(
     let mut sat2s = [0i32; MAXPAIR];
     let mut a = [0.0f64; MAXPAIR];
     let mut nn = [0.0f64; MAXPAIR * 2];
-    let mut d = vec![0.0f64; NX * MAXPAIR];
+    let mut d = vec![0.0f64; nx * MAXPAIR];
     let mut q = vec![0.0f64; MAXPAIR * MAXPAIR];
 
     // wide-lane
@@ -477,7 +480,7 @@ pub fn ppp_amb_ils(
     let pp = p.to_vec();
 
     // narrow-lane gate on position std — fidelity: norm(std)<thresar[1]
-    let std3 = (p[0] + p[1 + NX] + p[2 + 2 * NX]).sqrt();
+    let std3 = (p[0] + p[1 + nx] + p[2 + 2 * nx]).sqrt();
     if std::env::var("PPP_AR_DEBUG").is_ok() {
         eprintln!("ar: nl gate std3={:.4} thres={}", std3, ppp.opt.thresar[1]);
     }
@@ -510,7 +513,7 @@ pub fn ppp_amb_ils(
         return 1;
     }
     // std test post-fix — revert to pre-NL state on failure (fidelity: matcpy back)
-    let std3 = (p[0] + p[1 + NX] + p[2 + 2 * NX]).sqrt();
+    let std3 = (p[0] + p[1 + nx] + p[2 + 2 * nx]).sqrt();
     if std3 > MAX_STD_FIX {
         for i in 0..na {
             ppp.ssat[(sat1s[i] - 1) as usize].fix[0] = 0;

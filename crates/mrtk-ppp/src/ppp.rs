@@ -16,14 +16,26 @@ pub const NP: usize = 3;
 /// per-system clock states — fidelity: NC(opt)=NSYS+1 layout order
 /// gps,glo,gal,bds3,irn,qzs,bds2 matching upstream clk_index()
 pub const NC: usize = 7;
-pub const NT: usize = 1; // ztd only, no gradients
+pub const NT: usize = 1; // ztd base state; ESTG gradient states are appended dynamically
 pub const NI: usize = MAXSAT;
 pub const NR: usize = NP + NC + NT + NI;
 pub const NX: usize = NR + MAXSAT * NFREQ;
+/// additional north/east tropospheric-gradient states for TROPOPT_ESTG.
+/// fidelity deviation: upstream places them at IT+1/IT+2 and shifts all later
+/// state indices. Rust appends them after the bias states so existing NT=1
+/// lanes keep their exact state layout; this permutation is algebraically
+/// equivalent but not bit-layout-identical and is recorded in ledger/COVERAGE.
+pub const NTG: usize = 2;
+
+/// upstream positioning modes consumed by udpos_ppp.
+pub const PMODE_PPP_KINEMA: i32 = 6;
+pub const PMODE_PPP_STATIC: i32 = 7;
+pub const PMODE_PPP_FIXED: i32 = 8;
 
 const VAR_POS: f64 = 60.0 * 60.0;
 const VAR_CLK: f64 = 60.0 * 60.0;
 const VAR_ZTD: f64 = 0.12 * 0.12;
+const VAR_GRA: f64 = 0.01 * 0.01;
 const VAR_ION: f64 = 60.0 * 60.0;
 const VAR_BIAS: f64 = 60.0 * 60.0;
 const FREQ1: f64 = 1.57542e9;
@@ -67,6 +79,18 @@ pub fn ii(sat: i32) -> usize {
 #[inline]
 pub fn ib(sat: i32, f: usize) -> usize {
     NR + MAXSAT * f + (sat as usize) - 1
+}
+#[inline]
+pub fn igrad_n() -> usize {
+    NX
+}
+#[inline]
+pub fn igrad_e() -> usize {
+    NX + 1
+}
+#[inline]
+fn nx_for_tropopt(tropopt: i32) -> usize {
+    NX + if tropopt == 4 { NTG } else { 0 }
 }
 
 #[derive(Clone)]
@@ -123,6 +147,16 @@ pub struct PppOptions {
     /// receiver antenna PCV component enable — fidelity: opt.posopt[1] != 0;
     /// receiver PCO applies whenever a receiver PCV is configured even if false
     pub receiver_pcv: bool,
+    /// troposphere option — fidelity subset: 3=ZTD estimation, 4=ZTD+gradient
+    /// estimation. Off/model-only PPP trop modes remain unsupported layout gaps.
+    pub tropopt: i32,
+    /// PPP positioning mode — fidelity: opt.mode consumed by udpos_ppp
+    pub mode: i32,
+    /// receiver dynamics enable — fidelity: opt.dynamics. The NP=9 dynamic
+    /// state transition remains an upstream layout gap; false lanes are exact.
+    pub dynamics: bool,
+    /// fixed receiver position for PMODE_PPP_FIXED — fidelity: opt.ru
+    pub ru: [f64; 3],
 }
 
 impl Default for PppOptions {
@@ -153,6 +187,10 @@ impl Default for PppOptions {
             phase_windup: false,
             satellite_pcv: false,
             receiver_pcv: false,
+            tropopt: 3,
+            mode: PMODE_PPP_KINEMA,
+            dynamics: false,
+            ru: [0.0; 3],
         }
     }
 }
@@ -252,9 +290,10 @@ pub struct Ppp {
 
 fn initx(x: &mut [f64], p: &mut [f64], xi: f64, var: f64, i: usize) {
     x[i] = xi;
-    for j in 0..NX {
-        p[i + j * NX] = if i == j { var } else { 0.0 };
-        p[j + i * NX] = if i == j { var } else { 0.0 };
+    let n = x.len();
+    for j in 0..n {
+        p[i + j * n] = if i == j { var } else { 0.0 };
+        p[j + i * n] = if i == j { var } else { 0.0 };
     }
 }
 
@@ -277,13 +316,14 @@ impl Ppp {
     }
 
     pub fn new(opt: PppOptions) -> Self {
+        let nx = nx_for_tropopt(opt.tropopt);
         Ppp {
             glo_fcn: [0; MAXSAT],
             opt,
-            x: vec![0.0; NX],
-            p: vec![0.0; NX * NX],
-            xa: vec![0.0; NX],
-            pa: vec![0.0; NX * NX],
+            x: vec![0.0; nx],
+            p: vec![0.0; nx * nx],
+            xa: vec![0.0; nx],
+            pa: vec![0.0; nx * nx],
             tt: 0.0,
             sol_time: Gtime::default(),
             prev_time: None,
@@ -453,11 +493,36 @@ thread_local! {
 }
 
 fn udpos(ppp: &mut Ppp, rr0: &[f64; 3]) {
-    if ppp.x[0] == 0.0 || true {
-        // kinematic without dynamics: reset every epoch from sol.rr
+    /* fidelity: udpos_ppp. Fixed mode is constrained to opt.ru with 1E-8
+    variance; static mode keeps the estimated position and random-walks only
+    its covariance; kinematic mode without dynamics is reinitialized from the
+    SPP seed every epoch. The previous implementation always took the final
+    branch, causing centimetre-to-decimetre early static transients. */
+    if ppp.opt.mode == PMODE_PPP_FIXED {
+        for i in 0..3 {
+            initx(&mut ppp.x, &mut ppp.p, ppp.opt.ru[i], 1e-8, i);
+        }
+        return;
+    }
+    if ppp.x[0] == 0.0 && ppp.x[1] == 0.0 && ppp.x[2] == 0.0 {
         for i in 0..3 {
             initx(&mut ppp.x, &mut ppp.p, rr0[i], VAR_POS, i);
         }
+    }
+    if ppp.opt.mode == PMODE_PPP_STATIC {
+        let nx = ppp.x.len();
+        let tt = ppp.tt.abs();
+        for i in 0..3 {
+            ppp.p[i + i * nx] += ppp.opt.prn[5] * ppp.opt.prn[5] * tt;
+        }
+        return;
+    }
+    /* fidelity deviation: upstream dynamics=true uses an NP=9
+    position/velocity/acceleration transition. Rust still has the NP=3 layout,
+    so the dynamic branch intentionally falls back to the no-dynamics reset;
+    this gap is documented in ledger/COVERAGE. */
+    for i in 0..3 {
+        initx(&mut ppp.x, &mut ppp.p, rr0[i], VAR_POS, i);
     }
 }
 
@@ -497,9 +562,23 @@ fn udtrop(ppp: &mut Ppp, time: Gtime, rr0: &[f64; 3]) {
             );
         }
         initx(&mut ppp.x, &mut ppp.p, ztd, VAR_ZTD, i);
+        if ppp.opt.tropopt == 4 && ppp.x.len() > igrad_e() {
+            // fidelity: udtrop_ppp ESTG — north/east gradients initialize as
+            // small nonzero states with VAR_GRA. Storage order is the documented
+            // Rust tail permutation of upstream IT+1/IT+2.
+            initx(&mut ppp.x, &mut ppp.p, 1e-6, VAR_GRA, igrad_n());
+            initx(&mut ppp.x, &mut ppp.p, 1e-6, VAR_GRA, igrad_e());
+        }
     } else {
         let tt = ppp.tt.abs();
-        ppp.p[i + i * NX] += ppp.opt.prn[2] * ppp.opt.prn[2] * tt;
+        let nx = ppp.x.len();
+        ppp.p[i + i * nx] += ppp.opt.prn[2] * ppp.opt.prn[2] * tt;
+        if ppp.opt.tropopt == 4 && ppp.x.len() > igrad_e() {
+            let q = (ppp.opt.prn[2] * 0.1) * (ppp.opt.prn[2] * 0.1) * tt;
+            for i in [igrad_n(), igrad_e()] {
+                ppp.p[i + i * nx] += q;
+            }
+        }
     }
     let _ = time;
 }
@@ -593,7 +672,8 @@ fn udiono(
             // fidelity: upstream uses ssat.azel even when it is zero; the
             // residual geometry is not a substitute in the temporal update.
             let sinel = elmem.max(5.0f64.to_radians()).sin();
-            ppp.p[i + i * NX] += (ppp.opt.prn[1] / sinel) * (ppp.opt.prn[1] / sinel) * ppp.tt.abs();
+            let nx = ppp.x.len();
+            ppp.p[i + i * nx] += (ppp.opt.prn[1] / sinel) * (ppp.opt.prn[1] / sinel) * ppp.tt.abs();
             // fidelity experiment NEGATIVE (ledger): upstream gates steering on slip flags,
             // but my detector chain is not yet bit-exact, so gating skips steering too often
             // (regression 0.021->0.032). disabled until the detector chain matches upstream;
@@ -864,7 +944,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             let j = ib(sat, f);
             // fidelity: upstream adds phase-bias process noise for every scanned
             // observation row before deciding whether initialization is possible
-            ppp.p[j + j * NX] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
+            let nx = ppp.x.len();
+            ppp.p[j + j * nx] += ppp.opt.prn[0] * ppp.opt.prn[0] * tt;
             // slip detection — LLI flag, GF/MW jump, SSR discontinuity
             if std::env::var("PPP_LLIDBG").is_ok() && (o.lli[f] & 1 != 0 || gf_slip) {
                 eprintln!(
@@ -1205,6 +1286,7 @@ pub fn ppp_epoch(
     // loop, not a nonlinear relinearization loop.
     let mut xp = ppp.x.clone();
     let mut pp = ppp.p.clone();
+    let nx = xp.len();
     let mut exc = vec![false; n];
     let mut ok = false;
     for _iter in 0..MAX_ITER {
@@ -1234,7 +1316,7 @@ pub fn ppp_epoch(
         {
             use std::io::Write;
             let mut f = std::fs::File::create("/tmp/fdump.txt").unwrap();
-            writeln!(f, "nx {} nv {}", NX, nv).unwrap();
+            writeln!(f, "nx {} nv {}", nx, nv).unwrap();
             writeln!(
                 f,
                 "x {}",
@@ -1257,8 +1339,8 @@ pub fn ppp_epoch(
                 writeln!(
                     f,
                     "h {}",
-                    (0..NX)
-                        .map(|c| format!("{:.6e}", h[c + row * NX]))
+                    (0..nx)
+                        .map(|c| format!("{:.6e}", h[c + row * nx]))
                         .collect::<Vec<_>>()
                         .join(" ")
                 )
@@ -1275,12 +1357,12 @@ pub fn ppp_epoch(
                 )
                 .unwrap();
             }
-            for row in 0..NX {
+            for row in 0..nx {
                 writeln!(
                     f,
                     "p {}",
-                    (0..NX)
-                        .map(|c| format!("{:.6e}", pp[c + row * NX]))
+                    (0..nx)
+                        .map(|c| format!("{:.6e}", pp[c + row * nx]))
                         .collect::<Vec<_>>()
                         .join(" ")
                 )
@@ -1370,7 +1452,7 @@ pub fn ppp_epoch(
             xp[2],
             xp[ic(0)],
             xp[it()],
-            pp[it() + it() * NX]
+            pp[it() + it() * nx]
         )
         .unwrap();
         for (k, &sat) in sats.iter().take(12).enumerate() {
@@ -1380,20 +1462,20 @@ pub fn ppp_epoch(
                 " s{} ion {:.4} ip {:.3e} b1 {:.4} bp {:.3e}",
                 sat,
                 xp[ii(sat)],
-                pp[ii(sat) + ii(sat) * NX],
+                pp[ii(sat) + ii(sat) * nx],
                 xp[ib(sat, 0)],
-                pp[ib(sat, 0) + ib(sat, 0) * NX]
+                pp[ib(sat, 0) + ib(sat, 0) * nx]
             )
             .unwrap();
         }
         writeln!(fp).unwrap();
     }
     if std::env::var("PPP_STD").is_ok() {
-        let std3 = (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]).sqrt();
+        let std3 = (pp[0] + pp[1 + nx] + pp[2 + 2 * nx]).sqrt();
         eprintln!("pppstd pos={:.3}", std3);
     }
     if std::env::var("PPP_STATE").is_ok() {
-        let sd = |i: usize| pp[i + i * NX].sqrt();
+        let sd = |i: usize| pp[i + i * nx].sqrt();
         eprintln!(
             "state ztd={:.4}({:.2}) ion1={:.4}({:.2}) b1={:.4}({:.2}) posstd={:.2}",
             xp[it()],
@@ -1402,7 +1484,7 @@ pub fn ppp_epoch(
             sd(ii(1)),
             xp[ib(1, 0)],
             sd(ib(1, 0)),
-            (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]).sqrt()
+            (pp[0] + pp[1 + nx] + pp[2 + 2 * nx]).sqrt()
         );
     }
     // fidelity: mrtk_ppp.c pppos tail — ambiguity resolution on xp/Pp, validated by a
@@ -1461,10 +1543,10 @@ pub fn ppp_epoch(
     let cov = if ar_valid { &ppp.pa } else { &ppp.p };
     ppp.prev_qr = [
         cov[0] as f32 as f64,
-        cov[1 + NX] as f32 as f64,
-        cov[2 + 2 * NX] as f32 as f64,
+        cov[1 + nx] as f32 as f64,
+        cov[2 + 2 * nx] as f32 as f64,
         cov[1] as f32 as f64,
-        cov[2 + NX] as f32 as f64,
+        cov[2 + nx] as f32 as f64,
         cov[2] as f32 as f64,
     ];
     Some(([out[0], out[1], out[2]], quality))
@@ -1723,7 +1805,7 @@ fn filter_backend(
 }
 
 /// fidelity: filter Joseph-form (same as mrtk-rtk)
-pub fn filter_update(
+fn filter_update_ordered(
     x: &mut [f64],
     p: &mut [f64],
     h: &[f64],
@@ -1731,7 +1813,7 @@ pub fn filter_update(
     r: &[f64],
     m: usize,
 ) -> bool {
-    let n = NX;
+    let n = x.len();
     // fidelity: mrtk_mat.c filter — state selection requires BOTH nonzero value and
     // positive variance; zero-valued states are excluded even with valid covariance
     let mut ix = Vec::new();
@@ -1765,6 +1847,59 @@ pub fn filter_update(
         x[ii2] = xp[a];
         for (b, &jj) in ix.iter().enumerate() {
             p[ii2 + jj * n] = pp[a + b * k];
+        }
+    }
+    true
+}
+
+/// upstream state order corresponding to the internal ESTG tail layout.
+/// Rust stores gradient states after the ambiguity block to preserve the NT=1
+/// layout; upstream stores them immediately after ztd. LAPACK factorization is
+/// sensitive to that ordering in the ill-conditioned uncombined PPP update, so
+/// the arrays are permuted to upstream order for the filter and permuted back.
+fn estg_upstream_order(n: usize) -> Option<Vec<usize>> {
+    if n != NX + NTG {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..=it()).collect();
+    order.push(igrad_n());
+    order.push(igrad_e());
+    order.extend((it() + 1)..NX);
+    debug_assert_eq!(order.len(), n);
+    Some(order)
+}
+
+pub fn filter_update(
+    x: &mut [f64],
+    p: &mut [f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    m: usize,
+) -> bool {
+    let n = x.len();
+    let Some(order) = estg_upstream_order(n) else {
+        return filter_update_ordered(x, p, h, v, r, m);
+    };
+    let mut xu = vec![0.0; n];
+    let mut pu = vec![0.0; n * n];
+    let mut hu = vec![0.0; n * m];
+    for (u, &ru) in order.iter().enumerate() {
+        xu[u] = x[ru];
+        for (w, &rw) in order.iter().enumerate() {
+            pu[u + w * n] = p[ru + rw * n];
+        }
+        for j in 0..m {
+            hu[u + j * n] = h[ru + j * n];
+        }
+    }
+    if !filter_update_ordered(&mut xu, &mut pu, &hu, v, r, m) {
+        return false;
+    }
+    for (u, &ru) in order.iter().enumerate() {
+        x[ru] = xu[u];
+        for (w, &rw) in order.iter().enumerate() {
+            p[ru + rw * n] = pu[u + w * n];
         }
     }
     true
@@ -1890,6 +2025,7 @@ fn ppp_res(
     ssr: Option<&[mrtk_nav::has::Ssr]>,
 ) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>, [f64; 3]) {
     let n = obs.len();
+    let nx = x.len();
     // fidelity: every upstream ppp_res pass clears usage bits before marking
     // the rows surviving that pass; update_stat consumes only the final pass
     for ssat in &mut ppp.ssat {
@@ -1907,7 +2043,7 @@ fn ppp_res(
     let mut v = Vec::new();
     let mut msat = Vec::new(); // satellite index per measurement row, for postfit exclusion
     let mut mslot = Vec::new(); // upstream j slot per measurement row, for rejc kind
-    let mut h = vec![0.0; NX * (n * NFREQ * 2 + MAXSAT)];
+    let mut h = vec![0.0; nx * (n * NFREQ * 2 + MAXSAT)];
     let mut rvec = Vec::new();
     let mut nv = 0;
     let zazel0 = [0.0f64, std::f64::consts::PI / 2.0];
@@ -1951,9 +2087,21 @@ fn ppp_res(
         // fidelity: trop_model_prec — hydrostatic zenith from model, wet residual from state:
         // dtrp = m_h*zhd + m_w*(ztd_state - zhd); H partial dtdx[0] = m_w (wet mapping)
         let mapel = [0.0, el];
-        let (m_h, m_w) = mrtk_models::atmos::nmf(obs[0].time, &pos, &mapel);
+        let (m_h, mut m_w) = mrtk_models::atmos::nmf(obs[0].time, &pos, &mapel);
         let zhd = tropmodel(&pos, &zazel0, 0.0);
         let ztd_state = x[it()];
+        let mut dtdx = [0.0f64; 3];
+        if ppp.opt.tropopt == 4 && x.len() > igrad_e() && el > 0.0 {
+            // fidelity: trop_model_prec — m_w += m0*cot(el)*(Gn cos az + Ge sin az);
+            // gradient partials scale that coefficient by the wet ztd residual.
+            let cotz = 1.0 / el.tan();
+            let grad_n = m_w * cotz * azel[0].cos();
+            let grad_e = m_w * cotz * azel[0].sin();
+            m_w += grad_n * x[igrad_n()] + grad_e * x[igrad_e()];
+            dtdx[1] = grad_n * (ztd_state - zhd);
+            dtdx[2] = grad_e * (ztd_state - zhd);
+        }
+        dtdx[0] = m_w;
         let dtrp = m_h * zhd + m_w * (ztd_state - zhd);
         // fidelity: model_phw is evaluated inside every residual pass from the
         // tide-displaced receiver position, not once per epoch from the SPP seed.
@@ -2091,12 +2239,16 @@ fn ppp_res(
                 ppp.ssat[(sat - 1) as usize].resp[f] = yv;
             }
             // design row
-            let base = nv * NX;
+            let base = nv * nx;
             h[base] = -e[0];
             h[base + 1] = -e[1];
             h[base + 2] = -e[2];
             h[base + ic(clk_index(sat))] = 1.0;
-            h[base + it()] = m_w;
+            h[base + it()] = dtdx[0];
+            if ppp.opt.tropopt == 4 && x.len() > igrad_e() {
+                h[base + igrad_n()] = dtdx[1];
+                h[base + igrad_e()] = dtdx[2];
+            }
             h[base + ii(sat)] = ccoef;
             if is_phase {
                 h[base + ib(sat, f)] = 1.0;
@@ -2206,8 +2358,10 @@ fn ppp_res(
             &ppp.opt.pppopt,
         );
         for row in 0..rows.nv() {
-            let dst = nv * NX;
-            h[dst..dst + NX].copy_from_slice(&rows.h[row * NX..(row + 1) * NX]);
+            let dst = nv * nx;
+            for c in 0..NX {
+                h[dst + c] = rows.h[row * NX + c];
+            }
             v.push(rows.v[row]);
             rvec.push(rows.var[row]);
             nv += 1;
@@ -2220,10 +2374,10 @@ fn ppp_res(
         rmat[i2 + i2 * nv] = *vv;
     }
     // crop H to nv rows
-    let mut hfinal = vec![0.0; NX * nv];
+    let mut hfinal = vec![0.0; nx * nv];
     for col in 0..nv {
-        for row in 0..NX {
-            hfinal[row + col * NX] = h[row + col * NX];
+        for row in 0..nx {
+            hfinal[row + col * nx] = h[row + col * nx];
         }
     }
     if std::env::var("PPP_ROWSAT").is_ok() && prefit {
@@ -2881,6 +3035,46 @@ mod tests {
     }
 
     #[test]
+    fn udpos_static_preserves_position_and_random_walks_covariance() {
+        /* fidelity/red evidence: the IGS ppp-static forward probe showed a
+        0.64 m second-epoch height transient when udpos reset static positions
+        from the noisy SPP seed every epoch. upstream keeps the estimated
+        position and only adds prn[5]^2*dt position process noise. */
+        let mut opt = PppOptions::default();
+        opt.mode = PMODE_PPP_STATIC;
+        opt.prn[5] = 0.01;
+        let mut ppp = Ppp::new(opt);
+        let rr0 = [-3_959_400.0, 3_110_000.0, 3_800_000.0];
+        let rr1 = [-3_959_401.0, 3_110_001.0, 3_800_001.0];
+        for i in 0..3 {
+            initx(&mut ppp.x, &mut ppp.p, rr0[i], 0.5, i);
+        }
+        ppp.tt = 30.0;
+        udpos(&mut ppp, &rr1);
+        for i in 0..3 {
+            assert_eq!(ppp.x[i], rr0[i], "static position state reset");
+            let want = 0.5 + 0.01 * 0.01 * 30.0;
+            assert!(
+                (ppp.p[i + i * ppp.x.len()] - want).abs() < 1e-12,
+                "static covariance missing upstream process noise"
+            );
+        }
+    }
+
+    #[test]
+    fn udpos_fixed_constrains_position_to_ru() {
+        let mut opt = PppOptions::default();
+        opt.mode = PMODE_PPP_FIXED;
+        opt.ru = [1.0, 2.0, 3.0];
+        let mut ppp = Ppp::new(opt);
+        udpos(&mut ppp, &[10.0, 20.0, 30.0]);
+        for i in 0..3 {
+            assert_eq!(ppp.x[i], ppp.opt.ru[i]);
+            assert_eq!(ppp.p[i + i * ppp.x.len()], 1e-8);
+        }
+    }
+
+    #[test]
     fn udclk_roundtrips_metre_seed_through_upstream_solution_seconds() {
         /* fidelity: estpos writes sol.dtr=x/CLIGHT in seconds and udclk_ppp
         seeds CLIGHT*(dtr[0]+dtr[i]). Flattening that to a metre-space sum or
@@ -3294,6 +3488,41 @@ mod tests {
             "0.10 m GF jump must not slip when thresslip=0.15"
         );
     }
+    #[test]
+    fn udtrop_estg_initializes_and_processes_gradient_states() {
+        let mut opt = PppOptions::default();
+        opt.tropopt = 4;
+        opt.prn[2] = 1e-4;
+        let mut ppp = Ppp::new(opt);
+        assert_eq!(ppp.x.len(), NX + 2);
+        let time = Gtime {
+            sec: 1_796_365_216,
+            frac: 0.0,
+        };
+        let rr = [-3_950_159.0, 3_354_560.0, 3_700_470.0];
+        udtrop(&mut ppp, time, &rr);
+        let nx = ppp.x.len();
+        for i in [igrad_n(), igrad_e()] {
+            assert_eq!(ppp.x[i], 1e-6);
+            assert_eq!(ppp.p[i + i * nx], VAR_GRA);
+        }
+        // Force a nonzero ztd memory: the synthetic high-altitude fixture is
+        // outside sbstropcorr's valid height range and therefore initializes zero.
+        ppp.x[it()] = 2.3;
+        ppp.tt = 10.0;
+        udtrop(&mut ppp, time.timeadd(10.0), &rr);
+        let q = (1e-4 * 0.1) * (1e-4 * 0.1) * 10.0;
+        for i in [igrad_n(), igrad_e()] {
+            assert!((ppp.p[i + i * nx] - (VAR_GRA + q)).abs() < 1e-18);
+        }
+    }
+
+    #[test]
+    fn udtrop_est_ztd_keeps_legacy_state_layout() {
+        let ppp = Ppp::new(PppOptions::default());
+        assert_eq!(ppp.x.len(), NX);
+    }
+
     fn one_sat_residual_fixture(
         maxinno: f64,
     ) -> (Ppp, Obs, [[f64; 3]; 1], [[f64; 3]; 1], [f64; 1], [f64; 1]) {
@@ -3334,6 +3563,46 @@ mod tests {
         ppp.x[ib(1, 0)] = -2.0;
         ppp.x[ib(1, 1)] = -9.0;
         (ppp, o, rs, [[0.0; 3]], [0.0], [0.0])
+    }
+
+    #[test]
+    fn ppp_res_estg_writes_gradient_design_columns() {
+        let (base, o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e9);
+        let mut opt = base.opt.clone();
+        opt.tropopt = 4;
+        let mut ppp = Ppp::new(opt);
+        ppp.x[..NX].copy_from_slice(&base.x);
+        ppp.x[igrad_n()] = 0.01;
+        ppp.x[igrad_e()] = -0.02;
+        let x = ppp.x.clone();
+        let obs = [&o];
+        let mut exc = [false];
+        let (nv, _v, h, _r, rr) = ppp_res(
+            &mut ppp, true, &obs, &rs, &vel, &dts, &var_rs, &x, &[0.0; 3], &mut exc, None, None,
+        );
+        assert!(nv >= 4, "nv={nv}");
+        let nx = x.len();
+        let pos = ecef2pos(&rr);
+        let mut los = [rs[0][0] - rr[0], rs[0][1] - rr[1], rs[0][2] - rr[2]];
+        let nrm = (los[0] * los[0] + los[1] * los[1] + los[2] * los[2]).sqrt();
+        for v in &mut los {
+            *v /= nrm;
+        }
+        let (el, azel) = satazel(&pos, &los);
+        let (m_h, mut m_w) = mrtk_models::atmos::nmf(o.time, &pos, &[0.0, el]);
+        let zhd = tropmodel(&pos, &[0.0, std::f64::consts::PI / 2.0], 0.0);
+        let cotz = 1.0 / el.tan();
+        let grad_n = m_w * cotz * azel[0].cos();
+        let grad_e = m_w * cotz * azel[0].sin();
+        m_w += grad_n * 0.01 + grad_e * -0.02;
+        let wet = x[it()] - zhd;
+        let _ = m_h;
+        for row in 0..4 {
+            let baseidx = row * nx;
+            assert!((h[baseidx + it()] - m_w).abs() < 1e-12);
+            assert!((h[baseidx + igrad_n()] - grad_n * wet).abs() < 1e-12);
+            assert!((h[baseidx + igrad_e()] - grad_e * wet).abs() < 1e-12);
+        }
     }
 
     fn run_one_sat_prefit(

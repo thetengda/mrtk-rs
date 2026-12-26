@@ -8321,3 +8321,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - upstream evidence：b9bf `readpcv` post-pass copies receiver GPS calibrations into missing compacted frequency slots：slot2←G02、slot3/4←G01、slot5-9←G02、slot10←已回填 slot2；GPS BLOCK IIF satellite slot2←slot1。
 - 红绿证据：合成 ANTEX regression 先红（slot2 zero）后绿；真实 IGS 3034 lane 修复前 Galileo E5a receiver correction 每星过大约 0.108-0.124m。与 precise-clock 修复联合后 forward `est-stec` probe 241/241 rows、RMS 0.000000m。
 - 验证：`cargo test -p mrtk-models` PASS。
+
+### 2026-12-25 PPP static/fixed positioning mode and ESTG fidelity
+
+- upstream evidence：`udpos_ppp` fixed 模式以 `opt.ru`+`1E-8` 约束，static 模式保留位置状态并仅加 `prn[5]^2*dt` 随机游走；`udtrop_ppp`/`trop_model_prec` 在 `TROPOPT_ESTG=4` 下估计 ZTD+north/east gradient，gradient 初值 `1E-6`、方差 `VAR_GRA`、过程噪声 `SQR(prn[2]*0.1)*dt`。
+- 修复：post/rtksvr `PppOptions` 现在接入 `mode/dynamics/ru/tropopt`；Rust PPP 实现 fixed/static `udpos` 与 ESTG gradient 初始化、过程噪声、残差 mapping/design columns。`TROPOPT_ZTD=5` 不误判为 ESTG。
+- 记录在案的结构例外：Rust 为保持既有 NT=1 lane 的索引稳定，把两个 gradient states 追加在 ambiguity block 尾部，而不是 upstream 的 `IT+1/IT+2`；filter 前临时置换为 upstream 顺序再逆置换。该布局置换是数值保真折中，不是 upstream bit-layout。`dynamics=true` 仍缺 upstream NP=9 position/velocity/acceleration transition，当前按 no-dynamics reset  fallback。
+- 端到端定量：forward `est-stec`+`est-ztdgrad` IGS probe 241/241 rows、qmis/nsmis 0、RMS/max 0.000000m；official combined `dual-freq` probe 改善至 RMS 0.017789m 但仍红，残余主因转为 `IONOOPT_IFLC` 精确测量/状态布局缺失。

@@ -11,7 +11,7 @@
 //! trailing-field formatter is implemented because outsolstat owns it
 //! independently of the positioning layout.
 
-use crate::ppp::{ic, ii, it, Ppp, NX};
+use crate::ppp::{ic, ii, it, Ppp};
 use mrtk_core::coord::CLIGHT;
 use mrtk_core::time::Gtime;
 use mrtk_io::sig::satno2sysprn;
@@ -35,7 +35,8 @@ fn sqrt_up(v: f64) -> f64 {
 
 fn std_state(ppp: &Ppp, stat: i32, i: usize) -> f64 {
     let p = if stat == SOLQ_FIX { &ppp.pa } else { &ppp.p };
-    sqrt_up(p.get(i + i * NX).copied().unwrap_or(0.0))
+    let n = (p.len() as f64).sqrt() as usize;
+    sqrt_up(p.get(i + i * n).copied().unwrap_or(0.0))
 }
 
 fn satno2id(sat: usize) -> String {
