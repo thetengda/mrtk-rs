@@ -1,12 +1,14 @@
 //! fidelity: tests/utest/t_ppp_varerr.c — semi-codeless P(Y) code weighting (#616).
 //! upstream tests variance ratios, making elevation/model constants cancel exactly.
 use mrtk_nav::satpos::NavSys;
-use mrtk_ppp::ppp::{ppp_varerr, PppOptions};
+use mrtk_ppp::ppp::{ppp_varerr, PppOptions, IONOOPT_EST, IONOOPT_IFLC};
 
-fn ratio(sys: NavSys, idx: usize, is_phase: bool, code_attr: u8, fact: f64) -> f64 {
+fn ratio(sys: NavSys, idx: usize, is_phase: bool, code_attr: u8, ionoopt: i32, fact: f64) -> f64 {
     let el = 30.0f64.to_radians();
-    let a = PppOptions::default();
+    let mut a = PppOptions::default();
     let mut b = PppOptions::default();
+    a.ionoopt = ionoopt;
+    b.ionoopt = ionoopt;
     b.semicodeless_fact = fact;
     ppp_varerr(sys, el, idx, is_phase, code_attr, &b)
         / ppp_varerr(sys, el, idx, is_phase, code_attr, &a)
@@ -28,20 +30,23 @@ fn semicodeless_fact_ratios() {
         (1, b'D'),
     ] {
         assert!(
-            (ratio(NavSys::Gps, idx, false, attr, 1.5) - 2.25).abs() < tol,
+            (ratio(NavSys::Gps, idx, false, attr, IONOOPT_EST, 1.5) - 2.25).abs() < tol,
             "code {} attr {}",
             idx,
             attr
         );
-        assert!((ratio(NavSys::Gps, idx, true, attr, 1.5) - 1.0).abs() < tol);
+        assert!((ratio(NavSys::Gps, idx, true, attr, IONOOPT_EST, 1.5) - 1.0).abs() < tol);
     }
     // other GPS codes unaffected
-    assert!((ratio(NavSys::Gps, 0, false, b'C', 1.5) - 1.0).abs() < tol);
-    assert!((ratio(NavSys::Gps, 1, false, b'L', 1.5) - 1.0).abs() < tol);
-    assert!((ratio(NavSys::Gps, 1, false, b'X', 1.5) - 1.0).abs() < tol);
+    assert!((ratio(NavSys::Gps, 0, false, b'C', IONOOPT_EST, 1.5) - 1.0).abs() < tol);
+    assert!((ratio(NavSys::Gps, 1, false, b'L', IONOOPT_EST, 1.5) - 1.0).abs() < tol);
+    assert!((ratio(NavSys::Gps, 1, false, b'X', IONOOPT_EST, 1.5) - 1.0).abs() < tol);
     // other systems: GLONASS P is an open code sharing the P attribute
-    assert!((ratio(NavSys::Glo, 0, false, b'P', 1.5) - 1.0).abs() < tol);
-    assert!((ratio(NavSys::Glo, 1, false, b'P', 1.5) - 1.0).abs() < tol);
-    assert!((ratio(NavSys::Gal, 1, false, b'Q', 1.5) - 1.0).abs() < tol);
-    assert!((ratio(NavSys::Qzs, 1, false, b'L', 1.5) - 1.0).abs() < tol);
+    assert!((ratio(NavSys::Glo, 0, false, b'P', IONOOPT_EST, 1.5) - 1.0).abs() < tol);
+    assert!((ratio(NavSys::Glo, 1, false, b'P', IONOOPT_EST, 1.5) - 1.0).abs() < tol);
+    assert!((ratio(NavSys::Gal, 1, false, b'Q', IONOOPT_EST, 1.5) - 1.0).abs() < tol);
+    assert!((ratio(NavSys::Qzs, 1, false, b'L', IONOOPT_EST, 1.5) - 1.0).abs() < tol);
+    // iono-free model: upstream does not apply the semi-codeless factor inside IFLC
+    assert!((ratio(NavSys::Gps, 0, false, b'W', IONOOPT_IFLC, 1.5) - 1.0).abs() < tol);
+    assert!((ratio(NavSys::Gps, 1, false, b'W', IONOOPT_IFLC, 1.5) - 1.0).abs() < tol);
 }
