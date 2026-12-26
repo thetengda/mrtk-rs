@@ -199,6 +199,46 @@ pub fn read_antex(path: &Path) -> Result<Vec<Pcv>, mrtk_core::MrtkError> {
             pcv.var[idx as usize].copy_from_slice(&vals[..19]);
         }
     }
+    // fidelity: readpcv frequency fallback copies. Receiver antennas reuse the
+    // GPS calibration across compacted slots when the constellation-specific
+    // frequency is absent; ordering matters because slot10 copies the already
+    // backfilled slot2. GPS BLOCK IIF satellites additionally use G02 for L5.
+    fn norm3(v: &[f64; 3]) -> f64 {
+        (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    }
+    fn norm19(v: &[f64; 19]) -> f64 {
+        v.iter().map(|x| x * x).sum::<f64>().sqrt()
+    }
+    for pcv in &mut out {
+        if pcv.sat == 0 || !pcv.atype.contains("BLOCK IIF") {
+            continue;
+        }
+        if norm3(&pcv.off[2]) == 0.0 && norm19(&pcv.var[2]) == 0.0 {
+            pcv.off[2] = pcv.off[1];
+            pcv.var[2] = pcv.var[1];
+        }
+    }
+    for (idx, src) in [
+        (2, 1),
+        (3, 0),
+        (4, 0),
+        (5, 1),
+        (6, 1),
+        (7, 1),
+        (8, 1),
+        (9, 1),
+        (10, 2),
+    ] {
+        for pcv in &mut out {
+            if pcv.sat != 0 {
+                continue;
+            }
+            if norm3(&pcv.off[idx]) == 0.0 && norm19(&pcv.var[idx]) == 0.0 {
+                pcv.off[idx] = pcv.off[src];
+                pcv.var[idx] = pcv.var[src];
+            }
+        }
+    }
     Ok(out)
 }
 

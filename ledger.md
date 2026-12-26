@@ -8315,3 +8315,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - upstream evidence：b9bf `readrnxh` 对 RINEX 3.04 clock 只在第 21 列为 `C` 时走特殊分支；该列为空时仍回退读取普通 type 第 20 列。COD `COD0MGXFIN_2026021_30S_CLK.CLK` 正是第 20 列 `C`、21 列空白。
 - 红绿证据：Rust 之前把 3.04 第 21 列特殊标记当成替代条件，导致整个 CLK 文件被拒绝、PPP 实际回落到 SP3 embedded clock；新增 header regression 后修复。修复后直接插值验证 G29/G31 transmit-time precise clock 与 upstream 推导值一致。
 - 端到端定量：forward `est-stec` IGS probe 由 RMS 0.038879m 变为 0.000000m（241/241 rows、qmis/nsmis 0）；官方 combined `dual-freq` probe 由 0.101353m 改善到 0.017789m 但仍红，残余归因于尚未实现 upstream `IONOOPT_IFLC` 的精确测量/状态布局，不是本输入缺陷。
+
+### 2026-12-25 ANTEX receiver frequency fallback fidelity
+
+- upstream evidence：b9bf `readpcv` post-pass copies receiver GPS calibrations into missing compacted frequency slots：slot2←G02、slot3/4←G01、slot5-9←G02、slot10←已回填 slot2；GPS BLOCK IIF satellite slot2←slot1。
+- 红绿证据：合成 ANTEX regression 先红（slot2 zero）后绿；真实 IGS 3034 lane 修复前 Galileo E5a receiver correction 每星过大约 0.108-0.124m。与 precise-clock 修复联合后 forward `est-stec` probe 241/241 rows、RMS 0.000000m。
+- 验证：`cargo test -p mrtk-models` PASS。

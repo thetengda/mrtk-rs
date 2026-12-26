@@ -28,3 +28,44 @@ fn antenna_grid_parity() {
         );
     }
 }
+
+#[test]
+fn readantex_receiver_frequency_fallbacks() {
+    // fidelity/red evidence: upstream readpcv copies receiver G01/G02
+    // calibrations into missing compacted ANTEX slots (index2/3/.../10). The
+    // IGS 3034 PPP first-epoch oracle requires G02 at slot2 for Galileo E5a;
+    // without the copy Rust overcorrected E5a by 0.108-0.124m per satellite.
+    let body = r#"                                                            START OF ANTENNA
+TEST-RECEIVER                                               TYPE / SERIAL NO
+     0.0  90.0   5.0                                        ZEN1 / ZEN2 / DZEN
+   G01                                                      START OF FREQUENCY
+      1.00      2.00      3.00                              NORTH / EAST / UP
+   NOAZI    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00    1.00
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+      4.00      5.00      6.00                              NORTH / EAST / UP
+   NOAZI    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00    2.00
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+"#;
+    let path = std::env::temp_dir().join(format!(
+        "mrtk_antenna_fallback_{}_{}.atx",
+        std::process::id(),
+        std::thread::current().name().unwrap_or("t")
+    ));
+    std::fs::write(&path, body).unwrap();
+    let pcvs = read_antex(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(pcvs.len(), 1);
+    let pcv = &pcvs[0];
+    for idx in [2, 5, 6, 7, 8, 9] {
+        assert_eq!(pcv.off[idx], [0.005, 0.004, 0.006], "slot{idx} off");
+        assert_eq!(pcv.var[idx][0], 0.002, "slot{idx} var");
+    }
+    for idx in [3, 4] {
+        assert_eq!(pcv.off[idx], [0.002, 0.001, 0.003], "slot{idx} off");
+        assert_eq!(pcv.var[idx][0], 0.001, "slot{idx} var");
+    }
+    assert_eq!(pcv.off[10], [0.005, 0.004, 0.006], "slot10 uses slot2");
+    assert_eq!(pcv.var[10][0], 0.002, "slot10 var uses slot2");
+}
