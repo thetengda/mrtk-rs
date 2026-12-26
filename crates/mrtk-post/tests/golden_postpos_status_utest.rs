@@ -696,3 +696,38 @@ fn postpos_refpos_file_reads_station_position_by_marker_name() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn postpos_refpos_single_averages_base_spp_positions() {
+    let src = rinex_dir();
+    let rov = format!("{}/07590920.05o", src.display());
+    let bas = format!("{}/30400920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = std::env::temp_dir().join(format!("mrtk_post_avesingle_{}.pos", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    let mut popt = PrcOpt::default();
+    popt.mode = 2;
+    popt.navsys = 0x01;
+    popt.refpos = 1; // POSOPT_SINGLE — upstream avepos
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[rov.as_str(), bas.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains("% ref pos   : 35.132065727  139.624300008    75.9723\n"));
+    let first = text.lines().find(|l| l.starts_with("2005/")).unwrap();
+    assert_eq!(
+        first,
+        "2005/04/02 00:00:00.000   35.160874604  139.613836429    70.4418   1   7   0.0058   0.0044   0.0136   0.0022  -0.0047  -0.0055   0.00   24.9"
+    );
+    let _ = std::fs::remove_file(out);
+}

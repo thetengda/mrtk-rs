@@ -679,6 +679,7 @@ fn procpos_single(
     seed: Option<[f64; 3]>,
     pop: &PrcOpt,
     tint: f64,
+    warm_start: bool,
 ) -> Vec<Sol> {
     // group epochs in-window — fidelity: inputobs sorting + exsats/navsys filter
     let mut epochs: BTreeMap<(i64, i64), Vec<SppObs>> = BTreeMap::new();
@@ -737,7 +738,11 @@ fn procpos_single(
     }
     let mut out = Vec::new();
     for epobs in epochs.values() {
-        // fidelity: upstream warm-starts the solver across epochs (postpos carries rtk state)
+        if !warm_start {
+            x0 = [0.0; 10];
+        }
+        // fidelity: upstream postpos warm-starts the solver across epochs;
+        // avepos instead invokes pntpos independently for each epoch.
         if let Some(sol) = pntpos_with_init(epobs, nav, &opt, &nav.ion_gps, &mut x0) {
             out.push(Sol {
                 time: sol.time,
@@ -754,9 +759,61 @@ fn procpos_single(
     out
 }
 
+fn ave_base_pos(
+    inputs: &Inputs,
+    ts: Gtime,
+    te: Gtime,
+    tint: f64,
+    popt: &PrcOpt,
+) -> Option<[f64; 3]> {
+    let base_obs: Vec<mrtk_io::rinex_obs::Obs> =
+        inputs.obs.iter().filter(|o| o.rcv == 2).copied().collect();
+    if base_obs.is_empty() {
+        return None;
+    }
+    let zero = Gtime::default();
+    let mut avopt = popt.clone();
+    if avopt.mode != 0 {
+        // fidelity: pntpos non-single override — PPP-family modes (>FIXED)
+        // force IFLC when dual-frequency; DGPS/RTK relative modes force the
+        // broadcast ionosphere model instead. Both force Saastamoinen trop.
+        avopt.ionoopt = if avopt.nf > 1 && avopt.mode > 5 { 3 } else { 1 };
+        avopt.tropopt = 1;
+    }
+    let sols = procpos_single(
+        &base_obs,
+        &inputs.nav,
+        ts,
+        te,
+        avopt.navsys as u32,
+        None,
+        &avopt,
+        tint,
+        false,
+    );
+    let mut sum = [0.0; 3];
+    let mut n = 0usize;
+    for sol in &sols {
+        if !screent_input(sol.time, zero, zero, 1.0) {
+            continue;
+        }
+        for k in 0..3 {
+            sum[k] += sol.rr[k];
+        }
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    Some([sum[0] / n as f64, sum[1] / n as f64, sum[2] / n as f64])
+}
+
 fn select_base_pos(
+    inputs: &Inputs,
     infile: &[&str],
     input_time: Gtime,
+    input_end: Gtime,
+    tint: f64,
     rov: &str,
     base: &str,
     rover_seed: Option<[f64; 3]>,
@@ -765,6 +822,9 @@ fn select_base_pos(
 ) -> [f64; 3] {
     if popt.refpos == 0 {
         return popt.rb;
+    }
+    if popt.refpos == 1 {
+        return ave_base_pos(inputs, input_time, input_end, tint, popt).unwrap_or([0.0; 3]);
     }
     if popt.refpos != 2 && popt.refpos != 3 {
         return [0.0; 3];
@@ -2058,7 +2118,7 @@ pub fn postpos_with_solopt(
         }
         let unit_base_pos = if popt.mode != 0 && !(6..=8).contains(&popt.mode) {
             Some(select_base_pos(
-                infile, input_time, rov, base, seed, popt, fopt,
+                &inputs, infile, input_time, ue, ti, rov, base, seed, popt, fopt,
             ))
         } else {
             None
@@ -2085,7 +2145,7 @@ pub fn postpos_with_solopt(
                 procpos_ppp(&inputs, us, ue, ti, popt)
             }
         } else if popt.mode == 0 {
-            procpos_single(obs, nav, us, ue, popt.navsys as u32, seed, popt, ti)
+            procpos_single(obs, nav, us, ue, popt.navsys as u32, seed, popt, ti, true)
         } else {
             let bpos = unit_base_pos.unwrap_or_default();
             if popt.soltype == 2 {

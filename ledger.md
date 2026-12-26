@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## postpos POSOPT_SINGLE avepos（12-25——task240落地）
+- upstream 语义/基线：`develop @ b9bf8206` `antpos`在`refpos=POSOPT_SINGLE(1)`时执行`avepos`：遍历base receiver observation epoch，按navsys/exsats过滤、`screent(...,0,0,1.0)`只接受integer-second grid，独立调用`pntpos`并平均成功ECEF解。`pntpos`对非PMODE_SINGLE强制trop Saastamoinen；MRTKLIB特异语义是relative modes（<=PMODE_FIXED）强制BRDC iono，只有PPP-family（>PMODE_FIXED）且nf>1强制IFLC。
+- 缺口：Rust `refpos=1`返回零base；也没有独立pntpos-per-epoch averaging路径。
+- 实现内容：`procpos_single`增加warm/fresh solver-state模式；POSOPT_SINGLE对rcv2 observations独立SPP并按upstream 1Hz grid平均；relative-mode avepos使用BRDC+Saas override。output ref-pos header使用平均结果。
+- 证据：直接upstream C postpos oracle（同三输入、PMODE_KINEMA、POSOPT_SINGLE）给出ref pos`35.132065727 139.624300008 75.9723`与首行`35.160874604 139.613836429 70.4418/ns7/ratio24.9`。TDD红证据status nonzero；第一版把relative modes误用IFLC得到ref height80.1175，随后对照`mrtk_spp.c`确认MRTKLIB relative-mode BRDC语义并修正，Rust测试现与upstream oracle显示精度一致。
+- 边界：`POSOPT_RTCM`、rovpos/fixed-position、RINEX antenna delta/hgt仍未闭合。avepos尚未单独建模upstream exsats过滤细节； oracle数据集无exsats。
+- 验证：`cargo test -p mrtk-post` PASS；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## postpos POSOPT_FILE station-position file（12-25——task239落地）
 - upstream 语义/基线：`develop @ b9bf8206` `antpos`在`refpos=POSOPT_FILE(2)`时以base `sta_t.name`查`file-staposfile`；`getstapos`每行解析`lat lon hgt name`，lat/lon为degree，`%`起注释，文件station name按case-insensitive prefix匹配RINEX marker name，再转ECEF。上游该文件不做time-keyword expansion。
 - 缺口：Rust `refpos=2`直接返回零base；RINEX marker name也完全未读取。
