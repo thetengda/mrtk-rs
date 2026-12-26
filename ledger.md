@@ -8493,3 +8493,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - regression evidence：`cargo test -p mrtk-ppp` PASS；b2b296 full release replay PASS（epochs3451/common3451、coverage1.000、`2I+6I` diff+0.000、`(Q,ns)` mismatches0/3451）。注意该B2B config `rover_enabled=false`，所以这是无回归证据而非mask行为的full-lane证明。
 - 终验：workspace 774/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。
 - 边界：RTK relative `zdres`、VRS、CLAS/PPP-RTK measurement-selection路径仍未消费SNR mask；本slice只闭合PPP `corr_meas` consumer。既有多数B2B/HAS/PVS/rt PPP configs本身关闭mask，是否改善position parity不能从这些车道推断。
+
+
+### 2026-12-26 conventional RTK zdres SNR-mask consumption
+
+- 缺口：upstream b9bf `mrtk_rtkpos.c zdres_sat`在形成每个非IFLC frequency row前执行`testsnr(base,i,...)`，rover/base使用各自enable flag且频率index为实际slot。Rust relative engine完全没有消费SNR mask。
+- 修复：`RtkOptions`携带`snrmask`，postpos从`PrcOpt`完整转换；`zdres`/`zdres_sat`贯通receiver-side index，并在相位/伪距residual生成前按slot mask。掩掉的slot同时不产生phase/code rows，符合upstream validobs前提。
+- red/green：新增`zdres_sat_applies_receiver_side_snrmask_per_frequency`——先因`zdres_sat`没有receiver/mask参数编译红，修复后同测试绿；测试同时证明L2 row被mask、L1保留，以及rover-only mask不作用于base side。
+- validation：`cargo test -p mrtk-rtk` PASS、`cargo test -p mrtk-post` PASS、`cargo check -p mrtk-rtk -p mrtk-post -p mrtk-rtksvr` PASS。终验workspace 775/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。现有RINEX2 RTK oracle缺少C/N0，按upstream #477语义未知SNR不mask，因此预期位置输出不变；该slice的behavioral证据为unit-level，尚无带SNR的RTK upstream端到端oracle。
+- 边界：upstream IFLC分支要求在任一组成频率mask时整体丢弃IFLC measurement；Rust IFLC仍是未接入engine的算术scaffold，本slice未闭合。rtksvr realtime conventional-RTK engine仍主要用default `RtkOptions`，更广配置贯通不属于本slice。CLAS/PPP-RTK measurement-selection `testsnr`仍待实现。

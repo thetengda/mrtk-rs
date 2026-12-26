@@ -49,7 +49,7 @@
 - `rtkrcv_rt`：realtime satellite-ANTEX wiring/readant ordering与SPP SNR-mask修复后 official gates PASS——R coverage 0.929、rows3637/common3046/missing0、rms3d 0.0322、ref_fix83.72%/test_fix82.53%（delta -1.18%）；upstream replay positional-Q mismatches 1/3637（11:12:05 correction age6 vs age0，wall-clock scheduler边界）。广义scheduler parity仍不声称。
 - `rtkrcv_clas_l6gap`：first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838；83s 主体已消解，残余不独立列大深水。
 - `rtkrcv_rt_empty_epoch`：SPP seed SNR-mask修复后完整798行NMEA与upstream replay oracle byte-equal（133/133 GGA exact）；此前mean3d 1.764m源于Rust错误保留G28。
-- PPP `corr_meas` SNR-mask consumer已按upstream接线（含upstream恒查L1 row的quirk）；RTK/VRS/CLAS measurement-selection的`testsnr`面仍是明确缺口。
+- PPP `corr_meas`与conventional post-RTK `zdres` SNR-mask consumers已按upstream接线（PPP含upstream恒查L1 row的quirk）；RTK IFLC engine-integration、VRS/CLAS measurement-selection的`testsnr`面仍是明确缺口。
 - `rtkrcv_b2b`：IFLC `$SAT` pair-code修复后release lane official+sat_usage gates PASS——`C1 2I+6I` rt29700/post29700 diff +0.000，upstream replay `(Q,ns)` mismatches 0/3451；非byte-exact位置parity不声称。
 
 默认 ignored 的 14 个显式重车道：`rt`、`empty_epoch`、`dgs_clas`、`l6gap` 双变体、`has296`、`pvs296`、`b2b296`、`lg290p` 双车道、`clas239`、`clas2ch`、`clas_rtcm3`、`sf1gap`；另有 6 个 macro handover lanes。它们需要显式 release 运行，不能用普通 `cargo test` 结果背书。

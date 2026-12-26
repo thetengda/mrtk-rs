@@ -1213,6 +1213,10 @@ fn procpos_rtk(
         elmaskhold: pop.elmaskhold,
         varholdamb: pop.varholdamb,
         minfix: pop.minfix,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
+            mask: pop.snrmask.mask,
+        },
     };
     let mut rtk = Rtk::new(base_pos, ropt);
     let opt = SppOptions {

@@ -168,6 +168,8 @@ pub struct RtkOptions {
     pub varholdamb: f64,
     /// fidelity: prcopt minfix — consecutive fixed epochs before hold engages
     pub minfix: i32,
+    /// rover/base SNR masks — fidelity: opt.snrmask consumed by zdres_sat.
+    pub snrmask: mrtk_core::misc::SnrMask,
 }
 
 impl Default for RtkOptions {
@@ -202,6 +204,7 @@ impl Default for RtkOptions {
             elmaskhold: 0.0,
             varholdamb: 0.001,
             minfix: 0,
+            snrmask: mrtk_core::misc::SnrMask::default(),
         }
     }
 }
@@ -317,7 +320,17 @@ pub fn varerr_nf(el: f64, bl: f64, dt: f64, f: usize, opt: &RtkOptions, nf: usiz
 }
 
 /// UD residuals per satellite per frequency. fidelity: zdres_sat (non-IFLC path)
-fn zdres_sat(r: f64, obs: &Obs, dant: &[f64; NFREQ], y: &mut [f64], freq: &mut [f64]) {
+#[allow(clippy::too_many_arguments)]
+fn zdres_sat(
+    base: usize,
+    r: f64,
+    obs: &Obs,
+    el: f64,
+    dant: &[f64; NFREQ],
+    snrmask: &mrtk_core::misc::SnrMask,
+    y: &mut [f64],
+    freq: &mut [f64],
+) {
     // fidelity: per-satellite slot frequencies via the sigplan obsdef —
     // the earlier hardcode (slot0=L1/slot1=L2 for all sats) misconverted QZSS slot1,
     // whose default band order is L1/L5/L2/L6 (upstream obsdef_t): the L5 phase
@@ -342,6 +355,11 @@ fn zdres_sat(r: f64, obs: &Obs, dant: &[f64; NFREQ], y: &mut [f64], freq: &mut [
             }
         };
         freq[i] = f;
+        /* fidelity: zdres_sat #479 — relative positioning masks each receiver
+        side independently and uses the actual frequency index. */
+        if mrtk_core::misc::testsnr(base, i, el, obs.snr[i], snrmask) {
+            continue;
+        }
         if obs.l[i] != 0.0 {
             y[i] = obs.l[i] * CLIGHT / f - r - dant[i];
         }
@@ -405,6 +423,8 @@ fn zdres(
     e: &mut [f64],
     azel: &mut [f64],
     freq: &mut [f64],
+    base: usize,
+    snrmask: &mrtk_core::misc::SnrMask,
     elmin: f64,
     pcv: Option<&mrtk_models::antenna::Pcv>,
 ) -> bool {
@@ -450,9 +470,12 @@ fn zdres(
             }
         }
         zdres_sat(
+            base,
             r,
             obs[i],
+            el,
             &dant,
+            snrmask,
             &mut y[i * NFREQ * 2..(i + 1) * NFREQ * 2],
             &mut freq[i * NFREQ..(i + 1) * NFREQ],
         );
@@ -1538,6 +1561,8 @@ pub fn process_epoch(
             &mut er,
             &mut ar,
             &mut fr,
+            0,
+            &rtk.opt.snrmask,
             rtk.opt.elmin,
             rtk.pcv_rover.as_ref(),
         ) {
@@ -1573,6 +1598,8 @@ pub fn process_epoch(
             &mut eb,
             &mut ab,
             &mut fb,
+            1,
+            &rtk.opt.snrmask,
             rtk.opt.elmin,
             rtk.pcv_base.as_ref(),
         ) {
@@ -1758,6 +1785,8 @@ pub fn process_epoch(
             &mut er,
             &mut ar,
             &mut fr,
+            0,
+            &rtk.opt.snrmask,
             rtk.opt.elmin,
             rtk.pcv_rover.as_ref(),
         ) {
@@ -1817,6 +1846,8 @@ pub fn process_epoch(
         &mut er,
         &mut ar,
         &mut fr,
+        0,
+        &rtk.opt.snrmask,
         rtk.opt.elmin,
         rtk.pcv_rover.as_ref(),
     ) {
@@ -1959,6 +1990,8 @@ pub fn process_epoch(
                 &mut er,
                 &mut ar,
                 &mut fr,
+                0,
+                &rtk.opt.snrmask,
                 rtk.opt.elmin,
                 rtk.pcv_rover.as_ref(),
             ) {
@@ -1989,6 +2022,8 @@ pub fn process_epoch(
                     &mut eb,
                     &mut ab,
                     &mut fb,
+                    1,
+                    &rtk.opt.snrmask,
                     rtk.opt.elmin,
                     rtk.pcv_base.as_ref(),
                 ) {
@@ -2111,7 +2146,7 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::upstream_sol_ratio;
+    use super::{upstream_sol_ratio, zdres_sat, NFREQ};
 
     #[test]
     fn upstream_sol_ratio_floats_and_caps() {
@@ -2119,5 +2154,58 @@ mod tests {
         assert_eq!(upstream_sol_ratio(1.0, raw), raw as f32 as f64);
         assert_eq!(upstream_sol_ratio(2.0, 2000.0), 999.9f32 as f64);
         assert_eq!(upstream_sol_ratio(0.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn zdres_sat_applies_receiver_side_snrmask_per_frequency() {
+        /* fidelity: zdres_sat #479 — relative RTK tests the rover or base
+        receiver mask using the actual frequency index. */
+        let obs = mrtk_io::rinex_obs::Obs {
+            time: mrtk_core::time::Gtime::default(),
+            sat: 1,
+            l: [22_000_000.0, 17_000_000.0, 0.0, 0.0],
+            p: [21_000_000.0, 21_100_000.0, 0.0, 0.0],
+            d: [0.0; 4],
+            snr: [45.0, 20.0, 0.0, 0.0],
+            lli: [0; 4],
+            code: [0; 4],
+            rcv: 1,
+            facility: 0,
+        };
+        let mut snrmask = mrtk_core::misc::SnrMask::default();
+        snrmask.ena[0] = true;
+        snrmask.mask[1] = [30.0; 9];
+        let mut y = [0.0; NFREQ * 2];
+        let mut freq = [0.0; NFREQ];
+        zdres_sat(
+            0,
+            20_000_000.0,
+            &obs,
+            60.0f64.to_radians(),
+            &[0.0; NFREQ],
+            &snrmask,
+            &mut y,
+            &mut freq,
+        );
+        assert_ne!(y[0], 0.0, "L1 is above its zero-valued mask row");
+        assert_eq!(y[1], 0.0, "L2 phase is masked by the slot-1 rover row");
+        assert_ne!(y[NFREQ], 0.0);
+        assert_eq!(y[NFREQ + 1], 0.0, "L2 code is masked with its phase");
+
+        let mut yb = [0.0; NFREQ * 2];
+        zdres_sat(
+            1,
+            20_000_000.0,
+            &obs,
+            60.0f64.to_radians(),
+            &[0.0; NFREQ],
+            &snrmask,
+            &mut yb,
+            &mut freq,
+        );
+        assert_ne!(
+            yb[1], 0.0,
+            "the rover-only mask must not mask the base receiver side"
+        );
     }
 }
