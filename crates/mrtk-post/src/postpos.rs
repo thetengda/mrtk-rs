@@ -65,7 +65,9 @@ fn post_spp_second_slot(
     if !use_iflc {
         return 1;
     }
-    let nfreq = mrtk_io::sig::NFREQ.min(o.p.len());
+    // Rust currently stores three primary slots plus one spill slot; scan every
+    // available slot as the closest approximation to upstream NFREQ=5.
+    let nfreq = o.p.len();
     if correction == 6 && matches!(sys, NavSys::Gal | NavSys::Sbs) && nfreq >= 3 {
         return 2;
     }

@@ -804,9 +804,12 @@ fn iflc_corrected_pair(
     }
     let mut pair = 1usize;
     if !valid[pair] && ppp.opt.correction == crate::ssr_meas::CORR_IGS {
-        // fidelity: upstream scans the primary NFREQ slots only; the Rust-only
-        // spill slot is not part of the #135 fallback search space.
-        for f in 2..mrtk_io::sig::NFREQ {
+        // upstream scans slots below its build-time NFREQ=5. Rust's RINEX
+        // observation representation is narrower (three primary slots plus one
+        // spill slot), so scan the available representation as the current
+        // structural approximation; the missing fourth primary slot remains a
+        // documented width gap.
+        for f in 2..NOBSSLOT {
             if valid[f] {
                 pair = f;
                 break;

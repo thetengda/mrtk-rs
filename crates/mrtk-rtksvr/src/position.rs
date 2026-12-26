@@ -8,10 +8,11 @@ use crate::svr::{RtkSvr, MAXSOLBUF};
 use mrtk_core::coord::{ecef2pos, CLIGHT};
 use mrtk_core::time::timeset;
 use mrtk_io::sig::satno2sysprn;
+use mrtk_io::sigplan::code2freq;
 use mrtk_nav::satpos::NavSys;
 use mrtk_opt::types::PrcOpt;
 use mrtk_post::sol::{outsolexs, outsolheads, outsols, NmeaSsat, Sol};
-use mrtk_rtcm::msm::{Obs, SNR_UNIT};
+use mrtk_rtcm::msm::{Obs, Obsd, SNR_UNIT};
 use mrtk_spp::spp::{
     pntpos_ext, pntpos_with_init, pntpos_with_init_tdcp, SatData, SppObs, SppOptions,
     SppPrevSolution, SppSolution, NX,
@@ -37,6 +38,44 @@ const MAXOBS_POS: usize = 96;
 /// fidelity: the ssat handoff at the end of pntpos. Azimuth/elevation rows
 /// are copied for every input observation, while `vs` is set only for rows
 /// accepted by estpos/RAIM; all other satellites restart invalid each epoch.
+/// fidelity: iflc_freq2_idx for the realtime rover seed. CLAS reserves slot 2
+/// for Galileo/SBAS; IGS products scan the upstream primary-slot width
+/// (NFREQ=5 in the b9bf build) when conventional slot 1 is absent.
+fn realtime_spp_second_slot(
+    d: &Obsd,
+    sys: NavSys,
+    sysbit: i32,
+    use_iflc: bool,
+    correction: i32,
+    nav: &mrtk_nav::eph::Nav,
+) -> usize {
+    if !use_iflc {
+        return 1;
+    }
+    if correction == 6 && matches!(sys, NavSys::Gal | NavSys::Sbs) {
+        return 2;
+    }
+    if correction == 1 && d.p.get(1).copied().unwrap_or(0.0) == 0.0 {
+        for j in 2..mrtk_rtcm::msm::NFREQ {
+            if d.p[j] == 0.0 || d.code[j] == 0 {
+                continue;
+            }
+            let fcn = if sys == NavSys::Glo {
+                let Some(geph) = nav.geph_for(d.sat, d.time) else {
+                    continue;
+                };
+                geph.frq
+            } else {
+                0
+            };
+            if code2freq(sysbit as u32, d.code[j], fcn, None) != 0.0 {
+                return j;
+            }
+        }
+    }
+    1
+}
+
 fn propagate_spp_ssat(ppp: &mut mrtk_ppp::ppp::Ppp, spobs: &[SppObs], solution: &SppSolution) {
     for ssat in &mut ppp.ssat {
         ssat.azel = [0.0; 2];
@@ -299,16 +338,14 @@ impl RtkSvr {
                 if self.prcopt.navsys & sysbit == 0 {
                     return None;
                 }
-                /* fidelity: iflc_freq2_idx — CLAS PPP-RTK uses slot 2 for
-                Galileo/SBAS because the semantic CLAS plan reserves slot 1. */
-                let second = if seed_uses_iflc(&self.prcopt)
-                    && self.prcopt.correction == 6
-                    && matches!(sys, NavSys::Gal | NavSys::Sbs)
-                {
-                    2
-                } else {
-                    1
-                };
+                let second = realtime_spp_second_slot(
+                    d,
+                    sys,
+                    sysbit,
+                    seed_uses_iflc(&self.prcopt),
+                    self.prcopt.correction,
+                    &self.nav,
+                );
                 Some(SppObs {
                     time: d.time,
                     sat: d.sat,
@@ -1502,6 +1539,37 @@ pub const SPP_NX: usize = NX;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rover_spp_obs_igs_iflc_falls_back_to_higher_slot_when_slot1_is_absent() {
+        let mut svr = RtkSvr::new();
+        svr.prcopt.mode = PMODE_PPP_KINEMA;
+        svr.prcopt.navsys = 1;
+        svr.prcopt.nf = 2;
+        svr.prcopt.correction = 1;
+        let mut obs = mrtk_rtcm::msm::Obs {
+            n: 1,
+            ..Default::default()
+        };
+        obs.data[0].time = mrtk_core::time::Gtime {
+            sec: 1796365217,
+            frac: 0.0,
+        };
+        obs.data[0].sat = 1;
+        obs.data[0].rcv = 1;
+        obs.data[0].p[0] = 20_000_000.0;
+        obs.data[0].code[0] = mrtk_rtcm::msm::CODE_L1C;
+        obs.data[0].p[2] = 20_000_100.0;
+        obs.data[0].code[2] = mrtk_rtcm::msm::CODE_L5X;
+        obs.data[0].snr[2] = 45_000;
+
+        let got = svr.rover_spp_obs(&obs);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].freq2_idx, 2);
+        assert_eq!(got[0].code2, mrtk_rtcm::msm::CODE_L5X);
+        assert_eq!(got[0].p2, 20_000_100.0);
+        assert_eq!(got[0].snr2, 45.0);
+    }
 
     #[test]
     fn spp_seed_restarts_xyz_from_solution_and_clock_states_from_zero() {

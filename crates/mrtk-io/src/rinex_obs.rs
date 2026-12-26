@@ -3,10 +3,10 @@
 
 use crate::sig::{satno, NFREQ};
 
-/// observation storage slots — upstream stores freq_idx 3 bands (QZS L6, GAL E6) even
-/// though NFREQ=3 (proven by t_rinex_lli ground truth: L6L retrievable with slip-carry);
-/// the exact upstream slot mechanism is opaque but the outcome contract is reproduced
-/// here with one spill slot beyond the primary NFREQ.
+/// observation storage slots — the upstream b9bf build uses NFREQ=5 primary
+/// slots plus NEXOBS=5 spill slots. This port currently keeps only three
+/// primary slots plus one spill slot, reproducing the proven L6 slip-carry
+/// outcome but not the full upstream width.
 pub const NOBSSLOT: usize = NFREQ + 1;
 use crate::NavSys;
 use mrtk_core::time::{epoch2time, Gtime};

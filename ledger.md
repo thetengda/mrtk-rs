@@ -8525,10 +8525,19 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 
 ### 2026-12-26 IGS IFLC higher-slot fallback and satellite-PCO scope closure
 
-- 缺口定罪（两层）：第一层是postpos把SPP seed第二频率硬编码为slot1；upstream b9bf `iflc_freq2_idx`在`IONOOPT_IFLC + CORR_IGS`且slot1 pseudorange缺失时，只在主`NFREQ=3`空间内选择第一个有可计算载波频率的高slot pseudorange。第二层更隐蔽：Rust对所有precise IGS PPP都计算per-frequency satellite PCO residual，而upstream `pppos`只在`IONOOPT_EST` uncombined lane缓存`sat_pco`；IFLC参考频对的residual在组合中抵消，所以普通L1/L2 oracle长期不可见，一旦第二频率fallback到L5就会暴露出约0.18m级的星相关测量差。
+- 缺口定罪（两层）：第一层是postpos把SPP seed第二频率硬编码为slot1；upstream b9bf `iflc_freq2_idx`在`IONOOPT_IFLC + CORR_IGS`且slot1 pseudorange缺失时，在主`NFREQ`空间内选择第一个有可计算载波频率的高slot pseudorange；b9bf CMake build为`NFREQ=5/NEXOBS=5`。第二层更隐蔽：Rust对所有precise IGS PPP都计算per-frequency satellite PCO residual，而upstream `pppos`只在`IONOOPT_EST` uncombined lane缓存`sat_pco`；IFLC参考频对的residual在组合中抵消，所以普通L1/L2 oracle长期不可见，一旦第二频率fallback到L5就会暴露出约0.18m级的星相关测量差。
 - red evidence：在归档IGS fixture中 blank 全部GPS L2 fields、保留L5 fields后，upstream b9bf首历元`ns=9`；修复前Rust首历元`ns=5`且137 rows vs upstream 98 rows（早期oracle生成还受到换行覆写影响，见下）。实现slot fallback后`ns`一致但数值仍红；单历元协方差已byte-identical，证明剩余不是weighting matrix shape。
 - root-cause evidence：upstream selective trace对G28给出`ac=-0.1155`；Rust初版first-epoch corrected L/P比upstream低约0.179m。直接打印upstream `dants/dantr`证明IFLC lane的`dants`三个频率相同且未使用per-frequency PCO residual；Rust当时slot组合后的天线改正约+0.0729m。限制`sat_pco`到upstream的`IONOOPT_EST`条件后，单历元solution与upstream逐字段一致。
 - oracle生成纪律：初版变异脚本在RINEX截短行上把newline也blank掉，人工制造了行拼接/丢epoch污染；已修正为只blank newline前的fixed-width内容并重新采收upstream oracle。最终oracle由upstream b9bf `mrtk post -k rnx2rtkp_ppp.toml -ts 2026/01/21 00:00:00 -te 2026/01/21 02:00:00`生成，输入为同一archive fixture的GPS-no-L2 variant，保存为`crates/mrtk-post/tests/data/igs/upstream_igs_ppp_iflc_l5fallback.pos`。
-- green：`post_igs_precise_ppp_iflc_l5_fallback_matches_upstream_oracle` PASS，241/241 solution data rows与upstream byte-equal，首历元`ns=9`；直接CLI对照同样241/241 rows exact。`iflc_corrected_pair`的高slot搜索宽度也收口到upstream `NFREQ=3`，不使用Rust spill slot。
-- 记录在案边界：本slice闭合postpos conventional IGS/SSR PPP seed与PPP engine fallback语义；realtime `rover_spp_obs`仍只有CLAS Galileo/SBAS slot2特例，尚未接IGS missing-slot fallback。postpos conventional RTK conversion在非IFLC路径固定slot1，符合当前`use_iflc=false`调用但未单独证明所有RTK IFLC形态。upstream IFLC不使用per-frequency satellite PCO residual是其当前实现范围/可能的建模限制，本项目按fidelity复制并记录，不擅自改正。
+- green：`post_igs_precise_ppp_iflc_l5_fallback_matches_upstream_oracle` PASS，241/241 solution data rows与upstream byte-equal，首历元`ns=9`；直接CLI对照同样241/241 rows exact。`iflc_corrected_pair`与postpos seed扫描当前Rust可用observation slots作为structural approximation；Rust RINEX表示仍只有3个primary slots+1个spill slot，未完整表示upstream NFREQ=5/NEXOBS=5。
+- 记录在案边界：本slice闭合postpos conventional IGS/SSR PPP seed与PPP engine fallback语义；realtime `rover_spp_obs`当时仍只有CLAS Galileo/SBAS slot2特例，IGS missing-slot fallback在后续同日复核中补接。postpos conventional RTK conversion在非IFLC路径固定slot1，符合当前`use_iflc=false`调用但未单独证明所有RTK IFLC形态。upstream IFLC不使用per-frequency satellite PCO residual是其当前实现范围/可能的建模限制，本项目按fidelity复制并记录，不擅自改正。
 - 终验：三个release ignored IGS precise-product oracles（base、SNR mask、L5 fallback）全PASS；`cargo test --workspace --quiet`全部suite PASS（新增oracle为ignored，预期计数775/0/40 ignored）；`cargo clippy --workspace --all-targets -- -D warnings` PASS；`cargo fmt --check` PASS。
+
+
+### 2026-12-26 realtime IGS fallback wiring and NFREQ width correction
+
+- 文档纠错：复核b9bf CMake确认upstream build definitions为`NFREQ=5/NEXOBS=5`，不是前一条oracle记录中误写的`NFREQ=3`。Rust RINEX observation representation当前仍为3个primary slots+1个spill slot，相关注释/ledger已改正；完整slot宽度仍是明确结构性缺口，不把当前approximation冒充完整对齐。
+- realtime缺口闭合：`rover_spp_obs`此前只有CLAS Galileo/SBAS slot2特例。现按upstream `iflc_freq2_idx`补接IGS missing-slot1 fallback：当`seed_uses_iflc`、`correction=IGS`且slot1 pseudorange缺失时，扫描realtime primary slots `2..NFREQ(5)`，要求P非零、code存在且载波频率可计算；GLONASS使用geph frequency channel，无效则继续扫描。
+- red/green：新增`rover_spp_obs_igs_iflc_falls_back_to_higher_slot_when_slot1_is_absent`，修复前`freq2_idx=1/code2=0/p2=0`红，修复后`freq2_idx=2/code2=L5X/p2/snr2`来自L5 slot绿。该测试同时锁定“只在slot1缺失时fallback”，不影响常规L1/L2输入。
+- validation：`cargo test -p mrtk-rtksvr --lib` PASS、`cargo test -p mrtk-ppp --lib` PASS、`cargo test -p mrtk-post --lib` PASS。暂无realtime IGS precise-products full-hour oracle，所以本条目只声称conversion unit-level语义闭合，不声称realtime position parity。
+- 终验：workspace 776/0/40 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。
