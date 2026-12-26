@@ -33,6 +33,19 @@ pub struct Obs {
     pub facility: u8,
 }
 
+/// Quantize a dBHz input the way upstream `obsd_t::SNR` stores it: uint16
+/// units of 0.001 dBHz. The RINEX-facing Rust representation remains dBHz
+/// as f64, but preserving the storage quantum is required for consumers to see
+/// the same values as upstream. The modulo conversion intentionally preserves
+/// the upstream uint16 wrap for values above 65.535 dBHz.
+pub fn obsd_snr_dbhz(snr: f64) -> f64 {
+    if snr < 0.0 || snr >= 100.0 {
+        return 0.0;
+    }
+    let scaled = (snr / 0.001 + 0.5).trunc() as i64;
+    (scaled as u16) as f64 * 0.001
+}
+
 /// sort and unique observation rows. fidelity: upstream sortobs — rows sort by
 /// time (within DTTOL ties), receiver, satellite; exact duplicate
 /// sat+rcv+time rows keep the first sorted row. Returns the DTTOL epoch count.
@@ -407,12 +420,12 @@ fn read_impl(
                     b'C' => obs.p[slot] = val,
                     b'L' => {
                         obs.l[slot] = val;
-                        obs.lli[slot] = lli & 1;
+                        obs.lli[slot] = lli & 3;
                     }
                     // fidelity: upstream obsd_t stores Doppler as float even
                     // though phase/pseudorange are double.
                     b'D' => obs.d[slot] = (val as f32) as f64,
-                    b'S' => obs.snr[slot] = val,
+                    b'S' => obs.snr[slot] = obsd_snr_dbhz(val),
                     _ => {}
                 }
                 let _ = ss;
@@ -472,6 +485,51 @@ mod tests {
         assert_eq!(obs[0].sat, 1);
         assert_eq!(obs[1].sat, 3);
         assert!(obs[2].time.timediff(&obs[0].time) > 29.0);
+    }
+
+    #[test]
+    fn obsd_snr_dbhz_matches_upstream_uint16_storage_examples() {
+        /* oracle expression compiled from b9bf snr_val on the development
+        host: (uint16_t)(snr/0.001+0.5), then consumers multiply by 0.001. */
+        assert_eq!(obsd_snr_dbhz(42.1234), 42.123);
+        assert_eq!(obsd_snr_dbhz(42.1235), 42.124);
+        assert_eq!(obsd_snr_dbhz(65.5355), 0.0);
+        assert_eq!(obsd_snr_dbhz(70.0), 4.464);
+        assert_eq!(obsd_snr_dbhz(99.999), 34.463);
+        assert_eq!(obsd_snr_dbhz(-0.1), 0.0);
+        assert_eq!(obsd_snr_dbhz(100.0), 0.0);
+    }
+
+    #[test]
+    fn snr_and_lli_use_upstream_storage_resolution() {
+        let mut record = String::from("G01");
+        for (value, lli) in [
+            (22345678.123, 0),
+            (123456.7893, 7),
+            (-1234.5, 0),
+            (45.1234, 0),
+        ] {
+            record.push_str(&format!("{:14.4}{} ", value, lli));
+        }
+        record.push('\n');
+        let file = format!(
+            "{}{}",
+            concat!(
+                "     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE\n",
+                "G    4 C1C L1C D1C S1C                                      SYS / # / OBS TYPES\n",
+                "                                                            END OF HEADER\n",
+                "> 2024 03 15 02 00 00.0000000  0  1\n"
+            ),
+            record
+        );
+        let obs = read_rinex_obs_str(&file).unwrap();
+        assert_eq!(obs.len(), 1);
+        /* upstream obsd_t stores SNR as uint16 in units of 0.001 dBHz; the
+        RINEX-facing Rust row keeps dBHz units but must preserve that upstream
+        storage resolution. */
+        assert_eq!(obs[0].snr[0], 45.123);
+        /* upstream keeps the low two RINEX LLI bits, not only the boolean slip bit. */
+        assert_eq!(obs[0].lli[0], 3);
     }
 
     #[test]

@@ -8641,3 +8641,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：新增BINEX `fill_bnx_slot` unit（1.1不再保持f64 exact）与synthetic RT17 expanded/enhanced unit（slot0 1.1、slot1 2.2均按f32量化且ret/event路径正常）；`cargo test -p mrtk-rcv` 32 suites/131 passed/0 failed，`cargo test -p mrtk-rtcm` 11 suites/31 passed/0 failed，既有receiver upstream oracle无回归。
 - 记录在案边界：本条目闭合的是审计到的final shared-`Obsd` nonzero Doppler writes与RINEX/SPP consumption quantization；中间decoder-private structs不要求逐字段同型，零值writes不受影响。它没有重新审计SNR uint16/0.001dBHz、LLI bitwidth或phase/pseudorange上游存储宽度；那些是独立representation面。
 - 终验：workspace 221 suites/800 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RINEX SNR quantum, Doppler width, and LLI low bits
+
+- red evidence：前一Doppler audit明确把SNR uint16/0.001dBHz与LLI bitwidth列为未审计representation面。源码复核upstream b9bf `decode_obsdata`：RINEX2/3共用`obs->D=(float)val`、`obs->SNR=snr_val(...)`、`lli=str2num(...)&3`；`snr_val`拒绝negative或>=100dBHz，否则以`uint16`存储`snr/0.001+0.5`。Rust RINEX2保留未量化f64 Doppler，RINEX2/3保留原始f64 SNR且只存`lli&1`。新增synthetic RINEX2/3 regression先红：Doppler保持`-123.12345f64`而非`(-123.12345f32)as f64`，SNR为0或未量化，LLI digit7只变1而非upstream 3。
+- 实现：新增`obsd_snr_dbhz`，Rust RINEX-facing行仍用dBHz f64但保留upstream uint16/0.001dBHz storage quantum； modulo conversion按开发主机b9bf编译oracle复现65.535+ uint16 wrap。RINEX2 Doppler补float quantization；RINEX2/3 LLI从`&1`改为upstream `&3`。
+- oracle/证据：开发主机gcc oracle expression输出42.1234→42.123、42.1235→42.124、65.5355→0、70.0→4.464、99.999→34.463；negative/>=100按upstream invalid gate归0。新增direct helper unit与synthetic RINEX2/3 parse lanes均PASS。
+- green evidence：`cargo test -p mrtk-io` rc0；workspace 221 suites/803 passed/0 failed/42 ignored。该项对既有position oracle无可观察回归（主RINEX2 fixture没有S types；多数behavioral full-hour lanes仍为ignored regression资产）。
+- 记录在案边界：闭合的是RINEX2/3 reader输入面SNR quantum、Doppler width和低两位LLI bits，不声称所有raw receiver decoder的SNR scaling/LLI semantic逐协议闭合。phase/pseudorange upstream本就为double，本slice确认无需额外量化。RINEX `ss` signal-strength digit仍与upstream一样不作为SNR观测量消费。upstream uint16 wrap在C标准层属于out-of-range conversion边缘；这里记录的是b9bf开发主机实际oracle行为。
+- 终验：workspace 221 suites/803 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --check` rc0；`git diff --check` rc0。

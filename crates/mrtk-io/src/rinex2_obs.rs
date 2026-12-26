@@ -354,12 +354,14 @@ pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
                     b'C' => obs.p[slot] = val,
                     b'L' => {
                         obs.l[slot] = val;
-                        obs.lli[slot] = lli & 1;
+                        obs.lli[slot] = lli & 3;
                     }
-                    b'D' => obs.d[slot] = val,
+                    // fidelity: upstream obsd_t stores Doppler as float even
+                    // though phase/pseudorange are double.
+                    b'D' => obs.d[slot] = (val as f32) as f64,
                     b'S' => {
                         let _ = ss;
-                        obs.snr[slot] = val;
+                        obs.snr[slot] = crate::rinex_obs::obsd_snr_dbhz(val);
                     }
                     _ => {}
                 }
@@ -377,8 +379,38 @@ pub fn read_rinex2_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
 
 #[cfg(test)]
 mod tests {
-    use super::convcode;
+    use super::{convcode, read_rinex2_obs_str};
     use crate::sigplan::SYS_GPS;
+
+    #[test]
+    fn doppler_snr_and_lli_use_upstream_storage_resolution() {
+        let mut record = String::new();
+        for (value, lli) in [
+            (22345678.123, 0),
+            (123456.7893, 7),
+            (-123.12345, 0),
+            (45.1234, 0),
+        ] {
+            record.push_str(&format!("{:14.5}{} ", value, lli));
+        }
+        record.push('\n');
+        let file = format!(
+            "{}{}",
+            concat!(
+                "     2.10           OBSERVATION DATA    G (GPS)             RINEX VERSION / TYPE\n",
+                "     4    C1    L1    D1    S1                            # / TYPES OF OBSERV\n",
+                "                                                            END OF HEADER\n",
+                " 05  4  2  0  0  0.0000000  0  1G 1\n"
+            ),
+            record
+        );
+        let obs = read_rinex2_obs_str(&file).unwrap();
+        assert_eq!(obs.len(), 1);
+        assert_eq!(obs[0].d[0], (-123.12345f32) as f64);
+        assert_ne!(obs[0].d[0], -123.12345f64);
+        assert_eq!(obs[0].snr[0], 45.123);
+        assert_eq!(obs[0].lli[0], 3);
+    }
 
     #[test]
     fn convcode_mirrors_upstream_scaled_version_comparison() {
