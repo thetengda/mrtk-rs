@@ -20,6 +20,19 @@ fn sqr(x: f64) -> f64 {
     x * x
 }
 
+/// fidelity: norm(std,3) where std[i]=sqrt(P[ii]) and upstream dot()
+/// accumulates backward from index 2 to 0.
+fn norm_pos_std(p: &[f64], nx: usize) -> f64 {
+    let s0 = p[0].sqrt();
+    let s1 = p[1 + nx].sqrt();
+    let s2 = p[2 + 2 * nx].sqrt();
+    let mut dot = 0.0;
+    dot += s2 * s2;
+    dot += s1 * s1;
+    dot += s0 * s0;
+    dot.sqrt()
+}
+
 /// fidelity: exc_sat_sd — per-satellite gate inside one system's SD generation:
 /// configured exclusion, system membership, arsys mask, vsat and elevation
 fn exc_sat_sd(ppp: &Ppp, obs: &Obs, exc: bool, el: f64, sysbit: i32) -> bool {
@@ -103,9 +116,8 @@ fn gen_sat_sd(
             if excmask[j] || obs[j].sat == maxsat {
                 continue;
             }
-            if obs[j].l[0] == 0.0 || obs[j].l[1] == 0.0 {
-                continue;
-            }
+            /* fidelity: upstream does not recheck measurement presence while
+            sorting members; later WL/N1 gates reject unavailable ambiguities. */
             sats.push((obs[j].sat, azel[j][1]));
         }
         sats.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
@@ -200,7 +212,7 @@ fn search_amb_wl(
             continue;
         }
         let b = (x[j1] / lam[0] - x[j2] / lam[1]) - (x[k1] / lam[0] - x[k2] / lam[1]);
-        let n = b.round();
+        let n = (b + 0.5).floor();
         let frac = (n - b).abs();
         let mut var = p[j1 + j1 * nx] / sqr(lam[0]) + p[j2 + j2 * nx] / sqr(lam[1])
             - 2.0 * p[j1 + j2 * nx] / (lam[0] * lam[1]);
@@ -480,7 +492,7 @@ pub fn ppp_amb_ils(
     let pp = p.to_vec();
 
     // narrow-lane gate on position std — fidelity: norm(std)<thresar[1]
-    let std3 = (p[0] + p[1 + nx] + p[2 + 2 * nx]).sqrt();
+    let std3 = norm_pos_std(p, nx);
     if std::env::var("PPP_AR_DEBUG").is_ok() {
         eprintln!("ar: nl gate std3={:.4} thres={}", std3, ppp.opt.thresar[1]);
     }
@@ -513,7 +525,7 @@ pub fn ppp_amb_ils(
         return 1;
     }
     // std test post-fix — revert to pre-NL state on failure (fidelity: matcpy back)
-    let std3 = (p[0] + p[1 + nx] + p[2 + 2 * nx]).sqrt();
+    let std3 = norm_pos_std(p, nx);
     if std3 > MAX_STD_FIX {
         for i in 0..na {
             ppp.ssat[(sat1s[i] - 1) as usize].fix[0] = 0;
@@ -535,7 +547,7 @@ pub fn ppp_ar(
     x: &mut [f64],
     p: &mut [f64],
 ) -> i32 {
-    if obs.is_empty() || !ppp.opt.ar {
+    if obs.is_empty() || !ppp.opt.ar || ppp.opt.ionoopt != crate::ppp::IONOOPT_EST {
         return 0;
     }
     ppp_amb_ils(ppp, obs, exc, azel, x, p)

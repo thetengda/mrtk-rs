@@ -8336,3 +8336,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 自包含 oracle：`crates/mrtk-post/tests/data/igs/igs_testdata.tar.gz` 为 upstream b9bf committed archive 原样复制；`rnx2rtkp_ppp.toml` 为 upstream config 原样复制；`upstream_igs_ppp.pos` 为同宿主 b9bf upstream binary 生成 oracle。ignored release test 解压归档并先断言全部 solution data rows byte-equal，再保留行为 gates。
 - 记录在案的结构例外：Rust IFLC 使用 upstream measurement combination/design semantics，但仍分配 uncombined 宽状态数组；unused iono 与第二频 bias states 保持零并被 filter compact。upstream `NF=1/NI=0` contiguous state ordering 尚未复刻。IGS high-slot fallback 已接入到 Rust `NOBSSLOT=4`，但 upstream 编译面 `NFREQ=5` 的第五槽仍缺。
 - 验证：`cargo test --release -p mrtk-post --test golden_postpos_igs_ppp_utest -- --ignored --nocapture` PASS（自包含 fixture）；`cargo test -p mrtk-ppp -p mrtk-post -p mrtk-rtksvr` PASS。
+
+### 2026-12-25 IGS PPP-AR upstream oracle（GE byte-equal；GPS-only一例舍入残余）
+
+- upstream evidence：b9bf `igs_pppar_ge`/`igs_pppar_gps` 使用同一 IGS archive、precise SP3/CLK、config内 `files.bias_sinex` 的 COD OSB；GE lane 在约6分钟后进入 Q=1，GPS-only lane只作 accuracy guard。`corr_meas` 对 uncombined IGS PPP-AR 应用 satellite OSB，并要求每频 raw L/P 同时存在；`ppp_ar` 仅 `IONOOPT_EST` 可运行。
+- Rust结果：`igs_pppar_ge` 241/241 solution rows 与 upstream oracle **逐字节一致**。`igs_pppar_gps`（`semicodeless_code_factor=1.5`）241/241 rows、qmis/nsmis 0、240/241 rows byte-equal；唯一差异是 2026-01-21 01:21:00 height upstream 46.4951m vs Rust 46.4952m（0.1mm display digit）。skip-30 3D RMS 0.000007m/max0.000100m。作为对照，同一 GPS-only lane不加semicodeless overlay时241/241 rows byte-equal，说明残余是高度敏感的末位数值差而非缺失整周/卫星序列语义。
+- 本 slice 额外对齐：`corr_meas` 的 IGS raw L/P paired-presence gate、`ppp_ar` 的 `IONOOPT_EST` entry gate、WL integer rounding 使用 upstream `floor(x+0.5)`、member-sort 不重复检查 measurement presence、position-std norm 采用 upstream 每轴sqrt后backward dot accumulation。
+- 记录在案残余：GPS-only semicodeless一行末位差仍未完全归因；候选是跨语言末位浮点噪声而非整数/质量语义。Bias-SINEX reader/consumer仍未完整表示 upstream OSB valid flags、same-signal fallback (`osb_sel_code`) 与 receiver/system code-bias layers；本 COD fixture对所使用 GPS/Galileo signals有satellite OSB，因此不影响上述oracle。
+- 验证：`cargo test --release -p mrtk-post --test golden_postpos_igs_pppar_utest -- --ignored --nocapture` PASS；测试对GE保持byte-exact断言，对GPS-only显式打印并限制`bytediffs<=1`作为临时回归上限。

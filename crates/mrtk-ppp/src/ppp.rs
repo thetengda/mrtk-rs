@@ -440,12 +440,11 @@ fn corrected_measurement(
         return None;
     }
     // fidelity: corr_meas first requires both raw carrier and pseudorange in
-    // the frequency slot; otherwise neither corrected measurement exists. The
-    // legacy IGS lane keeps its pre-established independent L/P behavior here;
-    // changing that separate lane is outside this MADOCA slice.
+    // the frequency slot; otherwise neither corrected measurement exists.
     if matches!(
         ppp.opt.correction,
-        crate::ssr_meas::CORR_QZS_MADOCA
+        crate::ssr_meas::CORR_IGS
+            | crate::ssr_meas::CORR_QZS_MADOCA
             | crate::ssr_meas::CORR_GAL_HAS
             | crate::ssr_meas::CORR_BDS_B2B
             | crate::ssr_meas::CORR_SOUTHPAN_PVS
