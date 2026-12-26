@@ -7945,3 +7945,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 实现：postpos input dispatch 识别 upstream exact lowercase `.bnx`；通过既有 BINEX frame machine收集 0x7f-05 observation epochs 与 0x01 navigation events，转换 obsd SNR/internal signal code 到 RINEX-facing rows，保留 receiver index，并实现 readbnxfp 的 saveslips/restslips pending-slip propagation。
 - 记录在案的结构例外：Rust仍一次读入而非 upstream 每个 processing unit重新 `readbnxt`；input-level ts/te/navsys screening主要由post grouping/header compatibility layer复现，不复制全部IO side effects。post observation container只保留 `NOBSSLOT=4`，upstream obsd是 NFREQ+NEXOBS 宽槽；测试 lane的GPS L1/L2 SPP不受影响，但宽带/NEXOBS retention未闭合。Nav仍无 SBAS `seph[]` container，BINEX SBAS ephemeris不能保留。exact lowercase `.bnx` 是 upstream行为而非额外宽松化。
 - 验证：`cargo test -p mrtk-post --test golden_postpos_bnx_utest` 2/2 PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo clippy --workspace --all-targets -- -D warnings` PASS；fmt/diff check PASS。
+
+### 2026-12-25 RTK sol.ratio float surface fidelity
+
+- upstream evidence：b9bf `resamb_LAMBDA` 把 `s[1]/s[0]` 先写入 float `rtk->sol.ratio`，再以 float 值做 999.9 cap；validation 本身仍使用 raw double quotient。
+- 修复：Rust `rtk.ratio` 现在在赋值点完成 float quantization+cap，后续 hold/control/output读取与 upstream surface一致；新增 `upstream_sol_ratio_floats_and_caps` regression。
+- 验证：`cargo test -p mrtk-rtk` PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS。
+- 残余在案：RINEX2 forward/combined oracle仍各有 row91/row119 一个 ratio 末位差（213.8/213.9、390.7/390.6）。探测显示这不是输出端float转换缺失——Rust raw quotient约213.85047/390.64925，跨printf一位小数边界的方向相反；残余来自更上游 LAMBDA/滤波数值路径的微小 quotient 差，未在本刀闭合。

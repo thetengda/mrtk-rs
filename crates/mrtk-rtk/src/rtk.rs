@@ -1221,6 +1221,16 @@ pub fn ddidx_entry(rtk: &mut Rtk, gps: i32, glo: i32, sbs: i32) -> Vec<(usize, u
     ddidx(rtk, gps, glo, sbs).0
 }
 
+fn upstream_sol_ratio(s0: f64, s1: f64) -> f64 {
+    // fidelity: rtk->sol.ratio is a float field in upstream. The float rounding
+    // happens before the 999.9 cap; validation still uses the raw double quotient.
+    let mut ratio = if s0 > 0.0 { (s1 / s0) as f32 } else { 0.0 };
+    if ratio > 999.9 {
+        ratio = 999.9;
+    }
+    ratio as f64
+}
+
 /// fidelity: resamb_LAMBDA — DD transformation, LAMBDA, ratio test, fixed-solution transform
 /// upstream return codes: -1 abort (insufficient DD pairs), 0 validation failed, 1 fixed
 fn resamb_lambda(rtk: &mut Rtk) -> i32 {
@@ -1266,7 +1276,7 @@ fn resamb_lambda(rtk: &mut Rtk) -> i32 {
     if lambda(nb, 2, &y, &qb, &mut bmat, &mut sv) != 0 {
         return 0;
     }
-    rtk.ratio = if sv[0] > 0.0 { sv[1] / sv[0] } else { 0.0 };
+    rtk.ratio = upstream_sol_ratio(sv[0], sv[1]);
     if std::env::var("RTK_DEBUG_RESAMB").is_ok() {
         static mut NCALL: usize = 0;
         unsafe {
@@ -2099,4 +2109,17 @@ fn valpos(v: &[f64], r: &[f64], nv: usize, thres: f64) -> bool {
         chi += v[i] * acc;
     }
     chi / nv as f64 <= thres * thres
+}
+
+#[cfg(test)]
+mod tests {
+    use super::upstream_sol_ratio;
+
+    #[test]
+    fn upstream_sol_ratio_floats_and_caps() {
+        let raw = 213.85047386777927f64;
+        assert_eq!(upstream_sol_ratio(1.0, raw), raw as f32 as f64);
+        assert_eq!(upstream_sol_ratio(2.0, 2000.0), 999.9f32 as f64);
+        assert_eq!(upstream_sol_ratio(0.0, 1.0), 0.0);
+    }
 }
