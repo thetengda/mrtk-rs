@@ -123,6 +123,7 @@ fn ddres_first_phase_variance(snr2_rover: f64, snr2_base: f64, halfc: bool) -> f
     let mut azel = vec![0.0f64; ns * 2 * 2];
     let freq = vec![1.57542e9f64; ns * 2 * RTKNF];
     for i in 0..ns {
+        rtk.ssat[sat[i] as usize - 1].sys = 1;
         for r in 0..2 {
             let o = i + r * ns;
             y[o * RTKNF * 2] = 1.0;

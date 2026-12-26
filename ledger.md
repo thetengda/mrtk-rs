@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTK ddres upstream constellation grouping/order closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `ddres` outer loop是constellation group m=0..5（GPS/SBS、GLO、GAL、BDS、QZS、IRN），inner loop才是frequency/code type；每组用epoch-start初始化的`ssat.sys`经`test_sys`选择reference与非reference satellite。
+- 缺口：Rust `ddres`用本地satellite-number inference而不是`ssat.sys`，且先frequency/type后system，导致mixed GPS/QZSS历元行顺序为GPSf0/QZSf0/GPSf1/QZSf1/...而非upstream的GPS全部rows后QZS全部rows；这不只是风格差异，会改变filter输入排序与浮点accumulation order。
+- 实现内容：`ddres`改为upstream six-group outer loop + frequency/type inner loop；group membership按`ssat.sys` bits复现`test_sys`（含GPS/SBS同组）；direct test显式初始化sys，与upstream调用者责任一致。
+- red evidence：新增mixed GPS/QZSS direct fixture先失败，实际row order `[-0.1,-1.1,-0.2,-1.2,-0.3,-1.3,-0.4,-1.4]`，证明旧实现按frequency交错两系统而不是upstream group-major ordering。
+- green evidence：`cargo test -p mrtk-rtk --test golden_ddres_sys_order_utest` 1/1 PASS，exact row order `[-0.125,-0.25,-0.5,-1,-2,-4,-8,-16]`且`nb=[2,2,2,2]`；`golden_innovation_utest`、`golden_prefit_gate_utest`、`golden_varerr_utest`、`golden_rtk`均PASS。
+- boundary：grouping mechanism/order已闭合，但conventional production lane当前仍只实际支持GPS/QZSS输入；GLO/GAL/BDS/IRN broad-engine support、IFLC zdres/state layout与upstream `vflg` exact pair identity仍另案。
+- 验证：完整workspace 225 suites/833 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## RTK `ssat.snr` storage/reset/epilogue closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `relpos`历元入口只清空`ssat.snr[1..]`而保留`snr[0]`；成功走到epilogue时，仅为paired rover satellites写入upstream uint16 `0.001dBHz` storage units。
 - 缺口：Rust `Ssat`没有`snr`字段，既不能复现reset quirk，也不能为RTK `.stat`/状态输出保留upstream rover SNR。

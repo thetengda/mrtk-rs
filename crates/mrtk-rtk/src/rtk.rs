@@ -1123,6 +1123,19 @@ fn detslp_gf(rtk: &mut Rtk, rover: &Obs, base: &Obs, sat: i32) {
     }
 }
 
+fn test_sysbit(sys: u8, group: usize) -> bool {
+    // fidelity: upstream test_sys — m=0 GPS/SBS, 1 GLO, 2 GAL, 3 BDS, 4 QZS, 5 IRN.
+    match sys {
+        1 | 2 => group == 0,
+        4 => group == 1,
+        8 => group == 2,
+        32 => group == 3,
+        16 => group == 4,
+        64 => group == 5,
+        _ => false,
+    }
+}
+
 /// fidelity: ddres — DD measurement rows, noise covariance, outlier rejection
 /// for the currently indexed GPS/QZSS lane
 #[allow(clippy::too_many_arguments)]
@@ -1152,26 +1165,25 @@ pub fn ddres_x(
     let mut rj = Vec::new();
     let mut nb = vec![0usize; nf * 2];
 
-    // fidelity: upstream per-constellation pairing (m-loop) — each system forms
-    // double differences against its OWN reference satellite; the earlier single-group
-    // construction differenced QZSS against the GPS reference, injecting the
-    // inter-system bias into every QZSS measurement and corrupting the shared
-    // position/ambiguity states (12-23 conviction chain)
-    let sys_of = |sati: i32| -> u8 {
-        if (1..=32).contains(&sati) {
-            1
-        } else if (96..=105).contains(&sati) {
-            16
+    // fidelity: upstream per-constellation pairing — each system group forms
+    // double differences against its own reference satellite.
+    let sys_of = |rtk: &Rtk, sati: i32| -> u8 {
+        if sati > 0 && sati as usize <= rtk.ssat.len() {
+            rtk.ssat[sati as usize - 1].sys
         } else {
             0
         }
     };
-    for f in 0..nf * 2 {
-        for msys in [1u8, 16u8] {
+    // fidelity: upstream outer constellation-group loop, then frequency/type.
+    // Row order affects the exact floating-point accumulation order and the
+    // pairing must consume the epoch-initialized ssat.sys state, not satellite-
+    // number inference local to ddres.
+    for group in 0..6 {
+        for f in 0..nf * 2 {
             // reference satellite: highest elevation with valid obs within the system
             let mut iref: i32 = -1;
             for j in 0..ns {
-                if sys_of(sat[j]) != msys {
+                if !test_sysbit(sys_of(rtk, sat[j]), group) {
                     continue;
                 }
                 if !validobs_pair(y, iu[j], ir[j], rover.len(), f, nf) {
@@ -1189,7 +1201,7 @@ pub fn ddres_x(
                 if i == j {
                     continue;
                 }
-                if sys_of(sat[j]) != msys {
+                if !test_sysbit(sys_of(rtk, sat[j]), group) {
                     continue;
                 }
                 if !validobs_pair(y, iu[j], ir[j], rover.len(), f, nf) {
@@ -1271,7 +1283,7 @@ pub fn ddres_x(
                 let elj = azel[1 + iu[j] * 2];
                 let frq = f % nf;
                 let mut vari = varerr_full(
-                    sys_of(sat[i]),
+                    sys_of(rtk, sat[i]),
                     eli,
                     rover[iu[i]].snr[frq],
                     base[ir[i]].snr[frq],
@@ -1282,7 +1294,7 @@ pub fn ddres_x(
                     nf,
                 );
                 let mut varj = varerr_full(
-                    sys_of(sat[j]),
+                    sys_of(rtk, sat[j]),
                     elj,
                     rover[iu[j]].snr[frq],
                     base[ir[j]].snr[frq],
