@@ -70,6 +70,10 @@ pub fn ppp_options_from_prcopt(prc: &mrtk_opt::types::PrcOpt) -> mrtk_ppp::ppp::
         phase_windup: prc.posopt[2] != 0,
         satellite_pcv: prc.posopt[0] != 0,
         receiver_pcv: prc.posopt[1] != 0,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [prc.snrmask.ena[0] != 0, prc.snrmask.ena[1] != 0],
+            mask: prc.snrmask.mask,
+        },
         ..Default::default()
     };
     opt.err = prc.err;

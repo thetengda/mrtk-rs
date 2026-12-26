@@ -173,6 +173,10 @@ pub struct PppOptions {
     pub dynamics: bool,
     /// fixed receiver position for PMODE_PPP_FIXED — fidelity: opt.ru
     pub ru: [f64; 3],
+    /// rover/base SNR masks — fidelity: opt.snrmask consumed by corr_meas.
+    /// upstream PPP passes frequency index 0 for every slot, so the L1 row
+    /// governs all corrected PPP measurements.
+    pub snrmask: mrtk_core::misc::SnrMask,
 }
 
 impl Default for PppOptions {
@@ -210,6 +214,7 @@ impl Default for PppOptions {
             mode: PMODE_PPP_KINEMA,
             dynamics: false,
             ru: [0.0; 3],
+            snrmask: mrtk_core::misc::SnrMask::default(),
         }
     }
 }
@@ -629,6 +634,7 @@ fn corrected_measurement(
     ppp: &Ppp,
     o: &Obs,
     f: usize,
+    el: f64,
     freq: f64,
     is_phase: bool,
     phw: f64,
@@ -649,6 +655,12 @@ fn corrected_measurement(
             | crate::ssr_meas::CORR_SOUTHPAN_PVS
     ) && (o.l[f] == 0.0 || o.p[f] == 0.0)
     {
+        return None;
+    }
+    /* fidelity: corr_meas — the SNR gate runs before antenna/bias correction.
+    upstream PPP passes frequency index 0 for every slot, so only the L1 mask
+    row is consulted here even when the measurement itself is on another slot. */
+    if mrtk_core::misc::testsnr(0, 0, el, o.snr[f], &ppp.opt.snrmask) {
         return None;
     }
     let sat = o.sat;
@@ -768,6 +780,7 @@ fn iflc_corrected_pair(
     sys: NavSys,
     sat: i32,
     o: &Obs,
+    el: f64,
     antcorr: &[f64; NOBSSLOT],
     ssr: Option<&[mrtk_nav::has::Ssr]>,
     phw: f64,
@@ -781,10 +794,10 @@ fn iflc_corrected_pair(
         if freq[f] == 0.0 {
             continue;
         }
-        let l =
-            corrected_measurement(ppp, o, f, freq[f], true, phw, antcorr[f], ssr).unwrap_or(0.0);
-        let p =
-            corrected_measurement(ppp, o, f, freq[f], false, 0.0, antcorr[f], ssr).unwrap_or(0.0);
+        let l = corrected_measurement(ppp, o, f, el, freq[f], true, phw, antcorr[f], ssr)
+            .unwrap_or(0.0);
+        let p = corrected_measurement(ppp, o, f, el, freq[f], false, 0.0, antcorr[f], ssr)
+            .unwrap_or(0.0);
         lcorr[f] = l;
         pcorr[f] = p;
         valid[f] = l != 0.0 && p != 0.0;
@@ -931,6 +944,9 @@ fn udiono(
     for (k, &sat) in sats.iter().enumerate() {
         let i = ii(sat);
         let o = obs[k];
+        /* fidelity: corr_meas calls in udiono/udbias consume the ssat azel
+        memory, not geometry recomputed inside the temporal update. */
+        let elmem = ppp.ssat[(sat - 1) as usize].azel_el;
         // per-system slot frequencies — the iono-free denominator is the system's own
         // pair ratio (reduces to FREQ1/FREQ2 for GPS)
         let sys = mrtk_nav::satpos::satsys(sat).0;
@@ -964,10 +980,10 @@ fn udiono(
             // input — osb_corr is zero when tables are empty, so both lanes are correct
             // through the same code path. DO NOT remove the correction (lane-mixup trap,
             // ledger 2026-12-19 session-2 entry supersedes the wrong inversion).
-            let Some(p0) = corrected_measurement(ppp, o, 0, f0, false, 0.0, 0.0, ssr) else {
+            let Some(p0) = corrected_measurement(ppp, o, 0, elmem, f0, false, 0.0, 0.0, ssr) else {
                 continue;
             };
-            let Some(p1) = corrected_measurement(ppp, o, 1, f1, false, 0.0, 0.0, ssr) else {
+            let Some(p1) = corrected_measurement(ppp, o, 1, elmem, f1, false, 0.0, 0.0, ssr) else {
                 continue;
             };
             let ionp = (p0 - p1) / denom;
@@ -979,8 +995,8 @@ fn udiono(
             } else {
                 // fidelity: ssat.ionc — phase-derived iono in metres, negative sign per
                 // upstream; corrected phases per corr_meas
-                let l0 = corrected_measurement(ppp, o, 0, f0, true, 0.0, 0.0, ssr);
-                let l1 = corrected_measurement(ppp, o, 1, f1, true, 0.0, 0.0, ssr);
+                let l0 = corrected_measurement(ppp, o, 0, elmem, f0, true, 0.0, 0.0, ssr);
+                let l1 = corrected_measurement(ppp, o, 1, elmem, f1, true, 0.0, 0.0, ssr);
                 ppp.ssat[(sat - 1) as usize].ionc = if let (Some(l0), Some(l1)) = (l0, l1) {
                     -(l0 - l1) / denom
                 } else {
@@ -1018,8 +1034,8 @@ fn udiono(
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
             }
-            let l0c = corrected_measurement(ppp, o, 0, f0, true, 0.0, 0.0, ssr);
-            let l1c = corrected_measurement(ppp, o, 1, f1, true, 0.0, 0.0, ssr);
+            let l0c = corrected_measurement(ppp, o, 0, elmem, f0, true, 0.0, 0.0, ssr);
+            let l1c = corrected_measurement(ppp, o, 1, elmem, f1, true, 0.0, 0.0, ssr);
             let Some(l0c) = l0c else {
                 ppp.ssat[(sat - 1) as usize].ionc = 0.0;
                 continue;
@@ -1223,6 +1239,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
     }
     for (k, &sat) in sats.iter().enumerate() {
         let o = obs[k];
+        /* fidelity: corr_meas in udbias consumes ssat.azel memory. */
+        let elmem = ppp.ssat[(sat - 1) as usize].azel_el;
         let sys = mrtk_nav::satpos::satsys(sat).0;
         let f0 = freq_of_obs(ppp, sys, sat, o, 0);
         let f1 = freq_of_obs(ppp, sys, sat, o, 1);
@@ -1327,6 +1345,7 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
                     mrtk_nav::satpos::satsys(sat).0,
                     sat,
                     o,
+                    elmem,
                     &zero_ant,
                     ssr,
                     0.0,
@@ -1336,8 +1355,8 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
             } else if o.l[f] != 0.0 && o.p[f] != 0.0 && o.p[0] != 0.0 && o.p[1] != 0.0 {
                 let freq = if f == 0 { f0 } else { f1 };
                 if let (Some(pf), Some(lf)) = (
-                    corrected_measurement(ppp, o, f, freq, false, 0.0, 0.0, ssr),
-                    corrected_measurement(ppp, o, f, freq, true, 0.0, 0.0, ssr),
+                    corrected_measurement(ppp, o, f, elmem, freq, false, 0.0, 0.0, ssr),
+                    corrected_measurement(ppp, o, f, elmem, freq, true, 0.0, 0.0, ssr),
                 ) {
                     let value = udbias_value(o.p[0], o.p[1], lf, pf, f0, f1, freq);
                     if std::env::var("PPP_PROBE").is_ok() {
@@ -2509,9 +2528,9 @@ fn ppp_res(
             for f in 0..2 {
                 let freq = freq_of_obs(ppp, sat_sys0, sat, o, f);
                 let phw = ppp.ssat[(sat - 1) as usize].phw;
-                let l = corrected_measurement(ppp, o, f, freq, true, phw, antcorr[f], ssr)
+                let l = corrected_measurement(ppp, o, f, el, freq, true, phw, antcorr[f], ssr)
                     .unwrap_or(0.0);
-                let p = corrected_measurement(ppp, o, f, freq, false, 0.0, antcorr[f], ssr)
+                let p = corrected_measurement(ppp, o, f, el, freq, false, 0.0, antcorr[f], ssr)
                     .unwrap_or(0.0);
                 if l == 0.0 || p == 0.0 {
                     pair_complete = false;
@@ -2530,6 +2549,7 @@ fn ppp_res(
                 sat_sys0,
                 sat,
                 o,
+                el,
                 &antcorr,
                 ssr,
                 ppp.ssat[(sat - 1) as usize].phw,
@@ -2568,7 +2588,7 @@ fn ppp_res(
                 }
             } else {
                 let Some(meas) =
-                    corrected_measurement(ppp, o, f, freq, is_phase, phw, antcorr[f], ssr)
+                    corrected_measurement(ppp, o, f, el, freq, is_phase, phw, antcorr[f], ssr)
                 else {
                     continue;
                 };
@@ -2848,8 +2868,17 @@ mod tests {
         let f0 = freq_of_obs(&ppp, NavSys::Gal, 60, &o, 0);
         let f2 = freq_of_obs(&ppp, NavSys::Gal, 60, &o, 2);
         assert!(f0 > 0.0 && f2 > 0.0, "fixture frequencies {f0}/{f2}");
-        let (lc, pc, pair) =
-            iflc_corrected_pair(&ppp, NavSys::Gal, 60, &o, &ant, None, 0.0).unwrap();
+        let (lc, pc, pair) = iflc_corrected_pair(
+            &ppp,
+            NavSys::Gal,
+            60,
+            &o,
+            60.0f64.to_radians(),
+            &ant,
+            None,
+            0.0,
+        )
+        .unwrap();
         assert_eq!(pair, 2);
         let c1 = (f0 * f0) / (f0 * f0 - f2 * f2);
         let c2 = -(f2 * f2) / (f0 * f0 - f2 * f2);
@@ -4143,6 +4172,18 @@ mod tests {
                 mrtk_io::sigplan::obs2code("2W")
             ]
         );
+    }
+
+    #[test]
+    fn ppp_res_applies_upstream_l1_row_snrmask_to_measurements() {
+        /* fidelity: corr_meas — PPP applies the rover SNR mask before antenna/
+        bias correction. Upstream passes frequency index 0 for every slot here,
+        so the L1 mask row governs the whole measurement set. */
+        let (mut ppp, o, rs, vel, dts, var_rs) = one_sat_residual_fixture(1e9);
+        ppp.opt.snrmask.ena[0] = true;
+        ppp.opt.snrmask.mask[0] = [46.0; 9];
+        let (nv, _v, _exc) = run_one_sat_prefit(&mut ppp, &o, &rs, &vel, &dts, &var_rs);
+        assert_eq!(nv, 0, "45.6 dB-Hz is below the configured 46 dB-Hz mask");
     }
 
     #[test]

@@ -8461,7 +8461,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 验证：`cargo test --release -p mrtk-rtksvr --test golden_rtksvr_empty_epoch_utest empty_epoch_lane_matches_upstream_behavioral_gates -- --ignored --nocapture` PASS（8.49s，含798行byte-oracle断言）；新增`empty_config_parses_upstream_snr_mask` PASS。
 - realtime rt回归：同slice后release replay official gates PASS（rows3637/common3046/missing0/rms3d 0.0322、fix82.53% vs ref83.72%、delta-1.18%，88.25s）。positional-Q mismatches变为1/3637：11:12:05 upstream因correction age=6掉到Q6，而本次Rust age=0保持Q1；这是已入账的wall-clock correction-vintage/scheduler边界，不是本次SNR-mask语义本身的定罪证据。
 - 终验：`cargo test --workspace --quiet` 771 passed/0 failed/38 ignored；`cargo clippy --workspace --all-targets -- -D warnings` 0；`cargo fmt --check` PASS。
-- 记录在案边界：本slice闭合的是config parsing + SPP seed的SNR-mask consumption及其empty_epoch oracle。upstream RTK/VRS/CLAS measurement-selection路径中的`testsnr`使用面仍需单独审计；不能据此声称所有SNR-mask consumers已对齐。 realtime rover conversion沿用现有slot1、Galileo/SBAS CLAS特例slot2选择；upstream `iflc_freq2_idx`的所有signal-plan fallback形态尚未泛化。
+- 记录在案边界：本slice闭合的是config parsing + SPP seed的SNR-mask consumption及其empty_epoch oracle。PPP `corr_meas` consumer在2026-12-26另条闭合；RTK/VRS/CLAS measurement-selection路径中的`testsnr`使用面仍需单独审计，不能据此声称所有SNR-mask consumers已对齐。 realtime rover conversion沿用现有slot1、Galileo/SBAS CLAS特例slot2选择；upstream `iflc_freq2_idx`的所有signal-plan fallback形态尚未泛化。
 
 
 ### 2026-12-26 B2B sat_usage closure: IFLC pair-code bookkeeping, not positioning consumption
@@ -8482,3 +8482,14 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red/green：先在真实TOML rtksvr config lane加入非默认`bds3_igso_sats`/`bds_geo_sats`断言，修复前红（start后仍默认表）；修复后同lane绿。新增composite regression覆盖三表同时应用、非法IGSO重置C06-C08、后续GEO表仍应用。
 - 终验：workspace 773/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。
 - 边界：upstream monolithic `rtkinit`还会在任何rtk engine创建时应用该表；Rust RTK/PPP引擎options不含完整PrcOpt，当前对齐点是rtksvr/postpos入口。绕过这些入口直接构造engine的测试/调用仍需调用者显式应用，这不声称库内部所有构造路径自动等价。
+
+
+### 2026-12-26 PPP corr_meas SNR-mask consumption
+
+- 缺口：SNR mask此前只接入SPP seed；upstream b9bf `corr_meas`还在PPP测量改正前执行`testsnr`，且udiono/udbias/ppp_res都经由该测量生成路径。Rust PPP完全未消费该mask。
+- upstream语义要点（按证据复制，不擅自“修正”）：`corr_meas`对每个频率slot调用`testsnr(0,0,...)`,频率index恒为0，因此PPP中L1 mask row治理所有slot；这与SPP/RTK按实际第二频率传idx不同，属于upstream既有quirk/疑似缺陷，当前为fidelity保留并记录。未知/零C/N0不mask的#477语义沿用`testsnr`。
+- 修复：`PppOptions`携带`snrmask`并由postpos/rtksvr完整转换；`corrected_measurement`在天线/SSR/OSB改正前应用mask。`ppp_res`使用当前历元 elevation，udiono/udbias按upstream使用`ssat.azel`记忆（Rust保存elevation分量）。
+- red/green：新增`ppp_res_applies_upstream_l1_row_snrmask_to_measurements`——先因`PppOptions`根本无`snrmask`字段编译红，修复后同测试绿；测试只置L1 row为46、slot0 C/N0 45.6，要求全部measurement rows消失，因此同时捕捉“每个slot都查L1 row”的upstream quirk。
+- regression evidence：`cargo test -p mrtk-ppp` PASS；b2b296 full release replay PASS（epochs3451/common3451、coverage1.000、`2I+6I` diff+0.000、`(Q,ns)` mismatches0/3451）。注意该B2B config `rover_enabled=false`，所以这是无回归证据而非mask行为的full-lane证明。
+- 终验：workspace 774/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。
+- 边界：RTK relative `zdres`、VRS、CLAS/PPP-RTK measurement-selection路径仍未消费SNR mask；本slice只闭合PPP `corr_meas` consumer。既有多数B2B/HAS/PVS/rt PPP configs本身关闭mask，是否改善position parity不能从这些车道推断。

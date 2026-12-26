@@ -1383,6 +1383,10 @@ fn ppp_options_from_prcopt(pop: &PrcOpt) -> mrtk_ppp::ppp::PppOptions {
         phase_windup: pop.posopt[2] != 0,
         satellite_pcv: pop.posopt[0] != 0,
         receiver_pcv: pop.posopt[1] != 0,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
+            mask: pop.snrmask.mask,
+        },
         semicodeless_fact: pop.semicodeless_fact,
         ..mrtk_ppp::ppp::PppOptions::default()
     };
