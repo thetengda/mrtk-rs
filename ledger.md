@@ -7922,3 +7922,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 性质：工程治理，不声称 upstream 数值对齐变化。主要改动是新增 workspace lint 治理配置、测试/示例 fixture 的显式初始化、upstream oracle 高精度字面值保留、位流/矩阵测试显式索引保留，以及少量无行为变化的冗余 cast/copy/mut/import 清理。
 - 例外在案：为保留 upstream oracle literal、位流布局和测试 fixture 可读性，workspace lint 配置集中允许 `field_reassign_with_default`、`excessive_precision`、`needless_range_loop`、`items_after_test_module` 等风格类 lint；少数特殊 fixture 另保留局部 `allow`（如 bit-position assignment、frame-scan loop shape）。这些不是算法豁免，也不改变生产路径语义；生产算法行为未有意改动。
 - 残余：CI 是否从 lib/bin clippy 升级为 `--all-targets` 尚未接线；局部 allow 的粒度可后续继续收紧，但不得以牺牲 upstream oracle provenance 字面值为代价。
+
+### 2026-12-25 postpos multi-tu static/unit-boundary fidelity
+
+- upstream oracle：b9bf `postpos` direct C harness（PMODE_STATIC、RINEX2 rover/base/nav、ts=2005-04-02 00:00、te=01:00、tu=1800）写出两行 static-single solution；te 正好落在 unit boundary 时 upstream 仍处理 01:00 起始空 unit，最终 status=-1 但前两 unit rows 已写出。
+- 红绿证据：新增 `golden_postpos_rtk_static_units_aggregate_per_unit` 先红（Rust status=0且跨unit只输出一行），实现后绿；最终 Rust `.pos` 与 upstream oracle **全文 byte-equal**。
+- 实现：solstatic aggregation 从 merged all_sols 改为逐 processing unit；unit count 改为 upstream `while tts <= te` 语义；输出 header obs span 按 first unit 的 reader screen 复现。
+- 记录在案的结构例外：Rust 仍一次性读取输入，不像 upstream 每个 unit 重新 `readobsnav`；当前只复现已观测的 header/first-unit side effect，逐unit文件重读、通配展开和改正输入 side effects 未完整对齐。
+- 验证：`cargo test -p mrtk-post` PASS（24/0）；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-rtk` PASS；`cargo check --workspace` PASS；`cargo clippy --workspace --all-targets -- -D warnings` PASS；fmt/diff check PASS。

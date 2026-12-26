@@ -1376,6 +1376,29 @@ fn read_erp_file(fopt: &FilOpt, rov: &str, base: &str) -> Option<mrtk_io::erp::E
     mrtk_io::erp::readerp(Path::new(&path)).ok()
 }
 
+fn select_static_single(sols: &[Sol]) -> Option<Sol> {
+    // fidelity: procpos solstatic selection. Equal-priority solutions replace
+    // the previous best; the output timestamp is the first solution timestamp.
+    if sols.is_empty() {
+        return None;
+    }
+    let pri = [6, 1, 2, 3, 4, 5, 1, 6];
+    let mut best = sols[0];
+    let mut first_time = best.time;
+    for sol in &sols[1..] {
+        let bs = best.stat.clamp(0, 7) as usize;
+        let ss = sol.stat.clamp(0, 7) as usize;
+        if pri[ss] <= pri[bs] {
+            best = *sol;
+        }
+        if sol.time.timediff(&first_time) < 0.0 {
+            first_time = sol.time;
+        }
+    }
+    best.time = first_time;
+    Some(best)
+}
+
 /// fidelity: postpos with the legacy Rust default solution options.
 /// Upstream exposes solopt_t in the same call; Rust keeps the original
 /// convenience signature and provides postpos_with_solopt for option-dependent
@@ -1465,13 +1488,23 @@ pub fn postpos_with_solopt(
         tunit = 86400.0;
     }
     let unbounded = ts.sec == 0 || te.sec == 0;
-    let span = if unbounded { 0.0 } else { te.timediff(&ts) };
+    let tss = tunit * (sow / tunit).floor();
+    // fidelity: upstream loops unit starts while tts <= te rather than
+    // precomputing ceil(span/tu). If te is exactly on a unit boundary, that
+    // final start is still processed (and normally becomes an empty-unit error).
     let nunit = if tu > 0.0 && !unbounded {
-        ((span / tu).ceil() as i32).max(1)
+        let mut n = 0i32;
+        loop {
+            let start = mrtk_core::time::Gtime::gpst(week, tss + n as f64 * tu);
+            if start.timediff(&te) > 0.0 {
+                break;
+            }
+            n += 1;
+        }
+        n.max(1)
     } else {
         1
     };
-    let tss = tunit * (sow / tunit).floor();
     let mut read = read_inputs(infile, rov, base, &popt.rnxopt);
     if let Some(inp) = &mut read {
         // fidelity: postpos reads file-dcbfile after readobsnav and before setpcv.
@@ -1540,6 +1573,8 @@ pub fn postpos_with_solopt(
     }
     let mut all_sols = Vec::new();
     let mut any_err = false;
+    let mut first_unit_window = None;
+    let static_single_mode = sopt.solstatic != 0 && (popt.mode == 3 || popt.mode == 7);
     let out_path = reppath(outfile, rov, base);
     for i in 0..nunit.max(1) {
         let unit_start = if tu > 0.0 {
@@ -1565,6 +1600,9 @@ pub fn postpos_with_solopt(
         };
         if ue.timediff(&us) < 0.0 {
             continue;
+        }
+        if i == 0 {
+            first_unit_window = Some((us, ue));
         }
         if std::env::var("POSTDBG").is_ok() {
             eprintln!(
@@ -1614,7 +1652,16 @@ pub fn postpos_with_solopt(
         if tu > 0.0 && sols.is_empty() {
             any_err = true; // a unit without data — upstream reports failure
         }
-        all_sols.extend(sols);
+        // fidelity: upstream rereads/reprocesses each tu unit as its own
+        // session, so solstatic aggregation is per unit rather than across the
+        // merged multi-unit solution stream.
+        if static_single_mode {
+            if let Some(best) = select_static_single(&sols) {
+                all_sols.push(best);
+            }
+        } else {
+            all_sols.extend(sols);
+        }
     }
     // write solution file — fidelity: outheader + outsolheads + per-epoch outsol
     let mut base_header_pos = None;
@@ -1632,31 +1679,29 @@ pub fn postpos_with_solopt(
             }
         }
     }
-    // fidelity: procpos static-single aggregation. out-solstatic=single is
-    // active only for PMODE_STATIC/PMODE_PPP_STATIC; equal-priority solutions
-    // replace the previous best, while the output timestamp is the first one.
-    let static_single =
-        sopt.solstatic != 0 && (popt.mode == 3 || popt.mode == 7) && !all_sols.is_empty();
-    let out_sols: Vec<Sol> = if static_single {
-        let pri = [6, 1, 2, 3, 4, 5, 1, 6];
-        let mut best = all_sols[0];
-        let mut first_time = best.time;
-        for sol in &all_sols[1..] {
-            let bs = best.stat.clamp(0, 7) as usize;
-            let ss = sol.stat.clamp(0, 7) as usize;
-            if pri[ss] <= pri[bs] {
-                best = *sol;
-            }
-            if sol.time.timediff(&first_time) < 0.0 {
-                first_time = sol.time;
-            }
+    let out_sols: Vec<Sol> = all_sols.clone();
+    // fidelity: upstream rereads input observations for each processing unit.
+    // The single output header is written by the first session and therefore
+    // describes that unit's screened observation span, not the full multi-unit
+    // input span. Rust currently reads once, so reproduce the observable header
+    // by applying the first unit's reader screen to the shared observations.
+    let header_obs_storage;
+    let header_obs: &[mrtk_io::rinex_obs::Obs] = if tu > 0.0 && !unbounded {
+        if let Some((us, ue)) = first_unit_window {
+            header_obs_storage = inputs
+                .obs
+                .iter()
+                .filter(|o| screent_input(o.time, us, ue, ti))
+                .copied()
+                .collect::<Vec<_>>();
+            &header_obs_storage
+        } else {
+            &inputs.obs
         }
-        best.time = first_time;
-        vec![best]
     } else {
-        all_sols.clone()
+        &inputs.obs
     };
-    let mut text = postheader(infile, &inputs.obs, base_header_pos);
+    let mut text = postheader(infile, header_obs, base_header_pos);
     text.push_str(&solhead());
     for s in &out_sols {
         text.push_str(&outsol(s));

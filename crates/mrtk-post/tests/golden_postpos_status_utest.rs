@@ -307,6 +307,53 @@ fn golden_postpos_rtk_static_single_solution() {
 }
 
 #[test]
+fn golden_postpos_rtk_static_units_aggregate_per_unit() {
+    // upstream C oracle harness: postpos(ts=00:00,te=01:00,tu=1800) writes one
+    // static-single row for each of the first two units. The exact-boundary
+    // start at 01:00 is still an upstream processing unit; it has no data and
+    // makes the final status -1 after the rows have been written.
+    let dir = rinex_dir();
+    let rov = format!("{}/07590920.05o", dir.display());
+    let bas = format!("{}/30400920.05o", dir.display());
+    let nav = format!("{}/07590920.05n", dir.display());
+    let mut popt = PrcOpt::default();
+    popt.mode = 3; // PMODE_STATIC
+    popt.navsys = 0x01;
+    let mut sopt = mrtk_opt::SolOpt::default();
+    sopt.solstatic = 1;
+    std::env::set_current_dir("/tmp").ok();
+    let _ = std::fs::remove_file("status_static_tu.pos");
+    let stat = postpos_with_solopt(
+        epoch2time(&[2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]),
+        epoch2time(&[2005.0, 4.0, 2.0, 1.0, 0.0, 0.0]),
+        0.0,
+        1800.0,
+        &popt,
+        &sopt,
+        &Default::default(),
+        &[&rov, &bas, &nav],
+        "status_static_tu.pos",
+        "",
+        "",
+    );
+    assert_eq!(stat, -1, "upstream exact-boundary empty unit status");
+    let text = std::fs::read_to_string("status_static_tu.pos").unwrap();
+    assert!(
+        text.contains("% obs end   : 2005/04/02 00:29:30.0 GPST (week1316 520170.0s)"),
+        "upstream first-unit reread determines the output header obs end"
+    );
+    let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("2005/")).collect();
+    assert_eq!(
+        rows,
+        [
+            "2005/04/02 00:00:00.000   35.160875027  139.613838579    70.2780   1   6   0.0009   0.0006   0.0020   0.0003  -0.0004  -0.0003   0.00  210.5",
+            "2005/04/02 00:30:00.000   35.160875030  139.613838566    70.2786   1   5   0.0016   0.0008   0.0046  -0.0007  -0.0015   0.0024   0.01  265.1",
+        ],
+        "upstream per-unit static oracle"
+    );
+}
+
+#[test]
 fn golden_postpos_rtk_backward_order() {
     let dir = rinex_dir();
     let rov = format!("{}/07590920.05o", dir.display());
