@@ -101,3 +101,56 @@ fn post_igsrts_ppp_matches_upstream_oracle() {
         "solution data rows differ from upstream oracle"
     );
 }
+
+#[test]
+fn post_igsrts_ppp_swaps_time_keyed_rtcm_inputs() {
+    let data = std::env::temp_dir().join(format!("mrtk_igsrts_swap_data_{}", std::process::id()));
+    extract_upstream_archive(&data);
+    /* upstream oracle lane: the 14h fragment is deliberately absent and the
+    15h fragment is a byte copy of the full correction archive. Upstream writes
+    no solution before the swap because brdc+ssrapc has no usable SSR correction;
+    after the 15:00 path swap it emits seven rows. A implementation that only
+    expands the first path without swapping produces zero rows. */
+    std::fs::copy(
+        data.join("igsrts_ssr.rtcm3"),
+        data.join("igsrts_ssr_2026052215.rtcm3"),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(fixture_dir().join("rnx2rtkp_igsrts_test.toml"))
+        .unwrap()
+        .replace("./tests/data/igs", data.to_str().unwrap());
+    let mut sys = SysOpts::default();
+    let mut sweep = None;
+    let out = loadopts_str(&text, true, &mut sys, &mut sweep);
+    assert!(out.ok, "config load warnings: {:?}", out.warnings);
+    finalize(&mut sys);
+    apply_obsdef(&mut sys.prcopt, MRTK_OBSDEF_PPPSIG);
+
+    let input = [
+        data.join("igsrts_aira.obs"),
+        data.join("igsrts_brdc.nav"),
+        data.join("igsrts_ssr_%Y%m%d%h.rtcm3"),
+    ];
+    let input: Vec<&str> = input.iter().map(|p| p.to_str().unwrap()).collect();
+    let out_path =
+        std::env::temp_dir().join(format!("mrtk_igsrts_swap_{}.pos", std::process::id()));
+    let _ = std::fs::remove_file(&out_path);
+    let stat = postpos(
+        mrtk_core::time::Gtime::default(),
+        mrtk_core::time::Gtime::default(),
+        0.0,
+        0.0,
+        &sys.prcopt,
+        &sys.filopt,
+        &input,
+        out_path.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0, "postpos returned {stat}");
+    assert_eq!(
+        data_lines(&out_path),
+        data_lines(&fixture_dir().join("upstream_igsrts_ppp_rtcm_swap.pos")),
+        "time-keyed correction-input solution rows differ from upstream swap oracle"
+    );
+}

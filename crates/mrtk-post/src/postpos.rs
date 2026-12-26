@@ -2033,29 +2033,48 @@ fn update_qzssl6e(
     }
 }
 
-/// fidelity: update_rtcm — pump an RTCM3 SSR correction log until its decoded
-/// stream clock reaches the epoch, then sync consistent correction sets. The
-/// local iono/trop block transfer (`block2stat`) is not yet represented in the
-/// Rust post navigation store.
-fn update_rtcm(
-    time: Gtime,
-    rtcm: &mut mrtk_rtcm::rtcm::Rtcm,
-    reader: &mut std::io::BufReader<std::fs::File>,
-    nav_ssr: &mut [mrtk_nav::has::Ssr],
-) {
-    while rtcm.time.timediff(&time) < 1e-3 {
-        if mrtk_rtcm::rtcm::input_rtcm3f(rtcm, reader) < -1 {
+struct PostRtcmInput {
+    template: String,
+    path: String,
+    rtcm: Box<mrtk_rtcm::rtcm::Rtcm>,
+    reader: Option<std::io::BufReader<std::fs::File>>,
+}
+
+/// fidelity: update_rtcm — expand time keywords against the processing epoch,
+/// reopen the correction log when the expanded path changes, then pump the
+/// RTCM3 stream until its decoded clock reaches the epoch and sync consistent
+/// correction sets. The local iono/trop block transfer (`block2stat`) is not
+/// yet represented in the Rust post navigation store.
+fn update_rtcm(time: Gtime, input: &mut PostRtcmInput, nav_ssr: &mut [mrtk_nav::has::Ssr]) {
+    let (path, _) = reppath_time(&input.template, time, "", "");
+    if path != input.path {
+        input.path = path.clone();
+        input.reader = None;
+        if let Ok(file) = std::fs::File::open(&path) {
+            input.rtcm.time = time;
+            let mut reader = std::io::BufReader::new(file);
+            /* fidelity: upstream primes one decode immediately after opening or
+            swapping the correction file, before the catch-up loop. */
+            let _ = mrtk_rtcm::rtcm::input_rtcm3f(&mut input.rtcm, &mut reader);
+            input.reader = Some(reader);
+        }
+    }
+    let Some(reader) = input.reader.as_mut() else {
+        return;
+    };
+    while input.rtcm.time.timediff(&time) < 1e-3 {
+        if mrtk_rtcm::rtcm::input_rtcm3f(&mut input.rtcm, reader) < -1 {
             break;
         }
-        for i in 0..rtcm.ssr.len().min(nav_ssr.len()) {
-            if rtcm.ssr[i].update == 0
-                || rtcm.ssr[i].iod[0] != rtcm.ssr[i].iod[1]
-                || time.timediff(&rtcm.ssr[i].t0[0]) < -1e-3
+        for i in 0..input.rtcm.ssr.len().min(nav_ssr.len()) {
+            if input.rtcm.ssr[i].update == 0
+                || input.rtcm.ssr[i].iod[0] != input.rtcm.ssr[i].iod[1]
+                || time.timediff(&input.rtcm.ssr[i].t0[0]) < -1e-3
             {
                 continue;
             }
-            nav_ssr[i] = rtcmssr_to_nav_ssr(&rtcm.ssr[i]);
-            rtcm.ssr[i].update = 0;
+            nav_ssr[i] = rtcmssr_to_nav_ssr(&input.rtcm.ssr[i]);
+            input.rtcm.ssr[i].update = 0;
         }
     }
 }
@@ -2116,10 +2135,7 @@ fn procpos_ppp_ssr(
         }
         Some((inp, std::io::BufReader::new(file)))
     });
-    let mut rtcm_state = inputs.rtcm_file.clone().and_then(|path| {
-        let file = std::fs::File::open(&path)
-            .map_err(|_| eprintln!("rtcm file open error: {path}"))
-            .ok()?;
+    let mut rtcm_state = inputs.rtcm_file.clone().map(|path| {
         let mut rtcm = Box::new(mrtk_rtcm::rtcm::Rtcm::default());
         /* fidelity: init_rtcm caller copies the processing rtcmopt. The
         separate RTCM MSM signal-plan representation is still not mapped in
@@ -2128,11 +2144,12 @@ fn procpos_ppp_ssr(
         if let Some(time) = first_time {
             rtcm.time = time;
         }
-        let mut reader = std::io::BufReader::new(file);
-        /* fidelity: update_rtcm primes the decoder once when a correction file
-        is opened, before the per-epoch catch-up loop. */
-        let _ = mrtk_rtcm::rtcm::input_rtcm3f(&mut rtcm, &mut reader);
-        Some((rtcm, reader))
+        PostRtcmInput {
+            template: path,
+            path: String::new(),
+            rtcm,
+            reader: None,
+        }
     });
     if l6e_state.is_none() && rtcm_state.is_none() {
         return Vec::new();
@@ -2205,8 +2222,8 @@ fn procpos_ppp_ssr(
         if let Some((inp, reader)) = l6e_state.as_mut() {
             update_qzssl6e(time, inp, reader, &mut nav_ssr);
         }
-        if let Some((rtcm, reader)) = rtcm_state.as_mut() {
-            update_rtcm(time, rtcm, reader, &mut nav_ssr);
+        if let Some(rtcm_input) = rtcm_state.as_mut() {
+            update_rtcm(time, rtcm_input, &mut nav_ssr);
         }
         let cands: Vec<_> = ep
             .iter()
