@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## PMODE_MOVEB moving-base per-epoch base estimation（12-25——task247落地）
+- upstream 语义/基线：`develop @ b9bf8206` `rtkpos`在moving-base mode下每个历元用`pntpos`独立估计base position/velocity，`age=timediff(rover sol.time,base sol.time)`超过`TTOL_MOVEB=0.05s`则拒绝该历元，并用`rb += vel*age`把时间同步到rover解算时刻；moving-base输出不写fixed `% ref pos` header。
+- 缺口：Rust仍把base当固定坐标处理；`refpos=POSOPT_POS/rb=0`时整段无输出。
+- 实现内容：`procpos_rtk`为base observations复用上游SPP conversion，调用带Doppler velocity估计的SPP lane，按0.05s age gate与velocity time-sync更新`rtk.rb`；solution age用corrected solution-time差覆盖raw obs-time差。
+- 证据：upstream C oracle RINEX2 GPS static base/rover lane输出120历元，前两行exact为`35.160871783 139.613833798 70.1737/.../ratio24.9`与`35.160872049 139.613830843 70.3262/.../ratio40.5`；TDD红证据：Rust `stat=-1`无输出，现两行与oracle完全一致且header无`% ref pos`。
+- 边界：未同步base obs与rover obs的稀疏/缺epoch配对矩阵；rover/base time-keyed输入缺失仍沿现有配对简化。POSOPT_RTCM在upstream postpos实际无`antpos`分支且`rtkpos`也不复制`rb`，会产生空输出/零base header sentinel，这一upstream怪异语义尚未oracle化。
+- 验证：`cargo test -p mrtk-post` PASS（19/19 status tests）；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## RINEX ANTENNA DELTA H/E/N station-position offset（12-25——task246落地）
 - upstream 语义/基线：`develop @ b9bf8206` RINEX `decode_obsh`把fixed-width H/E/N映射为`sta.del`的E/N/U；`antpos`对`POSOPT_RINEX`用`enu2ecef`把该offset加到APPROX POSITION XYZ。`ANTENNA: DELTA X/Y/Z`在RINEX reader中仍被忽略；RINEX reader不写`sta.hgt`。
 - 缺口：Rust只读APPROX POSITION XYZ，完全忽略H/E/N，base/rover RINEX position在含非零天线offset时错位；代码注释还声称该处理未移植。

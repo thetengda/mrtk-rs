@@ -890,6 +890,49 @@ fn postpos_rinex_positions_apply_antenna_delta_hen() {
 }
 
 #[test]
+fn postpos_moving_base_estimates_base_position_each_epoch() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_moveb_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rov = format!("{}/07590920.05o", src.display());
+    let base = format!("{}/30400920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = dir.join("moveb.pos");
+    let mut popt = PrcOpt::default();
+    popt.mode = 4; // PMODE_MOVEB — upstream estimates base by SPP every epoch
+    popt.navsys = 0x01;
+    let stat = postpos(
+        Default::default(),
+        Default::default(),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[rov.as_str(), base.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(
+        !text.contains("% ref pos   :"),
+        "moving-base output has no fixed ref-pos header upstream"
+    );
+    let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("2005/")).collect();
+    assert_eq!(rows.len(), 120);
+    assert_eq!(
+        rows[0],
+        "2005/04/02 00:00:00.000   35.160871783  139.613833798    70.1737   1   7   0.0058   0.0044   0.0136   0.0022  -0.0047  -0.0055   0.00   24.9"
+    );
+    assert_eq!(
+        rows[1],
+        "2005/04/02 00:00:30.000   35.160872049  139.613830843    70.3262   1   7   0.0058   0.0044   0.0136   0.0022  -0.0046  -0.0055   0.00   40.5"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn postpos_output_time_keywords_split_solution_units() {
     let src = rinex_dir();
     let dir = std::env::temp_dir().join(format!("mrtk_post_outsplit_{}", std::process::id()));

@@ -1112,16 +1112,8 @@ fn procpos_rtk(
         use_iflc: false,
         ..SppOptions::default()
     };
-    let mut out = Vec::new();
-    let mut pairs: Vec<_> = re.values().zip(be.values()).collect();
-    // fidelity: execses soltype=backward starts inputobs at the final rover/base
-    // observation and walks backward; the output rows retain that reverse order.
-    if pop.soltype == 1 {
-        pairs.reverse();
-    }
-    for (robs, bobs) in pairs {
-        let spobs: Vec<SppObs> = robs
-            .iter()
+    let to_sppobs = |rows: &[&mrtk_io::rinex_obs::Obs]| -> Vec<SppObs> {
+        rows.iter()
             .filter(|o| o.p[0] != 0.0)
             .filter_map(|o| {
                 satno2sysprn(o.sat).map(|(sys, _)| SppObs {
@@ -1138,14 +1130,58 @@ fn procpos_rtk(
                     lli: o.lli[0],
                 })
             })
-            .collect();
+            .collect()
+    };
+    let mut out = Vec::new();
+    let mut pairs: Vec<_> = re.values().zip(be.values()).collect();
+    // fidelity: execses soltype=backward starts inputobs at the final rover/base
+    // observation and walks backward; the output rows retain that reverse order.
+    if pop.soltype == 1 {
+        pairs.reverse();
+    }
+    for (robs, bobs) in pairs {
+        let spobs = to_sppobs(robs);
         let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
             continue;
         };
+        let mut moveb_age = None;
+        if pop.mode == 4 {
+            // fidelity: PMODE_MOVEB — rtkpos estimates the base station by an
+            // independent pntpos each epoch, rejects |age| > 0.05 s, and uses the
+            // Doppler-estimated base velocity to time-synchronize rb to the rover.
+            let bspobs = to_sppobs(bobs);
+            let mut bx = [0.0; mrtk_spp::spp::NX];
+            let mut bstate = mrtk_spp::spp::SppTdcpState::default();
+            let bprev = mrtk_spp::spp::SppPrevSolution::default();
+            let Some(bsol) = mrtk_spp::spp::pntpos_with_init_tdcp(
+                &bspobs,
+                nav,
+                &opt,
+                &nav.ion_gps,
+                &mut bx,
+                &mut bstate,
+                &bprev,
+            ) else {
+                continue;
+            };
+            let age = spp.time.timediff(&bsol.time);
+            if age.abs() > 0.05 {
+                continue;
+            }
+            rtk.rb = [
+                bsol.rr[0] + bsol.vel[0] * age,
+                bsol.rr[1] + bsol.vel[1] * age,
+                bsol.rr[2] + bsol.vel[2] * age,
+            ];
+            moveb_age = Some(age);
+        }
         let rv: Vec<&mrtk_io::rinex_obs::Obs> = robs.clone();
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = bobs.clone();
         let time = robs[0].time;
         if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, nav, &spp.rr) {
+            if let Some(age) = moveb_age {
+                rtk.sol_age = age;
+            }
             out.push(Sol {
                 // fidelity: rtkpos preserves the receiver-clock-corrected sol.time
                 // written by the SPP seed rather than replacing it with raw obs time.
