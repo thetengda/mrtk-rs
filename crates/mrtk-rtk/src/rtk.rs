@@ -2100,6 +2100,7 @@ pub fn process_epoch(
             rtk.opt.elmin,
             rtk.pcv_rover.as_ref(),
         ) {
+            rtk.nfix = 0;
             relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
             return None;
         }
@@ -2137,6 +2138,7 @@ pub fn process_epoch(
         ok = true;
     }
     if !ok {
+        rtk.nfix = 0;
         relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
     }
@@ -2163,6 +2165,7 @@ pub fn process_epoch(
         rtk.opt.elmin,
         rtk.pcv_rover.as_ref(),
     ) {
+        rtk.nfix = 0;
         relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
     }
@@ -2183,6 +2186,7 @@ pub fn process_epoch(
         rtk, rover, base, dte2, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
     if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
+        rtk.nfix = 0;
         relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
     }
@@ -2399,6 +2403,14 @@ pub fn process_epoch(
         }
     }
     rtk.tt = time.sec as f64 + time.frac;
+    // fidelity: upstream continuous-fix counter — increment only after the
+    // fixed-solution validation passes, and reset on every non-fixed epoch that
+    // reaches the relpos solution epilogue. nfix is the input to fix-and-hold.
+    if fixed {
+        rtk.nfix += 1;
+    } else {
+        rtk.nfix = 0;
+    }
     // fidelity: upstream fix-and-hold — after validation passes and nfix
     // reaches minfix, pin fixed ambiguities as DD pseudo-measurements
     // (mrtk_rtkpos.c:2173-2176); fix flags advance 2->3 per held satellite

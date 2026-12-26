@@ -65,6 +65,7 @@ fn golden_rtk_series() {
     let mut results = Vec::new();
     let mut checked_unpaired_phase_memory = false;
     let mut checked_dynamics_seed = false;
+    let mut checked_fixhold_counter = false;
     let mut checked_rover_snr = false;
     let mut checked_snr_reset_quirk = false;
     for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {
@@ -112,6 +113,21 @@ fn golden_rtk_series() {
             assert_eq!(dynrtk.x[4], seed.vel[1]);
             assert_eq!(dynrtk.x[5], seed.vel[2]);
             checked_dynamics_seed = true;
+        }
+        if !checked_fixhold_counter {
+            let mut holdopt = RtkOptions::default();
+            holdopt.modear = 3;
+            holdopt.mode = 2;
+            holdopt.fixhold = true;
+            holdopt.minfix = 1;
+            let mut holdrtk = Rtk::new(rb, holdopt);
+            assert!(process_epoch(&mut holdrtk, robs[0].time, &rv, &bv, &nav, &seed).is_some());
+            assert_eq!(holdrtk.nfix, 1);
+            assert!(
+                holdrtk.ssat.iter().any(|s| s.fix.contains(&3)),
+                "upstream increments nfix before fix-and-hold, so a first fixed epoch can hold ambiguities"
+            );
+            checked_fixhold_counter = true;
         }
         if !checked_snr_reset_quirk {
             rtk.ssat[32].snr = [123, 123];
@@ -180,9 +196,22 @@ fn golden_rtk_series() {
         }
     }
     assert_eq!(results.len(), 120, "all epochs should produce solutions");
+    let expected_nfix = results
+        .iter()
+        .rev()
+        .take_while(|(_, _, fixed)| *fixed)
+        .count();
+    assert_eq!(
+        rtk.nfix, expected_nfix,
+        "upstream counts consecutive ambiguity-fixed epochs in rtk.nfix"
+    );
     assert!(
         checked_dynamics_seed,
         "fixture must exercise the SPP velocity seed"
+    );
+    assert!(
+        checked_fixhold_counter,
+        "fixture must exercise the nfix input to upstream fix-and-hold"
     );
     assert!(
         checked_snr_reset_quirk,

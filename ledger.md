@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTK `nfix` continuous-fix counter closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `relpos`在fixed-solution validation通过后先`++rtk->nfix`，再判断是否满足`minfix`并调用`holdamb`；凡是进入relpos solution epilogue但结果非`SOLQ_FIX`的历元都把`nfix`清零。初始base `zdres`/no-common等真正早期返回不写solution epilogue。
+- 缺口：Rust `Rtk.nfix`初始化后从未递增或清零，`fixhold`分支虽已移植却因输入恒为0而永不触发；这同时使GLO hardware-bias temporal update的hold-to-fixed输入失真。
+- 实现内容：fixed validation通过后递增；非fixed最终路径清零；temporal-update后的measurement/filter/zdres failure exits也按upstream solution-epilogue语义清零。保持初始base/no-common早期返回不触碰`nfix`。
+- red evidence：`golden_rtk_series`新增连续fix计数断言后真实失败`rtk.nfix left 0/right 120`。
+- green evidence：同一120-epoch upstream-reference lane通过，最终`nfix=120`；另以first fixed epoch直接验证`minfix=1`时`fix`状态进入hold值3，`cargo test -p mrtk-rtk`全绿。
+- boundary：本slice只闭合conventional RTK counter/control-flow输入；`fixhold`仍是Rust调用侧必须与`modear`一致设置的派生bool（已在案），GLO fix-and-hold完整矩阵、`sol.ratio` hold-to-fixed完整surface及`nfix`在早期中断历元的更多upstream矩阵未单独oracle化。
+- 验证：`cargo test --workspace` 225 suites / 839 passed / 0 failed / 43 ignored；workspace all-target clippy、cargo fmt check与git diff check均PASS。
+
 ## `t_misc` expath fixed-output-width closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `expath`先把dir copy进fixed 1024-byte workspace；每个match只有在`strlen(dir)+strlen(name)<1024`时才写入caller row，恰好1024 bytes的dir+name被整体省略而不是截断。`t_misc::utest_expath_long`只硬断言1014/1016 prefix两个边界；`utest1`的其它wildcard调用是print-only，不构成pass/fail oracle。
 - 缺口：Rust `expand_path`是unbounded `Vec<PathBuf>`，没有可复现upstream fixed-width/nmax output contract的bounded seam，因此长期把`t_misc`记为partial。
