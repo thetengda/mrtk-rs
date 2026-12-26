@@ -805,7 +805,7 @@ fn spp_detslp(obs: &[SppObs], state: &SppTdcpState, thresdop: f64) -> Vec<bool> 
             continue;
         }
         let dph = (o.l - state.sph[si]) / tt;
-        let dpt = -o.d;
+        let dpt = -upstream_obsd(o.d);
         dif[i] = dph - dpt;
         valid[i] = true;
         if dif[i].abs() < 3.0 * thresdop {
@@ -825,17 +825,10 @@ fn spp_detslp(obs: &[SppObs], state: &SppTdcpState, thresdop: f64) -> Vec<bool> 
     slip
 }
 
-fn freq1_sat(sys: NavSys, sat: i32, nav: &Nav) -> f64 {
-    if sys != NavSys::Glo {
-        return freq1_of(sys);
-    }
-    // fidelity: sat2freq GLONASS branch — prefer the frequency channel carried
-    // by the selected ephemeris record, with no zero-channel fallback guess
-    nav.geph
-        .iter()
-        .find(|g| g.sat == sat)
-        .map(|g| 1.602e9 + g.frq as f64 * 0.5625e6)
-        .unwrap_or(0.0)
+fn upstream_obsd(d: f64) -> f64 {
+    // fidelity: upstream obsd_t stores Doppler as float; every obsD() consumer
+    // sees that quantization even though surrounding arithmetic is double.
+    (d as f32) as f64
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -858,7 +851,10 @@ fn resdop(
     let mut h = Vec::new();
 
     for (i, o) in obs.iter().enumerate() {
-        let freq = freq1_sat(o.sys, o.sat, nav);
+        // fidelity: upstream resdop resolves the primary signal through sigplan
+        // and passes its OBSCODES entry to sat2freq. iflc_code_freq is the same
+        // production code-aware path with the legacy metadata-less fallback.
+        let freq = iflc_code_freq(o, nav, false);
         if freq == 0.0
             || i >= sd.len()
             || !vsat.get(i).copied().unwrap_or(false)
@@ -887,7 +883,7 @@ fn resdop(
             }
         }
         if !use_meas && o.d != 0.0 {
-            meas = -o.d;
+            meas = -upstream_obsd(o.d);
             sig = if err <= 0.0 { 1.0 } else { err * lam };
             use_meas = true;
         }
@@ -953,12 +949,13 @@ fn estvel(
             return Some((
                 [x[0], x[1], x[2]],
                 [
-                    q.get(0, 0),
-                    q.get(1, 1),
-                    q.get(2, 2),
-                    q.get(1, 0),
-                    q.get(2, 1),
-                    q.get(2, 0),
+                    // upstream sol_t::qv is float, like qr
+                    q.get(0, 0) as f32 as f64,
+                    q.get(1, 1) as f32 as f64,
+                    q.get(2, 2) as f32 as f64,
+                    q.get(1, 0) as f32 as f64,
+                    q.get(2, 1) as f32 as f64,
+                    q.get(2, 0) as f32 as f64,
                 ],
             ));
         }
@@ -996,6 +993,41 @@ pub fn pntpos(
     pntpos_with_init(obs, nav, opt, ion_gps, &mut x)
 }
 
+fn attach_doppler_velocity(
+    mut solution: SppSolution,
+    obs: &[SppObs],
+    sd: &[SatData],
+    nav: &Nav,
+    opt: &SppOptions,
+    azels: &[[f64; 2]],
+    vsat: &[bool],
+) -> SppSolution {
+    if !solution.converged {
+        return solution;
+    }
+    /* upstream post-processing pntpos passes ssat=NULL. estvel therefore does
+    not use TDCP carrier memory, but still converges from Doppler observables. */
+    let mut velopt = opt.clone();
+    velopt.tdcp = false;
+    let state = SppTdcpState::default();
+    let slip = vec![false; obs.len()];
+    if let Some((vel, qv)) = estvel(
+        obs,
+        sd,
+        nav,
+        &velopt,
+        &solution.rr,
+        azels,
+        vsat,
+        &state,
+        &slip,
+    ) {
+        solution.vel = vel;
+        solution.qv = qv;
+    }
+    solution
+}
+
 /// fidelity: postpos warm-start — upstream carries the solution state across
 /// epochs and seeds the first epoch from the RINEX approximate position.
 /// x0 is the in/out solver state: seed it with the initial receiver position
@@ -1011,7 +1043,8 @@ pub fn pntpos_with_init(
         return None;
     }
     let sd = satposs(obs, nav);
-    pntpos_core(obs, &sd, nav, opt, ion_gps, x0).map(|out| out.solution)
+    pntpos_core(obs, &sd, nav, opt, ion_gps, x0)
+        .map(|out| attach_doppler_velocity(out.solution, obs, &sd, nav, opt, &out.azels, &out.vsat))
 }
 
 /// realtime enhanced-seed positioning with upstream TDCP velocity and jump
@@ -1097,7 +1130,8 @@ pub fn pntpos_ext(
     if obs.is_empty() {
         return None;
     }
-    pntpos_core(obs, sd, nav, opt, ion_gps, x0).map(|out| out.solution)
+    pntpos_core(obs, sd, nav, opt, ion_gps, x0)
+        .map(|out| attach_doppler_velocity(out.solution, obs, sd, nav, opt, &out.azels, &out.vsat))
 }
 
 /// iterative large-residual satellite exclusion. fidelity: exclsat —

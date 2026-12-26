@@ -514,6 +514,7 @@ impl RtkSvr {
                 solution.vel[2],
             ],
             qr: solution.qr,
+            qv: solution.qv,
             stat: if solution.rejected {
                 SOLQ_NONE
             } else {
@@ -712,6 +713,7 @@ impl RtkSvr {
                 time: self.sol.time,
                 rr,
                 qr: ppp.prev_qr,
+                qv: [0.0; 6],
                 stat: if ns < 4 { SOLQ_NONE } else { quality as i32 },
                 ns,
                 age: ppp.age as f64,
@@ -1330,6 +1332,7 @@ impl RtkSvr {
             time: sol_time,
             rr: ppprtk_solution_rr_with_position(self.sol.rr, rr_state),
             qr,
+            qv: [0.0; 6],
             stat: engine.sol.stat,
             ns: engine.sol.ns as i32,
             age: correction_age,

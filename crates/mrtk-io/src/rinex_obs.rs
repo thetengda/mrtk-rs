@@ -409,7 +409,9 @@ fn read_impl(
                         obs.l[slot] = val;
                         obs.lli[slot] = lli & 1;
                     }
-                    b'D' => obs.d[slot] = val,
+                    // fidelity: upstream obsd_t stores Doppler as float even
+                    // though phase/pseudorange are double.
+                    b'D' => obs.d[slot] = (val as f32) as f64,
                     b'S' => obs.snr[slot] = val,
                     _ => {}
                 }

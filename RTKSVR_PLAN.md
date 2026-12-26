@@ -168,7 +168,7 @@
 - `outsol` 移植 `soltocov+covenu`：ECEF covariance 旋转到 ENU，sdn/sde/sdu 与 signed sdne/sdeu/sdun 按 upstream `SQRT/sqvar` 语义输出；`timeu=3` 与进位规则修正（原先错误打印 6 位小数）
 - upstream `estpos` 解时刻修正接通：realtime `sol.time=obs.time-dtr/CLIGHT`（`SppSolution.dtr` 仍为 metre 供 post/PPP solver seed 车道使用）
 - oracle 证据：MALIB 8/8 历元 timestamp 与 upstream 逐字符串一致；当时 covariance 前 7 历元全部字段显示精度逐位一致，epoch7 仅 `sdn` 末位差 0.0001，位置残差仍 max N 0.009m/E 0.019m/U 0.046m。第二十八刀补齐 upstream `sol_t::qr` float 量子化后该 covariance 末位差也消失，完整 solution fields 已逐 token 一致
-- 明确延期：post lanes 尚未把 `SppSolution.qr` 写入 post `Sol`；velocity covariance/outvel、geoid height、post lanes 的 SOLF_XYZ/ENU/NMEA/stat 仍后续
+- 当时明确延期：post lanes 尚未把 `SppSolution.qr` 写入 post `Sol`；velocity covariance/outvel、geoid height、post lanes 的 SOLF_XYZ/ENU/NMEA/stat 仍后续。后续状态校正：post `qr`、XYZ/ENU/NMEA dispatch、geoid height 与 outvel formatting/SPP Doppler wiring已闭合；SOLF_STAT仍未闭合
 
 **第八刀落地——CLAS 改正流到达消费（12-23）**：
 - `decoderaw` 接入 raw `STRFMT_CLAS` 车道：inpstr2(index1)→CLAS ch1、inpstr3(index2)→ch0 的 upstream 反向映射按代码事实复现；`rtksvrstart` 仅在 `PMODE_PPP_RTK` 且存在 CLAS 输入时分配两通道 decode state

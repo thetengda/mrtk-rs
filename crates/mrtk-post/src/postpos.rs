@@ -953,8 +953,11 @@ fn procpos_single(
         if let Some(sol) = pntpos_with_init(epobs, nav, &opt, &nav.ion_gps, &mut x0) {
             out.push(Sol {
                 time: sol.time,
-                rr: [sol.rr[0], sol.rr[1], sol.rr[2], 0.0, 0.0, 0.0],
+                rr: [
+                    sol.rr[0], sol.rr[1], sol.rr[2], sol.vel[0], sol.vel[1], sol.vel[2],
+                ],
                 qr: sol.qr,
+                qv: sol.qv,
                 stat: 5, // SOLQ_SINGLE
                 ns: sol.ns as i32,
                 age: 0.0,
@@ -1376,6 +1379,9 @@ fn procpos_rtk(
                 time: spp.time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
                 qr: rtk.sol_qr,
+                // velocity covariance is not yet exposed by the Rust RTK engine;
+                // upstream dynamics/qv propagation remains documented debt.
+                qv: [0.0; 6],
                 stat: if fixed { 1 } else { 2 },
                 ns: rtk.sol_ns as i32,
                 // fidelity: sol_t::age/ratio are float in upstream rtkpos.
@@ -1394,6 +1400,7 @@ fn procpos_rtk(
                     spp.rr[0], spp.rr[1], spp.rr[2], spp.vel[0], spp.vel[1], spp.vel[2],
                 ],
                 qr: spp.qr,
+                qv: spp.qv,
                 stat: 0,
                 ns: spp.ns as i32,
                 age: rtk.sol_age as f32 as f64,
@@ -1950,6 +1957,7 @@ fn procpos_ppp(
                 time: ppp.sol_time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
                 qr,
+                qv: [0.0; 6],
                 stat,
                 ns,
                 age,
@@ -2420,6 +2428,7 @@ fn procpos_ppp_ssr(
                 time: ppp.sol_time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
                 qr,
+                qv: [0.0; 6],
                 stat,
                 ns,
                 age,

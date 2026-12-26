@@ -4,6 +4,7 @@
 
 use mrtk_core::coord::{covenu, ecef2enu, ecef2pos};
 use mrtk_core::time::Gtime;
+use mrtk_models::geoid::geoidh;
 use mrtk_opt::SolOpt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,6 +14,8 @@ pub struct Sol {
     pub time: Gtime,
     pub rr: [f64; 6],
     pub qr: [f64; 6],
+    /// ECEF velocity covariance in upstream sol_t::qv order: xx, yy, zz, xy, yz, zx
+    pub qv: [f64; 6],
     pub stat: i32,
     pub ns: i32,
     pub age: f64,
@@ -40,9 +43,10 @@ fn sqvar(x: f64) -> f64 {
 
 /// postpos file preamble — fidelity: outheader. Input paths are the
 /// processing unit's reppath-expanded patterns, matching upstream outheader's
-/// `ifile` list; shell wildcards remain literal. `outopt` processing-option
-/// echo and non-default datum/geoid reference-position formatting remain
-/// documented output-management gaps.
+/// `ifile` list; shell wildcards remain literal. Upstream datum selection is
+/// only a header label (not a coordinate conversion) and is implemented here.
+/// The remaining documented output-management gap is the `outopt`
+/// processing-option echo.
 pub fn postheader(
     infile: &[&str],
     obs: &[mrtk_io::rinex_obs::Obs],
@@ -253,6 +257,22 @@ pub fn outsolheads(opt: &SolOpt) -> String {
         }
         out.push_str(&format!("{:>width$}", field, width = widths[i]));
     }
+    if opt.outvel != 0 && opt.posf <= 1 {
+        let vfields: &[&str] = if opt.posf == 1 {
+            &[
+                "vx(m/s)", "vy(m/s)", "vz(m/s)", "sdvx", "sdvy", "sdvz", "sdvxy", "sdvyz", "sdvzx",
+            ]
+        } else {
+            &[
+                "vn(m/s)", "ve(m/s)", "vu(m/s)", "sdvn", "sdve", "sdvu", "sdvne", "sdveu", "sdvun",
+            ]
+        };
+        let vwidths = [10usize, 10, 10, 9, 8, 8, 8, 8, 8];
+        for (i, field) in vfields.iter().enumerate() {
+            out.push_str(sep);
+            out.push_str(&format!("{:>width$}", field, width = vwidths[i]));
+        }
+    }
     out.push_str("\r\n");
     out
 }
@@ -328,10 +348,48 @@ fn sol_time_string(sol: &Sol, opt: &SolOpt) -> String {
     }
 }
 
-/// LLH solution row — fidelity: outpos. The geoid-height correction and the
-/// outvel suffix remain documented output-management gaps.
+fn velocity_cov_enu(pos: &[f64; 3], qv: &[f64; 6]) -> [f64; 9] {
+    let p = [
+        qv[0], qv[3], qv[5], qv[3], qv[1], qv[4], qv[5], qv[4], qv[2],
+    ];
+    covenu(pos, &p)
+}
+
+fn velocity_suffix_llh(sol: &Sol, pos: &[f64; 3], sep: &str) -> String {
+    let vel = ecef2enu(pos, &sol.rr[3..6].try_into().unwrap());
+    let q = velocity_cov_enu(pos, &sol.qv);
+    format!(
+        "{sep}{:10.5}{sep}{:10.5}{sep}{:10.5}{sep}{:9.5}{sep}{:8.5}{sep}{:8.5}{sep}{:8.5}{sep}{:8.5}{sep}{:8.5}",
+        vel[1],
+        vel[0],
+        vel[2],
+        sqrtv(q[4]),
+        sqrtv(q[0]),
+        sqrtv(q[8]),
+        sqvar(q[1]),
+        sqvar(q[2]),
+        sqvar(q[5])
+    )
+}
+
+fn velocity_suffix_ecef(sol: &Sol, sep: &str) -> String {
+    format!(
+        "{sep}{:10.5}{sep}{:10.5}{sep}{:10.5}{sep}{:9.5}{sep}{:8.5}{sep}{:8.5}{sep}{:8.5}{sep}{:8.5}{sep}{:8.5}",
+        sol.rr[3],
+        sol.rr[4],
+        sol.rr[5],
+        sqrtv(sol.qv[0]),
+        sqrtv(sol.qv[1]),
+        sqrtv(sol.qv[2]),
+        sqvar(sol.qv[3]),
+        sqvar(sol.qv[4]),
+        sqvar(sol.qv[5])
+    )
+}
+
+/// LLH solution row — fidelity: outpos.
 pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
-    let pos = ecef2pos(&sol.rr[0..3].try_into().unwrap());
+    let mut pos = ecef2pos(&sol.rr[0..3].try_into().unwrap());
     // fidelity: soltocov + covenu — qr is ECEF covariance in upstream
     // xx,yy,zz,xy,yz,zx order; output standard deviations are ENU
     let p = [
@@ -343,6 +401,9 @@ pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
     let sdne = sqvar(q[1]);
     let sdeu = sqvar(q[2]);
     let sdun = sqvar(q[5]);
+    if opt.height == 1 {
+        pos[2] -= geoidh(&[pos[0], pos[1]]);
+    }
     let times = sol_time_string(sol, opt);
     let sep = opt2sep(opt);
     let first = if opt.degf != 0 {
@@ -360,18 +421,22 @@ pub fn outpos(sol: &Sol, opt: &SolOpt) -> String {
             pos[1].to_degrees()
         )
     };
-    format!(
-        "{}{sep}{:10.4}{sep}{:3}{sep}{:3}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:6.2}{sep}{:6.1}\r\n",
+    let mut out = format!(
+        "{}{sep}{:10.4}{sep}{:3}{sep}{:3}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:6.2}{sep}{:6.1}",
         first, pos[2], sol.stat, sol.ns, sdn, sde, sdu, sdne, sdeu, sdun, sol.age, sol.ratio
-    )
+    );
+    if opt.outvel != 0 {
+        out.push_str(&velocity_suffix_llh(sol, &pos, sep));
+    }
+    out.push_str("\r\n");
+    out
 }
 
-/// ECEF solution row — fidelity: outecef (without the outvel suffix; Sol does
-/// not yet carry upstream qv).
+/// ECEF solution row — fidelity: outecef.
 fn outecef(sol: &Sol, opt: &SolOpt, times: &str) -> String {
     let sep = opt2sep(opt);
-    format!(
-        "{}{sep}{:14.4}{sep}{:14.4}{sep}{:14.4}{sep}{:3}{sep}{:3}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:6.2}{sep}{:6.1}\r\n",
+    let mut out = format!(
+        "{}{sep}{:14.4}{sep}{:14.4}{sep}{:14.4}{sep}{:3}{sep}{:3}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:8.4}{sep}{:6.2}{sep}{:6.1}",
         times,
         sol.rr[0],
         sol.rr[1],
@@ -386,7 +451,12 @@ fn outecef(sol: &Sol, opt: &SolOpt, times: &str) -> String {
         sqvar(sol.qr[5]),
         sol.age,
         sol.ratio
-    )
+    );
+    if opt.outvel != 0 {
+        out.push_str(&velocity_suffix_ecef(sol, sep));
+    }
+    out.push_str("\r\n");
+    out
 }
 
 /// ENU-baseline solution row — fidelity: outenu covariance ordering.

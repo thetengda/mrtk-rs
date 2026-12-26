@@ -65,6 +65,10 @@ fn parse_navsys_mask(arg: &str) -> Result<i32, String> {
     Ok(mask)
 }
 
+fn union_navsys_override(current: Option<i32>, mask: i32) -> Option<i32> {
+    Some(current.unwrap_or(0) | mask)
+}
+
 /// fidelity: rnx2rtkp mrtk_post — arg parsing, layered -k conf loading, then postpos
 fn post(args: &[String]) -> i32 {
     // cli overrides start from prcopt_default-as-loaded-after-conf; the upstream
@@ -148,7 +152,10 @@ fn post(args: &[String]) -> i32 {
             "-sys" => {
                 let arg = args.get(i + 1).map(|s| s.as_str()).unwrap_or("");
                 match parse_navsys_mask(arg) {
-                    Ok(mask) => navsys = Some(mask),
+                    /* upstream keeps one local navsys accumulator while scanning
+                    argv, so repeated -sys flags union their letters; the final
+                    accumulated mask then replaces the config-file systems. */
+                    Ok(mask) => navsys = union_navsys_override(navsys, mask),
                     Err(msg) => {
                         eprintln!("error : {msg}");
                         return -1;
@@ -412,7 +419,7 @@ fn post(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_navsys_mask;
+    use super::{parse_navsys_mask, union_navsys_override};
 
     #[test]
     fn navsys_mask_uses_upstream_system_bits() {
@@ -423,6 +430,16 @@ mod tests {
             parse_navsys_mask("S").unwrap_err(),
             "unknown navigation system 'S' in -sys S"
         );
+    }
+
+    #[test]
+    fn repeated_sys_flags_union_like_upstream_argv_scan() {
+        let mut navsys = None;
+        for arg in ["G", "J"] {
+            let mask = parse_navsys_mask(arg).unwrap();
+            navsys = union_navsys_override(navsys, mask);
+        }
+        assert_eq!(navsys, Some(0x01 | 0x10));
     }
 
     #[test]
