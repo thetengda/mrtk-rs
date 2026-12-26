@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## postpos首unit无数据仍执行后续unit（12-25——task243落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos`逐unit调用`execses_b`并用`sesstat`聚合错误；一个unit在`readobsnav`失败（包括文件存在但ts/te/ti筛选后无observation）只把累计状态置负，不终止后续unit。无时间关键字的输出路径在i>0后清除`flag`；因此首unit失败时，后续成功unit仍以append模式写rows，但不写header。
+- 缺口：Rust在unit循环前预先读取首unit输入，首unit失败会立即返回；同时输入文件存在但窗口内无observation时被误当作成功unit并写header。
+- 实现内容：删除unit循环前的首输入预读/早退；每个unit独立读取输入，并检查`screent_input(ts,te,ti)`后的in-window observation存在性；SNR-mask warning改为首个成功输入unit触发一次。
+- 证据：直接upstream C oracle（2005-04-01 23:40至2005-04-02 00:19:30、tu=1200、PMODE_SINGLE）返回`stat=-1`，但输出40 rows且文件首个字节不是`%`、无header；首行逐字记录于`postpos_first_empty_unit_still_appends_later_rows_without_header`。TDD红证据：Rust原文件以header开头；现status、40 rows、无header与首行均一致。
+- 边界：upstream `readobsnav`的读取时筛选尚未物理下沉到`read_inputs_span`内部（当前在unit入口处等价判定）；输入文件全部缺失/单unit无数据仍正确返回错误。SNR warning跨进程静态抑制细节只按postpos调用内一次建模。
+- 验证：`cargo test -p mrtk-post` PASS（14/14 status tests）；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## postpos逐unit输出拆分与upstream append/header语义（12-25——task242落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos`在每个tu unit起点重新执行`reppath(outfile,...,tts)`；同一无关键字输出路径在i>0后清除`flag`，后续unit不再写header；`outhead`用`fopen(...,"wb")`写/覆盖header，`openfile`用`fopen(...,"ab")`追加该unit epochs。含时间关键字时不同unit落入不同输出文件；若关键字碰撞导致同一路径，upstream会因每个unit重写header而只保留最后unit。
 - 缺口：Rust只在session起点展开一次输出路径，把所有unit聚合后覆盖写入单文件，因此`%Y%m%d%h%M`等时间关键字输出不拆分，也不具备upstream append/header状态语义。

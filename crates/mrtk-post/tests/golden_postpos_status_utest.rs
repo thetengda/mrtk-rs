@@ -602,6 +602,44 @@ fn postpos_input_time_keywords_expand_across_session_span() {
 }
 
 #[test]
+fn postpos_first_empty_unit_still_appends_later_rows_without_header() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_firstmissing_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let obs = format!("{}/07590920.05o", src.display());
+    let nav = format!("{}/07590920.05n", src.display());
+    let out = dir.join("firstmissing.pos");
+    let mut popt = PrcOpt::default();
+    popt.mode = 0;
+    popt.navsys = 0x01;
+    let stat = postpos(
+        epoch2time(&[2005.0, 4.0, 1.0, 23.0, 40.0, 0.0]),
+        epoch2time(&[2005.0, 4.0, 2.0, 0.0, 19.0, 30.0]),
+        0.0,
+        1200.0,
+        &popt,
+        &Default::default(),
+        &[obs.as_str(), nav.as_str()],
+        out.to_str().unwrap(),
+        "",
+        "",
+    );
+    assert_eq!(stat, -1);
+    let text = std::fs::read_to_string(&out).expect("later units must still be written");
+    assert!(
+        !text.starts_with('%'),
+        "upstream consumes the one-shot header flag on the empty first unit"
+    );
+    let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("2005/")).collect();
+    assert_eq!(rows.len(), 40);
+    assert_eq!(
+        rows.first().copied(),
+        Some("2005/04/02 00:00:00.000   35.160868346  139.613825769    83.8246   5   7   5.8171   4.4367  12.7659   1.7120  -5.1463  -3.1490   0.00    0.0")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn postpos_output_time_keywords_split_solution_units() {
     let src = rinex_dir();
     let dir = std::env::temp_dir().join(format!("mrtk_post_outsplit_{}", std::process::id()));

@@ -1901,6 +1901,31 @@ fn select_static_single(sols: &[Sol]) -> Option<Sol> {
     Some(best)
 }
 
+fn warn_snrmask_no_cn0(obs: &[mrtk_io::rinex_obs::Obs], popt: &PrcOpt) {
+    // fidelity: warn_snrmask_no_cn0 — once per postpos call, per receiver, when
+    // the mask is enabled but the receiver's observations carry no C/N0 anywhere.
+    let mut has_obs = [false; 2];
+    let mut has_snr = [false; 2];
+    for o in obs.iter() {
+        let r = o.rcv as usize;
+        if !(1..=2).contains(&r) {
+            continue;
+        }
+        has_obs[r - 1] = true;
+        if o.snr.iter().any(|&v| v > 0.0) {
+            has_snr[r - 1] = true;
+        }
+    }
+    for r in 0..2 {
+        if popt.snrmask.ena[r] != 0 && has_obs[r] && !has_snr[r] {
+            eprintln!(
+                "warning : SNR mask is enabled for the {} but its observations have no C/N0 (S), so the mask is not applied",
+                if r == 0 { "rover" } else { "base" }
+            );
+        }
+    }
+}
+
 /// fidelity: postpos with the legacy Rust default solution options.
 /// Upstream exposes solopt_t in the same call; Rust keeps the original
 /// convenience signature and provides postpos_with_solopt for option-dependent
@@ -2007,7 +2032,7 @@ pub fn postpos_with_solopt(
     } else {
         1
     };
-    let (first_input_time, first_input_end) = if tu > 0.0 {
+    let (first_input_time, _) = if tu > 0.0 {
         let start = mrtk_core::time::Gtime::gpst(week, tss);
         let end = start.timeadd(tu - INPUT_DTTOL);
         (
@@ -2017,44 +2042,6 @@ pub fn postpos_with_solopt(
     } else {
         (ts, te)
     };
-    let read = read_inputs_span(
-        infile,
-        first_input_time,
-        first_input_end,
-        rov,
-        base,
-        &popt.rnxopt,
-    )
-    .map(|inp| prepare_inputs(inp, first_input_time, rov, base, popt, fopt));
-    if std::env::var("POSTDBG").is_ok() {
-        eprintln!("dbg: read_inputs ok={}", read.is_some());
-    }
-    let Some(first_inputs) = read else { return -1 };
-    let obs = &first_inputs.obs;
-    // fidelity: warn_snrmask_no_cn0 — once per postpos call, per receiver, when the
-    // mask is enabled but the receiver's observations carry no C/N0 anywhere
-    {
-        let mut has_obs = [false; 2];
-        let mut has_snr = [false; 2];
-        for o in obs.iter() {
-            let r = o.rcv as usize;
-            if !(1..=2).contains(&r) {
-                continue;
-            }
-            has_obs[r - 1] = true;
-            if o.snr.iter().any(|&v| v > 0.0) {
-                has_snr[r - 1] = true;
-            }
-        }
-        for r in 0..2 {
-            if popt.snrmask.ena[r] != 0 && has_obs[r] && !has_snr[r] {
-                eprintln!(
-                    "warning : SNR mask is enabled for the {} but its observations have no C/N0 (S), so the mask is not applied",
-                    if r == 0 { "rover" } else { "base" }
-                );
-            }
-        }
-    }
     // fidelity: first-epoch solver seed from the rover rinex approx position
     let mut seed = None;
     for f in infile {
@@ -2072,6 +2059,7 @@ pub fn postpos_with_solopt(
     // carries outhead's one-shot flag across units. fopen("ab") semantics mean
     // later no-keyword units append epochs without rewriting the header.
     let mut output_header_flag = true;
+    let mut snr_warned = false;
     let mut unit_outputs: Vec<(String, bool, String, Vec<Sol>)> = Vec::new();
     for i in 0..nunit.max(1) {
         let unit_start = if tu > 0.0 {
@@ -2110,6 +2098,17 @@ pub fn postpos_with_solopt(
             any_err = true;
             continue;
         };
+        // fidelity: readobsnav applies ts/te/ti while reading. A unit whose
+        // files exist but contribute no in-window observations fails that unit
+        // before outhead, while later units still execute and append output.
+        if !inputs.obs.iter().any(|o| screent_input(o.time, us, ue, ti)) {
+            any_err = true;
+            continue;
+        }
+        if !snr_warned {
+            warn_snrmask_no_cn0(&inputs.obs, popt);
+            snr_warned = true;
+        }
         let obs = &inputs.obs;
         let nav = &inputs.nav;
         if std::env::var("POSTDBG").is_ok() {
