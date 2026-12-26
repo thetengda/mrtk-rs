@@ -247,6 +247,8 @@ pub struct Ssat {
     /// fidelity: ssat_t.sys — system bitmask for test_sys constellation grouping in ddidx
     /// (1=GPS 2=SBS 4=GLO 8=GAL 16=QZS 32=CMP 64=IRN per upstream assignments)
     pub sys: u8,
+    /// valid-satellite flag from the consumed SPP seed — fidelity: ssat_t.vs.
+    pub vs: bool,
     pub azel: [f64; 2],
     pub slip: [u8; NFREQ],
     pub half: [bool; NFREQ],
@@ -278,15 +280,44 @@ pub struct Ssat {
     pub codeprev: [[u16; 2]; NFREQ],
 }
 
+/// Per-satellite SPP seed row consumed by relative positioning.
+/// fidelity: the ssat_t fields upstream pntpos writes before relpos.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RtkSppSeedSat {
+    pub sat: i32,
+    /// azimuth/elevation in radians.
+    pub azel: [f64; 2],
+    /// final estpos accepted-input flag written to ssat_t.vs.
+    pub valid: bool,
+    /// primary SNR in upstream uint16 0.001 dBHz storage units.
+    pub snr: u16,
+}
+
+impl RtkSppSeedSat {
+    pub fn new(sat: i32, azel: [f64; 2], valid: bool, snr_dbhz: f64) -> Self {
+        let snr = if snr_dbhz <= 0.0 {
+            0
+        } else {
+            (snr_dbhz / 0.001 + 0.5).trunc() as u16
+        };
+        Self {
+            sat,
+            azel,
+            valid,
+            snr,
+        }
+    }
+}
+
 /// Per-epoch SPP seed consumed by relative positioning. fidelity: the sol_t and
 /// ssat_t state that upstream rtkpos receives from its mandatory pntpos seed.
 #[derive(Debug, Clone, Default)]
 pub struct RtkSppSeed {
     pub rr: [f64; 3],
     pub vel: [f64; 3],
-    /// (satellite, azimuth/elevation) rows in radians. The map shape avoids
-    /// depending on whether the caller's SPP adapter dropped zero-pseudorange rows.
-    pub azels: Vec<(i32, [f64; 2])>,
+    /// Input-order satellite rows. The row shape avoids depending on whether
+    /// the caller's SPP adapter dropped zero-pseudorange rows.
+    pub sats: Vec<RtkSppSeedSat>,
 }
 
 pub struct Rtk {
@@ -1775,15 +1806,20 @@ pub fn process_epoch(
         ssat.sys = sysbit_for_sat(i as i32 + 1);
         ssat.azel = [0.0; 2];
         ssat.vsat = [0; NFREQ];
-        // fidelity: upstream clears only snr[1..] here; snr[0] intentionally
-        // survives until the next successful epilogue overwrites it.
+        // fidelity: the consumed pntpos seed clears vs and snr[0]; relpos itself
+        // clears only snr[1..] here.
+        ssat.vs = false;
+        ssat.snr[0] = 0;
         for snr in ssat.snr.iter_mut().skip(1) {
             *snr = 0;
         }
     }
-    for &(sat, az) in &seed.azels {
-        if (1..=MAXSAT as i32).contains(&sat) {
-            rtk.ssat[sat as usize - 1].azel = az;
+    for row in &seed.sats {
+        if (1..=MAXSAT as i32).contains(&row.sat) {
+            let ssat = &mut rtk.ssat[row.sat as usize - 1];
+            ssat.azel = row.azel;
+            ssat.snr[0] = row.snr;
+            ssat.vs = row.valid;
         }
     }
     // fidelity: upstream sorts observations by satellite before processing —
@@ -2397,8 +2433,8 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        detslp_code, detslp_dop, detslp_gf, ib, save_phase_memory, udbias, upstream_sol_ratio,
-        zdres_sat, Rtk, RtkOptions, NFREQ,
+        detslp_code, detslp_dop, detslp_gf, ib, process_epoch, save_phase_memory, udbias,
+        upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat, NFREQ,
     };
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
@@ -2700,5 +2736,40 @@ mod tests {
             yb[1], 0.0,
             "the rover-only mask must not mask the base receiver side"
         );
+    }
+
+    #[test]
+    fn consumed_spp_seed_transfers_valid_flags_and_primary_snr() {
+        let mut rtk = Rtk::new([0.0; 3], RtkOptions::default());
+        rtk.ssat[0].vs = true;
+        rtk.ssat[0].snr[0] = 999;
+        let seed = RtkSppSeed {
+            sats: vec![
+                RtkSppSeedSat::new(1, [0.2, 0.3], false, 12.345),
+                RtkSppSeedSat::new(2, [0.4, 0.5], true, 45.0),
+            ],
+            ..RtkSppSeed::default()
+        };
+        let nav = mrtk_nav::Nav::default();
+        let rover_obs = one_obs();
+        let mut base_obs = one_obs();
+        base_obs.sat = 3;
+        base_obs.rcv = 2;
+        let rover = [&rover_obs];
+        let base = [&base_obs];
+        let _ = process_epoch(
+            &mut rtk,
+            mrtk_core::time::Gtime::default(),
+            &rover,
+            &base,
+            &nav,
+            &seed,
+        );
+        assert!(!rtk.ssat[0].vs);
+        assert_eq!(rtk.ssat[0].azel, [0.2, 0.3]);
+        assert_eq!(rtk.ssat[0].snr[0], 12345);
+        assert!(rtk.ssat[1].vs);
+        assert_eq!(rtk.ssat[1].azel, [0.4, 0.5]);
+        assert_eq!(rtk.ssat[1].snr[0], 45000);
     }
 }

@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTK consumed-SPP `ssat.vs/snr` seed closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `rtkpos`在`relpos`前强制执行`pntpos` seed；`pntpos`先清全部`ssat.vs/azel/snr[0]`（并清`resp[0]/resc[0]`），再对每个input observation写`azel`与primary `snr[0]`，仅对estpos valid row写`vs=1`与SPP `resp[0]`。`relpos`自身只额外清`snr[1..]`。
+- 缺口：Rust `RtkSppSeed`只携带position/velocity/az/el；`Ssat`没有`vs`，primary SNR seed语义缺失，前一刀还把standalone `relpos`的`snr[0]`保留quirk误当成完整upstream `pntpos→relpos`链行为。
+- 实现内容：`RtkSppSeed`改为per-satellite rows（sat/az/el/valid/primary-SNR storage units）；`Ssat`新增`vs`；`process_epoch`按完整seed链清`vs`与`snr[0]`、写入所有input rows的az/el与SNR，并按estpos valid写`vs`。
+- red evidence：120历元golden先改为row-shaped seed并断言az/el、valid、SNR，编译红为`RtkSppSeed`无`sats`/`RtkSppSeedSat`。
+- green evidence：`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS；断言逐历元覆盖所有seed rows的az/el/valid/SNR units，同时覆盖无input sat33上`snr[0]`被consumed seed清零、`snr[1]`由relpos清零；`cargo check --workspace --all-targets` rc0。
+- boundary：SPP `resp[0]` seed与`sph/spt` private TDCP memory尚未建模；`resp[0]`在relative measurement ddres开始后会被upstream/Rust双方清空重写，因此对当前RTK输出无独立行为影响。conventional RTK `.stat` writer、`slipc`/完整output lane仍另案。
+- 验证：完整workspace 225 suites/835 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## RTK ddres `ssat.resp/resc` residual storage closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `ddres`每次调用先清空全部`ssat.resp/resc`；对non-reference satellite在innovation gate之前写入当前DD residual，因此被reject的row仍保留在`ssat_t`并可由solution-status output消费。
 - 缺口：Rust `Ssat`没有`resp/resc`字段，RTK `.stat`与上游状态语义缺少per-satellite residual storage。
@@ -23,7 +32,7 @@
 - 缺口：Rust `Ssat`没有`snr`字段，既不能复现reset quirk，也不能为RTK `.stat`/状态输出保留upstream rover SNR。
 - 实现内容：`Ssat`新增`snr:[u16;NFREQ]`；历元入口按upstream清`snr[1..]`；成功epilogue对paired rover satellites用既有upstream-shaped `obs_snr_units`写入两槽SNR。
 - red evidence：120历元golden先新增paired rover `ssat.snr==obs_snr_units`断言，编译红为`Ssat`无`snr`字段。
-- green evidence：`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS；新增断言同时覆盖paired rover两槽精确units，以及unprocessed sat33上`snr[0]`保留/`snr[1]`清零的upstream quirk。
+- green evidence：`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS；新增断言覆盖paired rover两槽精确units与`snr[1]`清零。注：当时把standalone `relpos`的`snr[0]`保留quirk当成完整`pntpos→relpos`链行为；该解释已由下一slice修正，完整链中consumed SPP seed会清`snr[0]`。
 - boundary：本slice只闭合conventional RTK engine state storage；RTK `.stat` consumer/output lane与multi-frequency `nf`布局仍另案。upstream `NFREQ=5`下会清`snr[1..=4]`，当前Rust conventional RTK固定dual-frequency所以只能覆盖两槽。
 - 验证：完整workspace 224 suites/832 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
 

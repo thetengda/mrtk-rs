@@ -2,7 +2,7 @@ use mrtk_core::coord::ecef2pos;
 use mrtk_io::rinex2_nav::read_rinex2_nav;
 use mrtk_io::rinex2_obs::read_rinex2_obs;
 use mrtk_nav::satpos::NavSys;
-use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed};
+use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -66,10 +66,11 @@ fn main() {
         let seed = RtkSppSeed {
             rr: spp.rr,
             vel: spp.vel,
-            azels: spobs
+            sats: spobs
                 .iter()
-                .map(|o| o.sat)
                 .zip(spp.azels.iter().copied())
+                .zip(spp.vsat.iter().copied())
+                .map(|((o, azel), valid)| RtkSppSeedSat::new(o.sat, azel, valid, o.snr))
                 .collect(),
         };
         if let Some((rr, fixed)) = process_epoch(&mut rtk, time, &rv, &bv, &nav, &seed) {

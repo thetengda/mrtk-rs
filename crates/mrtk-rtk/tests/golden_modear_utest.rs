@@ -4,7 +4,7 @@
 use mrtk_io::rinex2_nav::read_rinex2_nav;
 use mrtk_io::rinex2_obs::read_rinex2_obs;
 use mrtk_nav::satpos::NavSys;
-use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed};
+use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -79,10 +79,11 @@ fn run_series(modear: i32, mode: i32, epochs: usize) -> Vec<bool> {
         let seed = RtkSppSeed {
             rr: spp.rr,
             vel: spp.vel,
-            azels: spobs
+            sats: spobs
                 .iter()
-                .map(|o| o.sat)
                 .zip(spp.azels.iter().copied())
+                .zip(spp.vsat.iter().copied())
+                .map(|((o, azel), valid)| RtkSppSeedSat::new(o.sat, azel, valid, o.snr))
                 .collect(),
         };
         if let Some((_rr, is_fixed)) = process_epoch(&mut rtk, robs[0].time, &rv, &bv, &nav, &seed)

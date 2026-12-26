@@ -1260,7 +1260,7 @@ fn procpos_rtk(
     pop: &PrcOpt,
     tint: f64,
 ) -> Vec<Sol> {
-    use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed};
+    use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat};
     use std::collections::BTreeMap;
     let inwin = |t: &Gtime| screent_input(*t, ts, te, tint);
     let mut re: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
@@ -1376,10 +1376,11 @@ fn procpos_rtk(
         let spp_seed = RtkSppSeed {
             rr: spp.rr,
             vel: spp.vel,
-            azels: spobs
+            sats: spobs
                 .iter()
-                .map(|o| o.sat)
                 .zip(spp.azels.iter().copied())
+                .zip(spp.vsat.iter().copied())
+                .map(|((o, azel), valid)| RtkSppSeedSat::new(o.sat, azel, valid, o.snr))
                 .collect(),
         };
         let epoch = process_epoch(&mut rtk, time, &rv, &bv, nav, &spp_seed);

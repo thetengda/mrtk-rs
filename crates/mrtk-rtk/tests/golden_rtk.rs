@@ -8,7 +8,7 @@ use mrtk_io::rinex2_nav::read_rinex2_nav;
 use mrtk_io::rinex2_obs::read_rinex2_obs;
 use mrtk_io::sigplan::obs_snr_units;
 use mrtk_nav::satpos::NavSys;
-use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed};
+use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -94,10 +94,11 @@ fn golden_rtk_series() {
         let seed = RtkSppSeed {
             rr: spp.rr,
             vel: spp.vel,
-            azels: spobs
+            sats: spobs
                 .iter()
-                .map(|o| o.sat)
                 .zip(spp.azels.iter().copied())
+                .zip(spp.vsat.iter().copied())
+                .map(|((o, azel), valid)| RtkSppSeedSat::new(o.sat, azel, valid, o.snr))
                 .collect(),
         };
         if !checked_dynamics_seed {
@@ -116,11 +117,19 @@ fn golden_rtk_series() {
             rtk.ssat[32].snr = [123, 123];
         }
         if let Some((rr, fixed)) = process_epoch(&mut rtk, robs[0].time, &rv, &bv, &nav, &seed) {
-            for &(sat, azel) in &seed.azels {
+            for row in &seed.sats {
+                let ss = &rtk.ssat[row.sat as usize - 1];
                 assert_eq!(
-                    rtk.ssat[sat as usize - 1].azel,
-                    azel,
+                    ss.azel, row.azel,
                     "upstream relpos consumes the SPP-seeded ssat azel without overwriting it"
+                );
+                assert_eq!(
+                    ss.vs, row.valid,
+                    "upstream pntpos seed carries the final per-satellite valid flag"
+                );
+                assert_eq!(
+                    ss.snr[0], row.snr,
+                    "upstream pntpos seed carries rover SNR storage units"
                 );
             }
             assert_eq!(
@@ -128,7 +137,10 @@ fn golden_rtk_series() {
                 "upstream relpos initializes every ssat.sys by satellite number (sat33 is GLONASS)"
             );
             if !checked_snr_reset_quirk {
-                assert_eq!(rtk.ssat[32].snr[0], 123, "upstream does not clear snr[0]");
+                assert_eq!(
+                    rtk.ssat[32].snr[0], 0,
+                    "the consumed SPP seed clears snr[0]"
+                );
                 assert_eq!(
                     rtk.ssat[32].snr[1], 0,
                     "upstream clears snr[1] at epoch start"
