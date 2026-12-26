@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## rtksvr RTCM SSR correction transfer（12-25——task228落地）
+- upstream 语义/基线：`develop @ b9bf8206` `update_ssr`在ret10后检查`rtcm[index].ssr[i].update`、orbit/clock IOD一致性，先消费update，再按GPS/GAL/QZS双slot或GLO双slot broadcast IODE gate决定能否复制到`nav.ssr_ch[0]`。
+- 缺口：Rust classical SSR decode已在task224-227闭合，但rtksvr`STRFMT_RTCM2/3`分支仍为空，RTCM SSR correction无法进入`nav_ssr_ch`。
+- 实现内容：新增RTCM SSR→navigation correction table转换与upstream一致的update/IOD/IODE gate；`STRFMT_RTCM2/3` ret10现在消费`rtcm[index].ssr`并复制合格 correction。receiver-native MADOCA/L6 shared-Raw adaptation保持原路径。
+- 证据：TDD红证据为input update left1/right0；绿后direct rtksvr RTCM3 type1060 oracle frame在`nav_eph[PRN5].iode=5`时复制deph/dclk/iod/vendor并消费update，在iode=6时不复制但仍消费update，`nmsg[7]`均推进。
+- 边界：这是correction transfer/integration regression，不是完整定位输出oracle；`mrtk_nav::has::Ssr`消费表本身仍缺upstream`ssr_t`的refd/iodcrc/stdpb/yaw字段，因此这些RTCM字段留在input object但未进入positioning table。SSR7 upstream不写update的quirk意味着phase bias只有随orbit/clock update一起复制时才可能转移（与upstream一致）。SSR2/SSR1 iod不一致时按upstream gate拒绝。
+- 验证：`cargo test -p mrtk-rtksvr` PASS（含2个RTCM SSR transfer regression）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## RTCM SSR7 phase bias（12-25——task227落地）
 - upstream 语义/基线：`develop @ b9bf8206` `decode_ssr7`处理draft 1265-1268与tentative 11-14；覆盖GPS/GLO/GAL/QZS/BDS decode lanes（无SBAS），含dispersive/MW consistency bits、yaw angle/rate、signal-mode映射、20bit×0.0001m phase bias、17bit×0.0001m stddev与discontinuity counter。
 - 缺口：SSR phase-bias输入仍被丢弃， classical RTCM SSR1-7 decode矩阵未闭合。

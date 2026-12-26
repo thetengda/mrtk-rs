@@ -1,6 +1,7 @@
 //! fidelity: rtksvrthread input/decode lanes — byte accumulation, decoderaw,
-//! update_obs/update_eph/update_ssr. Correction-service positioning consumption,
-//! HAS/B2B routing and the remaining console/output lanes are later P2/P3 lanes.
+//! update_obs/update_eph/update_ssr. RTCM SSR correction transfer is implemented;
+//! end-to-end positioning parity, HAS/B2B routing and the remaining console/output
+//! lanes are later P2/P3 lanes.
 
 use crate::svr::{RtkSvr, MAXOBSBUF, MAXSAT, NSATGLO};
 use mrtk_core::time::Gtime;
@@ -303,10 +304,78 @@ impl RtkSvr {
         }
     }
 
+    /// Rust representation adaptation for upstream rtcm_t.ssr to the navigation
+    /// correction table. RTCM-only refd/iodcrc/stdpb/yaw fields are retained in
+    /// the input object but are not part of the positioning consumer table.
+    fn rtcmssr_to_nav_ssr(src: &mrtk_rtcm::ssr::Ssr) -> mrtk_nav::has::Ssr {
+        let mut dst = mrtk_nav::has::Ssr {
+            t0: src.t0,
+            udi: src.udi,
+            iod: src.iod,
+            iode: src.iode,
+            deph: src.deph,
+            ddeph: src.ddeph,
+            dclk: src.dclk,
+            hrclk: src.hrclk,
+            ura: src.ura,
+            update: src.update,
+            vendor: src.vendor,
+            ..Default::default()
+        };
+        for k in 0..mrtk_nav::has::MAXCODE {
+            dst.cbias[k] = src.cbias[k];
+            dst.pbias[k] = src.pbias[k];
+            dst.vcbias[k] = src.vcbias[k] as u8;
+            dst.vpbias[k] = src.vpbias[k] as u8;
+            dst.discnt[k] = src.discnt[k];
+        }
+        dst
+    }
+
+    fn update_ssr_store_rtcm(
+        nav_eph: &[mrtk_nav::eph::Eph],
+        nav_geph: &[mrtk_nav::eph::Geph],
+        nav_ssr: &mut [mrtk_nav::has::Ssr],
+        input_ssr: &mut [mrtk_rtcm::ssr::Ssr],
+    ) {
+        for i in 0..MAXSAT.min(input_ssr.len()).min(nav_ssr.len()) {
+            if input_ssr[i].update == 0 {
+                continue;
+            }
+            if input_ssr[i].iod[0] != input_ssr[i].iod[1] {
+                continue;
+            }
+            input_ssr[i].update = 0;
+            let sat = i as i32 + 1;
+            let (sys, prn) = satsys(sat);
+            let iode = input_ssr[i].iode;
+            let eph_matches = match sys {
+                NavSys::Gps | NavSys::Gal | NavSys::Qzs => {
+                    nav_eph.get(i).is_some_and(|eph| eph.iode == iode)
+                        || nav_eph
+                            .get(i + MAXSAT * 2)
+                            .is_some_and(|eph| eph.iode == iode)
+                }
+                NavSys::Glo => {
+                    let gi = (prn - 1).max(0) as usize;
+                    nav_geph.get(gi).is_some_and(|eph| eph.iode == iode)
+                        || nav_geph
+                            .get(gi + NSATGLO)
+                            .is_some_and(|eph| eph.iode == iode)
+                }
+                _ => true,
+            };
+            if !eph_matches {
+                continue;
+            }
+            nav_ssr[i] = Self::rtcmssr_to_nav_ssr(&input_ssr[i]);
+        }
+    }
+
     /// fidelity: update_ssr — copy consistent input-side SSR corrections to
     /// nav.ssr_ch[0] after the broadcast-IODE gate, consuming each update flag.
-    /// RTCM SSR decode remains a separate upstream-port gap, but the message
-    /// counter semantics are preserved here.
+    /// RTCM SSR correction input is copied from rtcm[index].ssr; receiver-native
+    /// correction inputs keep their Rust-specific shared-Raw adaptation.
     pub fn update_ssr(&mut self, index: usize) {
         match self.format[index] {
             STRFMT_UBX => Self::update_ssr_store(
@@ -333,7 +402,12 @@ impl RtkSvr {
                 &mut self.nav_ssr_ch,
                 &mut self.l6e[index].ssr,
             ),
-            STRFMT_RTCM2 | STRFMT_RTCM3 => {}
+            STRFMT_RTCM2 | STRFMT_RTCM3 => Self::update_ssr_store_rtcm(
+                &self.nav_eph,
+                &self.nav_geph,
+                &mut self.nav_ssr_ch,
+                &mut self.rtcm[index].ssr,
+            ),
             _ => Self::update_ssr_store(
                 &self.nav_eph,
                 &self.nav_geph,
