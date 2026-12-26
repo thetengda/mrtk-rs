@@ -37,6 +37,7 @@ fn rinex_meas(o: &mrtk_io::rinex_obs::Obs) -> MeasObs {
         out.code[dst] = code;
         out.l[dst] = o.l[slot];
         out.p[dst] = o.p[slot];
+        out.snr[dst] = o.snr[slot];
         out.lli[dst] = o.lli[slot];
     }
     out

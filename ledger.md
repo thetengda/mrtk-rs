@@ -1171,7 +1171,7 @@
 - Rust ownership：`DdresObs/ReasmSat/SsatAr` 显式携带 zdres-recorded raw obscode；measurement assembly 在 raw phase/code pair 有效时记录，engine 在 ddres 前按 channel order merge 到 persistent shared `ssat.code` 并回填 missing slots；multi-channel ddres 消费最终 shared code，`ddmat/holdamb` 也按 upstream `test_sys` 使用 code-dependent grouping。`$SAT` 尾字段现在输出 `code2obs(ssat.code)`
 - red-green oracle：direct synthetic upstream probe seed `CODE_L1C/CODE_L2W` 后 `$SAT` rows 尾字段 exact `1C/2W`；Rust formatter 逐字符串一致。assembler real-epoch seam 先 compile-red（`DdresObs.code` 不存在）后证明 valid raw pair code 入库；GPS L2X single/multi-channel ddres 先红（L2W/L2X 混组）后绿；rtksvr real-data statlevel2 seam 先红（valid rows trailing code 空）后绿
 - conservation：aligned raw replay regression 通过；真实 120s 2ch merge oracle 通过。`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（160 suites, 513 passed, 0 failed, 4 ignored）
-- boundary：upstream 的 write-vs-no-write 对 valid raw pair 但 unknown `obscode==0` 的 rare edge 在 Rust 当前 `u8` 表示中不可区分，nonzero-merge 会保留旧 code；该 edge 未在现实 sigplan lane 触发且未伪造语义。zdres code assignment 的 SNR-mask rejection effect 与 PPP-mode IFLC positioning `$SAT` generation 仍明确未做；IFLC combined-code trailing formatter 已由 task91 另收口；rt_clas sat_usage official matrix 已由 task89 收口
+- boundary：upstream 的 write-vs-no-write 对 valid raw pair 但 unknown `obscode==0` 的 rare edge 在 Rust 当前 `u8` 表示中不可区分，nonzero-merge 会保留旧 code；该 edge 未在现实 sigplan lane 触发且未伪造语义。zdres code assignment 的 SNR-mask rejection effect（CLAS侧已于2026-12-26闭合，见后文）与 PPP-mode IFLC positioning `$SAT` generation 仍明确未做；IFLC combined-code trailing formatter 已由 task91 另收口；rt_clas sat_usage official matrix 已由 task89 收口
 
 ## realtime PPP-RTK `$SAT` residual/status records（12-24——task87第一刀落地）
 
@@ -8502,3 +8502,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red/green：新增`zdres_sat_applies_receiver_side_snrmask_per_frequency`——先因`zdres_sat`没有receiver/mask参数编译红，修复后同测试绿；测试同时证明L2 row被mask、L1保留，以及rover-only mask不作用于base side。
 - validation：`cargo test -p mrtk-rtk` PASS、`cargo test -p mrtk-post` PASS、`cargo check -p mrtk-rtk -p mrtk-post -p mrtk-rtksvr` PASS。终验workspace 775/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。现有RINEX2 RTK oracle缺少C/N0，按upstream #477语义未知SNR不mask，因此预期位置输出不变；该slice的behavioral证据为unit-level，尚无带SNR的RTK upstream端到端oracle。
 - 边界：upstream IFLC分支要求在任一组成频率mask时整体丢弃IFLC measurement；Rust IFLC仍是未接入engine的算术scaffold，本slice未闭合。rtksvr realtime conventional-RTK engine仍主要用default `RtkOptions`，更广配置贯通不属于本slice。CLAS/PPP-RTK measurement-selection `testsnr`仍待实现。
+
+
+### 2026-12-26 CLAS/PPP-RTK measurement SNR-mask consumption
+
+- 缺口：upstream b9bf `mrtk_clas_osr.c clas_osr_zdres`在raw measurement加入前执行`testsnr(0,f,...)`，使用实际frequency index；raw phase/code任一缺失时该频率两行measurement均为零。Rust `MeasObs`根本不携带SNR，`MeasAssembler`也没有mask入口，masked/missing raw slot会形成错误的负model residual。
+- 修复：`MeasObs`增加semantic-slot C/N0（dB-Hz，0=unknown）；RTCM/raw realtime conversion按upstream `SNR_UNIT`恢复dB-Hz；RINEX meas helpers复制SNR。`MeasAssembler`持有run-static rover `snrmask`（upstream传`opt`的Rust ownership adaptation），rtksvr PPP-RTK每历元从`prcopt`同步。measurement active条件现在要求raw L/P完整、未被SNR mask，再叠加selfreqpair；`zdres_code`同样不把SNR-masked slot记录进ssat code。correction/CPC continuity仍在gate前组装并提交，符合upstream顺序。
+- 附带闭合的同点 upstream gate：raw phase/code完整性缺失时不再输出残差行；这不是行为回退，而是upstream measurement-zero语义的必要部分。
+- red/green：在真实2019239Q G26 fixture/correction assembly回归中先因`MeasAssembler`无`snrmask`字段编译红；修复后同测试绿。测试将L2 row阈值设为40（fixture L2约34dB-Hz），证明L2 phase/code rows归零、L1保留、masked slot不记`zdres_code`，且CPC continuity仍提交。
+- validation：`cargo test -p mrtk-ppprtk` PASS（48 lib + integration suites全绿）；`golden_rtksvr_aligned_raw_clas_replay` PASS（122/122 rows、upstream replay `(Q,ns)`序列一致、sub-mm positional gate）。终验workspace 775/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。该replay config rover mask enabled，是CLAS生产路径无回归/oracle证据；unit regression是行为性mask证据。
+- VRS consumption harness同批补齐：`examples/vrs_rtk.rs`按upstream `rnx2rtkp_vrs.toml`启用rover L1/L2/L5 mask（base/VRS virtual side未启用），复用已闭合的conventional RTK `zdres` consumer。当前本地没有该example所需VRS obs数据集，未获得新的端到端oracle；realtime PMODE_VRS_RTK dispatch本身仍是已入账的大缺口。

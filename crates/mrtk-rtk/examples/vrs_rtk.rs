@@ -86,6 +86,14 @@ fn main() {
         opts.elmaskhold = 30.0f64.to_radians();
     }
     opts.elmaskar = 20.0f64.to_radians();
+    // fidelity: upstream rnx2rtkp_vrs.toml positioning.snr_mask — rover mask
+    // enabled, base/virtual-reference mask absent (therefore off). The L5 row
+    // is retained even though this harness's legacy engine is NFREQ=2.
+    opts.snrmask.ena[0] = true;
+    let snr_row = [10.0, 10.0, 10.0, 10.0, 30.0, 30.0, 30.0, 30.0, 30.0];
+    opts.snrmask.mask[0] = snr_row;
+    opts.snrmask.mask[1] = snr_row;
+    opts.snrmask.mask[2] = snr_row;
     if std::env::var("NO_POSVAR_GATE").is_ok() {
         opts.thresar1 = 0.0;
     }

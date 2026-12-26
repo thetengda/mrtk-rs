@@ -504,6 +504,7 @@ impl RtkSvr {
                 code: d.code,
                 l: d.l,
                 p: d.p,
+                snr: std::array::from_fn(|i| d.snr[i] as f64 * SNR_UNIT),
                 lli: d.lli,
             })
             .collect()
@@ -859,6 +860,16 @@ impl RtkSvr {
         let sol_time = self.sol.time;
         let t = obs.data[0].time.sec as f64 + obs.data[0].time.frac;
         let meas_obs = self.rover_meas_obs(obs);
+        /* fidelity: upstream passes opt->snrmask into clas_osr_zdres. The
+        stateful assembler owns this run-static rover mask; only rover rows are
+        assembled in the CLAS OSR lane. */
+        self.meas_asm.snrmask = mrtk_core::misc::SnrMask {
+            ena: [
+                self.prcopt.snrmask.ena[0] != 0,
+                self.prcopt.snrmask.ena[1] != 0,
+            ],
+            mask: self.prcopt.snrmask.mask,
+        };
         let (raw_bias_obs, raw_slip_obs, raw_ud_sats) =
             mrtk_ppprtk::meas::MeasAssembler::udstate_obs(&meas_obs, &self.prcopt.sigplan);
         let elmin = self.prcopt.elmin;

@@ -82,6 +82,8 @@ pub struct MeasObs {
     pub code: [u8; 10],
     pub l: [f64; 10],
     pub p: [f64; 10],
+    /// C/N0 in dB-Hz per semantic signal-plan slot; zero means unknown.
+    pub snr: [f64; 10],
     pub lli: [u8; 10],
 }
 
@@ -93,6 +95,7 @@ impl Default for MeasObs {
             code: [0; 10],
             l: [0.0; 10],
             p: [0.0; 10],
+            snr: [0.0; 10],
             lli: [0; 10],
         }
     }
@@ -205,6 +208,10 @@ pub struct MeasAssembler {
     /// `orbit-clock+CPC` in metres. The Arc is copied into reassembly lanes so
     /// postfit zdres can commit the recomputed key as upstream does.
     pbias_cont: [Arc<Mutex<PbiasCont>>; 2],
+    /// rover SNR mask copied from prcopt at epoch assembly. Rust ownership
+    /// adaptation: upstream passes opt through zdres; the stateful assembler
+    /// owns this run-static configuration beside its correction continuity.
+    pub snrmask: mrtk_core::misc::SnrMask,
     last_facility: [i32; 2],
     pbias_suppress: [bool; 2],
 }
@@ -224,6 +231,7 @@ impl Default for MeasAssembler {
             phw: [0.0; MAXSAT],
             sis: std::array::from_fn(|_| std::array::from_fn(|_| SisState::default())),
             pbias_cont: std::array::from_fn(|_| Arc::new(Mutex::new(PbiasCont::default()))),
+            snrmask: mrtk_core::misc::SnrMask::default(),
             last_facility: [-1; 2],
             pbias_suppress: [false; 2],
         }
@@ -1111,7 +1119,14 @@ impl MeasAssembler {
                 // fidelity: selfreqpair excludes inactive secondary slots from
                 // residual rows only; correction/CPC continuity above is still
                 // assembled and committed for every opt.nf slot as upstream does.
-                let active = f == 0 || (mask & (1 << (f - 1))) != 0;
+                /* fidelity: clas_osr_zdres #479 — raw phase and code must both
+                exist, then the rover SNR mask is tested with the actual
+                frequency index before raw measurements are added. This gate is
+                independent of correction/CPC continuity above but conjunction
+                with selfreqpair decides whether a residual row is emitted. */
+                let raw_valid = lam_full[f] != 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0;
+                let snr_masked = mrtk_core::misc::testsnr(0, f, azel[1], o.snr[f], &self.snrmask);
+                let active = raw_valid && !snr_masked && (f == 0 || (mask & (1 << (f - 1))) != 0);
                 if active {
                     let (modl_ph, modl_pr) = model_rows(r_model, dts_model, &model_corr);
                     cp_pr[f] = (l3[f], p3[f]);
@@ -1122,13 +1137,18 @@ impl MeasAssembler {
             }
             cont.pt0[isat] = pbias_abs;
             drop(cont);
-            /* fidelity: zdres records the raw receiver observation code for
-             * every frequency with a valid raw phase/code pair before residual
-             * validity or frequency-pair gates. The shared ssat consumer also
-             * uses this field for the upstream L2X/QZSS grouping rules. */
+            /* fidelity: zdres records the receiver observation code for every
+             * frequency whose raw phase/code pair survives the SNR gate, before
+             * frequency-pair and correction-validity gates suppress residual
+             * rows. The shared ssat consumer also uses this field for the
+             * upstream L2X/QZSS grouping rules. */
             let mut zdres_code = vec![0; NF];
             for f in 0..nf {
-                if lam_full[f] != 0.0 && o.l[f] != 0.0 && o.p[f] != 0.0 {
+                if lam_full[f] != 0.0
+                    && o.l[f] != 0.0
+                    && o.p[f] != 0.0
+                    && !mrtk_core::misc::testsnr(0, f, azel[1], o.snr[f], &self.snrmask)
+                {
                     zdres_code[f] = o.code[f];
                 }
             }
@@ -1742,6 +1762,7 @@ mod tests {
                 out.code[dst] = code;
                 out.l[dst] = o.l[slot];
                 out.p[dst] = o.p[slot];
+                out.snr[dst] = o.snr[slot];
                 out.lli[dst] = o.lli[slot];
             }
             out
@@ -2157,6 +2178,58 @@ mod tests {
             posl1_asm.pbias_cont[0].lock().unwrap().cpc[1][25],
             key,
             "upstream commits CPC continuity even when selfreqpair excludes the slot"
+        );
+
+        /* fidelity: clas_osr_zdres #479 — the CLAS SNR gate runs after
+        correction/CPC continuity is assembled but before raw measurements are
+        added. A masked secondary slot therefore loses both residual rows and
+        its ssat code while correction continuity still commits. */
+        let mut snr_asm = MeasAssembler::default();
+        snr_asm.snrmask.ena[0] = true;
+        snr_asm.snrmask.mask[1] = [40.0; 9];
+        let mut snr_opt = [0; 13];
+        snr_opt[9] = 1;
+        let snr_epoch = snr_asm
+            .assemble_epoch(
+                &ep2,
+                &corr_posl1,
+                &grid,
+                &nav,
+                &plan,
+                rr,
+                0.0,
+                &super::TideCfg::default(),
+                snr_opt,
+                None,
+                None,
+                None,
+                2,
+            )
+            .expect("SNR-masked epoch assembles");
+        let snr_dd = snr_epoch
+            .obs
+            .iter()
+            .find(|o| o.sat == 26)
+            .expect("SNR-masked sat26 residuals");
+        let snr_sat = snr_epoch
+            .reasm
+            .iter()
+            .find(|r| r.sat == 26)
+            .expect("SNR-masked sat26 reassembly");
+        assert_ne!(snr_dd.y[0], 0.0, "unmasked L1 phase row remains");
+        assert_eq!(snr_dd.y[1], 0.0, "masked L2 phase row is zero");
+        assert_ne!(snr_dd.y[2], 0.0, "unmasked L1 code row remains");
+        assert_eq!(snr_dd.y[3], 0.0, "masked L2 code row is zero");
+        assert_eq!(snr_dd.code[1], 0, "masked slot records no zdres code");
+        assert_ne!(
+            snr_sat.cpc[1], 0.0,
+            "correction assembly is not rolled back by the SNR gate"
+        );
+        let key = snr_sat.pbias_orb_clk.0 - snr_sat.pbias_orb_clk.1 + snr_sat.cpc[1];
+        assert_eq!(
+            snr_asm.pbias_cont[0].lock().unwrap().cpc[1][25],
+            key,
+            "CPC continuity commits even when the slot is SNR-masked"
         );
     }
 
