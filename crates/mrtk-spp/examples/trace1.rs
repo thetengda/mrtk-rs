@@ -28,6 +28,8 @@ fn main() {
             sys,
             p: o.p[0],
             snr: o.snr[0],
+            snr2: 0.0,
+            freq2_idx: 1,
             code: 0,
             code2: 0,
             p2: 0.0,

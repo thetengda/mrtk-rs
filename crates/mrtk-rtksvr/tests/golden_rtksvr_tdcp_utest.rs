@@ -68,6 +68,8 @@ fn tdcp_velocity_and_jump_rejection_match_upstream_gps_oracle() {
             sys,
             p: p[0],
             snr: o.snr[0],
+            snr2: 0.0,
+            freq2_idx: 1,
             code: 0,
             code2: 0,
             p2: p[1],

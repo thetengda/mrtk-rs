@@ -225,6 +225,17 @@ fn sha256_of(data: &[u8]) -> String {
     h.iter().map(|x| format!("{x:08x}")).collect()
 }
 
+#[test]
+fn empty_config_parses_upstream_snr_mask() {
+    let template =
+        std::fs::read_to_string(data_dir().join("rtkrcv_empty_epoch.template.toml")).unwrap();
+    let cfg = load_config_str(&template, true).unwrap();
+    assert_eq!(cfg.sys.prcopt.snrmask.ena[0], 1);
+    assert_eq!(cfg.sys.prcopt.snrmask.mask[0][0], 10.0);
+    assert_eq!(cfg.sys.prcopt.snrmask.mask[1][4], 30.0);
+    assert_eq!(cfg.sys.prcopt.snrmask.mask[2][8], 30.0);
+}
+
 /// upstream oracle capture: 133 GGA, before gap 84, after gap 49, inside 0,
 /// not increasing 0 (`OK: no solution written for empty rover epochs`).
 #[test]
@@ -249,4 +260,15 @@ fn empty_epoch_lane_matches_upstream_behavioral_gates() {
     per non-empty rover epoch; the count pins replay completeness. */
     let n = count_gga_sentences(&out);
     assert_eq!(n, 133, "upstream oracle produced 133 GGA epochs, got {n}");
+    /* full upstream replay oracle: SNR-mask consumption is user-visible here.
+    Before the SPP seed applied the configured L2 mask, Rust kept G28 (L2 C/N0
+    29 dBHz below the 30 dBHz high-elevation mask) while upstream excluded it;
+    the mean 3D difference was 1.764 m. With upstream snrmask semantics the
+    complete 798-line NMEA stream is byte-identical. */
+    let oracle = std::fs::read(data_dir().join("upstream_empty_epoch_oracle.nmea")).unwrap();
+    let got = std::fs::read(&out).unwrap();
+    assert_eq!(
+        got, oracle,
+        "complete NMEA output must match the upstream replay oracle byte-for-byte"
+    );
 }

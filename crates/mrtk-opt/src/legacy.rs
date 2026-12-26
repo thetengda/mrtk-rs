@@ -2368,6 +2368,22 @@ pub fn get_target(s: &SysOpts, target: Target) -> String {
 }
 /// fidelity: buff2sysopts — staged-aux conversion into the effective options
 pub fn finalize(s: &mut SysOpts) {
+    for row in 0..3 {
+        for bin in 0..9 {
+            s.prcopt.snrmask.mask[row][bin] = 0.0;
+        }
+        for (bin, tok) in s.aux.snrmask_str[row]
+            .split(',')
+            .map(str::trim)
+            .filter(|tok| !tok.is_empty())
+            .enumerate()
+        {
+            if bin >= 9 {
+                break;
+            }
+            s.prcopt.snrmask.mask[row][bin] = tok.parse().unwrap_or(0.0);
+        }
+    }
     s.prcopt.elmin = s.aux.elmask_deg.to_radians();
     s.prcopt.elmaskar = s.aux.elmaskar_deg.to_radians();
     s.prcopt.elmaskhold = s.aux.elmaskhold_deg.to_radians();

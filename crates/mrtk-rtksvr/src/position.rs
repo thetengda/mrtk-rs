@@ -162,6 +162,10 @@ fn spp_solver_options(prcopt: &PrcOpt) -> SppOptions {
         },
         iono_off_error: prcopt.ionoopt == 0,
         trop_off_error: prcopt.tropopt == 0,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [prcopt.snrmask.ena[0] != 0, prcopt.snrmask.ena[1] != 0],
+            mask: prcopt.snrmask.mask,
+        },
         /* upstream pntpos iterates to its fixed MAXITR=10; prcopt.niter is
         the relative-positioning iteration count, not the SPP solver cap */
         ..Default::default()
@@ -311,6 +315,8 @@ impl RtkSvr {
                     sys,
                     p: d.p[0],
                     snr: d.snr[0] as f64 * SNR_UNIT,
+                    snr2: d.snr[second] as f64 * SNR_UNIT,
+                    freq2_idx: second,
                     code: d.code[0],
                     code2: d.code[second],
                     p2: if self.prcopt.nf >= 2 && seed_uses_iflc(&self.prcopt) {

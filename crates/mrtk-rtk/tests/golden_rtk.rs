@@ -72,6 +72,8 @@ fn golden_rtk_series() {
                 code2: 0,
                 p2: 0.0,
                 snr: o.snr[0],
+                snr2: 0.0,
+                freq2_idx: 1,
                 l: o.l[0],
                 d: o.d[0],
                 lli: o.lli[0],

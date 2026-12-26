@@ -1,0 +1,5 @@
+upstream MRTKLIB oracle: rtkrcv_rt_empty_epoch (#382)
+captured 2026-12-26 from diagnostic build of develop @ b9bf8206
+command shape: tests/cmake/run_rtkrcv_test.sh mrtk run, playback x10, port 52122
+input: FUET284f_200s.sbf sha256 dcf846fc5071df1baf1feb8ed1932e79961222f42e8ef93a9b00a351b11c3223
+content: complete 798-line NMEA output (RMC+GGA+GSA+3xGSV per solved epoch)

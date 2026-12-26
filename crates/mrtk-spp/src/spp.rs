@@ -1,5 +1,6 @@
 use mrtk_core::coord::{ecef2pos, geodist, satazel, xyz2enu, CLIGHT, OMGE};
 use mrtk_core::linalg::Mat;
+use mrtk_core::misc::{testsnr, SnrMask};
 use mrtk_core::time::Gtime;
 use mrtk_models::atmos::{ionmodel, tropmodel};
 
@@ -30,6 +31,9 @@ pub struct SppOptions {
     pub iono_off_error: bool,
     pub trop_off_error: bool,
     pub err: [f64; 8], // upstream prcopt err: [0..2] elevation, [4] doppler, [5]/[6] C/N0
+    /// upstream prcopt.snrmask rover profile, applied from the second
+    /// Gauss-Newton iteration to the primary and actually-used IFLC frequency
+    pub snrmask: SnrMask,
     /// upstream prcopt.tdcp==1: phase-rate velocity with Doppler fallback
     pub tdcp: bool,
     /// reject a seed epoch when code displacement disagrees with TDCP velocity (m)
@@ -67,6 +71,7 @@ impl Default for SppOptions {
             iono_off_error: false,
             trop_off_error: false,
             err: [100.0, 0.003, 0.003, 0.0, 1.0, 0.0, 0.0, 0.0],
+            snrmask: SnrMask::default(),
             tdcp: false,
             tdcpjump: 0.0,
             thresdop: 0.0,
@@ -121,6 +126,10 @@ pub struct SppObs {
     pub sys: NavSys,
     pub p: f64,   // pseudorange on the primary frequency slot (m)
     pub snr: f64, // C/N0 dB-Hz (0 if unknown)
+    /// C/N0 dB-Hz of the actually-used secondary frequency slot (0 if unknown)
+    pub snr2: f64,
+    /// upstream frequency index used for the secondary pseudorange/SNR mask
+    pub freq2_idx: usize,
     /// upstream OBSCODES indexes of the primary/secondary pseudoranges.
     /// Zero is only the synthetic-data fallback; production receiver lanes carry
     /// the actual code so prange can use its own carrier frequency and TGD lane.
@@ -145,6 +154,8 @@ impl Default for SppObs {
             sys: NavSys::Gps,
             p: 0.0,
             snr: 0.0,
+            snr2: 0.0,
+            freq2_idx: 1,
             code: 0,
             code2: 0,
             p2: 0.0,
@@ -500,6 +511,14 @@ fn rescode(
             azel = azel0;
             azels[i] = azel;
             if el < opt.elmin {
+                continue;
+            }
+            // fidelity: snrmask in rescode — test the primary slot and, for
+            // IFLC, the actually-used second frequency rather than a fixed slot.
+            if testsnr(0, 0, azel[1], obs[i].snr, &opt.snrmask)
+                || (opt.use_iflc
+                    && testsnr(0, obs[i].freq2_idx, azel[1], obs[i].snr2, &opt.snrmask))
+            {
                 continue;
             }
             if opt.iono_brdc {
@@ -1559,6 +1578,8 @@ mod tests {
                 sys: NavSys::Gps,
                 p: r + if i == 2 { outlier } else { 0.0 },
                 snr: 45.0,
+                snr2: 0.0,
+                freq2_idx: 1,
                 ..Default::default()
             });
             sd.push(SatData {

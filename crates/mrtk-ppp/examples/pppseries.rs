@@ -329,6 +329,8 @@ fn main() {
                 sys: mrtk_nav::satpos::satsys(o.sat).0,
                 p: o.p[0],
                 snr: o.snr[0],
+                snr2: 0.0,
+                freq2_idx: 1,
                 code: 0,
                 code2: 0,
                 p2: o.p[1],

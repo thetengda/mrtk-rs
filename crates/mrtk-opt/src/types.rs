@@ -6,6 +6,8 @@
 #[derive(Clone, Debug, Default)]
 pub struct SnrMaskOpt {
     pub ena: [i32; 2],
+    /// per-frequency 9-bin elevation profile (fidelity: snrmask_t.mask)
+    pub mask: [[f64; 9]; 5],
 }
 
 /// processing options — fidelity: prcopt_t (field-for-field where the options

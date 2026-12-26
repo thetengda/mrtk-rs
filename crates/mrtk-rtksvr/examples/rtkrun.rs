@@ -44,6 +44,8 @@ fn main() {
                         code2: 0,
                         p2: 0.0,
                         snr: o.snr[0],
+                        snr2: o.snr[1],
+                        freq2_idx: 1,
                         l: o.l[0],
                         d: o.d[0],
                         lli: o.lli[0],
