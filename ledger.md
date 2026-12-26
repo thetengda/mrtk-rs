@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## signal-plan resolver/entry-accessor utest exactness（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `tests/utest/t_sigplan.c`覆盖#600/#604：per-solver plan独立、卫星感知`mrtk_sigplan_freq_num`（含BDS-2 pseudo-system row）、identity `mrtk_sigplan_resolve`边界、entry accessors空槽归零、`mrtk_obs_entry_freq_num`由观测code推导band，并用一颗/系统的RINEX3.04 synthetic file在default与claslib layout下验证reader slot invariant。
+- 缺口：Rust只有default-plan近似invariant和少量freq vector；缺少卫星感知lookup、resolver、entry accessor surface，clas-layout invariant也被注释为等待reader plan injection（实际reader API已支持）。
+- 实现内容：`sigplan.rs`新增`sigplan_freq_num`、`sigplan_resolve`、canonical-code转换、upstream-shaped `obs_p/obs_l/obs_d/obs_snr_units/obs_lli/obs_code`与`obs_entry_freq_num`；`sigplan_resolve`按upstream当前obsdef-layout语义严格返回identity或-1。测试改为与upstream完全相同的synthetic values，配置`C09`为BDS-2，并在default/clas plans下逐slot验证`obs_entry_freq_num == sigplan_freq_num`。
+- 证据：TDD红证据为新增upstream API/断言编译失败（`sigplan_freq_num`/`sigplan_resolve`/`obs_entry_freq_num`/entry accessors不存在）；实现后`cargo test -p mrtk-io --test golden_sigplan_utest` 3/3 PASS，`cargo clippy -p mrtk-io --all-targets -- -D warnings` PASS。
+- 记录在案表示差异：Rust RINEX `Obs.code`是packed two-character suffix `u16`，raw receiver lane已有小整数canonical `CODE_*`；`canonical_obs_code`显式桥接两种现存表示。Rust `Obs.snr`按dBHz f64保存但保持upstream uint16 0.001dBHz quantum，`obs_snr_units`恢复upstream accessor暴露的storage-unit值。upstream本身说明其他decoder把BDS-2按BDS-3 table放置，不在该utest覆盖面内。
+- 验证：focused 3/3 PASS；workspace 224 suites/830 passed/0 failed/43 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
 ## IGS receiver antenna wildcard station substitution（12-25——task252落地）
 - upstream 语义/基线：`develop @ b9bf8206` postpos `setpcv`对`ant1-anttype="*"`用RINEX station header的`ANT # / TYPE`替换receiver antenna type，并把`ANTENNA: DELTA H/E/N`转换后的ENU delta复制到`prcopt.antdel[0]`；radome无校准时按`searchpcv`规则回落到同名天线首个条目。upstream注释指出该receiver antenna model会把IGS static float PPP的3D 95%误差从约8.25cm降到0.76cm。
 - 缺口：Rust只用字面`"*"`查ANTEX，必然找不到receiver PCV；RINEX header类型/增量也没有进入postpos measurement correction。

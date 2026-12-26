@@ -266,6 +266,116 @@ pub fn freq_idx2freq_num(sys: u32, freq_idx: usize, plan: Option<&SigPlan>) -> i
     }
 }
 
+/// fidelity: mrtk_sigplan_freq_num — choose the BDS-2 pseudo-system row for
+/// satellites configured as BDS-2, reject invalid satellites and engine slots
+/// outside 0..NFREQ-1.
+pub fn sigplan_freq_num(plan: Option<&SigPlan>, sat: i32, f: i32) -> i32 {
+    if sat <= 0 || f < 0 || f as usize >= crate::sig::NFREQ {
+        return 0;
+    }
+    let Some((sys, prn)) = crate::sig::satno2sysprn(sat) else {
+        return 0;
+    };
+    let mut bits = match sys {
+        crate::NavSys::Gps => SYS_GPS,
+        crate::NavSys::Glo => SYS_GLO,
+        crate::NavSys::Gal => SYS_GAL,
+        crate::NavSys::Qzs => SYS_QZS,
+        crate::NavSys::Sbs => SYS_SBS,
+        crate::NavSys::Cmp => SYS_CMP,
+        crate::NavSys::Irn => SYS_IRN,
+    };
+    if bits == SYS_CMP && mrtk_nav::bds::is_bds2prn(prn) {
+        bits = SYS_BD2;
+    }
+    freq_idx2freq_num(bits, f as usize, plan)
+}
+
+/// fidelity: mrtk_sigplan_resolve — while obsd_t keeps the obsdef layout the
+/// entry of engine slot f is f itself. The plan argument is intentionally not
+/// consulted, as upstream documents, until the storage layout changes.
+pub fn sigplan_resolve(_plan: Option<&SigPlan>, _obs: &crate::rinex_obs::Obs, f: i32) -> i32 {
+    if (0..crate::sig::NFREQ as i32).contains(&f) {
+        f
+    } else {
+        -1
+    }
+}
+
+/// Convert the stored code representation to upstream canonical CODE_* numbering.
+/// RINEX readers keep the two-character suffix packed in u16; raw receiver lanes
+/// already store small canonical CODE_* values. The ranges do not overlap.
+pub fn canonical_obs_code(stored: u16) -> u8 {
+    if stored == 0 {
+        return 0;
+    }
+    if stored < OBSCODES.len() as u16 {
+        return stored as u8;
+    }
+    let hi = (stored >> 8) as u8 as char;
+    let lo = (stored & 0xff) as u8 as char;
+    if !hi.is_ascii_alphanumeric() || !lo.is_ascii_alphanumeric() {
+        return 0;
+    }
+    obs2code(&format!("{hi}{lo}"))
+}
+
+fn valid_entry(e: i32) -> Option<usize> {
+    if e < 0 || e as usize >= crate::rinex_obs::NOBSSLOT {
+        None
+    } else {
+        Some(e as usize)
+    }
+}
+
+/// fidelity: obsP — invalid entries read as zero.
+pub fn obs_p(obs: &crate::rinex_obs::Obs, e: i32) -> f64 {
+    valid_entry(e).map_or(0.0, |i| obs.p[i])
+}
+
+/// fidelity: obsL — invalid entries read as zero.
+pub fn obs_l(obs: &crate::rinex_obs::Obs, e: i32) -> f64 {
+    valid_entry(e).map_or(0.0, |i| obs.l[i])
+}
+
+/// fidelity: obsD — invalid entries read as zero.
+pub fn obs_d(obs: &crate::rinex_obs::Obs, e: i32) -> f64 {
+    valid_entry(e).map_or(0.0, |i| obs.d[i])
+}
+
+/// fidelity: obsSNR — upstream returns the uint16 storage units of 0.001 dBHz.
+/// Rust stores dBHz as f64 after applying the same quantization, so this
+/// recovers the storage-unit value exposed by the upstream accessor.
+pub fn obs_snr_units(obs: &crate::rinex_obs::Obs, e: i32) -> u32 {
+    valid_entry(e).map_or(0, |i| {
+        if obs.snr[i] <= 0.0 {
+            0
+        } else {
+            (obs.snr[i] / 0.001 + 0.5).trunc() as u32
+        }
+    })
+}
+
+/// fidelity: obsLLI — invalid entries read as zero.
+pub fn obs_lli(obs: &crate::rinex_obs::Obs, e: i32) -> u8 {
+    valid_entry(e).map_or(0, |i| obs.lli[i])
+}
+
+/// fidelity: obscode — invalid entries read as CODE_NONE; packed RINEX-facing
+/// suffixes are converted to upstream canonical CODE_* numbering.
+pub fn obs_code(obs: &crate::rinex_obs::Obs, e: i32) -> u8 {
+    valid_entry(e).map_or(0, |i| canonical_obs_code(obs.code[i]))
+}
+
+/// fidelity: mrtk_obs_entry_freq_num — derive the band from the entry's stored
+/// observation code; invalid or empty entries have no band.
+pub fn obs_entry_freq_num(obs: &crate::rinex_obs::Obs, e: i32) -> i32 {
+    if e < 0 || e as usize >= crate::rinex_obs::NOBSSLOT {
+        return 0;
+    }
+    code2freq_num(canonical_obs_code(obs.code[e as usize]))
+}
+
 /// fidelity: freq_num2freq_idx — -1 when band not in plan
 pub fn freq_num2freq_idx(sys: u32, freq_num: i32, plan: Option<&SigPlan>) -> i32 {
     if freq_num <= 0 {

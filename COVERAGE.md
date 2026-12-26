@@ -12,7 +12,7 @@
 - 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
 - ⚪：未系统审计。
 
-`cargo test --workspace` 的 829/0/43 ignored**不是** upstream matrix 通过率。42 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
+`cargo test --workspace` 的 830/0/43 ignored**不是** upstream matrix 通过率。43 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
 
 部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
 
@@ -53,6 +53,8 @@
 - `rtkrcv_b2b`：IFLC `$SAT` pair-code修复后release lane official+sat_usage gates PASS——`C1 2I+6I` rt29700/post29700 diff +0.000，upstream replay `(Q,ns)` mismatches 0/3451；非byte-exact位置parity不声称。
 
 CLI/rtksvr configuration gate：shared `resolve_correction` validity matrix 已按 upstream 接线；`ppp-kine`+`correction=none` 的 stderr 与 exit status 254 均与 b9bf oracle 一致。direct `postpos` 的 CORR_AUTO inference仍是记录在案的 Rust library-layer 适配，不代表 upstream CLI 允许该组合。
+
+Signal-plan surface：`utest_t_sigplan`已按b9bf逐断言闭合——per-solver plan独立性、卫星感知BDS-2 row lookup、identity resolver边界、entry accessors空槽归零、entry-code band推导，以及default/claslib layout下RINEX reader slot invariant。记录在案表示差异：RINEX `Obs.code`为packed two-character suffix而raw receiver lane使用canonical small integer，`canonical_obs_code`桥接；SNR以dBHz f64保存但保持upstream uint16 0.001dBHz quantum，`obs_snr_units`恢复upstream accessor units。upstream注明其他decoder的BDS-2/BDS-3 table行为不在该utest覆盖面。
 
 Geoid model surface：embedded EGM96、EGM96 15x15' file、EGM2008 zero-inserted little-endian float grids与GSI fixed-width Japan grid已按upstream `t_geoid`逐断言闭合（open failure、embedded/off-grid vectors、truncated-row zero semantics、two-row 10m synthetic oracle）；EGM2008-M10共享同一参数化reader但upstream utest未单独覆盖。
 
