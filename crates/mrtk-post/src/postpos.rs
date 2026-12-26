@@ -1552,7 +1552,11 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
         ..SppOptions::default()
     };
     let mut last_time: Option<Gtime> = None;
-    let mut prev_sol: Option<[f64; 3]> = None;
+    /* fidelity: rtkinit zeroes sol.rr/sol.dtr. The precise PPP seed shares
+    rtk->sol with the PPP result, so the next epoch starts estpos from that
+    warm position while clock states are reset inside the solver. */
+    let mut warm_rr = [0.0; 3];
+    let mut warm_xclk = [0.0; mrtk_ppp::ppp::NC];
     let mut out = Vec::new();
     let seed_override: Option<Vec<[f64; 4]>> = std::env::var("PPP_SEEDFILE").ok().and_then(|p| {
         std::fs::read_to_string(p).ok().map(|txt| {
@@ -1744,31 +1748,23 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
                 rsv: [0.0; 3],
                 dts: dts[i],
                 ddts: 0.0,
-                /* documented deviation: upstream pntpos also receives precise
-                orbit/clock variance. Wiring vare+varc here currently perturbs
-                one PPP-AR oracle row by a displayed 0.1 mm digit, so this lane
-                remains on its validated zero-variance seed until that residual
-                is root-caused. */
-                var: 0.0,
+                var: var_rs[i],
                 ok: true,
             });
         }
-        let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
-            continue;
-        };
         let mut xseed = [
-            spp.rr[0],
-            spp.rr[1],
-            spp.rr[2],
-            spp.xclk[0],
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
+            warm_rr[0], warm_rr[1], warm_rr[2], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
         ];
+        let xseed_before = xseed;
         let pspp = pntpos_ext(&spobs, &sd, nav, &opt, &nav.ion_gps, &mut xseed);
+        /* fidelity: estpos writes a converged state to sol before validation,
+        so even a rejected SPP result is the next epoch's warm start. A
+        non-converged solver leaves sol untouched; mutation of xseed is the
+        adapter-visible evidence that the convergence write happened. */
+        if xseed != xseed_before {
+            warm_rr = [xseed[0], xseed[1], xseed[2]];
+            warm_xclk.copy_from_slice(&xseed[3..3 + mrtk_ppp::ppp::NC]);
+        }
         if std::env::var("PPP_SEEDDBG").is_ok() {
             eprintln!(
                 "seeddbg sats={:?}",
@@ -1777,54 +1773,36 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
             eprintln!(
                 "seeddbg precise={} rr={:.3} {:.3} {:.3}",
                 pspp.is_some(),
-                pspp.as_ref().map(|s| s.rr).unwrap_or(spp.rr)[0],
-                pspp.as_ref().map(|s| s.rr).unwrap_or(spp.rr)[1],
-                pspp.as_ref().map(|s| s.rr).unwrap_or(spp.rr)[2]
+                pspp.as_ref().map(|s| s.rr).unwrap_or(warm_rr)[0],
+                pspp.as_ref().map(|s| s.rr).unwrap_or(warm_rr)[1],
+                pspp.as_ref().map(|s| s.rr).unwrap_or(warm_rr)[2]
             );
         }
-        let seed_sol;
-        let (rr0, dtr) = if pop.sateph == 0 {
-            /* fidelity: upstream pntpos already evaluates broadcast ephemeris
-            internally. The Rust precise-product adapter pntpos_ext is not a
-            second upstream solve and must not perturb the broadcast seed. */
-            seed_sol = &spp;
-            for ss in &mut ppp.ssat {
-                ss.vs = false;
-                ss.azel_el = 0.0;
+        let (rr0, dtr) = match pspp {
+            Some(s) => {
+                /* fidelity: pntpos clears and rewrites ssat vs/azel before the
+                positioning engine continues. PPP consumes vs as an input gate
+                and azel for temporal ionospheric process noise. */
+                for ss in &mut ppp.ssat {
+                    ss.vs = false;
+                    ss.azel_el = 0.0;
+                }
+                for (row, o) in spobs.iter().enumerate() {
+                    if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
+                        continue;
+                    }
+                    let ss = &mut ppp.ssat[(o.sat - 1) as usize];
+                    ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
+                    ss.vs = s.vsat.get(row).copied().unwrap_or(false);
+                }
+                (s.rr, s.xclk)
             }
-            for (row, o) in spobs.iter().enumerate() {
-                if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
+            None => {
+                if pop.dynamics != 0 {
+                    (warm_rr, warm_xclk)
+                } else {
                     continue;
                 }
-                let ss = &mut ppp.ssat[(o.sat - 1) as usize];
-                ss.azel_el = seed_sol.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
-                ss.vs = seed_sol.vsat.get(row).copied().unwrap_or(false);
-            }
-            (seed_sol.rr, seed_sol.xclk)
-        } else {
-            match pspp {
-                Some(s) => {
-                    /* fidelity: pntpos clears and rewrites ssat vs/azel before the
-                    positioning engine continues. PPP consumes vs as an input gate
-                    and azel for temporal ionospheric process noise. */
-                    for ss in &mut ppp.ssat {
-                        ss.vs = false;
-                        ss.azel_el = 0.0;
-                    }
-                    for (row, o) in spobs.iter().enumerate() {
-                        if !(1..=mrtk_ppp::ppp::MAXSAT as i32).contains(&o.sat) {
-                            continue;
-                        }
-                        let ss = &mut ppp.ssat[(o.sat - 1) as usize];
-                        ss.azel_el = s.azels.get(row).map(|a| a[1]).unwrap_or(0.0);
-                        ss.vs = s.vsat.get(row).copied().unwrap_or(false);
-                    }
-                    (s.rr, s.xclk)
-                }
-                None => match prev_sol {
-                    Some(pr) => (pr, spp.xclk),
-                    None => (spp.rr, spp.xclk),
-                },
             }
         };
         // experiment: PPP_SEEDFILE=<path> overrides the per-epoch seed with the upstream
@@ -1861,7 +1839,13 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
         if let Some((rr, q)) = ppp_epoch(
             &mut ppp, time, &used, &rs, &vels, &dts, &var_rs, &rr0, &dtr, None, None,
         ) {
-            prev_sol = Some(rr);
+            /* fidelity: pppos writes its filtered position and clock states back
+            into the same rtk->sol object consumed by the next epoch's seed. */
+            warm_rr = rr;
+            warm_xclk[0] = ppp.x[mrtk_ppp::ppp::ic(0)];
+            for i in 1..mrtk_ppp::ppp::NC {
+                warm_xclk[i] = ppp.x[mrtk_ppp::ppp::ic(i)] - ppp.x[mrtk_ppp::ppp::ic(0)];
+            }
             last_time = Some(time);
             let (qr, stat, ns, age, ratio) = ppp_output_meta(&ppp, &used, q);
             out.push(Sol {
