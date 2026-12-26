@@ -2,16 +2,19 @@
 //!
 //! Implemented scope: forward processing for single-point, relative-positioning,
 //! precise-product PPP, and the MADOCA SSR PPP path, plus tu-unit period
-//! splitting, %-keyword expansion, and upstream-style failure semantics for
-//! missing inputs. Not yet aligned: backward/combined smoothing, static
-//! solution aggregation, most per-epoch correction-file update paths, and full
+//! splitting, %-keyword expansion, RTK backward/combined smoothing, static
+//! solution aggregation, and upstream-style failure semantics for missing
+//! inputs. Not yet aligned: PPP backward/combined smoothing, moving-base
+//! combined correction, most per-epoch correction-file update paths, and full
 //! postprocessing PPP-RTK/VRS dispatch.
 
 use crate::sol::{outsol, postheader, solhead, Sol};
 use mrtk_core::time::Gtime;
 use mrtk_io::rinex_nav::read_rinex_nav;
 use mrtk_io::sig::satno2sysprn;
-use mrtk_io::sigplan::{obs2code, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS};
+use mrtk_io::sigplan::{
+    code2obs, obs2code, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS,
+};
 use mrtk_io::NavSys;
 use mrtk_opt::types::{FilOpt, PrcOpt, SolOpt};
 use mrtk_spp::{pntpos_with_init, SppObs, SppOptions};
@@ -181,6 +184,119 @@ pub struct Inputs {
     pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
 }
 
+fn pack_obscode(code: u8) -> u16 {
+    if code == 0 {
+        return 0;
+    }
+    let label = code2obs(code).as_bytes();
+    if label.len() < 2 {
+        return 0;
+    }
+    ((label[0] as u16) << 8) | label[1] as u16
+}
+
+fn add_bnx_nav(raw: &mrtk_rcv::sbf::Raw, nav: &mut mrtk_nav::eph::Nav) {
+    let sat = raw.ephsat;
+    let Some((sys, prn)) = satno2sysprn(sat) else {
+        return;
+    };
+    match sys {
+        NavSys::Glo => {
+            let idx = (prn - 1).max(0) as usize;
+            if idx < raw.nav_geph.len() && raw.nav_geph[idx].sat != 0 {
+                nav.geph.push(raw.nav_geph[idx]);
+            }
+        }
+        NavSys::Sbs => {
+            /* structural gap shared with the rest of postpos: Nav has no
+            upstream seph[] container, so BINEX SBAS ephemeris is decoded but
+            cannot yet be retained. */
+        }
+        _ => {
+            let idx = (sat - 1).max(0) as usize + 231 * raw.ephset.max(0) as usize;
+            if idx < raw.nav_eph.len() && raw.nav_eph[idx].sat != 0 {
+                nav.eph.push(raw.nav_eph[idx]);
+            }
+        }
+    }
+}
+
+/// read one BINEX input through the receiver frame machine. fidelity subset of
+/// readbnxfp: observation epochs, broadcast ephemeris collection, receiver-index
+/// tagging, signal-code/snr conversion, and the saveslips/restslips one-epoch
+/// pending-slip propagation. Time/navsys screening remains in the post grouping
+/// layer because Rust currently reads each input once rather than per unit.
+fn read_bnx_input(
+    path: &Path,
+    rcv: u8,
+    opt: &str,
+    nav: &mut mrtk_nav::eph::Nav,
+) -> Option<Vec<mrtk_io::rinex_obs::Obs>> {
+    let bytes = mrtk_io::read_file_maybe_gz(path).ok()?;
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    raw.opt = opt.to_string();
+    let mut out = Vec::new();
+    let mut slips = vec![[0u8; mrtk_io::rinex_obs::NOBSSLOT]; 256];
+    for &byte in bytes.iter() {
+        match mrtk_rcv::binex::input_bnx(&mut raw, byte) {
+            1 => {
+                let n = raw.obs.n;
+                for row in raw.obs.data.iter().take(n) {
+                    let si = (row.sat - 1).max(0) as usize;
+                    if si >= slips.len() {
+                        continue;
+                    }
+                    for f in 0..mrtk_io::rinex_obs::NOBSSLOT {
+                        if row.lli[f] & 1 != 0 {
+                            slips[si][f] |= 1;
+                        }
+                    }
+                }
+                for row in raw.obs.data.iter().take(n) {
+                    let si = (row.sat - 1).max(0) as usize;
+                    if si >= slips.len() {
+                        continue;
+                    }
+                    let mut obs = mrtk_io::rinex_obs::Obs {
+                        time: row.time,
+                        sat: row.sat,
+                        rcv,
+                        ..Default::default()
+                    };
+                    for f in 0..mrtk_io::rinex_obs::NOBSSLOT {
+                        if slips[si][f] & 1 != 0 {
+                            obs.lli[f] = row.lli[f] | 1;
+                        } else {
+                            obs.lli[f] = row.lli[f];
+                        }
+                        slips[si][f] = 0;
+                        obs.p[f] = row.p[f];
+                        obs.l[f] = row.l[f];
+                        obs.d[f] = row.d[f];
+                        // upstream obsd SNR is integer SNR_UNIT=0.001 dB-Hz;
+                        // the RINEX-facing row stores dB-Hz as f64.
+                        obs.snr[f] = row.snr[f] as f64 * 0.001;
+                        obs.code[f] = pack_obscode(row.code[f]);
+                    }
+                    out.push(obs);
+                }
+            }
+            2 => add_bnx_nav(&raw, nav),
+            _ => {}
+        }
+    }
+    if raw.ion_gps.iter().any(|&v| v != 0.0) {
+        nav.ion_gps = raw.ion_gps;
+    }
+    if raw.ion_gal.iter().any(|&v| v != 0.0) {
+        nav.ion_gal = raw.ion_gal;
+    }
+    if raw.utc_gps.iter().any(|&v| v != 0.0) {
+        nav.utc_gps = raw.utc_gps;
+    }
+    Some(out)
+}
+
 fn read_inputs(infile: &[&str], rov: &str, base: &str, rnxopt: &[String; 2]) -> Option<Inputs> {
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
@@ -211,6 +327,22 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str, rnxopt: &[String; 2]) -> 
         for p in expanded {
             let pstr = p.to_string_lossy().into_owned();
             let lower = pstr.to_lowercase();
+            // fidelity: readobsnav dispatches exact lowercase .bnx inputs to
+            // readbnxt rather than the RINEX reader.
+            if pstr.ends_with(".bnx") {
+                let prev_len = obs.len();
+                let opt = &rnxopt[usize::from(rcv > 1)];
+                if let Some(mut rows) = read_bnx_input(&p, rcv, opt, &mut nav) {
+                    for row in rows.iter_mut() {
+                        row.rcv = rcv;
+                    }
+                    obs.append(&mut rows);
+                }
+                if obs.len() > prev_len {
+                    nobs_files += 1;
+                }
+                continue;
+            }
             /* fidelity: postpos input scan — .l6e files are correction streams,
             never observation/nav inputs; the first match wins exactly as upstream */
             if lower.ends_with(".l6e") {
@@ -1697,11 +1829,11 @@ pub fn postpos_with_solopt(
     let out_sols: Vec<Sol> = all_sols.clone();
     // fidelity: upstream rereads input observations for each processing unit.
     // The single output header is written by the first session and therefore
-    // describes that unit's screened observation span, not the full multi-unit
-    // input span. Rust currently reads once, so reproduce the observable header
-    // by applying the first unit's reader screen to the shared observations.
+    // describes that session's screened observation span, not necessarily the
+    // full input span. Rust currently reads once, so reproduce the observable
+    // header by applying the first session's reader screen to shared observations.
     let header_obs_storage;
-    let header_obs: &[mrtk_io::rinex_obs::Obs] = if tu > 0.0 && !unbounded {
+    let header_obs: &[mrtk_io::rinex_obs::Obs] = if !unbounded {
         if let Some((us, ue)) = first_unit_window {
             header_obs_storage = inputs
                 .obs

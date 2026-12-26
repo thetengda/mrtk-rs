@@ -7937,3 +7937,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 修复：postpos precise-products PPP 不再 hardcode `qr=0/stat=6/ns=input-count/age=0/ratio=0`；broadcast+SSR PPP 同步接入 `qr/age/ratio`，并把 ns 从“任意频点有效”修为 upstream first-frequency lane；两条 PPP post driver共享 `ppp_output_meta`。
 - 验证：新增 `postpos::tests::ppp_output_meta_matches_update_stat_surface`（slot-2-only不计ns、ns<4映射SOLQ_NONE、qr/stat/age/ratio surface）PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-ppp` PASS；`cargo test -p mrtk-cli` PASS；`cargo clippy -p mrtk-post --all-targets -- -D warnings` PASS。
 - 例外在案：本刀是 upstream code-surface fidelity 接线加单元 regression；当前仓库缺少可重跑的 PPP post end-to-end 输入产品，未新增 upstream `.pos` 数值 oracle，不能据此声称 PPP covariance/stat 数值 oracle 已 byte-equal。
+
+### 2026-12-25 postpos BINEX input fidelity
+
+- upstream oracle：b9bf `rnx2rtkp` 对真实 NetR9 `0627239Q.bnx`（2019-08-27 16:00-16:10，PMODE_SINGLE/GPS）生成两套输出：`.bnx + sept_2019239.nav` 与 self-contained `.bnx`。Rust 两者均 581/581 solution rows；全量行 hash分别 `0x1f50a5fe0f92f67d` / `0x63dcb4a3651f7cde`，且生成 `.pos` 与 upstream oracle**全文 byte-equal**。
+- 红绿证据：新增 `golden_postpos_bnx_utest` 先红（`.bnx` 被当作未知输入，postpos stat=-1），实现后两 lane 全绿；header explicit ts/te obs-end 也先红后绿。
+- 实现：postpos input dispatch 识别 upstream exact lowercase `.bnx`；通过既有 BINEX frame machine收集 0x7f-05 observation epochs 与 0x01 navigation events，转换 obsd SNR/internal signal code 到 RINEX-facing rows，保留 receiver index，并实现 readbnxfp 的 saveslips/restslips pending-slip propagation。
+- 记录在案的结构例外：Rust仍一次读入而非 upstream 每个 processing unit重新 `readbnxt`；input-level ts/te/navsys screening主要由post grouping/header compatibility layer复现，不复制全部IO side effects。post observation container只保留 `NOBSSLOT=4`，upstream obsd是 NFREQ+NEXOBS 宽槽；测试 lane的GPS L1/L2 SPP不受影响，但宽带/NEXOBS retention未闭合。Nav仍无 SBAS `seph[]` container，BINEX SBAS ephemeris不能保留。exact lowercase `.bnx` 是 upstream行为而非额外宽松化。
+- 验证：`cargo test -p mrtk-post --test golden_postpos_bnx_utest` 2/2 PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-cli` PASS；`cargo clippy --workspace --all-targets -- -D warnings` PASS；fmt/diff check PASS。
