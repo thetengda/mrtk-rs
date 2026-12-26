@@ -22,7 +22,7 @@
 
 - **realtime MADOCA GLONASS 零使用**：根因为 SBF GLORawCA(4026) raw-string 星历解码缺失；已移植，rt lane R coverage 0.929、十个 sat_usage keys 全 PASS。
 - **l6gap 83s 收敛主体**：同因 GLONASS 星历缺失；修复后 first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838、行为判据 PASS。残余 14s vs 5s 是 correction-availability/lock-startup 量级，不再单列大深水。
-- **rt lane realtime PPP-AR 主缺口**：根因为rtksvr未把ANTEX satellite PCV装入PPP引擎；修复后official gates PASS（rms3d 0.0324、fix82.44% vs ref83.72%、delta-1.28%）、first Q1与upstream replay同为11:11:19。残余仅按wall-clock/scheduler边界跟踪，不再单列fix-rate深水。
+- **rt lane realtime PPP-AR 主缺口**：根因为rtksvr未把ANTEX satellite PCV装入PPP引擎；修复并校正readant/start ordering后official gates PASS（rms3d 0.0324、fix82.50% vs ref83.72%、delta-1.21%）、first Q1与upstream replay同为11:11:19、positional-Q mismatches 0/3637。残余仅按其他车道的wall-clock/scheduler边界跟踪，不再单列rt fix-rate深水。
 - **post-twin MADOCA SSR PPP-AR deterministic oracle**：当前`PppOptions` surface完整映射与SSR PCV/antenna wiring后，full-hour post lane 3646/3646 rows、Q序列逐历元一致（Q1 2550/Q6 1096）、skip-600 3D RMS 0.001632 m；仍非byte-equal，毫米级递推残余在案。
 
 ### 当前最高价值深水区

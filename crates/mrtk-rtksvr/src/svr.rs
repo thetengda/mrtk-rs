@@ -173,6 +173,9 @@ pub struct RtkSvr {
     /// receiver antenna PCV selected by readant semantics; None when no
     /// antenna file/type is configured
     pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
+    /// satellite antenna PCV table loaded before server start (fidelity:
+    /// nav.pcvs as populated by rcvcmd readant)
+    pub satpcv: Vec<Option<mrtk_models::antenna::Pcv>>,
     /// receiver-dependent ISB table selected by setisb semantics
     pub isb: Option<mrtk_clas::isb::IsbTable>,
     /// network/gridpoint-keyed CLAS ocean-loading BLQ harmonics
@@ -274,6 +277,7 @@ impl RtkSvr {
             ppp_engine: None,
             meas_asm: mrtk_ppprtk::meas::MeasAssembler::default(),
             rcv_pcv: None,
+            satpcv: Vec::new(),
             isb: None,
             oloads: (0..mrtk_clas::griddef::CLAS_MAX_NETWORK)
                 .map(|_| mrtk_clas::oload::ClasOload::default())

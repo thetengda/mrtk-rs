@@ -171,6 +171,10 @@ impl RtkSvr {
             let mut ppp =
                 mrtk_ppp::ppp::Ppp::new(crate::ppp_realtime::ppp_options_from_prcopt(prcopt));
             ppp.rcv_antdel = prcopt.antdel[0];
+            ppp.rcv_pcv = self.rcv_pcv.clone();
+            if !self.satpcv.is_empty() {
+                ppp.satpcv = self.satpcv.clone();
+            }
             self.ppp_engine = Some(ppp);
         } else {
             self.ppp_engine = None;

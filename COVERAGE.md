@@ -46,7 +46,7 @@
 - `rtkrcv_rt_clas_sat_usage_check`：PASS 记录。
 - `rtkrcv_handover` 六案例：oracle 已采，6 个 macro lane 全部 ignored。
 - `rtkrcv_lg290p_madoca`：canonical realtime PPP 584/584 data rows 曾与 upstream oracle byte-for-byte 一致；behavioral gate ignored。
-- `rtkrcv_rt`：realtime satellite-ANTEX wiring修复后 official gates PASS——R coverage 0.929、rows3637/common3046/missing0、rms3d 0.0324、ref_fix83.72%/test_fix82.44%（delta -1.28%），first Q1与upstream replay同为11:11:19；upstream replay positional-Q残余4 epochs，scheduler parity仍不声称。
+- `rtkrcv_rt`：realtime satellite-ANTEX wiring修复后 official gates PASS——R coverage 0.929、rows3637/common3046/missing0、rms3d 0.0324、ref_fix83.72%/test_fix82.50%（delta -1.21%），first Q1与upstream replay同为11:11:19；pre-start readant修正后 upstream replay positional-Q mismatches 0/3637。广义scheduler parity仍不声称。
 - `rtkrcv_clas_l6gap`：first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838；83s 主体已消解，残余不独立列大深水。
 
 默认 ignored 的 14 个显式重车道：`rt`、`empty_epoch`、`dgs_clas`、`l6gap` 双变体、`has296`、`pvs296`、`b2b296`、`lg290p` 双车道、`clas239`、`clas2ch`、`clas_rtcm3`、`sf1gap`；另有 6 个 macro handover lanes。它们需要显式 release 运行，不能用普通 `cargo test` 结果背书。

@@ -375,6 +375,57 @@ impl crate::svr::RtkSvr {
         self.solopt = [config.sys.solopt.clone(), config.sys.solopt.clone()];
         self.solopt[0].posf = config.rcv.strfmt[3];
         self.solopt[1].posf = config.rcv.strfmt[4];
+        /* fidelity: rcvcmd readant runs before rtksvrstart. Loading here is
+        required for correctness, not just convenience: the first replayed
+        epoch may initialize ionosphere/ambiguity states, so post-start
+        mutation would race the worker. The receiver half is copied into the
+        rover processing state; the satellite half fills the per-satellite
+        table consumed by PPP's satantpcv residual model. */
+        if !config.sys.filopt.rcvantp.is_empty() {
+            let ant_time = mrtk_core::time::timeget();
+            if !config.sys.prcopt.anttype[0].is_empty() {
+                match mrtk_models::antenna::read_antex(std::path::Path::new(
+                    &config.sys.filopt.rcvantp,
+                )) {
+                    Ok(pcvs) => {
+                        if let Some(pcv) = mrtk_models::antenna::searchpcv(
+                            0,
+                            &config.sys.prcopt.anttype[0],
+                            ant_time,
+                            &pcvs,
+                        ) {
+                            self.rcv_pcv = Some(pcv.clone());
+                        } else {
+                            eprintln!(
+                                "no antenna {} in {}",
+                                config.sys.prcopt.anttype[0], config.sys.filopt.rcvantp
+                            );
+                        }
+                    }
+                    Err(_) => eprintln!("antenna file open error {}", config.sys.filopt.rcvantp),
+                }
+            }
+            if !config.sys.filopt.satantp.is_empty() {
+                match mrtk_models::antenna::read_antex(std::path::Path::new(
+                    &config.sys.filopt.satantp,
+                )) {
+                    Ok(pcvs) => {
+                        let mut satpcv = if self.satpcv.len() == mrtk_ppp::ppp::MAXSAT {
+                            self.satpcv.clone()
+                        } else {
+                            vec![None; mrtk_ppp::ppp::MAXSAT]
+                        };
+                        for (i, slot) in satpcv.iter_mut().enumerate() {
+                            *slot =
+                                mrtk_models::antenna::searchpcv(i as i32 + 1, "", ant_time, &pcvs)
+                                    .cloned();
+                        }
+                        self.satpcv = satpcv;
+                    }
+                    Err(_) => eprintln!("antenna file open error {}", config.sys.filopt.satantp),
+                }
+            }
+        }
         self.start(
             config.rcv.svrcycle,
             config.rcv.buffsize,
@@ -402,64 +453,6 @@ impl crate::svr::RtkSvr {
                         // fidelity: rtkrcv reports the auxiliary-file failure but
                         // leaves the started server running
                         eprintln!("clas grid file error: {}", config.sys.filopt.grid);
-                    }
-                }
-            }
-            /* fidelity: rcvcmd readant. The receiver half is copied into the
-            rover processing state; the satellite half fills the per-satellite
-            table consumed by PPP's satantpcv residual model. */
-            if !config.sys.filopt.rcvantp.is_empty() {
-                let ant_time = mrtk_core::time::timeget();
-                if !config.sys.prcopt.anttype[0].is_empty() {
-                    match mrtk_models::antenna::read_antex(std::path::Path::new(
-                        &config.sys.filopt.rcvantp,
-                    )) {
-                        Ok(pcvs) => {
-                            w.rcv_pcv = mrtk_models::antenna::searchpcv(
-                                0,
-                                &config.sys.prcopt.anttype[0],
-                                ant_time,
-                                &pcvs,
-                            )
-                            .cloned();
-                            if w.rcv_pcv.is_none() {
-                                eprintln!(
-                                    "no antenna {} in {}",
-                                    config.sys.prcopt.anttype[0], config.sys.filopt.rcvantp
-                                );
-                            }
-                        }
-                        Err(_) => {
-                            eprintln!("antenna file open error {}", config.sys.filopt.rcvantp)
-                        }
-                    }
-                }
-                let rcv_pcv = w.rcv_pcv.clone();
-                if let Some(ppp) = w.ppp_engine.as_mut() {
-                    ppp.rcv_pcv = rcv_pcv;
-                }
-                if !config.sys.filopt.satantp.is_empty() {
-                    match mrtk_models::antenna::read_antex(std::path::Path::new(
-                        &config.sys.filopt.satantp,
-                    )) {
-                        Ok(pcvs) => {
-                            let mut satpcv = vec![None; mrtk_ppp::ppp::MAXSAT];
-                            for (i, slot) in satpcv.iter_mut().enumerate() {
-                                *slot = mrtk_models::antenna::searchpcv(
-                                    i as i32 + 1,
-                                    "",
-                                    ant_time,
-                                    &pcvs,
-                                )
-                                .cloned();
-                            }
-                            if let Some(ppp) = w.ppp_engine.as_mut() {
-                                ppp.satpcv = satpcv;
-                            }
-                        }
-                        Err(_) => {
-                            eprintln!("antenna file open error {}", config.sys.filopt.satantp)
-                        }
                     }
                 }
             }

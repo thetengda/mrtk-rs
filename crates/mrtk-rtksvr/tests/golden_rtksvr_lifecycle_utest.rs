@@ -51,6 +51,38 @@ fn write_tag(path: &std::path::Path, tick_f: u32) {
 }
 
 #[test]
+fn start_transfers_preloaded_antenna_tables_into_ppp_engine() {
+    let mut svr = RtkSvr::new();
+    let (mut prcopt, strs, paths, formats) = opts();
+    prcopt.mode = 6;
+    let mut sat_pcv = mrtk_models::antenna::Pcv::default();
+    sat_pcv.off[0][2] = 1.25;
+    svr.satpcv = vec![None; mrtk_ppp::ppp::MAXSAT];
+    svr.satpcv[9] = Some(sat_pcv);
+    let mut rcv_pcv = mrtk_models::antenna::Pcv::default();
+    rcv_pcv.off[0][2] = 0.125;
+    svr.rcv_pcv = Some(rcv_pcv);
+
+    start(&mut svr, &prcopt, &strs, &paths, &formats).expect("start");
+    let observed = svr
+        .with_worker(|w| {
+            let ppp = w.ppp_engine.as_ref().expect("ppp engine");
+            (
+                ppp.satpcv[9].as_ref().map(|pcv| pcv.off[0][2]),
+                ppp.rcv_pcv.as_ref().map(|pcv| pcv.off[0][2]),
+            )
+        })
+        .expect("running worker");
+    svr.stop();
+
+    assert_eq!(
+        observed,
+        (Some(1.25), Some(0.125)),
+        "antenna tables loaded before rtksvrstart must already be present in the PPP engine"
+    );
+}
+
+#[test]
 fn golden_rtksvr_lifecycle() {
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
