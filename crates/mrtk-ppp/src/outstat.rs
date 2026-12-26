@@ -2,16 +2,17 @@
 //!
 //! fidelity: mrtk_ppp.c pppoutstat plus the PPP-mode `$SAT` portion of
 //! mrtk_rtkpos.c outsolstat. The current Rust realtime PPP engine owns the
-//! upstream no-dynamics NP=3/NC=7/NT=1 layout. `$POS`, `$CLK`, `$TROP`, `$ION`,
+//! upstream no-dynamics NP=3/NC=7 layout, with NT=1 or NT=3 selected by
+//! tropopt. `$POS`, `$CLK`, `$TROP`, `$TRPG`, `$ION`,
 //! and EST/uncombined `$SAT` formatting are anchored to direct upstream oracle
 //! strings for that supported layout; real-data residual-value parity still
 //! requires a full-hour oracle before it can be claimed.
-//! Upstream dynamics `$VELACC`, TROPOPT_ESTG `$TRPG`, and PPP-IFLC positioning
-//! `$SAT` generation remain separate layout work; the IFLC combined-code
+//! Upstream dynamics `$VELACC` and PPP-IFLC positioning `$SAT` generation
+//! remain separate layout work; the IFLC combined-code
 //! trailing-field formatter is implemented because outsolstat owns it
 //! independently of the positioning layout.
 
-use crate::ppp::{clk_index, ic, ii, it, Ppp, NFREQ, PMODE_PPP_FIXED};
+use crate::ppp::{clk_index, ic, igrad_e, igrad_n, ii, it, Ppp, NFREQ, PMODE_PPP_FIXED};
 use mrtk_core::coord::CLIGHT;
 use mrtk_core::time::Gtime;
 use mrtk_io::sig::satno2sysprn;
@@ -142,9 +143,24 @@ pub fn ppp_outstat(
             std_state(ppp, sol_stat, i)
         ));
     }
-    /* TROPOPT_ESTG $TRPG requires upstream NT=3 gradient states. The current
-    Rust PPP layout has NT=1, so emitting x[i+1]/x[i+2] here would expose
-    ionospheric states as fake gradients. */
+    if tropopt == TROPOPT_ESTG {
+        /* fidelity: upstream stores gradient states immediately after ztd during
+        filtering. Rust owns them at the ambiguity-tail slots instead; the
+        permanent indices are the observable semantic, not their ordinal. */
+        let gn = igrad_n();
+        let ge = igrad_e();
+        out.push_str(&format!(
+            "$TRPG,{},{:.3},{},{},{:.5},{:.5},{:.5},{:.5}\n",
+            week,
+            tow,
+            sol_stat,
+            1,
+            x.get(gn).copied().unwrap_or(0.0),
+            x.get(ge).copied().unwrap_or(0.0),
+            std_state(ppp, sol_stat, gn),
+            std_state(ppp, sol_stat, ge)
+        ));
+    }
 
     if ionoopt == IONOOPT_EST {
         for (sat0, ssat) in ppp.ssat.iter().enumerate() {

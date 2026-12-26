@@ -3,8 +3,10 @@
 //! PPP-mode record is anchored to a direct linked-C probe.
 
 use mrtk_core::time::Gtime;
-use mrtk_ppp::outstat::{ppp_outstat, ppp_satstat, IONOOPT_EST, IONOOPT_IFLC, TROPOPT_EST};
-use mrtk_ppp::ppp::{ic, it, Ppp, PppOptions, NX};
+use mrtk_ppp::outstat::{
+    ppp_outstat, ppp_satstat, IONOOPT_EST, IONOOPT_IFLC, TROPOPT_EST, TROPOPT_ESTG,
+};
+use mrtk_ppp::ppp::{ic, igrad_e, igrad_n, it, Ppp, PppOptions, NX};
 
 const SOLQ_FIX: i32 = 1;
 const SOLQ_PPP: i32 = 6;
@@ -77,6 +79,38 @@ fn ppp_outstat_writes_all_seven_receiver_clocks_for_ppp_modes() {
     assert_eq!(
         clk,
         "$CLK,2068,230523.250,6,1,0.003,0.000,0.010,0.000,0.000,0.020,0.000,0.003,0.000,0.010,0.000,0.000,0.020,0.000"
+    );
+}
+
+#[test]
+fn ppp_outstat_estg_writes_upstream_trpg_gradient_record() {
+    let mut opt = PppOptions::default();
+    opt.tropopt = TROPOPT_ESTG;
+    let mut ppp = Ppp::new(opt);
+    let time = Gtime::from_epoch(&[2019.0, 8.0, 27.0, 16.0, 2.0, 3.25]).unwrap();
+    let n = ppp.x.len();
+    let t = it();
+    ppp.x[t] = 0.2234;
+    ppp.p[t + t * n] = 0.0025;
+    let gn = igrad_n();
+    let ge = igrad_e();
+    ppp.x[gn] = 0.000123;
+    ppp.x[ge] = -0.000456;
+    ppp.p[gn + gn * n] = 1e-8;
+    ppp.p[ge + ge * n] = 4e-8;
+    let out = ppp_outstat(
+        &ppp,
+        time,
+        SOLQ_PPP,
+        [0.0; 6],
+        false,
+        TROPOPT_ESTG,
+        IONOOPT_EST,
+    );
+    let trpg = out.lines().find(|line| line.starts_with("$TRPG,"));
+    assert_eq!(
+        trpg,
+        Some("$TRPG,2068,230523.250,6,1,0.00012,-0.00046,0.00010,0.00020")
     );
 }
 

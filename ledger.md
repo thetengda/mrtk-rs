@@ -8429,3 +8429,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red/green：新增 `ppp_outstat_writes_all_seven_receiver_clocks_for_ppp_modes` 先红（legacy两行clock），实现`clk_used`和7+7 fields后转绿；rtksvr output-management oracle同步更正。
 - 记录在案残余：`$TRPG`、dynamics `$VELACC`、RTK-mode `rtkoutstat`与full-hour `.stat` exact oracle仍未闭合；本slice只闭合PPP `$CLK` formatting/visibility semantics，不改变filter numerics。
 - 验证：`cargo test -p mrtk-ppp --test golden_ppp_outstat_utest` 6/6 PASS；`cargo test -p mrtk-rtksvr --test golden_solstat_utest` 4/4 PASS；`cargo test -p mrtk-ppp -p mrtk-rtksvr --quiet` PASS；`cargo clippy -p mrtk-ppp -p mrtk-rtksvr --all-targets -- -D warnings` PASS。
+
+
+### 2026-12-26 PPP `$TRPG` troposphere-gradient solution-status record
+
+- upstream evidence：b9bf `pppoutstat` 在 `TROPOPT_ESTG` 追加 `$TRPG,week,tow,stat,rcvs,grad_n,grad_e,std_n,std_e`。linked-C probe（ztd=0.2234m、grad_n=0.000123、grad_e=-0.000456、std=0.0001/0.0002）输出 `$TRPG,2068,230523.250,6,1,0.00012,-0.00046,0.00010,0.00020`。
+- 结构适配记录在案：upstream filtering layout把gradient states放在ztd之后；Rust长期将它们放在ambiguity-tail slots（`igrad_n()/igrad_e()`），filter内部临时重排为upstream ordinal。格式化器按permanent semantic indices输出，不把ordinal当作语义。
+- red/green：新增 `ppp_outstat_estg_writes_upstream_trpg_gradient_record` 先红（无`$TRPG`），实现后转绿；同步修正outstat中仍声称NT=1/`$TRPG`未实现的过期注释。
+- 记录在案残余：dynamics `$VELACC`、RTK-mode `rtkoutstat`、`SOLF_STAT`和full-hour `.stat` exact oracle仍缺；本slice只闭合`$TRPG` formatting。
+- 验证：`cargo test -p mrtk-ppp --test golden_ppp_outstat_utest ppp_outstat_estg_writes_upstream_trpg_gradient_record` red→green PASS；`cargo test -p mrtk-ppp -p mrtk-rtksvr --quiet` PASS；`cargo clippy -p mrtk-ppp -p mrtk-rtksvr --all-targets -- -D warnings` PASS。
