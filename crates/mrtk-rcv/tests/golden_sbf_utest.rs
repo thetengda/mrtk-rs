@@ -111,6 +111,94 @@ fn golden_sbf_type2_doppler() {
     );
 }
 
+/// fidelity: upstream C decode of the first MeasEpoch of sbfqzs_g5.sbf. The
+/// oracle is generated with MRTKLIB b9bf input_raw(STRFMT_SEPT) and stores
+/// round-trip decimal floating-point fields, so the comparison is exact for
+/// pseudorange/carrier and for the upstream float-quantized Doppler values.
+#[test]
+fn golden_sbf_first_measepoch_exact_upstream_oracle() {
+    use std::collections::BTreeMap;
+
+    let buf = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/sbfqzs_g5.sbf"
+    ))
+    .expect("sbfqzs_g5.sbf");
+    let oracle = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/sbfqzs_g5_first_measepoch_upstream.txt"
+    ))
+    .expect("upstream first-epoch oracle");
+
+    let mut expected_n = None;
+    let mut expected = BTreeMap::new();
+    for line in oracle.lines().skip(1) {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let sat: i32 = f[1].strip_prefix("sat=").unwrap().parse().unwrap();
+        let k: usize = f[2].strip_prefix("k=").unwrap().parse().unwrap();
+        let code: u8 = f[3].strip_prefix("code=").unwrap().parse().unwrap();
+        let p: f64 = f[4].strip_prefix("P=").unwrap().parse().unwrap();
+        let l: f64 = f[5].strip_prefix("L=").unwrap().parse().unwrap();
+        let d: f64 = f[6].strip_prefix("D=").unwrap().parse().unwrap();
+        let snr: u16 = f[7].strip_prefix("SNR=").unwrap().parse().unwrap();
+        let lli: u8 = f[8].strip_prefix("LLI=").unwrap().parse().unwrap();
+        expected.insert((sat, k, code), (p, l, d, snr, lli));
+    }
+    for line in oracle.lines().take(1) {
+        expected_n = Some(
+            line.split_whitespace()
+                .find_map(|x| x.strip_prefix("n="))
+                .unwrap()
+                .parse::<usize>()
+                .unwrap(),
+        );
+    }
+
+    let mut raw = Raw::default();
+    let mut ret = 0;
+    for &b in &buf {
+        ret = input_sbf(&mut raw, b);
+        if ret == 1 {
+            break;
+        }
+    }
+    assert_eq!(ret, 1, "decode first MeasEpoch");
+    assert_eq!(raw.obs.n, expected_n.unwrap(), "decoded satellite count");
+
+    let actual: BTreeMap<(i32, usize, u8), (f64, f64, f64, u16, u8)> = (0..raw.obs.n)
+        .flat_map(|i| {
+            let d = &raw.obs.data[i];
+            (0..NFREQ + NEXOBS).filter_map(move |k| {
+                (d.code[k] != 0).then_some((
+                    (d.sat, k, d.code[k]),
+                    (d.p[k], d.l[k], d.d[k], d.snr[k], d.lli[k]),
+                ))
+            })
+        })
+        .collect();
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "decoded nonzero measurement row count"
+    );
+    let missing: Vec<_> = expected
+        .keys()
+        .filter(|k| !actual.contains_key(*k))
+        .collect();
+    let extra: Vec<_> = actual
+        .keys()
+        .filter(|k| !expected.contains_key(*k))
+        .collect();
+    assert!(missing.is_empty(), "missing upstream rows: {missing:?}");
+    assert!(extra.is_empty(), "rows absent upstream: {extra:?}");
+    for (key, expected_row) in &expected {
+        assert_eq!(
+            actual[key], *expected_row,
+            "measurement mismatch at {key:?}"
+        );
+    }
+}
+
 /// fidelity: utest_glo_l2_pri.c — GLONASS L2 code priority: default L2C/A in
 /// slot 1 else L2P; -RL2P/-RL2C receiver options and sigcfg override
 mod glo_l2_pri {

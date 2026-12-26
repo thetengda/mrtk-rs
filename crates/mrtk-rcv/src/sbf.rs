@@ -503,8 +503,17 @@ pub fn sig2idx(
             return if NEXOBS < 2 { -1 } else { NFREQ as i32 + 1 };
         }
     } else if sys == SYS_QZS {
+        if opt.contains("-JL1L") && idx == 0 {
+            return if code == CODE_L1L { 0 } else { -1 };
+        }
+        if opt.contains("-JL1Z") && idx == 0 {
+            return if code == CODE_L1Z { 0 } else { -1 };
+        }
         if code == CODE_L1L {
             return if NEXOBS < 1 { -1 } else { NFREQ as i32 };
+        }
+        if code == CODE_L1Z {
+            return if NEXOBS < 2 { -1 } else { NFREQ as i32 + 1 };
         }
     } else if sys == SYS_CMP && code == CODE_L1P {
         return if NEXOBS < 1 { -1 } else { NFREQ as i32 };
@@ -522,13 +531,16 @@ pub fn sys_of_sat_pub(sat: i32) -> i32 {
 
 fn sys_of_sat(sat: i32) -> i32 {
     /* fidelity: canonical upstream band layout — GLO 33-59 (NSATGLO 27),
-    GAL 60-95, QZS 96-105, CMP 106-168 */
+    GAL 60-95, QZS 96-105, CMP 106-168, IRN 169-182,
+    SBS 183-221 */
     match sat {
         1..=32 => SYS_GPS,
         33..=59 => SYS_GLO,
         60..=95 => SYS_GAL,
         96..=105 => SYS_QZS,
         106..=168 => SYS_CMP,
+        169..=182 => SYS_IRN,
+        183..=221 => SYS_SBS,
         _ => 0,
     }
 }
@@ -643,7 +655,7 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
                 obs.data[n].p[idx] = p1;
             }
             if d1 != 0.0 {
-                obs.data[n].d[idx] = d1;
+                obs.data[n].d[idx] = (d1 as f32) as f64;
             }
             let lock = u2(&buff, p + 16);
             if p1 != 0.0
@@ -720,7 +732,8 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
                     {
                         let d2 = getbits_le(&buff[q..], 3 * 8, 5) as f64 * 6.5536
                             + u2(&buff, q + 10) as f64 * 0.0001;
-                        obs.data[n].d[idx2] = d1 * freq2 / freq1 + d2;
+                        let scaled_d1 = (d1 * freq2 / freq1) as f32;
+                        obs.data[n].d[idx2] = (((scaled_d1 as f64) + d2) as f32) as f64;
                     }
                     /* fidelity: upstream type-2 LLI/lockt + SNR storage
                      * (decode_measepoch type-2 sub-block tail) */
