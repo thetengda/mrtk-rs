@@ -47,6 +47,28 @@ pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
     }
 }
 
+/// fidelity: input_rawf — byte-pump the shared input_raw machine from a file-like
+/// reader and return the first nonzero decoder event. EOF or an I/O/format read
+/// failure maps to upstream's -2 return.
+pub fn input_rawf<R: std::io::Read>(raw: &mut sbf::Raw, format: i32, reader: &mut R) -> i32 {
+    if format == STRFMT_UBX {
+        return ubx::input_ubxf(raw, reader);
+    }
+    // simplified: formats without a dedicated file wrapper use the byte-level
+    // input machine; their upstream 4096-byte frame-scan/file-block edge
+    // semantics are not yet reproduced.
+    loop {
+        let mut data = [0u8; 1];
+        if reader.read_exact(&mut data).is_err() {
+            return -2;
+        }
+        let ret = input_raw(raw, format, data[0]);
+        if ret != 0 {
+            return ret;
+        }
+    }
+}
+
 pub mod sbf;
 
 pub mod l6route;

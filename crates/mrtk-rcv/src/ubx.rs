@@ -1075,6 +1075,42 @@ fn decode_ubx(inp: &mut Raw) -> i32 {
     }
 }
 
+/// fidelity: input_ubxf — frame-oriented file input. Unlike the byte-level
+/// input machine, the upstream file wrapper scans at most through i=4096
+/// non-sync bytes and returns 0, then reads the rest of the frame in blocks.
+pub fn input_ubxf<R: std::io::Read>(inp: &mut Raw, reader: &mut R) -> i32 {
+    if inp.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            if sync_ubx(&mut inp.buff, data[0]) {
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    if reader.read_exact(&mut inp.buff[2..6]).is_err() {
+        return -2;
+    }
+    inp.nbyte = 6;
+    inp.len = u16::from_le_bytes([inp.buff[4], inp.buff[5]]) as usize + 8;
+    if inp.len > MAXRAWLEN {
+        inp.nbyte = 0;
+        return -1;
+    }
+    if reader.read_exact(&mut inp.buff[6..inp.len]).is_err() {
+        return -2;
+    }
+    inp.nbyte = 0;
+    decode_ubx(inp)
+}
+
 /// fidelity: input_ubx operating directly on the shared raw_t lane. This is
 /// the STRFMT_UBX branch of upstream input_raw.
 pub fn input_ubx_raw(inp: &mut Raw, data: u8) -> i32 {

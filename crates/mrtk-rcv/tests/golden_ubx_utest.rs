@@ -998,3 +998,50 @@ fn shared_input_raw_dispatches_ubx_rxmraw() {
     assert_eq!(rets, [1]);
     assert_eq!(raw.obs.n, 11);
 }
+
+#[test]
+fn input_rawf_reads_ubx_file_until_first_nonzero_events() {
+    /* upstream input_rawf byte-pumps the shared input_raw machine and returns
+    the first nonzero event; EOF maps to -2. */
+    let bytes = std::fs::read(format!(
+        "{}/tests/data/ubx_rxmraw_first3.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    let mut rets = Vec::new();
+    loop {
+        let ret = mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_UBX, &mut cur);
+        rets.push(ret);
+        if ret == -2 {
+            break;
+        }
+    }
+    assert_eq!(rets, [1, 1, 1, -2]);
+}
+
+#[test]
+fn input_rawf_ubx_honors_upstream_4096_byte_sync_scan_limit() {
+    /* input_ubxf is frame-oriented, not a transparent byte pump: after the
+    4097th non-sync byte (i=4096 in the upstream loop) it returns 0. The next
+    call resumes scanning at the following byte. */
+    let valid = std::fs::read(format!(
+        "{}/tests/data/ubx_rxmraw_one.ubx",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_UBX, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_UBX, &mut cur),
+        1
+    );
+    assert_eq!(raw.obs.n, 11);
+}

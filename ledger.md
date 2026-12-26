@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## UBX input_rawf frame-oriented file input（12-25——task206落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_UBX)`调用`input_ubxf`；该file wrapper不是透明byte-pump，而是先扫描UBX sync，扫描到第4097个非sync字节（循环`i=4096`）返回0，随后按header/length整块读frame并decode；EOF返回-2。
+- 缺陷：Rust没有`input_rawf`。若只用shared byte machine替代，长垃圾前缀下会继续扫描并直接吞掉upstream应在4096-byte sync-scan limit处返回0的控制流差异。
+- 实现内容：新增`input_rawf`公共文件输入入口；`STRFMT_UBX` dispatch到upstream-shaped`input_ubxf` frame reader；其他尚无dedicated file wrapper的格式暂用byte-level fallback并在代码注释中标记。
+- oracle/证据：TDD红证据：4097个垃圾字节+真实`ubx_rxmraw_one.ubx`时，byte-pump第一次调用返回1；upstream源码语义要求第一次返回0、第二次返回1。修复后两个边界断言通过；真实前3epoch文件连续调用返回`[1,1,1,-2]`，且obs.n=11与既有b9bf RXM-RAW oracle一致。
+- 边界：只有UBX file wrapper已按upstream frame-scan/block-read语义实现；OEM3/OEM4/SS2/Crescent/STQ/JAVAD/NVS/BINEX/RT17/SBF/QGC等`input_*f`仍是byte-level fallback，不声称4096-byte scan、frame-block read或短读消费的完整upstream parity。`input_rawf`也不改变formats尚未接入`input_raw`的事实。
+- 验证：`input_rawf_reads_ubx_file_until_first_nonzero_events` PASS；`input_rawf_ubx_honors_upstream_4096_byte_sync_scan_limit` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## UBX shared input_raw dispatch/Raw ABI（12-25——task205落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_raw`对`STRFMT_UBX`调用`input_ubx(raw,rtcm,data)`；UBX frame assembly、obs/nav state和L6 correction state都挂在共享`raw_t/rtcm_t`对象链上。Rust的`Raw`已把rtcm-side MADOCA/L6 correction fields内嵌，因此等价语义应直接作用于shared`Raw`。
 - 缺陷：Rust`input_raw`没有`STRFMT_UBX`分支；UBX使用独立的`UbxInput` frame/correction state，shared-Raw消费者不能用统一入口解码UBX，rtksvr还需手工镜像重复字段。
