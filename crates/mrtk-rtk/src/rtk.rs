@@ -11,7 +11,7 @@
 use crate::lambda::lambda;
 use mrtk_core::coord::{ecef2pos, geodist, satazel, CLIGHT};
 use mrtk_core::linalg::Mat;
-use mrtk_io::{rinex_obs::Obs, sig::satno2sysprn, NavSys};
+use mrtk_io::{rinex_obs::Obs, sig::satno2sysprn, sigplan::obs_snr_units, NavSys};
 use mrtk_models::atmos::{tropmapf, tropmodel};
 use mrtk_nav::satpos::satpos_eph;
 use mrtk_nav::Nav;
@@ -255,6 +255,10 @@ pub struct Ssat {
     pub rejc: [u8; NFREQ],
     pub fix: [u8; NFREQ],
     pub vsat: [u8; NFREQ],
+    /// rover signal strength in upstream uint16 0.001 dBHz storage units.
+    /// fidelity: ssat_t.snr, written only for paired rover satellites in the
+    /// successful relpos epilogue.
+    pub snr: [u16; NFREQ],
     /// previous phase time per receiver/frequency (seconds-of-week-scale f64,
     /// 0=unset) — fidelity: ssat_t.pt for the detslp_ll same-epoch guard
     pub pt: [[f64; NFREQ]; 2],
@@ -1740,6 +1744,11 @@ pub fn process_epoch(
         ssat.sys = sysbit_for_sat(i as i32 + 1);
         ssat.azel = [0.0; 2];
         ssat.vsat = [0; NFREQ];
+        // fidelity: upstream clears only snr[1..] here; snr[0] intentionally
+        // survives until the next successful epilogue overwrites it.
+        for snr in ssat.snr.iter_mut().skip(1) {
+            *snr = 0;
+        }
     }
     for &(sat, az) in &seed.azels {
         if (1..=MAXSAT as i32).contains(&sat) {
@@ -2334,6 +2343,13 @@ pub fn process_epoch(
         cov[1 + 2 * ld] as f32 as f64,
         cov[2] as f32 as f64,
     ];
+    // fidelity: successful relpos epilogue copies rover SNR for paired
+    // satellites only, in upstream uint16 storage units.
+    for i in 0..ns {
+        for f in 0..NFREQ {
+            rtk.ssat[sat[i] as usize - 1].snr[f] = obs_snr_units(rover[iu[i]], f as i32) as u16;
+        }
+    }
     save_phase_memory(rtk, input_rover, input_base);
     rtk.sol_ns = ns;
     rtk.sol_age = rover[0].time.timediff(&base[0].time);

@@ -6,6 +6,7 @@
 use mrtk_core::coord::ecef2pos;
 use mrtk_io::rinex2_nav::read_rinex2_nav;
 use mrtk_io::rinex2_obs::read_rinex2_obs;
+use mrtk_io::sigplan::obs_snr_units;
 use mrtk_nav::satpos::NavSys;
 use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
@@ -64,6 +65,8 @@ fn golden_rtk_series() {
     let mut results = Vec::new();
     let mut checked_unpaired_phase_memory = false;
     let mut checked_dynamics_seed = false;
+    let mut checked_rover_snr = false;
+    let mut checked_snr_reset_quirk = false;
     for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {
         let spobs: Vec<SppObs> = robs
             .iter()
@@ -109,6 +112,9 @@ fn golden_rtk_series() {
             assert_eq!(dynrtk.x[5], seed.vel[2]);
             checked_dynamics_seed = true;
         }
+        if !checked_snr_reset_quirk {
+            rtk.ssat[32].snr = [123, 123];
+        }
         if let Some((rr, fixed)) = process_epoch(&mut rtk, robs[0].time, &rv, &bv, &nav, &seed) {
             for &(sat, azel) in &seed.azels {
                 assert_eq!(
@@ -121,6 +127,25 @@ fn golden_rtk_series() {
                 rtk.ssat[32].sys, 4,
                 "upstream relpos initializes every ssat.sys by satellite number (sat33 is GLONASS)"
             );
+            if !checked_snr_reset_quirk {
+                assert_eq!(rtk.ssat[32].snr[0], 123, "upstream does not clear snr[0]");
+                assert_eq!(
+                    rtk.ssat[32].snr[1], 0,
+                    "upstream clears snr[1] at epoch start"
+                );
+                checked_snr_reset_quirk = true;
+            }
+            if !checked_rover_snr {
+                for o in &rv {
+                    let ss = &rtk.ssat[o.sat as usize - 1];
+                    if ss.vsat.iter().any(|&v| v != 0) {
+                        assert_eq!(ss.snr[0], obs_snr_units(o, 0) as u16);
+                        assert_eq!(ss.snr[1], obs_snr_units(o, 1) as u16);
+                        checked_rover_snr = true;
+                        break;
+                    }
+                }
+            }
             if !checked_unpaired_phase_memory {
                 let rover_sats: std::collections::HashSet<i32> = rv.iter().map(|o| o.sat).collect();
                 if let Some(base_only) = bv
@@ -146,6 +171,14 @@ fn golden_rtk_series() {
     assert!(
         checked_dynamics_seed,
         "fixture must exercise the SPP velocity seed"
+    );
+    assert!(
+        checked_snr_reset_quirk,
+        "fixture must exercise the upstream snr reset quirk"
+    );
+    assert!(
+        checked_rover_snr,
+        "fixture must expose a paired rover satellite whose SNR is copied to ssat"
     );
     assert!(
         checked_unpaired_phase_memory,

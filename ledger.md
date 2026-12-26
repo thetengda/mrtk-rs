@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTK `ssat.snr` storage/reset/epilogue closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `relpos`历元入口只清空`ssat.snr[1..]`而保留`snr[0]`；成功走到epilogue时，仅为paired rover satellites写入upstream uint16 `0.001dBHz` storage units。
+- 缺口：Rust `Ssat`没有`snr`字段，既不能复现reset quirk，也不能为RTK `.stat`/状态输出保留upstream rover SNR。
+- 实现内容：`Ssat`新增`snr:[u16;NFREQ]`；历元入口按upstream清`snr[1..]`；成功epilogue对paired rover satellites用既有upstream-shaped `obs_snr_units`写入两槽SNR。
+- red evidence：120历元golden先新增paired rover `ssat.snr==obs_snr_units`断言，编译红为`Ssat`无`snr`字段。
+- green evidence：`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS；新增断言同时覆盖paired rover两槽精确units，以及unprocessed sat33上`snr[0]`保留/`snr[1]`清零的upstream quirk。
+- boundary：本slice只闭合conventional RTK engine state storage；RTK `.stat` consumer/output lane与multi-frequency `nf`布局仍另案。upstream `NFREQ=5`下会清`snr[1..=4]`，当前Rust conventional RTK固定dual-frequency所以只能覆盖两槽。
+- 验证：完整workspace 224 suites/832 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## SPP `satposs` secondary-pseudorange geometry fallback（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `satposs`为计算transmission-time satellite geometry会扫描任意可用pseudorange slot；measurement residual仍由`prange`/resolver-selected primary slot独立决定。primary缺失、secondary存在时，卫星几何和最终`ssat.azel`仍可存在，但该卫星不贡献pseudorange measurement。
 - 缺口：Rust `satposs`只用`SppObs.p`计算transmission time，post RTK/SPP adapter还预先丢弃`p[0]==0` rows或按processing mode把physical secondary pseudorange清零，导致SPP seed geometry/`ssat.azel`缺行。realtime adapter同样按IFLC consumption抑制physical `p2`。
@@ -15,7 +24,7 @@
 - 实现内容：`process_epoch`在历元入口用canonical `satno2sysprn`初始化全部`ssat.sys`，并合并执行`azel/vsat` epoch reset；删除`ddres`内非upstream职责的补写；修正bitmask与MAXSAT canonical-numbering注释。
 - red evidence：120历元golden新增`sat33`（首个GLONASS编号）必须为SYS_GLO=4断言，初次运行失败为left 0/right 4。
 - green evidence：`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS；`cargo test -p mrtk-rtk` PASS；完整workspace 224 suites/830 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
-- boundary：Rust `Ssat`尚无upstream `ssat_t.snr` storage，因此upstream同一循环中的`snr[1..]=0`仍无法一对一复现；当前MAXSAT=105仅覆盖canonical GPS/GLO/GAL/QZSS编号，BDS/IRN/SBS engine lane仍不在conventional RTK范围内。
+- boundary（当时状态；`snr` storage已在后续12-26 slice闭合）：当前MAXSAT=105仅覆盖canonical GPS/GLO/GAL/QZSS编号，BDS/IRN/SBS engine lane仍不在conventional RTK范围内。
 
 ## RTK relpos SPP-seeded `ssat.azel` architecture closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `rtkpos`在每个相对定位历元前必须运行`pntpos` seed；`pntpos`清空并重写`rtk->ssat`的rover az/el，`relpos`只做base `zdres`后进行satellite selection，rover `zdres`首次发生在measurement iteration的`xp`位置，且从不把measurement az/el写回`ssat.azel`。dynamics初始化/大协方差reset使用`rtk->sol.rr[3..5]`的SPP velocity。
