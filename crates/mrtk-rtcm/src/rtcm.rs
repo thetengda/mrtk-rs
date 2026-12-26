@@ -181,6 +181,7 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
         1266 => crate::ssr::decode_ssr7(rtcm, SYS_GLO),
         1267 => crate::ssr::decode_ssr7(rtcm, SYS_GAL),
         1268 => crate::ssr::decode_ssr7(rtcm, SYS_QZS),
+        4076 => crate::ssr::decode_type4076(rtcm),
         2001 | 2011 => crate::lclcorr::decode_lcltrop(rtcm, type_),
         2002..=2006 | 2012..=2016 => crate::lclcorr::decode_lcliono(rtcm, type_),
         1004 => crate::legacy::decode_type1004(rtcm),

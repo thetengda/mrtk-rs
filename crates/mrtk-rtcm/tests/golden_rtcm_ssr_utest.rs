@@ -243,3 +243,55 @@ fn rtcm_ssr_phase_bias_match_upstream_oracle() {
         assert_eq!(ssr.update, 0, "upstream SSR7 decode does not set update");
     }
 }
+
+#[test]
+fn rtcm_igs_ssr_orbit_clock_match_upstream_oracle() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm_ssr4076_12_oracle.txt"
+    ))
+    .unwrap();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('|').collect();
+        let subtype: i32 = cols[0].parse().unwrap();
+        let frame = hexbytes(cols[1]);
+        let want_sat: i32 = cols[3].parse().unwrap();
+        let mut rtcm = Rtcm::default();
+        rtcm.time = Gtime::gpst(2400, 345600.0);
+        let mut ret = 0;
+        for b in frame {
+            let r = input_rtcm3(&mut rtcm, b);
+            if r != 0 {
+                ret = r;
+            }
+        }
+        assert_eq!(ret, 10, "4076 subtype {subtype}");
+        let ssr = &rtcm.ssr[(want_sat - 1) as usize];
+        assert_eq!(ssr.vendor, 1, "subtype {subtype} vendor");
+        if subtype % 2 == 1 {
+            assert_eq!(ssr.t0[0].sec, 1767830400, "subtype {subtype} orbit epoch");
+            close(ssr.udi[0], 60.0, "igs orbit udi");
+            assert_eq!(ssr.iod[0], 3);
+            assert_eq!(ssr.refd, 1);
+            assert_eq!(ssr.iodcrc, 0, "IGS SSR has no IODCRC field");
+            close(ssr.deph[0], 0.1234, "igs deph radial");
+            close(ssr.deph[1], 0.2, "igs deph along");
+            close(ssr.deph[2], -0.16, "igs deph cross");
+            close(ssr.ddeph[0], 0.001234, "igs ddeph radial");
+            close(ssr.ddeph[1], 0.002, "igs ddeph along");
+            close(ssr.ddeph[2], -0.0016, "igs ddeph cross");
+            assert_eq!(
+                ssr.iode,
+                if subtype == 101 { 40 } else { 5 },
+                "subtype {subtype} iode"
+            );
+        } else {
+            assert_eq!(ssr.t0[1].sec, 1767830400, "subtype {subtype} clock epoch");
+            close(ssr.udi[1], 30.0, "igs clock udi");
+            assert_eq!(ssr.iod[1], 4);
+            close(ssr.dclk[0], 0.1234, "igs dclk c0");
+            close(ssr.dclk[1], 0.001234, "igs dclk c1");
+            close(ssr.dclk[2], 0.000001, "igs dclk c2");
+        }
+    }
+}
