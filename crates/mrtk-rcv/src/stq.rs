@@ -624,3 +624,117 @@ pub fn input_stq(raw: &mut Raw, data: u8) -> i32 {
     raw.nbyte = 0;
     decode_stq(raw)
 }
+
+fn atoi_c(s: &str) -> i32 {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut sign = 1i32;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        if b[i] == b'-' {
+            sign = -1;
+        }
+        i += 1;
+    }
+    let mut v = 0i32;
+    while i < b.len() && b[i].is_ascii_digit() {
+        v = v.wrapping_mul(10).wrapping_add((b[i] - b'0') as i32);
+        i += 1;
+    }
+    v.wrapping_mul(sign)
+}
+
+fn rate_arg(arg: &str) -> u8 {
+    match arg {
+        "1Hz" => 0,
+        "2Hz" => 1,
+        "4Hz" => 2,
+        "5Hz" => 3,
+        "10Hz" => 4,
+        "20Hz" => 5,
+        _ => atoi_c(arg) as u8,
+    }
+}
+
+/// fidelity: gen_stq — generate a SkyTraq binary configuration message. The
+/// argument-count conditions intentionally mirror upstream, including cases
+/// where a sole value argument is ignored.
+pub fn gen_stq(msg: &str, buff: &mut [u8]) -> usize {
+    const ID_RESTART: u8 = 0x01;
+    const ID_CFGSERI: u8 = 0x05;
+    const ID_CFGFMT: u8 = 0x09;
+    const ID_CFGRATE: u8 = 0x12;
+    const ID_CFGBIN: u8 = 0x1E;
+    const ID_GETGLOEPH: u8 = 0x5B;
+    let args: Vec<&str> = msg.split(' ').filter(|s| !s.is_empty()).take(32).collect();
+    if args.is_empty() {
+        return 0;
+    }
+    let narg = args.len();
+    let mut out = vec![STQSYNC1, STQSYNC2];
+    match args[0] {
+        "RESTART" => {
+            out.extend_from_slice(&[0, 15, ID_RESTART]);
+            out.push(if narg > 2 { atoi_c(args[1]) as u8 } else { 0 });
+            out.extend_from_slice(&[0; 14]);
+        }
+        "CFG-SERI" => {
+            out.extend_from_slice(&[0, 4, ID_CFGSERI]);
+            for i in 1..4 {
+                out.push(if narg > i + 1 {
+                    atoi_c(args[i]) as u8
+                } else {
+                    0
+                });
+            }
+        }
+        "CFG-FMT" => {
+            out.extend_from_slice(&[0, 3, ID_CFGFMT]);
+            for i in 1..3 {
+                out.push(if narg > i + 1 {
+                    atoi_c(args[i]) as u8
+                } else {
+                    0
+                });
+            }
+        }
+        "CFG-RATE" => {
+            out.extend_from_slice(&[0, 8, ID_CFGRATE]);
+            out.push(if narg > 2 { rate_arg(args[1]) } else { 0 });
+            for i in 2..8 {
+                out.push(if narg > i + 1 {
+                    atoi_c(args[i]) as u8
+                } else {
+                    0
+                });
+            }
+        }
+        "CFG-BIN" => {
+            out.extend_from_slice(&[0, 9, ID_CFGBIN]);
+            out.push(if narg > 2 { rate_arg(args[1]) } else { 0 });
+            for i in 2..9 {
+                out.push(if narg > i + 1 {
+                    atoi_c(args[i]) as u8
+                } else {
+                    0
+                });
+            }
+        }
+        "GET-GLOEPH" => {
+            out.extend_from_slice(&[0, 2, ID_GETGLOEPH]);
+            out.push(if narg >= 2 { atoi_c(args[1]) as u8 } else { 0 });
+        }
+        _ => return 0,
+    }
+    let n = out.len();
+    let cs = checksum(&out, n + 3);
+    out.push(cs);
+    out.push(0x0D);
+    out.push(0x0A);
+    let copy = out.len().min(buff.len());
+    buff[..copy].copy_from_slice(&out[..copy]);
+    if copy < out.len() {
+        0
+    } else {
+        n + 3
+    }
+}

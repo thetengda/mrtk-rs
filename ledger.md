@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## receiver command generator surfaces（12-25——task218落地）
+- upstream 语义/基线：`develop @ b9bf8206`仅暴露三个receiver command generator：`gen_ubx`、`gen_stq`、`gen_nvs`。UBX按37行CFG command/type table序列化，缺失参数补0，超出table的额外参数走default U1；SkyTraq按固定frame/checksum生成并保留若干arity quirk；NVS生成DLE起始+DLE/ETX结尾配置帧。
+- 缺陷：Rust此前完全没有这三个public generator surface。
+- 实现内容：补齐`gen_ubx/gen_stq/gen_nvs`；UBX table由upstream C table逐项移植，oracle文件为`crates/mrtk-rcv/tests/data/gen_ubx_oracle.txt`（文件头记录upstream commit/host/date/harness），覆盖37个命令行、值/字符串/浮点/hex/signed/variable-tail及unknown/empty。STQ oracle覆盖RESTART、CFG-SERI/FMT/RATE/BIN、GET-GLOEPH、unknown/empty及upstream“单一值参数被忽略”的arity行为。NVS oracle覆盖PVT/RAW rate映射、smooth、BINR `%2x`解析、unknown/empty。
+- 例外/边界：Rust generator在调用方buffer过小时返回0而不是像C一样越界写，这是有意的内存安全差异；正常upstream-sized buffer下输出一致。`atof`兼容层覆盖十进制/科学计数输入，不实现C strtod十六进制浮点语法；upstream command文档未使用该语法。oracle为x86_64 little-endian宿主，与upstream `memcpy`序列化环境一致。
+- oracle/证据：TDD红证据为三个函数均不存在（E0425）；修复后UBX 45行oracle全文exact-match，STQ 13个case exact-match，NVS 11个case exact-match。
+- 验证：`cargo test -p mrtk-rcv` PASS（32 suites）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## CI all-target lint接线（12-25——task217落地）
 - upstream/工程语义：Rust workspace local gate自task101以来要求`cargo clippy --workspace --all-targets -- -D warnings`；但GitHub CI只跑`cargo clippy --workspace -- -D warnings`，test-target lint regression可以local红而CI绿。
 - 实现内容：CI lint命令改为与local gate一致的`--all-targets`。

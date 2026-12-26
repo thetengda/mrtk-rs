@@ -1146,3 +1146,462 @@ pub fn input_ubx(inp: &mut UbxInput, data: u8) -> i32 {
     }
     input_ubx_raw(&mut inp.raw, data)
 }
+
+fn atoi_c(s: &str) -> i32 {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let mut sign = 1i32;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        if b[i] == b'-' {
+            sign = -1;
+        }
+        i += 1;
+    }
+    let mut v = 0i32;
+    while i < b.len() && b[i].is_ascii_digit() {
+        v = v.wrapping_mul(10).wrapping_add((b[i] - b'0') as i32);
+        i += 1;
+    }
+    v.wrapping_mul(sign)
+}
+
+fn stoi_c(s: &str) -> i32 {
+    /* fidelity: stoi — sscanf("0x%X") first, then atoi. */
+    let b = s.as_bytes();
+    if b.len() > 2 && b[0] == b'0' && b[1] == b'x' {
+        let mut v = 0u32;
+        let mut ndig = 0usize;
+        for &c in &b[2..] {
+            let d = match c {
+                b'0'..=b'9' => (c - b'0') as u32,
+                b'a'..=b'f' => (c - b'a') as u32 + 10,
+                b'A'..=b'F' => (c - b'A') as u32 + 10,
+                _ => break,
+            };
+            v = v.wrapping_mul(16).wrapping_add(d);
+            ndig += 1;
+        }
+        if ndig > 0 {
+            return v as i32;
+        }
+    }
+    atoi_c(s)
+}
+
+fn atof_c(s: &str) -> f64 {
+    /* decimal/scientific strtod prefix; hexadecimal-floating grammar is not
+    used by the upstream command documentation. */
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let start = i;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let mut digits = 0usize;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+        digits += 1;
+    }
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return 0.0;
+    }
+    let mant_end = i;
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
+            j += 1;
+        }
+        let d0 = j;
+        while j < b.len() && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > d0 {
+            i = j;
+        } else {
+            i = mant_end;
+        }
+    }
+    s[start..i].parse::<f64>().unwrap_or(0.0)
+}
+
+fn push_fixed32(out: &mut Vec<u8>, arg: Option<&str>) {
+    let bytes = arg.unwrap_or("").as_bytes();
+    let n = bytes.len().min(32);
+    out.extend_from_slice(&bytes[..n]);
+    out.extend(std::iter::repeat_n(b' ', 32 - n));
+}
+
+const UBX_GEN_TABLE: [(&str, u8, [u8; 32]); 37] = [
+    (
+        "PRT",
+        0x00,
+        [
+            1, 1, 2, 3, 3, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "USB",
+        0x1B,
+        [
+            2, 2, 2, 2, 2, 2, 9, 9, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "MSG",
+        0x01,
+        [
+            1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "NMEA",
+        0x17,
+        [
+            1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "RATE",
+        0x08,
+        [
+            2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "CFG",
+        0x09,
+        [
+            3, 3, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "TP",
+        0x07,
+        [
+            3, 3, 4, 1, 2, 5, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "NAV2",
+        0x1A,
+        [
+            1, 1, 2, 1, 1, 1, 1, 6, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 1, 1, 2, 3, 3, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "DAT",
+        0x06,
+        [
+            8, 8, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "INF",
+        0x02,
+        [
+            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "RST",
+        0x04,
+        [
+            2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "RXM",
+        0x11,
+        [
+            1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "ANT",
+        0x13,
+        [
+            2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "FXN",
+        0x0E,
+        [
+            3, 3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "SBAS",
+        0x16,
+        [
+            1, 1, 1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "LIC",
+        0x80,
+        [
+            2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "TM",
+        0x10,
+        [
+            3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "TM2",
+        0x19,
+        [
+            1, 1, 2, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "TMODE",
+        0x1D,
+        [
+            3, 6, 6, 6, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "EKF",
+        0x12,
+        [
+            1, 1, 1, 1, 3, 2, 2, 1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "GNSS",
+        0x3E,
+        [
+            1, 1, 1, 1, 1, 1, 1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "ITFM",
+        0x39,
+        [
+            3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "LOGFILTER",
+        0x47,
+        [
+            1, 1, 2, 2, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "NAV5",
+        0x24,
+        [
+            2, 1, 1, 6, 3, 4, 1, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "NAVX5",
+        0x23,
+        [
+            2, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "ODO",
+        0x1E,
+        [
+            1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "PM2",
+        0x3B,
+        [
+            1, 1, 1, 1, 3, 3, 3, 3, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "PWR",
+        0x57,
+        [
+            1, 1, 1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "RINV",
+        0x34,
+        [
+            1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "SMGR",
+        0x62,
+        [
+            1, 1, 2, 2, 1, 1, 2, 2, 2, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "TMODE2",
+        0x3D,
+        [
+            1, 1, 2, 6, 6, 6, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "TMODE3",
+        0x71,
+        [
+            1, 1, 2, 6, 6, 6, 4, 4, 4, 1, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "TPS",
+        0x31,
+        [
+            1, 1, 1, 1, 5, 5, 3, 3, 3, 3, 6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "TXSLOT",
+        0x53,
+        [
+            1, 1, 1, 1, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "VALDEL",
+        0x8C,
+        [
+            1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "VALGET",
+        0x8B,
+        [
+            1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+    (
+        "VALSET",
+        0x8A,
+        [
+            1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0,
+        ],
+    ),
+];
+
+/// fidelity: gen_ubx — generate a UBX CFG binary message from the upstream
+/// command string table, including zero-filled missing parameters and the
+/// upstream default-U1 treatment of variable extra arguments.
+pub fn gen_ubx(msg: &str, buff: &mut [u8]) -> usize {
+    const FU1: u8 = 1;
+    const FU2: u8 = 2;
+    const FU4: u8 = 3;
+    const FI1: u8 = 4;
+    const FI2: u8 = 5;
+    const FI4: u8 = 6;
+    const FR4: u8 = 7;
+    const FR8: u8 = 8;
+    const FS32: u8 = 9;
+    let args: Vec<&str> = msg.split(' ').filter(|s| !s.is_empty()).take(32).collect();
+    if args.is_empty() || !args[0].starts_with("CFG-") {
+        return 0;
+    }
+    let Some(&(_, id, prm)) = UBX_GEN_TABLE
+        .iter()
+        .find(|(cmd, _, _)| args[0][4..] == **cmd)
+    else {
+        return 0;
+    };
+    let narg = args.len();
+    let mut out = vec![0xB5, 0x62, 0x06, id, 0, 0];
+    let mut j = 1usize;
+    while prm[j - 1] != 0 || j < narg {
+        let arg = if j < narg { Some(args[j]) } else { None };
+        let v = arg.map(stoi_c).unwrap_or(0);
+        match prm[j - 1] {
+            FU1 => out.push(v as u8),
+            FU2 => out.extend_from_slice(&(v as u16).to_le_bytes()),
+            FU4 => out.extend_from_slice(&(v as u32).to_le_bytes()),
+            FI1 => out.push(v as i8 as u8),
+            FI2 => out.extend_from_slice(&(v as i16).to_le_bytes()),
+            FI4 => out.extend_from_slice(&v.to_le_bytes()),
+            FR4 => out.extend_from_slice(&(arg.map(atof_c).unwrap_or(0.0) as f32).to_le_bytes()),
+            FR8 => out.extend_from_slice(&arg.map(atof_c).unwrap_or(0.0).to_le_bytes()),
+            FS32 => push_fixed32(&mut out, arg),
+            _ => out.push(v as u8),
+        }
+        j += 1;
+    }
+    let n = out.len() + 2;
+    let payload_len = (n - 8) as u16;
+    out[4..6].copy_from_slice(&payload_len.to_le_bytes());
+    let mut cka = 0u8;
+    let mut ckb = 0u8;
+    for &b in &out[2..] {
+        cka = cka.wrapping_add(b);
+        ckb = ckb.wrapping_add(cka);
+    }
+    out.push(cka);
+    out.push(ckb);
+    let copy = out.len().min(buff.len());
+    buff[..copy].copy_from_slice(&out[..copy]);
+    if copy < out.len() {
+        0
+    } else {
+        n
+    }
+}

@@ -450,3 +450,115 @@ pub fn input_nvs(raw: &mut Raw, data: u8) -> i32 {
     }
     0
 }
+
+fn atoi_c(s: &str) -> i32 {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let mut sign = 1i32;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        if b[i] == b'-' {
+            sign = -1;
+        }
+        i += 1;
+    }
+    let mut v = 0i32;
+    while i < b.len() && b[i].is_ascii_digit() {
+        v = v.wrapping_mul(10).wrapping_add((b[i] - b'0') as i32);
+        i += 1;
+    }
+    v.wrapping_mul(sign)
+}
+
+fn scan_hex2(s: &str) -> Option<u8> {
+    /* fidelity: sscanf("%2x") — at most two characters of the optional sign
+    plus hexadecimal digits, then conversion to the low byte. */
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut width = 0usize;
+    let mut neg = false;
+    if i < b.len() && width < 2 && (b[i] == b'+' || b[i] == b'-') {
+        neg = b[i] == b'-';
+        i += 1;
+        width += 1;
+    }
+    let mut v = 0u32;
+    let mut ndig = 0usize;
+    while i < b.len() && width < 2 {
+        let d = match b[i] {
+            b'0'..=b'9' => (b[i] - b'0') as u32,
+            b'a'..=b'f' => (b[i] - b'a') as u32 + 10,
+            b'A'..=b'F' => (b[i] - b'A') as u32 + 10,
+            _ => break,
+        };
+        v = v * 16 + d;
+        ndig += 1;
+        i += 1;
+        width += 1;
+    }
+    if ndig == 0 {
+        return None;
+    }
+    let signed = if neg {
+        (v as i32).wrapping_neg()
+    } else {
+        v as i32
+    };
+    Some(signed as u8)
+}
+
+/// fidelity: gen_nvs — generate an NVS binary configuration message. The
+/// upstream generator appends raw DLE/ETX bytes and does not byte-stuff payload
+/// copies in this path.
+pub fn gen_nvs(msg: &str, buff: &mut [u8]) -> usize {
+    let args: Vec<&str> = msg.split(' ').filter(|s| !s.is_empty()).take(32).collect();
+    if args.is_empty() {
+        return 0;
+    }
+    let mut out = Vec::with_capacity(64);
+    out.push(NVSSYNC);
+    match args[0] {
+        "CFG-PVTRATE" => {
+            out.push(0xD7);
+            out.push(0x02);
+            if args.len() > 1 {
+                out.push(atoi_c(args[1]) as u8);
+            }
+        }
+        "CFG-RAWRATE" => {
+            out.push(0xF4);
+            if args.len() > 1 {
+                let rate = atoi_c(args[1]);
+                out.push(match rate {
+                    2 => 5,
+                    5 => 2,
+                    10 => 1,
+                    _ => 10,
+                });
+            }
+        }
+        "CFG-SMOOTH" => {
+            out.extend_from_slice(&[0xD7, 0x03, 0x01, 0x00]);
+        }
+        "CFG-BINR" => {
+            for arg in &args[1..] {
+                if let Some(byte) = scan_hex2(arg) {
+                    out.push(byte);
+                }
+            }
+        }
+        _ => return 0,
+    }
+    let n = out.len();
+    out.push(0x10);
+    out.push(0x03);
+    let copy = out.len().min(buff.len());
+    buff[..copy].copy_from_slice(&out[..copy]);
+    if copy < out.len() {
+        0
+    } else {
+        n + 2
+    }
+}

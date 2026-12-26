@@ -1059,3 +1059,29 @@ fn input_rawf_unsupported_format_returns_eof_without_consuming_input() {
     );
     assert_eq!(cur.position(), 0);
 }
+
+#[test]
+fn gen_ubx_matches_upstream_matrix_oracle() {
+    /* upstream gen_ubx oracle harvested from develop @ b9bf8206. Matrix covers
+    all 37 command-table rows plus value, string, float, hex, signed and
+    variable-tail cases. */
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/gen_ubx_oracle.txt"),
+    )
+    .unwrap();
+    for line in text.lines().filter(|line| !line.starts_with('#')) {
+        let mut parts = line.split('|');
+        assert_eq!(parts.next(), Some("ubx"));
+        let msg = parts.next().unwrap();
+        let len: usize = parts.next().unwrap().parse().unwrap();
+        let hex = parts.next().unwrap();
+        let mut buff = [0u8; 2048];
+        let n = mrtk_rcv::ubx::gen_ubx(msg, &mut buff);
+        assert_eq!(n, len, "{msg}");
+        let got = buff[..n]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        assert_eq!(got, hex, "{msg}");
+    }
+}
