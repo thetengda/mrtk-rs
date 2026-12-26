@@ -5,8 +5,8 @@
 //!
 //! Current scope: frame handling, MSM encode/decode subsets, navigation
 //! ephemeris decode, legacy 1004/1012 lanes, RTCM2 fragments, local correction
-//! grid messages, and cssr2rtcm3 scheduling helpers. The upstream message-type
-//! matrix, SSR message families, generic file-input wrappers, and full encoder
+//! grid messages, classical/IGS SSR decode, and cssr2rtcm3 scheduling helpers.
+//! The complete upstream message-type matrix, network streams, and full encoder
 //! surface are not complete.
 
 pub mod frame;

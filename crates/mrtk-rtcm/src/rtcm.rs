@@ -26,6 +26,11 @@ pub struct Rtcm {
     pub obs: Obs,
     /// fidelity: rtcm->ssr — output SSR correction store indexed sat-1
     pub ssr: Vec<Ssr>,
+    /// fidelity: rtcm->msg — NUL-terminated special message bytes of type1029
+    pub msg: [u8; 128],
+    /// fidelity: rtcm->nmsg2/nmsg3 — decoded-message counters; slot0 is other
+    pub nmsg2: [u32; 100],
+    pub nmsg3: [u32; 400],
     pub sigplan: SigPlan,
     pub staid: i32,
     pub staid_recv: i32,
@@ -73,6 +78,9 @@ impl Default for Rtcm {
             nbit: 0,
             obs: Obs::default(),
             ssr: (0..231).map(|_| Ssr::default()).collect(),
+            msg: [0; 128],
+            nmsg2: [0; 100],
+            nmsg3: [0; 400],
             sigplan: sigplan_default(),
             staid: 0,
             staid_recv: 0,
@@ -167,12 +175,35 @@ pub fn input_rtcm3f<R: std::io::Read>(rtcm: &mut Rtcm, reader: &mut R) -> i32 {
     0
 }
 
+/// fidelity: decode_type1029 — UNICODE text string stored as raw message bytes;
+/// upstream returns 0 because this is not an observation/ephemeris event.
+fn decode_type1029(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 24 + 12;
+    if i + 60 > rtcm.len * 8 {
+        return -1;
+    }
+    i += 12 + 16 + 17;
+    let nchar = getbitu(&rtcm.buff, i, 7) as usize;
+    i += 7 + 8;
+    if i + nchar * 8 > rtcm.len * 8 {
+        return -1;
+    }
+    let mut j = 0usize;
+    while j < nchar && j < 126 {
+        rtcm.msg[j] = getbitu(&rtcm.buff, i, 8) as u8;
+        i += 8;
+        j += 1;
+    }
+    rtcm.msg[j] = 0;
+    0
+}
+
 /// fidelity: decode_rtcm3 message-type dispatch for the implemented MSM,
 /// ephemeris, legacy, and local-correction families
 fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
     let type_ = getbitu(&rtcm.buff, 24, 12) as i32;
     use crate::msm::*;
-    match type_ {
+    let ret = match type_ {
         11 => crate::ssr::decode_ssr7(rtcm, SYS_GPS),
         12 => crate::ssr::decode_ssr7(rtcm, SYS_GAL),
         13 => crate::ssr::decode_ssr7(rtcm, SYS_QZS),
@@ -188,6 +219,7 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
         1012 => crate::legacy::decode_type1012(rtcm),
         1019 => crate::ephdec::decode_type1019(rtcm),
         1020 => crate::ephdec::decode_type1020(rtcm),
+        1029 => decode_type1029(rtcm),
         1041 => crate::ephdec::decode_type1041(rtcm),
         1042 | 63 => crate::ephdec::decode_type1042(rtcm),
         1044 => crate::ephdec::decode_type1044(rtcm),
@@ -263,7 +295,17 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
         1136 => decode_msm6(rtcm, SYS_IRN),
         1137 => decode_msm7(rtcm, SYS_IRN),
         _ => 0,
+    };
+    if ret >= 0 {
+        if (1001..=1299).contains(&type_) {
+            rtcm.nmsg3[(type_ - 1000) as usize] += 1;
+        } else if (4070..=4099).contains(&type_) {
+            rtcm.nmsg3[(type_ - 3770) as usize] += 1;
+        } else {
+            rtcm.nmsg3[0] += 1;
+        }
     }
+    ret
 }
 
 /// fidelity: gen_rtcm3 — frame the encoded payload in-place: preamble+length
