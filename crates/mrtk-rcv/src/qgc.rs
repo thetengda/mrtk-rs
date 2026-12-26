@@ -272,7 +272,22 @@ fn rtcm_to_raw(inp: &mut Raw, ret: i32) -> i32 {
             inp.ephset = inp.rtcm.ephset;
             2
         }
-        5 => 5,
+        5 => {
+            /* fidelity: rtcm_to_raw — copy the flattened station object. */
+            inp.sta_name.clone_from(&inp.rtcm.sta_name);
+            inp.sta_antdes.clone_from(&inp.rtcm.sta_antdes);
+            inp.sta_antsetup = inp.rtcm.sta_antsetup;
+            inp.sta_antsno.clone_from(&inp.rtcm.sta_antsno);
+            inp.sta_rectype.clone_from(&inp.rtcm.sta_rectype);
+            inp.sta_recver.clone_from(&inp.rtcm.sta_recver);
+            inp.sta_recsno.clone_from(&inp.rtcm.sta_recsno);
+            inp.sta_itrf = inp.rtcm.sta_itrf;
+            inp.sta_deltype = inp.rtcm.sta_deltype;
+            inp.sta_pos = inp.rtcm.sta_pos;
+            inp.sta_del = inp.rtcm.sta_del;
+            inp.sta_hgt = inp.rtcm.sta_hgt;
+            5
+        }
         -1 => -1,
         _ => 0,
     }

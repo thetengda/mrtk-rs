@@ -510,3 +510,35 @@ fn input_rawf_qgc_byte_pump_honors_4096_byte_batch() {
     );
     assert_eq!(raw.b2b_prn, 60);
 }
+
+#[test]
+fn shared_qgc_embedded_rtcm_station_copyback_matches_upstream() {
+    /* upstream rtcm_to_raw copies rtcm->sta into raw->sta for ret5. Feed the
+    upstream-oracle type1006 frame as an embedded RTCM3 stream inside QGC. */
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/rtcm_sta_oracle.txt"),
+    )
+    .unwrap();
+    let line = text.lines().find(|line| line.starts_with("1006|")).unwrap();
+    let hex = line.split('|').nth(1).unwrap();
+    let frame: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    let mut rets = Vec::new();
+    for b in frame {
+        let ret = mrtk_rcv::input_raw(&mut raw, mrtk_rcv::STRFMT_QGC, b);
+        if ret != 0 {
+            rets.push(ret);
+        }
+    }
+    assert_eq!(rets, [5]);
+    assert_eq!(raw.sta_name, "0123");
+    assert_eq!(raw.sta_deltype, 1);
+    assert_eq!(raw.sta_itrf, 20);
+    assert!((raw.sta_pos[0] + 3957021.1234).abs() < 5e-5);
+    assert!((raw.sta_pos[1] - 3310222.9876).abs() < 5e-5);
+    assert!((raw.sta_pos[2] - 4882422.5432).abs() < 5e-5);
+    assert!((raw.sta_hgt - 1.2345).abs() < 5e-5);
+}

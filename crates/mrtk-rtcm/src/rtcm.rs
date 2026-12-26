@@ -50,6 +50,12 @@ pub struct Rtcm {
     pub sta_rectype: String,
     pub sta_recver: String,
     pub sta_recsno: String,
+    /// fidelity: rtcm->sta position/delta fields of type 1005/1006
+    pub sta_itrf: i32,
+    pub sta_deltype: i32,
+    pub sta_pos: [f64; 3],
+    pub sta_del: [f64; 3],
+    pub sta_hgt: f64,
 }
 
 impl Default for Rtcm {
@@ -85,6 +91,11 @@ impl Default for Rtcm {
             sta_rectype: String::new(),
             sta_recver: String::new(),
             sta_recsno: String::new(),
+            sta_itrf: 0,
+            sta_deltype: 0,
+            sta_pos: [0.0; 3],
+            sta_del: [0.0; 3],
+            sta_hgt: 0.0,
         }
     }
 }
@@ -152,6 +163,10 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
         1044 => crate::ephdec::decode_type1044(rtcm),
         1045 => crate::ephdec::decode_type1045(rtcm),
         1046 => crate::ephdec::decode_type1046(rtcm),
+        1005 => crate::ephdec::decode_type1005(rtcm),
+        1006 => crate::ephdec::decode_type1006(rtcm),
+        1007 => crate::ephdec::decode_type1007(rtcm),
+        1008 => crate::ephdec::decode_type1008(rtcm),
         1033 => crate::ephdec::decode_type1033(rtcm),
         1074 => decode_msm4(rtcm, SYS_GPS),
         1075 => decode_msm5(rtcm, SYS_GPS),

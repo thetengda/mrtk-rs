@@ -721,6 +721,122 @@ pub fn decode_type1042(rtcm: &mut Rtcm) -> i32 {
     2
 }
 
+fn getbits_38(buff: &[u8], pos: usize) -> f64 {
+    getbits(buff, pos, 32) as f64 * 64.0 + getbitu(buff, pos + 32, 6) as f64
+}
+
+fn read_cstr_bits(buff: &[u8], i: &mut usize, len: usize) -> String {
+    let mut bytes = Vec::new();
+    for _ in 0..len.min(31) {
+        let ch = getbitu(buff, *i, 8) as u8;
+        bytes.push(ch);
+        *i += 8;
+    }
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+/// fidelity: decode_type1005 — stationary RTK reference station ARP
+pub fn decode_type1005(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 24 + 12usize;
+    if i + 140 != rtcm.len * 8 {
+        return -1;
+    }
+    let staid = getbitu(&rtcm.buff, i, 12) as i32;
+    i += 12;
+    let itrf = getbitu(&rtcm.buff, i, 6) as i32;
+    i += 6 + 4;
+    let rr0 = getbits_38(&rtcm.buff, i);
+    i += 38 + 2;
+    let rr1 = getbits_38(&rtcm.buff, i);
+    i += 38 + 2;
+    let rr2 = getbits_38(&rtcm.buff, i);
+    if !test_staid(rtcm, staid) {
+        return -1;
+    }
+    rtcm.sta_name = format!("{staid:04}");
+    rtcm.sta_deltype = 0;
+    rtcm.sta_pos = [rr0 * 0.0001, rr1 * 0.0001, rr2 * 0.0001];
+    rtcm.sta_del = [0.0; 3];
+    rtcm.sta_hgt = 0.0;
+    rtcm.sta_itrf = itrf;
+    5
+}
+
+/// fidelity: decode_type1006 — stationary RTK reference station ARP with height
+pub fn decode_type1006(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 24 + 12usize;
+    if i + 156 > rtcm.len * 8 {
+        return -1;
+    }
+    let staid = getbitu(&rtcm.buff, i, 12) as i32;
+    i += 12;
+    let itrf = getbitu(&rtcm.buff, i, 6) as i32;
+    i += 6 + 4;
+    let rr0 = getbits_38(&rtcm.buff, i);
+    i += 38 + 2;
+    let rr1 = getbits_38(&rtcm.buff, i);
+    i += 38 + 2;
+    let rr2 = getbits_38(&rtcm.buff, i);
+    i += 38;
+    let anth = getbitu(&rtcm.buff, i, 16) as f64;
+    if !test_staid(rtcm, staid) {
+        return -1;
+    }
+    rtcm.sta_name = format!("{staid:04}");
+    rtcm.sta_deltype = 1;
+    rtcm.sta_pos = [rr0 * 0.0001, rr1 * 0.0001, rr2 * 0.0001];
+    rtcm.sta_del = [0.0; 3];
+    rtcm.sta_hgt = anth * 0.0001;
+    rtcm.sta_itrf = itrf;
+    5
+}
+
+/// fidelity: decode_type1007 — antenna descriptor
+pub fn decode_type1007(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 24 + 12usize;
+    let n = getbitu(&rtcm.buff, i + 12, 8) as usize;
+    if i + 28 + 8 * n > rtcm.len * 8 {
+        return -1;
+    }
+    let staid = getbitu(&rtcm.buff, i, 12) as i32;
+    i += 12 + 8;
+    let des = read_cstr_bits(&rtcm.buff, &mut i, n);
+    let setup = getbitu(&rtcm.buff, i, 8) as i32;
+    if !test_staid(rtcm, staid) {
+        return -1;
+    }
+    rtcm.sta_name = format!("{staid:04}");
+    rtcm.sta_antdes = des;
+    rtcm.sta_antsetup = setup;
+    rtcm.sta_antsno.clear();
+    5
+}
+
+/// fidelity: decode_type1008 — antenna descriptor and serial number
+pub fn decode_type1008(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 24 + 12usize;
+    let n = getbitu(&rtcm.buff, i + 12, 8) as usize;
+    let m = getbitu(&rtcm.buff, i + 28 + 8 * n, 8) as usize;
+    if i + 36 + 8 * (n + m) > rtcm.len * 8 {
+        return -1;
+    }
+    let staid = getbitu(&rtcm.buff, i, 12) as i32;
+    i += 12 + 8;
+    let des = read_cstr_bits(&rtcm.buff, &mut i, n);
+    let setup = getbitu(&rtcm.buff, i, 8) as i32;
+    i += 8 + 8;
+    let sno = read_cstr_bits(&rtcm.buff, &mut i, m);
+    if !test_staid(rtcm, staid) {
+        return -1;
+    }
+    rtcm.sta_name = format!("{staid:04}");
+    rtcm.sta_antdes = des;
+    rtcm.sta_antsetup = setup;
+    rtcm.sta_antsno = sno;
+    5
+}
+
 /// fidelity: decode_type1033 — receiver + antenna descriptor
 pub fn decode_type1033(rtcm: &mut Rtcm) -> i32 {
     let mut i = 24 + 12usize;

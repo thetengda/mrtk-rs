@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTCM3 station messages与QGC ret5 copyback（12-25——task219落地）
+- upstream 语义/基线：`develop @ b9bf8206` RTCM3 type1005/1006解码station ARP ECEF/ITRF/height，type1007/1008解码antenna descriptor/setup/serial并返回ret5；QGC embedded RTCM3的`rtcm_to_raw`在ret5复制完整`sta_t`到raw。
+- 缺陷：Rust RTCM dispatch此前完全没有1005/1006/1007/1008；`Rtcm`只保留descriptor字符串，没有position/delta/height/itrf；shared Raw没有flattened station object，QGC ret5只透传事件不复制内容。
+- 实现内容：补齐四个message decoder与dispatch；`Rtcm`/`Raw`增加flattened station fields；QGC ret5复制name/antenna/receiver descriptor、ITRF、deltype、pos/del/hgt。oracle文件`crates/mrtk-rtcm/tests/data/rtcm_sta_oracle.txt`由upstream encoder生成frame再由upstream decoder采收，含负X坐标以覆盖38-bit signed fields。
+- oracle/证据：TDD红证据1：Rust `Rtcm`无`sta_pos/sta_itrf`字段；修复后1005/1006/1007/1008四条upstream frame decode事件均为ret5且字段一致。TDD红证据2：shared QGC embedded type1006无raw station字段；修复后事件`[5]`且name/deltype/itrf/pos/hgt复制一致。
+- 边界：这仍不是完整upstream`sta_t` object：marker、GLONASS code-phase bias和ISB corrections尚未进入Raw/Rtcm flattened surface；rtksvr `update_antpos`/POSOPT_RTCM consumption也尚未接线，因此本lane只闭合decode/copyback，不声称自动基站位置已生效。type1033内嵌NUL字符串的C字符串截断细节尚未全面oracle化。
+- 验证：`cargo test -p mrtk-rtcm` PASS（8 suites）；`cargo test -p mrtk-rcv` PASS（32 suites）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## receiver command generator surfaces（12-25——task218落地）
 - upstream 语义/基线：`develop @ b9bf8206`仅暴露三个receiver command generator：`gen_ubx`、`gen_stq`、`gen_nvs`。UBX按37行CFG command/type table序列化，缺失参数补0，超出table的额外参数走default U1；SkyTraq按固定frame/checksum生成并保留若干arity quirk；NVS生成DLE起始+DLE/ETX结尾配置帧。
 - 缺陷：Rust此前完全没有这三个public generator surface。

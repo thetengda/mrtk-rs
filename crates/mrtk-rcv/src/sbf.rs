@@ -148,8 +148,21 @@ pub struct Raw {
     pub nav_geph: Vec<mrtk_nav::eph::Geph>,
     /// fidelity: raw->nav.seph — SBAS ephemeris store indexed prn-120
     pub nav_seph: Vec<mrtk_nav::eph::Seph>,
-    /// fidelity: raw->sta.pos positional subset — receiver position from PVTGeodetic
+    /// fidelity: raw->sta positional/descriptor subset. Receiver-native PVT
+    /// lanes currently write pos; embedded RTCM station messages copy the full
+    /// flattened upstream sta_t surface used by Rust.
+    pub sta_name: String,
+    pub sta_antdes: String,
+    pub sta_antsetup: i32,
+    pub sta_antsno: String,
+    pub sta_rectype: String,
+    pub sta_recver: String,
+    pub sta_recsno: String,
+    pub sta_itrf: i32,
+    pub sta_deltype: i32,
     pub sta_pos: [f64; 3],
+    pub sta_del: [f64; 3],
+    pub sta_hgt: f64,
     /// fidelity: raw->nav.glo_fcn — GLONASS frequency channel+8 by PRN
     pub glo_fcn: [u8; 27],
     /// fidelity: raw->nav ionosphere/UTC parameter tables
@@ -244,7 +257,18 @@ impl Default for Raw {
             nav_eph: vec![eph0; 231 * 4],
             nav_geph: vec![geph0; 27 * 2],
             nav_seph: vec![mrtk_nav::eph::Seph::default(); 39 * 2],
+            sta_name: String::new(),
+            sta_antdes: String::new(),
+            sta_antsetup: 0,
+            sta_antsno: String::new(),
+            sta_rectype: String::new(),
+            sta_recver: String::new(),
+            sta_recsno: String::new(),
+            sta_itrf: 0,
+            sta_deltype: 0,
             sta_pos: [0.0; 3],
+            sta_del: [0.0; 3],
+            sta_hgt: 0.0,
             glo_fcn: [0; 27],
             ion_gps: [0.0; 8],
             ion_gal: [0.0; 4],
