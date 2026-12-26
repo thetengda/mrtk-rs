@@ -322,22 +322,34 @@ fn wildcard_match(name: &str, pattern: &str) -> bool {
     )
 }
 
-/// fidelity: expath for file-name `*` wildcards — case-insensitive anchored
-/// glob matching, hidden files skipped, concrete paths alphabetically sorted
-pub fn expand_path(pattern: &str) -> Vec<std::path::PathBuf> {
+fn expand_path_impl(pattern: &str, nmax: usize, width: usize) -> Vec<std::path::PathBuf> {
+    if nmax == 0 || width == 0 {
+        return Vec::new();
+    }
     let (dir, file) = match pattern.rfind(['/', '\\']) {
         Some(pos) => (&pattern[..pos + 1], &pattern[pos + 1..]),
         None => ("", pattern),
     };
+    if dir.len() >= width {
+        return Vec::new();
+    }
     let dir_path = if dir.is_empty() { "." } else { dir };
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir_path) else {
         return out;
     };
     for entry in entries.flatten() {
+        if out.len() >= nmax {
+            break;
+        }
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
         if name.starts_with('.') || !wildcard_match(name, file) {
+            continue;
+        }
+        /* fidelity: upstream checks dir+name against the fixed output width
+        before sprintf; an exactly-full row is omitted rather than truncated. */
+        if dir.len() + name.len() >= width {
             continue;
         }
         out.push(if dir.is_empty() {
@@ -348,6 +360,21 @@ pub fn expand_path(pattern: &str) -> Vec<std::path::PathBuf> {
     }
     out.sort();
     out
+}
+
+/// fidelity: expath for file-name `*` wildcards — case-insensitive anchored
+/// glob matching, hidden files skipped, concrete paths alphabetically sorted.
+/// Rust's production representation is an unbounded Vec; use expand_path_limited
+/// when reproducing upstream's fixed-width/nmax API contract.
+pub fn expand_path(pattern: &str) -> Vec<std::path::PathBuf> {
+    expand_path_impl(pattern, usize::MAX, usize::MAX)
+}
+
+/// fidelity-specific bounded expath form: at most nmax rows, and rows whose
+/// dir+name length reaches width are omitted before copying. Production Rust
+/// does not otherwise need the C fixed-buffer contract.
+pub fn expand_path_limited(pattern: &str, nmax: usize, width: usize) -> Vec<std::path::PathBuf> {
+    expand_path_impl(pattern, nmax, width)
 }
 
 /// fidelity: readtec wildcard/multi-file lane — expand, append, combtec, and

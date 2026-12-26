@@ -12,7 +12,7 @@
 - 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
 - ⚪：未系统审计。
 
-`cargo test --workspace` 的 838/0/43 ignored**不是** upstream matrix 通过率。43 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
+`cargo test --workspace` 的 839/0/43 ignored**不是** upstream matrix 通过率。43 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
 
 部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
 
@@ -20,7 +20,7 @@
 
 | upstream 类别 | 数量 | 当前状态 | 摘要 |
 |---|---:|---|---|
-| `utest_*` | 114 | 🟡 | 许多名称有 grouped/partial lane，但尚未做逐 `utestN`/逐断言一对一审计。`rcvcmd_events` 仅 base/reader-exclusion 切片；errbuf/holds/collector/edge cases 未对齐。`t_time` upstream utest1-11 assertions已闭合；`t_matrix` upstream numerical utest2-5/7-9 assertions已闭合（utest1/6为C allocation/copy plumbing）；core smoother primitive已有upstream oracle但post backward driver未接；`utest_gzip_zlib` upstream assertions已闭合（literal `.gz/.GZ` dispatch、plain/corrupt `.gz` rejection、extensionless gzip-magic non-decompression、vacuous body comparator与working-file preservation）；`t_misc` reppath/reppaths/bit get-set assertions已闭合（core CRC/decode_word primitives另有upstream oracle，RTCM2已切到core word/bit primitives）；`t_freqidx`全部ordering/preservation/GLONASS no-G3与E5a+b roundtrip assertions已闭合；`t_ionex` interpolation/error-path/wildcard/DCB dense oracle已闭合；`seleph` system-specific MAXDTOE（GAL/BDS长窗口、GPS/QZS/IRN +1s）与broadcast `eph_for`→full `seleph`/Galileo I-F NAV selection已按upstream regression闭合。 |
+| `utest_*` | 114 | 🟡 | 许多名称有 grouped/partial lane，但尚未做逐 `utestN`/逐断言一对一审计。`rcvcmd_events` 仅 base/reader-exclusion 切片；errbuf/holds/collector/edge cases 未对齐。`t_time` upstream utest1-11 assertions已闭合；`t_matrix` upstream numerical utest2-5/7-9 assertions已闭合（utest1/6为C allocation/copy plumbing）；core smoother primitive已有upstream oracle但post backward driver未接；`utest_gzip_zlib` upstream assertions已闭合（literal `.gz/.GZ` dispatch、plain/corrupt `.gz` rejection、extensionless gzip-magic non-decompression、vacuous body comparator与working-file preservation）；`t_misc` reppath/reppaths/bit get-set与expath 1024-byte output omission assertions已闭合（`utest1`其余expath调用为upstream print-only；core CRC/decode_word primitives另有upstream oracle，RTCM2已切到core word/bit primitives）；`t_freqidx`全部ordering/preservation/GLONASS no-G3与E5a+b roundtrip assertions已闭合；`t_ionex` interpolation/error-path/wildcard/DCB dense oracle已闭合；`seleph` system-specific MAXDTOE（GAL/BDS长窗口、GPS/QZS/IRN +1s）与broadcast `eph_for`→full `seleph`/Galileo I-F NAV selection已按upstream regression闭合。 |
 | `claslib_ppp_rtk*` | 44 | 🟡 | 主干与多变体已有证据：base、30s、alpha、qzs_ar_off、regularly、snrmask、st12、022Q/157U 有 PASS 记录；sf、f9p 垂直、l1cl5 稳态、bnx 双链互差、2023/ma10p、post 2ch/l6mrg 未闭合。 |
 | `claslib_vrs_rtk*` | 38 | 🟡 | 消费侧 baseline 强：skip-90 RMS 0.048、fixed 3575/3580、fix delta -0.11% 的记录在案；但变体矩阵、完整生成侧和 upstream 全矩阵未闭合。 |
 | `claslib_ssr2obs/ssr2osr*` | 11 | 🔴 | 生成侧主体未移植；当前消费侧使用 upstream artifact，不能 self-generate/self-verify。 |

@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## `t_misc` expath fixed-output-width closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `expath`先把dir copy进fixed 1024-byte workspace；每个match只有在`strlen(dir)+strlen(name)<1024`时才写入caller row，恰好1024 bytes的dir+name被整体省略而不是截断。`t_misc::utest_expath_long`只硬断言1014/1016 prefix两个边界；`utest1`的其它wildcard调用是print-only，不构成pass/fail oracle。
+- 缺口：Rust `expand_path`是unbounded `Vec<PathBuf>`，没有可复现upstream fixed-width/nmax output contract的bounded seam，因此长期把`t_misc`记为partial。
+- 实现内容：抽出shared scan/match/sort实现；`expand_path`保持Rust production unbounded Vec表示，新增fidelity-specific `expand_path_limited(pattern,nmax,width)`复现nmax与exactly-full-row omission。
+- red evidence：新增`expath_omits_results_that_do_not_fit_upstream_1024_output`先compile-red（`expand_path_limited`不存在）。
+- green evidence：bounded test PASS——1014-byte prefix+t_misc.c（1022 output bytes）保留，1016-byte prefix+t_misc.c（1024 output bytes）省略；既有anchored wildcard oracle、`golden_misc_utest` 5/5均PASS。
+- boundary/representation difference：upstream `expath`先按readdir顺序收集前nmax再排序；bounded seam复现该selection ordering。Rust production API仍 intentionally unbounded，不模拟caller memory corruption风险；`utest1` print-only wildcard矩阵没有额外硬断言可背书。
+- 验证：`cargo test --workspace` 225 suites / 839 passed / 0 failed / 43 ignored；workspace all-target clippy、cargo fmt check与git diff check均PASS。
+
 ## gzip/zlib `.gz` input-dispatch closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `rtk_uncompress`只对literal `.gz`/`.GZ`扩展名走zlib；`gzdirect`拒绝plain bytes named `.gz`，corrupt member返回error且不覆盖working-directory同名文件；没有`.gz`扩展名的gzip bytes不会被解压。`utest_gzip_zlib`还要求`.gz` RINEX在无可用`gzip`命令时产生与plain input相同的非空solution body，并显式拒绝empty/comment-only comparator。
 - 缺口：Rust `read_file_maybe_gz`按gzip magic驱动，错误地接受plain `.gz`为未压缩输入，也会解压没有`.gz`扩展名的gzip bytes。
