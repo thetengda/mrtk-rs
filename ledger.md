@@ -7930,3 +7930,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - 实现：solstatic aggregation 从 merged all_sols 改为逐 processing unit；unit count 改为 upstream `while tts <= te` 语义；输出 header obs span 按 first unit 的 reader screen 复现。
 - 记录在案的结构例外：Rust 仍一次性读取输入，不像 upstream 每个 unit 重新 `readobsnav`；当前只复现已观测的 header/first-unit side effect，逐unit文件重读、通配展开和改正输入 side effects 未完整对齐。
 - 验证：`cargo test -p mrtk-post` PASS（24/0）；`cargo test -p mrtk-cli` PASS；`cargo test -p mrtk-rtk` PASS；`cargo check --workspace` PASS；`cargo clippy --workspace --all-targets -- -D warnings` PASS；fmt/diff check PASS。
+
+### 2026-12-25 PPP postpos solution metadata fidelity
+
+- upstream evidence：b9bf `mrtk_ppp.c::update_stat` 以 final `vsat[0]` 统计 `sol.ns`、ns<4 时 `SOLQ_NONE`，float/validated-AR covariance 写入 `sol.qr`，`sol.age/ratio` 来自 PPP-AR surface；Rust realtime rtksvr driver此前已按同一面接线。
+- 修复：postpos precise-products PPP 不再 hardcode `qr=0/stat=6/ns=input-count/age=0/ratio=0`；broadcast+SSR PPP 同步接入 `qr/age/ratio`，并把 ns 从“任意频点有效”修为 upstream first-frequency lane；两条 PPP post driver共享 `ppp_output_meta`。
+- 验证：新增 `postpos::tests::ppp_output_meta_matches_update_stat_surface`（slot-2-only不计ns、ns<4映射SOLQ_NONE、qr/stat/age/ratio surface）PASS；`cargo test -p mrtk-post` PASS；`cargo test -p mrtk-ppp` PASS；`cargo test -p mrtk-cli` PASS；`cargo clippy -p mrtk-post --all-targets -- -D warnings` PASS。
+- 例外在案：本刀是 upstream code-surface fidelity 接线加单元 regression；当前仓库缺少可重跑的 PPP post end-to-end 输入产品，未新增 upstream `.pos` 数值 oracle，不能据此声称 PPP covariance/stat 数值 oracle 已 byte-equal。

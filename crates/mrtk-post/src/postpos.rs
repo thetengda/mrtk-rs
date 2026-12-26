@@ -642,6 +642,30 @@ fn procpos_rtk(
     out
 }
 
+fn ppp_output_meta(
+    ppp: &mrtk_ppp::ppp::Ppp,
+    obs: &[&mrtk_io::rinex_obs::Obs],
+    quality: u8,
+) -> ([f64; 6], i32, i32, f64, f64) {
+    // fidelity: ppp update_stat counts one row per observation satellite when
+    // the first-frequency residual lane survived the final ppp_res pass, maps
+    // ns<MIN_NSAT_SOL to SOLQ_NONE, and writes float qr/age/ratio metadata.
+    let mut ns = 0;
+    for o in obs {
+        let si = (o.sat - 1) as usize;
+        if si < ppp.ssat.len() && ppp.ssat[si].vsat[0] != 0 {
+            ns += 1;
+        }
+    }
+    (
+        ppp.prev_qr,
+        if ns < 4 { 0 } else { quality as i32 },
+        ns,
+        ppp.age as f64,
+        ppp.ratio as f64,
+    )
+}
+
 /// ppp pass — fidelity: procpos for PMODE_PPP-family; precise orbits/clocks per
 /// epoch (pephpos/pephclk on sp3+clk), precise-spp seed (pntpos_ext), continuous
 /// ppp filter. driver pattern ported from crates/mrtk-ppp/examples/pppseries.rs
@@ -981,21 +1005,22 @@ fn procpos_ppp(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOpt) -
         } else {
             None
         };
-        if let Some((rr, _q)) = ppp_epoch(
+        if let Some((rr, q)) = ppp_epoch(
             &mut ppp, time, &used, &rs, &vels, &dts, &var_rs, &rr0, &dtr, None, None,
         ) {
             prev_sol = Some(rr);
             last_time = Some(time);
+            let (qr, stat, ns, age, ratio) = ppp_output_meta(&ppp, &used, q);
             out.push(Sol {
                 // fidelity: ppppos preserves the receiver-clock-corrected sol.time
                 // written by the SPP seed rather than replacing it with raw obs time.
                 time: ppp.sol_time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
-                qr: [0.0; 6],
-                stat: 6, // SOLQ_PPP
-                ns: used.len() as i32,
-                age: 0.0,
-                ratio: 0.0,
+                qr,
+                stat,
+                ns,
+                age,
+                ratio,
                 refid: 0,
             });
         } else {
@@ -1110,7 +1135,6 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
     } else {
         mrtk_models::ssrpos::SsrReference::Apc
     };
-    let nf = pop.nf.clamp(1, 2) as usize;
     let mut ppp = Ppp::new(PppOptions {
         elmin: pop.elmin,
         err: pop.err,
@@ -1341,26 +1365,17 @@ fn procpos_ppp_ssr(inputs: &Inputs, ts: Gtime, te: Gtime, tint: f64, pop: &PrcOp
             None,
             Some(&nav_ssr),
         ) {
-            let mut ns = 0i32;
-            for o in &ppp_obs {
-                let si = (o.sat - 1) as usize;
-                if si >= ppp.ssat.len() {
-                    continue;
-                }
-                if ppp.ssat[si].vsat.iter().take(nf).any(|&v| v != 0) {
-                    ns += 1;
-                }
-            }
+            let (qr, stat, ns, age, ratio) = ppp_output_meta(&ppp, &ppp_obs, q);
             out.push(Sol {
                 // fidelity: ppppos preserves the receiver-clock-corrected sol.time
                 // written by the SPP seed rather than replacing it with raw obs time.
                 time: ppp.sol_time,
                 rr: [rr[0], rr[1], rr[2], 0.0, 0.0, 0.0],
-                qr: [0.0; 6],
-                stat: q as i32,
+                qr,
+                stat,
                 ns,
-                age: 0.0,
-                ratio: 0.0,
+                age,
+                ratio,
                 refid: 0,
             });
         }
@@ -1718,6 +1733,34 @@ pub fn postpos_with_solopt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ppp_output_meta_matches_update_stat_surface() {
+        let mut ppp = mrtk_ppp::ppp::Ppp::new(Default::default());
+        ppp.prev_qr = [0.1, 0.2, 0.3, 0.01, 0.02, 0.03];
+        ppp.age = 2.0;
+        ppp.ratio = 3.5;
+        let time = Gtime::default();
+        let owned: Vec<mrtk_io::rinex_obs::Obs> = (1..=5)
+            .map(|sat| mrtk_io::rinex_obs::Obs {
+                time,
+                sat,
+                ..Default::default()
+            })
+            .collect();
+        for o in &owned[..4] {
+            ppp.ssat[(o.sat - 1) as usize].vsat[0] = 1;
+        }
+        // slot-2-only validity does not count in upstream sol.ns.
+        ppp.ssat[4].vsat[1] = 1;
+        let obs: Vec<&mrtk_io::rinex_obs::Obs> = owned.iter().collect();
+        let (qr, stat, ns, age, ratio) = ppp_output_meta(&ppp, &obs, 1);
+        assert_eq!(qr, ppp.prev_qr);
+        assert_eq!((stat, ns, age, ratio), (1, 4, 2.0, 3.5));
+        ppp.ssat[0].vsat[0] = 0;
+        let (_, stat, ns, _, _) = ppp_output_meta(&ppp, &obs, 1);
+        assert_eq!((stat, ns), (0, 3), "ns<MIN_NSAT_SOL becomes SOLQ_NONE");
+    }
 
     #[test]
     fn read_inputs_requires_navigation_like_upstream_readobsnav() {
