@@ -764,9 +764,9 @@ fn udbias(
     detslp_dop(rtk, rover, iu, 1);
     detslp_dop(rtk, base, ir, 2);
     // LLI slip detection — fidelity: detslp_ll bit-level state machine.
-    // rover pass (rcv=1) then base pass (rcv=2). Rust currently saves pt inside
-    // these passes; upstream saves pt/ph for all observations near the end of
-    // relpos after zdres succeeds, a recorded boundary for dropout epochs.
+    // rover pass (rcv=1) then base pass (rcv=2). pt/ph memory is saved for all
+    // input observations in the relpos epoch-end epilogue, matching upstream
+    // dropout and stat=SOLQ_NONE semantics.
     for i in 0..ns {
         let si = sat[i] as usize - 1;
         detslp_code(rtk, rover[iu[i]], 1);
@@ -785,8 +785,6 @@ fn udbias(
                 );
                 rtk.ssat[si].slip[k] = byte;
                 rtk.ssat[si].half[k] = half;
-                rtk.ssat[si].pt[0][k] = tsec;
-                rtk.ssat[si].ph[0][k] = rover[iu[i]].l[k];
             }
             if base[ir[i]].l[k] != 0.0 {
                 let tsec = base[ir[i]].time.sec as f64 + base[ir[i]].time.frac;
@@ -801,8 +799,6 @@ fn udbias(
                 );
                 rtk.ssat[si].slip[k] = byte;
                 rtk.ssat[si].half[k] = half;
-                rtk.ssat[si].pt[1][k] = tsec;
-                rtk.ssat[si].ph[1][k] = base[ir[i]].l[k];
             }
         }
     }
@@ -943,6 +939,29 @@ fn udbias(
                 rtk.opt.std[0] * rtk.opt.std[0],
                 ib(sat[i], k),
             );
+        }
+    }
+}
+
+/// save carrier-phase memory for every input observation when relpos reaches
+/// its epoch-end epilogue. fidelity: relpos pt/ph update — unpaired and
+/// currently unsupported-lane observations are included, and stat=SOLQ_NONE
+/// after udbias does not suppress the update. Earlier exits (initial base
+/// residual failure or no common satellite) leave the previous memory untouched.
+fn save_phase_memory(rtk: &mut Rtk, rover: &[&Obs], base: &[&Obs]) {
+    for (obs, rcv) in rover
+        .iter()
+        .map(|o| (*o, 0usize))
+        .chain(base.iter().map(|o| (*o, 1usize)))
+    {
+        let sat = obs.sat as usize - 1;
+        let tsec = obs.time.sec as f64 + obs.time.frac;
+        for f in 0..NFREQ {
+            if obs.l[f] == 0.0 {
+                continue;
+            }
+            rtk.ssat[sat].pt[rcv][f] = tsec;
+            rtk.ssat[sat].ph[rcv][f] = obs.l[f];
         }
     }
 }
@@ -1717,6 +1736,8 @@ pub fn process_epoch(
     // 0.096 GPS-only, integer vectors matching upstream exactly. NO_QZS kept
     // as an ablation probe
     let qzs_on = std::env::var("NO_QZS").is_err();
+    let input_rover = rover;
+    let input_base = base;
     let in_lane = |sat: i32| (1..=32).contains(&sat) || ((96..=105).contains(&sat) && qzs_on);
     let mut rover_s: Vec<&Obs> = rover.iter().copied().filter(|o| in_lane(o.sat)).collect();
     rover_s.sort_by_key(|o| o.sat);
@@ -2004,6 +2025,7 @@ pub fn process_epoch(
             rtk.opt.elmin,
             rtk.pcv_rover.as_ref(),
         ) {
+            save_phase_memory(rtk, input_rover, input_base);
             return None;
         }
         for i in 0..nu * NFREQ * 2 {
@@ -2040,6 +2062,7 @@ pub fn process_epoch(
         ok = true;
     }
     if !ok {
+        save_phase_memory(rtk, input_rover, input_base);
         return None;
     }
     // postfit validation residuals at final xp
@@ -2065,6 +2088,7 @@ pub fn process_epoch(
         rtk.opt.elmin,
         rtk.pcv_rover.as_ref(),
     ) {
+        save_phase_memory(rtk, input_rover, input_base);
         return None;
     }
     for i in 0..nu * NFREQ * 2 {
@@ -2084,6 +2108,7 @@ pub fn process_epoch(
         rtk, rover, base, dte2, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
     if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
+        save_phase_memory(rtk, input_rover, input_base);
         return None;
     }
     rtk.x.copy_from_slice(&xp);
@@ -2346,6 +2371,7 @@ pub fn process_epoch(
         cov[1 + 2 * ld] as f32 as f64,
         cov[2] as f32 as f64,
     ];
+    save_phase_memory(rtk, input_rover, input_base);
     rtk.sol_ns = ns;
     rtk.sol_age = rover[0].time.timediff(&base[0].time);
     Some((rr, fixed))
@@ -2361,8 +2387,8 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        detslp_code, detslp_dop, detslp_gf, ib, udbias, upstream_sol_ratio, zdres_sat, Rtk,
-        RtkOptions, NFREQ,
+        detslp_code, detslp_dop, detslp_gf, ib, save_phase_memory, udbias, upstream_sol_ratio,
+        zdres_sat, Rtk, RtkOptions, NFREQ,
     };
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
@@ -2458,20 +2484,22 @@ mod tests {
     }
 
     #[test]
-    fn udbias_updates_previous_phase_memory_for_doppler() {
+    fn save_phase_memory_includes_unpaired_rover_and_base_observations() {
         let mut rtk = Rtk::new([0.0; 3], RtkOptions::default());
         let mut rover_o = one_obs();
-        let base_o = one_obs();
+        let mut base_o = one_obs();
         rover_o.time.sec = 5;
         rover_o.l[0] = 123.25;
+        base_o.sat = 27;
+        base_o.time.sec = 5;
+        base_o.l[0] = -456.5;
         let rover = vec![&rover_o];
         let base = vec![&base_o];
-        let sat = [1];
-        let iu = [0usize];
-        let ir = [0usize];
-        udbias(&mut rtk, 1.0, &rover, &base, &sat, &iu, &ir, 1);
+        save_phase_memory(&mut rtk, &rover, &base);
         assert_eq!(rtk.ssat[0].ph[0][0], 123.25);
         assert_eq!(rtk.ssat[0].pt[0][0], 5.0);
+        assert_eq!(rtk.ssat[26].ph[1][0], -456.5);
+        assert_eq!(rtk.ssat[26].pt[1][0], 5.0);
     }
 
     #[test]

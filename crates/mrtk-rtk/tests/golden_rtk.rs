@@ -62,6 +62,7 @@ fn golden_rtk_series() {
         ..SppOptions::default()
     };
     let mut results = Vec::new();
+    let mut checked_unpaired_phase_memory = false;
     for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {
         let spobs: Vec<SppObs> = robs
             .iter()
@@ -88,10 +89,32 @@ fn golden_rtk_series() {
         let rv: Vec<&mrtk_io::rinex_obs::Obs> = (*robs).clone();
         let bv: Vec<&mrtk_io::rinex_obs::Obs> = (*bobs).clone();
         if let Some((rr, fixed)) = process_epoch(&mut rtk, robs[0].time, &rv, &bv, &nav, &spp.rr) {
+            if !checked_unpaired_phase_memory {
+                let rover_sats: std::collections::HashSet<i32> = rv.iter().map(|o| o.sat).collect();
+                if let Some(base_only) = bv
+                    .iter()
+                    .find(|o| !rover_sats.contains(&o.sat) && o.l[0] != 0.0)
+                {
+                    let si = base_only.sat as usize - 1;
+                    assert_eq!(
+                        rtk.ssat[si].ph[1][0], base_only.l[0],
+                        "upstream relpos saves phase memory for unpaired base observations too"
+                    );
+                    assert_eq!(
+                        rtk.ssat[si].pt[1][0],
+                        base_only.time.sec as f64 + base_only.time.frac
+                    );
+                    checked_unpaired_phase_memory = true;
+                }
+            }
             results.push((robs[0].time, rr, fixed));
         }
     }
     assert_eq!(results.len(), 120, "all epochs should produce solutions");
+    assert!(
+        checked_unpaired_phase_memory,
+        "fixture must contain an unpaired base observation with carrier phase"
+    );
     let reffile =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/rtk_reference_c.pos");
     let mut refmap = std::collections::HashMap::new();
@@ -157,4 +180,66 @@ fn golden_rtk_series() {
         "fixed mean 3d error too large"
     );
     assert!(maxd < 0.005, "fixed max 3d error too large");
+}
+
+#[test]
+fn phase_memory_saved_when_ddres_fails_after_udbias() {
+    let dir = data_dir().expect("bundled RTK RINEX3 data missing");
+    let rover = read_rinex2_obs(&dir.join("07590920.05o")).unwrap();
+    let base = read_rinex2_obs(&dir.join("30400920.05o")).unwrap();
+    let nav = read_rinex2_nav(&dir.join("07590920.05n")).unwrap();
+    let text = std::fs::read_to_string(dir.join("30400920.05o")).unwrap();
+    let mut rb = [0.0; 3];
+    for line in text.lines() {
+        if line.contains("APPROX POSITION XYZ") {
+            for (i, x) in rb.iter_mut().enumerate() {
+                *x = line[i * 14..(i * 14 + 14).min(line.len())]
+                    .trim()
+                    .parse()
+                    .unwrap();
+            }
+            break;
+        }
+    }
+    let time = rover[0].time;
+    let mut rover_epoch: Vec<mrtk_io::rinex_obs::Obs> = rover
+        .iter()
+        .filter(|o| o.time.sec == time.sec)
+        .copied()
+        .collect();
+    for obs in &mut rover_epoch {
+        obs.snr.fill(1.0);
+    }
+    let rv: Vec<&mrtk_io::rinex_obs::Obs> = rover_epoch.iter().collect();
+    let bv: Vec<&mrtk_io::rinex_obs::Obs> =
+        base.iter().filter(|o| o.time.sec == time.sec).collect();
+    let mut ropt = RtkOptions::default();
+    ropt.modear = 1;
+    ropt.mode = 2;
+    ropt.snrmask.ena[0] = true;
+    ropt.snrmask.mask = [[99.0; 9]; 5];
+    let rover_sats: std::collections::HashSet<i32> = rv.iter().map(|o| o.sat).collect();
+    let base_only = bv
+        .iter()
+        .find(|o| !rover_sats.contains(&o.sat) && o.l[0] != 0.0)
+        .expect("fixture must contain an unpaired base phase observation");
+    let mut unsupported = **base_only;
+    unsupported.sat = 50;
+    let mut bv_input = bv.clone();
+    bv_input.push(&unsupported);
+    let mut rtk = Rtk::new(rb, ropt);
+    assert!(
+        process_epoch(&mut rtk, time, &rv, &bv_input, &nav, &rb).is_none(),
+        "masking every rover measurement must leave too few DD residuals"
+    );
+    let si = base_only.sat as usize - 1;
+    assert_eq!(
+        rtk.ssat[si].ph[1][0], base_only.l[0],
+        "upstream relpos reaches the epoch-end memory update even when stat becomes SOLQ_NONE"
+    );
+    assert_eq!(
+        rtk.ssat[unsupported.sat as usize - 1].ph[1][0],
+        unsupported.l[0],
+        "the epoch-end update covers input observations outside the current positioning lane"
+    );
 }
