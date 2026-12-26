@@ -4,8 +4,8 @@
 //! precise-product PPP, and the MADOCA SSR PPP path, plus tu-unit period
 //! splitting, %-keyword expansion, RTK backward/combined smoothing, static
 //! solution aggregation, and upstream-style failure semantics for missing
-//! inputs. Not yet aligned: PPP backward/combined smoothing, moving-base
-//! combined correction, most per-epoch correction-file update paths, and full
+//! inputs. Not yet aligned: moving-base combined correction, most per-epoch
+//! correction-file update paths, per-unit output-file splitting, and full
 //! postprocessing PPP-RTK/VRS dispatch.
 
 use crate::sol::{outsol, postheader, solhead, Sol};
@@ -51,28 +51,75 @@ fn navsys_bits(sys: NavSys, sat: i32) -> u32 {
     }
 }
 
-/// reppath %-keyword expansion — fidelity: mrtk_misc.c reppath (%r rover %b base)
-fn reppath(path: &str, rov: &str, base: &str) -> String {
-    let mut out = String::new();
-    let mut chars = path.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '%' {
-            match chars.peek() {
-                Some('r') => {
-                    chars.next();
-                    out.push_str(rov);
-                }
-                Some('b') => {
-                    chars.next();
-                    out.push_str(base);
-                }
-                _ => out.push(c),
-            }
-        } else {
-            out.push(c);
+fn repstr(path: &mut String, key: &str, value: &str) -> bool {
+    if !path.contains(key) {
+        return false;
+    }
+    *path = path.replace(key, value);
+    true
+}
+
+/// reppath %-keyword expansion — fidelity: mrtk_sys.c reppath. Returns the
+/// expanded path and upstream status (1: any replacement, 0: no keyword,
+/// -1: time keyword without valid time).
+fn reppath_time(path: &str, time: Gtime, rov: &str, base: &str) -> (String, i32) {
+    use mrtk_core::time::{epoch2time, time2epoch};
+    let mut out = path.to_string();
+    if !out.contains('%') {
+        return (out, 0);
+    }
+    let mut stat = false;
+    if !rov.is_empty() {
+        stat |= repstr(&mut out, "%r", rov);
+    }
+    if !base.is_empty() {
+        stat |= repstr(&mut out, "%b", base);
+    }
+    if time.sec != 0 {
+        let ep = time2epoch(time);
+        let ep0 = [ep[0], 1.0, 1.0, 0.0, 0.0, 0.0];
+        let (week, sow) = time.time2gpst();
+        let dow = (sow / 86400.0).floor() as i32;
+        let doy = (time.timediff(&epoch2time(&ep0)) / 86400.0).floor() as i32 + 1;
+        let reps: [(&str, String); 15] = [
+            ("%ha", format!("{:02}", (ep[3] as i32 / 3) * 3)),
+            ("%hb", format!("{:02}", (ep[3] as i32 / 6) * 6)),
+            ("%hc", format!("{:02}", (ep[3] as i32 / 12) * 12)),
+            ("%Y", format!("{:04}", ep[0] as i32)),
+            ("%y", format!("{:02}", ep[0] as i32 % 100)),
+            ("%m", format!("{:02}", ep[1] as i32)),
+            ("%d", format!("{:02}", ep[2] as i32)),
+            ("%h", format!("{:02}", ep[3] as i32)),
+            ("%M", format!("{:02}", ep[4] as i32)),
+            ("%S", format!("{:02}", ep[5].floor() as i32)),
+            ("%n", format!("{:03}", doy)),
+            ("%W", format!("{:04}", week)),
+            ("%D", dow.to_string()),
+            (
+                "%H",
+                char::from_u32('a' as u32 + ep[3] as u32)
+                    .unwrap()
+                    .to_string(),
+            ),
+            ("%t", format!("{:02}", (ep[4] as i32 / 15) * 15)),
+        ];
+        for (key, value) in reps {
+            stat |= repstr(&mut out, key, &value);
+        }
+    } else {
+        const TIME_KEYS: [&str; 15] = [
+            "%ha", "%hb", "%hc", "%Y", "%y", "%m", "%d", "%h", "%M", "%S", "%n", "%W", "%D", "%H",
+            "%t",
+        ];
+        if TIME_KEYS.iter().any(|key| out.contains(key)) {
+            return (out, -1);
         }
     }
-    out
+    (out, i32::from(stat))
+}
+
+fn reppath(path: &str, rov: &str, base: &str) -> String {
+    reppath_time(path, Gtime::default(), rov, base).0
 }
 
 fn apply_dcb_file(nav: &mut mrtk_nav::eph::Nav, pattern: &str) {
@@ -297,7 +344,47 @@ fn read_bnx_input(
     Some(out)
 }
 
-fn read_inputs(infile: &[&str], rov: &str, base: &str, rnxopt: &[String; 2]) -> Option<Inputs> {
+fn prepare_inputs(
+    mut inp: Inputs,
+    time: Gtime,
+    rov: &str,
+    base: &str,
+    popt: &PrcOpt,
+    fopt: &FilOpt,
+) -> Inputs {
+    // fidelity: postpos reads file-dcbfile after readobsnav and before setpcv.
+    if !fopt.dcb.is_empty() {
+        let path = reppath_time(&fopt.dcb, time, rov, base).0;
+        apply_dcb_file(&mut inp.nav, &path);
+    }
+    apply_bias_file_option(&mut inp, fopt, rov, base);
+    inp.erp = read_erp_file(fopt, rov, base);
+    /* fidelity: execses calls setpcv at the first observation epoch,
+    not the user-supplied session start time. */
+    let pcv_time = inp.obs.first().map(|o| o.time).unwrap_or_default();
+    if !fopt.satantp.is_empty() {
+        let path = reppath_time(&fopt.satantp, time, rov, base).0;
+        if let Ok(pcvs) = mrtk_models::antenna::readsap(Path::new(&path), pcv_time) {
+            inp.satpcv = pcvs;
+        }
+    }
+    if !fopt.rcvantp.is_empty() {
+        let path = reppath_time(&fopt.rcvantp, time, rov, base).0;
+        if let Ok(pcvs) = mrtk_models::antenna::read_antex(Path::new(&path)) {
+            inp.rcv_pcv =
+                mrtk_models::antenna::searchpcv(0, &popt.anttype[0], pcv_time, &pcvs).cloned();
+        }
+    }
+    inp
+}
+
+fn read_inputs_at(
+    infile: &[&str],
+    time: Gtime,
+    rov: &str,
+    base: &str,
+    rnxopt: &[String; 2],
+) -> Option<Inputs> {
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
     let mut sp3: Vec<mrtk_nav::peph::Peph> = Vec::new();
@@ -309,7 +396,7 @@ fn read_inputs(infile: &[&str], rov: &str, base: &str, rnxopt: &[String; 2]) -> 
     let mut l6e_file: Option<String> = None;
     let erp = None;
     for f in infile {
-        let path = reppath(f, rov, base);
+        let path = reppath_time(f, time, rov, base).0;
         let expanded = mrtk_io::ionex::expand_path(&path);
         if expanded.is_empty() {
             return None; // missing input or unmatched wildcard — upstream stat<0
@@ -1710,38 +1797,18 @@ pub fn postpos_with_solopt(
     } else {
         1
     };
-    let mut read = read_inputs(infile, rov, base, &popt.rnxopt);
-    if let Some(inp) = &mut read {
-        // fidelity: postpos reads file-dcbfile after readobsnav and before setpcv.
-        if !fopt.dcb.is_empty() {
-            let path = reppath(&fopt.dcb, rov, base);
-            apply_dcb_file(&mut inp.nav, &path);
-        }
-        apply_bias_file_option(inp, fopt, rov, base);
-        inp.erp = read_erp_file(fopt, rov, base);
-        /* fidelity: execses calls setpcv at the first observation epoch,
-        not the user-supplied session start time. */
-        let pcv_time = inp.obs.first().map(|o| o.time).unwrap_or_default();
-        if !fopt.satantp.is_empty() {
-            let path = reppath(&fopt.satantp, rov, base);
-            if let Ok(pcvs) = mrtk_models::antenna::readsap(Path::new(&path), pcv_time) {
-                inp.satpcv = pcvs;
-            }
-        }
-        if !fopt.rcvantp.is_empty() {
-            let path = reppath(&fopt.rcvantp, rov, base);
-            if let Ok(pcvs) = mrtk_models::antenna::read_antex(Path::new(&path)) {
-                inp.rcv_pcv =
-                    mrtk_models::antenna::searchpcv(0, &popt.anttype[0], pcv_time, &pcvs).cloned();
-            }
-        }
-    }
+    let first_input_time = if tu > 0.0 {
+        mrtk_core::time::Gtime::gpst(week, tss)
+    } else {
+        ts
+    };
+    let read = read_inputs_at(infile, first_input_time, rov, base, &popt.rnxopt)
+        .map(|inp| prepare_inputs(inp, first_input_time, rov, base, popt, fopt));
     if std::env::var("POSTDBG").is_ok() {
         eprintln!("dbg: read_inputs ok={}", read.is_some());
     }
-    let Some(inputs) = read else { return -1 };
-    let obs = &inputs.obs;
-    let nav = &inputs.nav;
+    let Some(first_inputs) = read else { return -1 };
+    let obs = &first_inputs.obs;
     // fidelity: warn_snrmask_no_cn0 — once per postpos call, per receiver, when the
     // mask is enabled but the receiver's observations carry no C/N0 anywhere
     {
@@ -1769,7 +1836,7 @@ pub fn postpos_with_solopt(
     // fidelity: first-epoch solver seed from the rover rinex approx position
     let mut seed = None;
     for f in infile {
-        let p = reppath(f, rov, base);
+        let p = reppath_time(f, first_input_time, rov, base).0;
         let pp = Path::new(&p);
         if pp.exists() && matches!(detect_rinex(pp), RnxKind::Obs) {
             seed = read_approx_pos(pp);
@@ -1780,7 +1847,7 @@ pub fn postpos_with_solopt(
     let mut any_err = false;
     let mut first_unit_window = None;
     let static_single_mode = sopt.solstatic != 0 && (popt.mode == 3 || popt.mode == 7);
-    let out_path = reppath(outfile, rov, base);
+    let out_path = reppath_time(outfile, ts, rov, base).0;
     for i in 0..nunit.max(1) {
         let unit_start = if tu > 0.0 {
             mrtk_core::time::Gtime::gpst(week, tss + i as f64 * tu)
@@ -1809,6 +1876,15 @@ pub fn postpos_with_solopt(
         if i == 0 {
             first_unit_window = Some((us, ue));
         }
+        let input_time = if tu > 0.0 { unit_start } else { ts };
+        let Some(inputs) = read_inputs_at(infile, input_time, rov, base, &popt.rnxopt)
+            .map(|inp| prepare_inputs(inp, input_time, rov, base, popt, fopt))
+        else {
+            any_err = true;
+            continue;
+        };
+        let obs = &inputs.obs;
+        let nav = &inputs.nav;
         if std::env::var("POSTDBG").is_ok() {
             eprintln!(
                 "dbg: mode={} l6e={:?} nobs={}",
@@ -1842,7 +1918,7 @@ pub fn postpos_with_solopt(
             // upstream POSOPT_RINEX lane; explicit -r/-l positions unported)
             let mut bpos = [0.0f64; 3];
             for f in infile {
-                let p = reppath(f, rov, base);
+                let p = reppath_time(f, input_time, rov, base).0;
                 let pp = Path::new(&p);
                 if pp.exists() && matches!(detect_rinex(pp), RnxKind::Obs) {
                     if let Some(bp) = read_approx_pos(pp) {
@@ -1882,7 +1958,7 @@ pub fn postpos_with_solopt(
     let mut base_header_pos = None;
     if (1..=5).contains(&popt.mode) && popt.mode != 4 {
         for f in infile {
-            let p = reppath(f, rov, base);
+            let p = reppath_time(f, first_input_time, rov, base).0;
             let pp = Path::new(&p);
             if pp.exists() && matches!(detect_rinex(pp), RnxKind::Obs) {
                 if let Some(bp) = read_approx_pos(pp) {
@@ -1898,12 +1974,11 @@ pub fn postpos_with_solopt(
     // fidelity: upstream rereads input observations for each processing unit.
     // The single output header is written by the first session and therefore
     // describes that session's screened observation span, not necessarily the
-    // full input span. Rust currently reads once, so reproduce the observable
-    // header by applying the first session's reader screen to shared observations.
+    // full input span.
     let header_obs_storage;
     let header_obs: &[mrtk_io::rinex_obs::Obs] = if !unbounded {
         if let Some((us, ue)) = first_unit_window {
-            header_obs_storage = inputs
+            header_obs_storage = first_inputs
                 .obs
                 .iter()
                 .filter(|o| screent_input(o.time, us, ue, ti))
@@ -1911,10 +1986,10 @@ pub fn postpos_with_solopt(
                 .collect::<Vec<_>>();
             &header_obs_storage
         } else {
-            &inputs.obs
+            &first_inputs.obs
         }
     } else {
-        &inputs.obs
+        &first_inputs.obs
     };
     let mut text = postheader(infile, header_obs, base_header_pos);
     text.push_str(&solhead());
@@ -1965,7 +2040,14 @@ mod tests {
     #[test]
     fn read_inputs_requires_navigation_like_upstream_readobsnav() {
         let obs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05o");
-        assert!(read_inputs(&[obs.to_str().unwrap()], "", "", &Default::default()).is_none());
+        assert!(read_inputs_at(
+            &[obs.to_str().unwrap()],
+            Gtime::default(),
+            "",
+            "",
+            &Default::default()
+        )
+        .is_none());
     }
 
     #[test]
@@ -2080,7 +2162,14 @@ mod tests {
         std::fs::copy(&navsrc, navdir.join("b.nav")).unwrap();
         let pattern = format!("{}/*.obs", dir.display());
         let nav_pattern = format!("{}/*.nav", navdir.display());
-        let inputs = read_inputs(&[&pattern, &nav_pattern], "", "", &Default::default()).unwrap();
+        let inputs = read_inputs_at(
+            &[&pattern, &nav_pattern],
+            Gtime::default(),
+            "",
+            "",
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(
             inputs.obs.len(),
             948,
@@ -2168,8 +2257,9 @@ mod tests {
         std::fs::write(&obs_path, text).unwrap();
         let rnxopt = ["-GL1W".to_string(), String::new()];
         let nav = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05n");
-        let inputs = read_inputs(
+        let inputs = read_inputs_at(
             &[obs_path.to_str().unwrap(), nav.to_str().unwrap()],
+            Gtime::default(),
             "",
             "",
             &rnxopt,
@@ -2197,12 +2287,13 @@ mod tests {
         )
         .unwrap();
         let nav = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/07590920.05n");
-        let inputs = read_inputs(
+        let inputs = read_inputs_at(
             &[
                 obs.to_str().unwrap(),
                 nav.to_str().unwrap(),
                 bia.to_str().unwrap(),
             ],
+            Gtime::default(),
             "",
             "",
             &Default::default(),
@@ -2249,13 +2340,14 @@ mod tests {
         let orb_pattern = format!("{}/*", orbdir.display());
         let clk_pattern = format!("{}/*", clkdir.display());
         let nav = srcdir.join("07590920.05n");
-        let inputs = read_inputs(
+        let inputs = read_inputs_at(
             &[
                 obs.to_str().unwrap(),
                 nav.to_str().unwrap(),
                 &orb_pattern,
                 &clk_pattern,
             ],
+            Gtime::default(),
             "",
             "",
             &Default::default(),
@@ -2264,5 +2356,34 @@ mod tests {
         assert_eq!(inputs.sp3.len(), 3072);
         assert!(!inputs.clk.is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_reppath {
+    use super::*;
+
+    #[test]
+    fn reppath_time_keywords_match_upstream() {
+        let time = Gtime::gpst(2395, 4.0 * 86400.0 + 16.0 * 3600.0 + 47.0 * 60.0 + 52.4);
+        let (out, stat) = reppath_time(
+            "%Y/%y/%m/%d/%h/%M/%S/%n/%W/%D/%H/%ha/%hb/%hc/%t/%r/%b",
+            time,
+            "rover",
+            "base",
+        );
+        assert_eq!(stat, 1);
+        assert_eq!(
+            out,
+            "2025/25/12/04/16/47/52/338/2395/4/q/15/12/12/45/rover/base"
+        );
+    }
+
+    #[test]
+    fn reppath_time_keyword_without_time_is_error() {
+        let (out, stat) = reppath_time("file_%Y.pos", Gtime::default(), "rov", "");
+        assert_eq!(stat, -1);
+        assert_eq!(out, "file_%Y.pos");
+        assert_eq!(reppath_time("plain.pos", Gtime::default(), "", "").1, 0);
     }
 }

@@ -43,7 +43,7 @@
 4. **ssr2obs/ssr2osr 生成侧**——VRS 全链 self-generation 的最后大缺口；用 upstream committed artifact 做双盲交叉验证。
 5. **改正服务 positioning consumption 收口**——B2B、HAS、PVS、MADOCA L6D/L6E 的 post/realtime input path 与 behavioral oracle；重点先 B2B C33/count 缺口。
 6. **RTK 广度**——NFREQ=3 语义、Galileo/BDS 频率槽、完整 trop gradient、eclipse/RAIM 与 validation matrix。当前 RTK crate 不是 upstream 全系统全频面。
-7. **post-processing 完整性**——RTK backward/combined/smoothing与multi-tu static-single边界已闭合；broadcast-only PPP forward/backward/combined已有upstream oracle但仍非全文件byte-equal（filter-state数值递推残余，backward/combined冷启动瞬态最敏感）；剩余 moving-base、precise/SSR PPP soltype oracle、逐unit input reread、mode 9/12 真正 PPP-RTK/VRS dispatch、`claslib_ppp_rtk_2ch`/`l6mrg_1file` post oracle。
+7. **post-processing 完整性**——RTK backward/combined/smoothing与multi-tu static-single边界已闭合；broadcast-only PPP forward/backward/combined已有upstream oracle但仍非全文件byte-equal（filter-state数值递推残余，backward/combined冷启动瞬态最敏感）；剩余 moving-base、precise/SSR PPP soltype oracle、per-unit output splitting/first-missing-unit session semantics、mode 9/12 真正 PPP-RTK/VRS dispatch、`claslib_ppp_rtk_2ch`/`l6mrg_1file` post oracle。
 8. **upstream roll-forward 审计**——b9bf 矩阵闭合后再处理 `b9bf8206..origin/develop`：simulator、HAS-BNC、peph gap/status、最新 config validation、trace/consumer/sbf-signals 等新增面。
 9. **env-probe/behavior-gate 工程债收敛**——生产源码中的环境变量实验门需要注册、分类、默认值审查，并尽量 feature-gate 或删除。
 

@@ -528,3 +528,37 @@ fn golden_postpos_interval_screening() {
         "full upstream solution file bytes"
     );
 }
+
+#[test]
+fn postpos_expands_input_and_output_time_keywords() {
+    let src = rinex_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_post_timekeys_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let obs_dst = dir.join("2005040200.05o");
+    std::fs::copy(src.join("07590920.05o"), &obs_dst).unwrap();
+    let obs_pattern = dir.join("%Y%m%d%h.05o");
+    let obs_pattern = obs_pattern.to_string_lossy().into_owned();
+    let nav = format!("{}/07590920.05n", src.display());
+    let out_pattern = dir.join("sol_%Y%m%d%h.pos");
+    let out_pattern_s = out_pattern.to_string_lossy().into_owned();
+    let out_concrete = dir.join("sol_2005040200.pos");
+    let _ = std::fs::remove_file(&out_concrete);
+    let mut popt = PrcOpt::default();
+    popt.mode = 0;
+    popt.navsys = 0x01;
+    let stat = postpos(
+        epoch2time(&[2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]),
+        epoch2time(&[2005.0, 4.0, 2.0, 0.0, 59.0, 30.0]),
+        0.0,
+        0.0,
+        &popt,
+        &Default::default(),
+        &[obs_pattern.as_str(), nav.as_str()],
+        &out_pattern_s,
+        "",
+        "",
+    );
+    assert_eq!(stat, 0);
+    assert!(count_sol(&out_concrete) > 0);
+    let _ = std::fs::remove_dir_all(dir);
+}

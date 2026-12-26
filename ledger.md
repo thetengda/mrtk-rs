@@ -1,4 +1,13 @@
 # mrtk-rs execution ledger
+
+## postpos reppath时间关键字与逐unit输入重读（12-25——task236落地）
+- upstream 语义/基线：`develop @ b9bf8206` `reppath`支持`%Y/%y/%m/%d/%h/%M/%S/%n/%W/%D/%H/%ha/%hb/%hc/%t`时间关键字以及`%r/%b`；`postpos`每个tu unit作为独立`execses`重新`readobsnav`，输入/辅助文件按unit start展开。
+- 缺口：Rust `reppath`仅替换`%r/%b`；输入只在整个postpos调用开始时读取一次，注释却声称已按unit重读，属于文档/实现错乱。
+- 实现内容：补齐全部upstream `reppath`关键字替换与无时间状态返回；postpos输入、DCB、天线文件按unit时间展开；每个tu unit重新读取并准备输入；first-unit header仍使用首个session screened observation span。
+- 证据：新增单元oracle覆盖15个关键字、无时间错误状态和rover/base替换；新增端到端测试用`%Y%m%d%h` obs输入与输出路径跑通2005-04-02 RINEX lane（实现前status -1，实现后status0且有solution rows）。
+- 边界：upstream还会按unit重新展开输出路径并可能拆分多个输出文件；Rust仍汇总单一输出路径。首unit输入缺失时upstream可继续后续unit而最终错误聚合，Rust仍在预读取阶段提前失败。BiasSINEX仍非per-epoch重读。首unit为构造seed/header会预读一次，随后unit session仍独立重读；这是实现开销，不改变行为语义。
+- 验证：`cargo test -p mrtk-post` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## navigation ssr_t 全字段对齐（12-25——task229落地）
 - upstream 语义/基线：`develop @ b9bf8206` `ssr_t`包含iode/iodcrc/ura/refd、orbit/clock、cbias/pbias/stdpb、int valid flags、discontinuity、yaw/update/vendor完整字段。
 - 缺口：Rust navigation correction table缺iodcrc/refd/stdpb/yaw字段，valid flags用u8；RTCM SSR transfer虽已接线，但复制会丢字段。
