@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## RTK unconditional `ssat` epilogue与`slipc` closure（12-26落地）
+- upstream 语义/基线：`develop @ b9bf8206` `relpos`只有在initial base `zdres`失败或no common satellite时提前返回；一旦进入temporal update/measurement iteration，即使rover `zdres`失败、DD residuals不足、filter失败或validation把`stat`降为`SOLQ_NONE`，仍到达epilogue：先保存全部input observations的`pt/ph` memory，再复制paired rover `ssat.snr`，最后对所有MAXSAT按low slip bit递增`ssat.slipc`。
+- 缺口：Rust只在failure paths补了`pt/ph` memory；paired-rover SNR只在成功路径复制，且`Ssat`没有`slipc`字段。前一ledger把该SNR复制描述为“成功epilogue”，这是对upstream控制流的误读。
+- 实现内容：`Ssat`新增`slipc:[u32;NFREQ]`；新增upstream-order `relpos_ssat_epilogue`（memory→paired-rover SNR→slip count）；所有temporal-update后的failure exits与成功路径统一走该epilogue。initial base/no-common早期返回仍不写memory/SNR/slipc。
+- red evidence：direct helper test先compile-red（`count_cycle_slips`/`Ssat.slipc`不存在）；集成failure-path test随后真实失败`slipc left 0/right 1`，又暴露paired-rover SNR缺失。
+- green evidence：`phase_memory_saved_when_ddres_fails_after_udbias` PASS，证明DD-residuals不足导致`SOLQ_NONE`路径仍保存unpaired phase memory、递增surviving low-slip-bit `slipc`并复制至少一个paired rover SNR；`epilogue_slipc_counts_low_slip_bit_for_every_satellite_like_upstream` PASS；`golden_rtk` 2/2 PASS。
+- boundary：upstream同一epilogue还会按`stat`写`sol.rr/qr/qv`并在非fix时清`nfix`；Rust `process_epoch`当前只返回Option position，不保留完整sol stat surface，该部分未闭合。IFLC下upstream epilogue只扫`nf=1`，Rust conventional dual-frequency lane固定两槽。`udbias`只在common satellites上清low slip bit；非common input satellite残留的low slip bit按upstream会在后续每个到达epilogue的历元重复计数，这是已复刻的upstream quirk。conventional RTK `.stat` writer仍另案。
+- 验证：完整workspace 225 suites/837 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
+
 ## postpos rover/base keyword session continuation closure（12-26落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos`在每个time unit内由`execses_b`/`execses_r`按literal-space-separated rover/base id lists逐session执行；一个session无法运行返回error但后续sessions仍执行，最终由`sesstat`保留error。upstream `t_postpos_status`对每个error case也要求最终output中仍有good-session solutions。
 - 缺口：Rust `postpos`没有rover/base keyword session loop，把`"XXXX 0759"`整体交给path replacement；missing first rover/base后直接停止，未执行后续valid session，因此error case output为空。
@@ -38,9 +47,9 @@
 - 验证：完整workspace 225 suites/833 passed/0 failed/43 ignored；workspace all-target clippy rc0、cargo fmt --check rc0、git diff --check rc0。
 
 ## RTK `ssat.snr` storage/reset/epilogue closure（12-26落地）
-- upstream 语义/基线：`develop @ b9bf8206` `relpos`历元入口只清空`ssat.snr[1..]`而保留`snr[0]`；成功走到epilogue时，仅为paired rover satellites写入upstream uint16 `0.001dBHz` storage units。
+- upstream 语义/基线：`develop @ b9bf8206` `relpos`历元入口只清空`ssat.snr[1..]`而保留`snr[0]`；进入temporal-update后的unconditional epilogue时，仅为paired rover satellites写入upstream uint16 `0.001dBHz` storage units（本句由后续slice修正）。
 - 缺口：Rust `Ssat`没有`snr`字段，既不能复现reset quirk，也不能为RTK `.stat`/状态输出保留upstream rover SNR。
-- 实现内容：`Ssat`新增`snr:[u16;NFREQ]`；历元入口按upstream清`snr[1..]`；成功epilogue对paired rover satellites用既有upstream-shaped `obs_snr_units`写入两槽SNR。
+- 实现内容：`Ssat`新增`snr:[u16;NFREQ]`；历元入口按upstream清`snr[1..]`；当时实现只在成功路径对paired rover satellites写入两槽SNR；后续slice已修正为upstream unconditional epilogue。
 - red evidence：120历元golden先新增paired rover `ssat.snr==obs_snr_units`断言，编译红为`Ssat`无`snr`字段。
 - green evidence：`cargo test -p mrtk-rtk --test golden_rtk` 2/2 PASS；新增断言覆盖paired rover两槽精确units与`snr[1]`清零。注：当时把standalone `relpos`的`snr[0]`保留quirk当成完整`pntpos→relpos`链行为；该解释已由下一slice修正，完整链中consumed SPP seed会清`snr[0]`。
 - boundary：本slice只闭合conventional RTK engine state storage；RTK `.stat` consumer/output lane与multi-frequency `nf`布局仍另案。upstream `NFREQ=5`下会清`snr[1..=4]`，当前Rust conventional RTK固定dual-frequency所以只能覆盖两槽。

@@ -254,12 +254,15 @@ pub struct Ssat {
     pub half: [bool; NFREQ],
     pub lock: [i32; NFREQ],
     pub outc: [u32; NFREQ],
+    /// cycle-slip count — fidelity: ssat_t.slipc, incremented in the relpos
+    /// epilogue whenever the low slip bit is set.
+    pub slipc: [u32; NFREQ],
     pub rejc: [u8; NFREQ],
     pub fix: [u8; NFREQ],
     pub vsat: [u8; NFREQ],
     /// rover signal strength in upstream uint16 0.001 dBHz storage units.
-    /// fidelity: ssat_t.snr, written only for paired rover satellites in the
-    /// successful relpos epilogue.
+    /// fidelity: ssat_t.snr, written for paired rover satellites in the
+    /// unconditional relpos epilogue reached after temporal update.
     pub snr: [u16; NFREQ],
     /// latest DD pseudorange residuals in meters — fidelity: ssat_t.resp.
     pub resp: [f64; NFREQ],
@@ -1782,6 +1785,39 @@ fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
     }
 }
 
+/// fidelity: relpos epilogue slip-counter update. Upstream scans
+/// every satellite, not only the currently paired set, and increments when the
+/// low slip bit survived udbias/detector processing for this epoch.
+fn count_cycle_slips(rtk: &mut Rtk) {
+    for ssat in rtk.ssat.iter_mut() {
+        for f in 0..NFREQ {
+            if ssat.slip[f] & 1 != 0 {
+                ssat.slipc[f] += 1;
+            }
+        }
+    }
+}
+
+/// Unconditional ssat epilogue reached after relpos temporal update, even when
+/// the measurement iteration later degrades stat to SOLQ_NONE. fidelity order:
+/// phase memory, paired-rover SNR, then slip counters.
+fn relpos_ssat_epilogue(
+    rtk: &mut Rtk,
+    input_rover: &[&Obs],
+    input_base: &[&Obs],
+    rover: &[&Obs],
+    sat: &[i32],
+    iu: &[usize],
+) {
+    save_phase_memory(rtk, input_rover, input_base);
+    for i in 0..sat.len() {
+        for f in 0..NFREQ {
+            rtk.ssat[sat[i] as usize - 1].snr[f] = obs_snr_units(rover[iu[i]], f as i32) as u16;
+        }
+    }
+    count_cycle_slips(rtk);
+}
+
 /// per-epoch RTK processing. fidelity: rtkpos core chain for the current
 /// GPS/QZSS dual-frequency kinematic lane.
 /// rover/base: epoch observations; seed: the mandatory SPP position/velocity
@@ -2064,7 +2100,7 @@ pub fn process_epoch(
             rtk.opt.elmin,
             rtk.pcv_rover.as_ref(),
         ) {
-            save_phase_memory(rtk, input_rover, input_base);
+            relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
             return None;
         }
         for i in 0..nu * NFREQ * 2 {
@@ -2101,7 +2137,7 @@ pub fn process_epoch(
         ok = true;
     }
     if !ok {
-        save_phase_memory(rtk, input_rover, input_base);
+        relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
     }
     // postfit validation residuals at final xp
@@ -2127,7 +2163,7 @@ pub fn process_epoch(
         rtk.opt.elmin,
         rtk.pcv_rover.as_ref(),
     ) {
-        save_phase_memory(rtk, input_rover, input_base);
+        relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
     }
     for i in 0..nu * NFREQ * 2 {
@@ -2147,7 +2183,7 @@ pub fn process_epoch(
         rtk, rover, base, dte2, &xp, &pp, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
     );
     if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
-        save_phase_memory(rtk, input_rover, input_base);
+        relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
     }
     rtk.x.copy_from_slice(&xp);
@@ -2410,14 +2446,7 @@ pub fn process_epoch(
         cov[1 + 2 * ld] as f32 as f64,
         cov[2] as f32 as f64,
     ];
-    // fidelity: successful relpos epilogue copies rover SNR for paired
-    // satellites only, in upstream uint16 storage units.
-    for i in 0..ns {
-        for f in 0..NFREQ {
-            rtk.ssat[sat[i] as usize - 1].snr[f] = obs_snr_units(rover[iu[i]], f as i32) as u16;
-        }
-    }
-    save_phase_memory(rtk, input_rover, input_base);
+    relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
     rtk.sol_ns = ns;
     rtk.sol_age = rover[0].time.timediff(&base[0].time);
     Some((rr, fixed))
@@ -2433,8 +2462,9 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        detslp_code, detslp_dop, detslp_gf, ib, process_epoch, save_phase_memory, udbias,
-        upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat, NFREQ,
+        count_cycle_slips, detslp_code, detslp_dop, detslp_gf, ib, process_epoch,
+        save_phase_memory, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, RtkSppSeed,
+        RtkSppSeedSat, NFREQ,
     };
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
@@ -2736,6 +2766,20 @@ mod tests {
             yb[1], 0.0,
             "the rover-only mask must not mask the base receiver side"
         );
+    }
+
+    #[test]
+    fn epilogue_slipc_counts_low_slip_bit_for_every_satellite_like_upstream() {
+        let mut rtk = Rtk::new([0.0; 3], RtkOptions::default());
+        rtk.ssat[0].slip[0] = 1;
+        rtk.ssat[0].slip[1] = 2;
+        rtk.ssat[1].slip[0] = 3;
+        count_cycle_slips(&mut rtk);
+        assert_eq!(rtk.ssat[0].slipc, [1, 0]);
+        assert_eq!(rtk.ssat[1].slipc, [1, 0]);
+        count_cycle_slips(&mut rtk);
+        assert_eq!(rtk.ssat[0].slipc, [2, 0]);
+        assert_eq!(rtk.ssat[1].slipc, [2, 0]);
     }
 
     #[test]

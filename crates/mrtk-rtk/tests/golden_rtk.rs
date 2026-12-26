@@ -309,6 +309,7 @@ fn phase_memory_saved_when_ddres_fails_after_udbias() {
     let mut bv_input = bv.clone();
     bv_input.push(&unsupported);
     let mut rtk = Rtk::new(rb, ropt);
+    rtk.ssat[unsupported.sat as usize - 1].slip[0] = 1;
     assert!(
         process_epoch(
             &mut rtk,
@@ -334,4 +335,24 @@ fn phase_memory_saved_when_ddres_fails_after_udbias() {
         unsupported.l[0],
         "the epoch-end update covers input observations outside the current positioning lane"
     );
+    assert_eq!(
+        rtk.ssat[unsupported.sat as usize - 1].slipc[0],
+        1,
+        "upstream counts the surviving low slip bit in the same unconditional epilogue"
+    );
+    let copied: Vec<_> = rv
+        .iter()
+        .filter(|o| rtk.ssat[o.sat as usize - 1].snr[0] != 0)
+        .copied()
+        .collect();
+    assert!(
+        !copied.is_empty(),
+        "upstream copies paired rover SNR in the epilogue even after stat becomes SOLQ_NONE"
+    );
+    for paired in copied {
+        assert_eq!(
+            rtk.ssat[paired.sat as usize - 1].snr[0],
+            obs_snr_units(paired, 0) as u16
+        );
+    }
 }
