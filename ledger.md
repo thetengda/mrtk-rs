@@ -8666,3 +8666,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：synthetic RINEX width oracle unit PASS（含slot/P/L/D/SNR/code assertions）；`iflc_pair_fallback_uses_only_primary_slots`红后转绿（slot5拒绝、slot4可fallback）；此前暴露的`real_epoch_sis_adjustment_shifts_corrections_by_currsis`在helper修正后PASS；workspace 221 suites/807 passed/0 failed/42 ignored。
 - 记录在案边界：本slice闭合RINEX3 observation row storage width、primary/extended assignment与IFLC fallback scan边界；不声称所有engine consumer已经完成upstream `mrtk_sigplan_resolve`/high-band语义审计。RINEX phase-shift options、RINEX2 dynamic collision/extended assignment、RINEX raw LLI逐协议semantic审计仍未闭合。`ssat`/engine内部状态宽度和exact upstream contiguous layout是独立结构残余。
 - 终验：workspace 221 suites/807 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RINEX phase-shift option and upstream measurement quirks
+
+- red evidence：b9bf upstream C harness调用`readrnx(...,opt="-GL1C=0.25")`。simple oracle显示shift在type dispatch前直接加到`str2num`结果：C1C pseudorange 20000000→20000000.250、L1C phase 100001→100001.250、D1C Doppler -102→-101.750、S1C SNR 40.03→40.280。blank-phase oracle显示upstream不保护空字段：blank经`str2num=0`后存成L=0.250。Rust新增regression先红，所有值仍未平移。
+- 实现：RINEX3 header analysis现在按upstream `-xLnn=shift`扫描每个系统的相位shift option，并按header type的两位code suffix记录shift；reader在blank检测和C/L/D/S dispatch前加到原始字段。`-GL1C=0.25`同时仍参与既有priority override，collision oracle中其他L1 codes被拒绝后extended slots压缩为C2L/C2C/C5X。
+- green evidence：`phase_shift_option_matches_upstream_measurement_quirks`红后转绿；collision+shift composite oracle assertions PASS；`cargo test -p mrtk-io` 68 passed/0 failed/4 ignored；workspace check rc0。
+- 记录在案边界：闭合的是RINEX3 reader的`-xLnn=shift`消费及upstream非phase字段/blank-field quirk。RINEX2 dynamic collision/extended assignment仍独立未闭合。`scanf %lf`的hex/nan payload等病态浮点词法未逐字复刻，普通十进制/科学计数法前缀语义已覆盖；upstream shift quirk本身是记录在案的疑似上游设计瑕疵而非Rust额外宽松化。
+- 终验：workspace 221 suites/808 passed/0 failed/42 ignored；all-target clippy rc0；fmt rc0；diff-check rc0。

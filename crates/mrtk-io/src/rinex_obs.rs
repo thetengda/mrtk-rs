@@ -120,7 +120,7 @@ struct Header {
     /// per system: ordered obs type labels ("C1C",...) plus each type's assigned storage
     /// slot — fidelity: rinex.c set_index pos[], -1 when the type loses the priority
     /// competition for its band slot or maps outside NFREQ
-    obs_types: Vec<(NavSys, Vec<String>, Vec<i32>)>,
+    obs_types: Vec<(NavSys, Vec<String>, Vec<i32>, Vec<f64>)>,
 }
 
 /// navsys -> upstream system bits for the sigplan tables
@@ -141,14 +141,14 @@ fn sys_bits(sys: NavSys) -> u32 {
 /// code2freq_idx under the default plan and its priority from getcodepri. Each
 /// primary slot keeps the highest-priority type and all types sharing its code;
 /// distinct losing codes then spill into the extended slots in header order.
-/// upstream phase-shift options are not part of this port (no -xLnn=shift
-/// config path exists yet).
+/// Phase-shift options follow the upstream `-xLnn=shift` parse; the shift is
+/// stored per header type and applied by the observation-data reader.
 fn assign_slots(
     sys: NavSys,
     types: &[String],
     opt: &str,
     plan: Option<&crate::sigplan::SigPlan>,
-) -> Vec<i32> {
+) -> (Vec<i32>, Vec<f64>) {
     use crate::sigplan::{code2freq_idx, getcodepri, obs2code};
     let bits = sys_bits(sys);
     let n = types.len();
@@ -200,7 +200,79 @@ fn assign_slots(
             }
         }
     }
-    pos
+    let mut shift = vec![0.0; n];
+    let prefix = match sys {
+        NavSys::Gps => "GL",
+        NavSys::Glo => "RL",
+        NavSys::Gal => "EL",
+        NavSys::Qzs => "JL",
+        NavSys::Sbs => "SL",
+        NavSys::Cmp => "CL",
+        NavSys::Irn => "IL",
+    };
+    for (dash, _) in opt.match_indices('-') {
+        let rest = &opt[dash + 1..];
+        let Some(rest) = rest.strip_prefix(prefix) else {
+            continue;
+        };
+        if rest.len() < 3 || !rest.as_bytes()[2..].starts_with(b"=") {
+            continue;
+        }
+        let sig = &rest.as_bytes()[..2];
+        let Some(value) = scanf_float_prefix(&rest[3..]) else {
+            continue;
+        };
+        for (i, t) in types.iter().enumerate() {
+            let tb = t.as_bytes();
+            if tb.len() >= 3 && tb[tb.len() - 2..] == *sig {
+                shift[i] = value;
+            }
+        }
+    }
+    (pos, shift)
+}
+
+/// Parse the leading `%lf`-style decimal token of an option value. upstream
+/// uses sscanf and therefore accepts a valid numeric prefix rather than
+/// requiring the remainder of the option to end at the number.
+fn scanf_float_prefix(s: &str) -> Option<f64> {
+    let s = s.trim_start();
+    let bytes = s.as_bytes();
+    let mut end = 0;
+    if matches!(bytes.first(), Some(b'+') | Some(b'-')) {
+        end = 1;
+    }
+    let mut digits = 0;
+    while bytes.get(end).is_some_and(|b| b.is_ascii_digit()) {
+        end += 1;
+        digits += 1;
+    }
+    if bytes.get(end) == Some(&b'.') {
+        end += 1;
+        while bytes.get(end).is_some_and(|b| b.is_ascii_digit()) {
+            end += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e') | Some(b'E')) {
+        let exp_start = end;
+        end += 1;
+        if matches!(bytes.get(end), Some(b'+') | Some(b'-')) {
+            end += 1;
+        }
+        let mut exp_digits = 0;
+        while bytes.get(end).is_some_and(|b| b.is_ascii_digit()) {
+            end += 1;
+            exp_digits += 1;
+        }
+        if exp_digits == 0 {
+            end = exp_start;
+        }
+    }
+    s[..end].parse().ok()
 }
 
 fn parse_header(
@@ -208,7 +280,7 @@ fn parse_header(
     opt: &str,
     plan: Option<&crate::sigplan::SigPlan>,
 ) -> Result<(Header, f64), MrtkError> {
-    let mut obs_types: Vec<(NavSys, Vec<String>, Vec<i32>)> = Vec::new();
+    let mut obs_types: Vec<(NavSys, Vec<String>, Vec<i32>, Vec<f64>)> = Vec::new();
     let mut ver = 0.0;
     while let Some(raw) = lines.next() {
         let owned = raw.to_string();
@@ -240,8 +312,8 @@ fn parse_header(
                         _ => break,
                     }
                 }
-                let pos = assign_slots(sys, &types, opt, plan);
-                obs_types.push((sys, types, pos));
+                let (pos, shift) = assign_slots(sys, &types, opt, plan);
+                obs_types.push((sys, types, pos, shift));
             }
         } else if line.contains("END OF HEADER") {
             break;
@@ -405,11 +477,18 @@ fn read_impl(
                 facility,
                 ..Default::default()
             };
-            let Some((_, types, poss)) = header.obs_types.iter().find(|(s, _, _)| *s == sys) else {
+            let Some((_, types, poss, shifts)) =
+                header.obs_types.iter().find(|(s, _, _, _)| *s == sys)
+            else {
                 continue;
             };
             for (i, tlabel) in types.iter().enumerate() {
-                let (val, lli, ss) = parse_field3(ol, i);
+                let (raw_val, lli, ss) = parse_field3(ol, i);
+                // fidelity: upstream adds ind->shift[i] immediately after str2num,
+                // before blank detection and before dispatching C/L/D/S. This makes
+                // the nominal phase shift affect every measurement kind sharing the
+                // code suffix, and even turns a blank field into +shift.
+                let val = raw_val + shifts.get(i).copied().unwrap_or(0.0);
                 if val == 0.0 {
                     // fidelity #504: a blank phase may still carry the slip — keep
                     // LLI_SLIP so the slip cache moves it to the next valid phase
@@ -583,6 +662,54 @@ mod tests {
         assert_eq!(obs[0].snr[5], 40.070);
         assert_eq!(obs[0].snr[9], 40.310);
         assert_eq!(obs[0].d[9], -130.0f32 as f64);
+
+        /* upstream with `-GL1C=0.25`: the priority option rejects the other L1
+        codes before extended assignment, so spill compression starts at C2L;
+        the shift itself is added to every C/L/D/S measurement sharing 1C. */
+        let shifted = read_rinex_obs_opt(&file, "-GL1C=0.25", None, None).unwrap();
+        assert_eq!(shifted[0].p[0], 20_000_000.25);
+        assert_eq!(shifted[0].l[0], 100_001.25);
+        assert_eq!(shifted[0].d[0], -101.75f32 as f64);
+        assert_eq!(shifted[0].snr[0], 40.280);
+        assert_eq!(shifted[0].code[5], packed("2L"));
+        assert_eq!(shifted[0].p[5], 20_000_016.0);
+        assert_eq!(shifted[0].code[6], packed("2C"));
+        assert_eq!(shifted[0].p[6], 20_000_020.0);
+        assert_eq!(shifted[0].code[7], packed("5X"));
+        assert_eq!(shifted[0].p[7], 20_000_028.0);
+        assert_eq!(shifted[0].code[8], 0);
+        assert_eq!(shifted[0].code[9], 0);
+    }
+
+    #[test]
+    fn phase_shift_option_matches_upstream_measurement_quirks() {
+        /* upstream b9bf readrnx oracle with opt `-GL1C=0.25`: the shift is added
+        before type dispatch, so C/L/D/S fields sharing code suffix 1C all move by
+        +0.25. A blank phase is not protected either: str2num yields 0 and the
+        stored phase becomes +0.25. This is an upstream quirk, not a Rust design
+        choice. */
+        let header = concat!(
+            "     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE\n",
+            "G    4 C1C L1C D1C S1C                                      SYS / # / OBS TYPES\n",
+            "                                                            END OF HEADER\n",
+            "> 2024 01 02 00 00  0.0000000  0  1\n",
+        );
+        let full = format!(
+            "{}G01{:14.3}  {:14.3}  {:14.3}  {:14.3}  \n",
+            header, 20_000_000.0, 100_001.0, -102.0, 40.03
+        );
+        let obs = read_rinex_obs_opt(&full, "-GL1C=0.25", None, None).unwrap();
+        assert_eq!(obs[0].p[0], 20_000_000.25);
+        assert_eq!(obs[0].l[0], 100_001.25);
+        assert_eq!(obs[0].d[0], (-101.75f32) as f64);
+        assert_eq!(obs[0].snr[0], 40.280);
+
+        let blank = format!(
+            "{}G01{:14.3}  {:16}{:14.3}  {:14.3}  \n",
+            header, 20_000_000.0, "", -102.0, 40.03
+        );
+        let obs = read_rinex_obs_opt(&blank, "-GL1C=0.25", None, None).unwrap();
+        assert_eq!(obs[0].l[0], 0.25, "upstream blank-plus-shift quirk");
     }
 
     #[test]
