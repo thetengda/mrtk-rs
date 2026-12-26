@@ -1667,103 +1667,122 @@ fn procpos_ppp(
         let mut used: Vec<&mrtk_io::rinex_obs::Obs> = Vec::new();
         let mut sat_pco_rows = Vec::new();
         for o in &cands {
-            if pop.sateph == 0 {
+            /* fidelity: pppos passes every input observation through udstate;
+            a satellite whose position/clock evaluation fails is excluded in
+            ppp_res by invalid geometry/svh, not removed from the observation
+            array. Keeping the row here preserves upstream LLI/GF/MW slip and
+            outage memory for satellites that become usable later. */
+            let computed = if pop.sateph == 0 {
                 // fidelity: satposs EPHOPT_BRDC — no precise product is required
                 // for PPP when the ephemeris option explicitly selects broadcast.
                 let pos = mrtk_models::ssrpos::satposs_brdc(o.time, o.time, o.sat, &o.p, nav);
-                if !pos.ok {
-                    continue;
+                if pos.ok {
+                    Some((
+                        [pos.rs[0], pos.rs[1], pos.rs[2]],
+                        pos.dts[0],
+                        pos.var,
+                        [pos.rs[3], pos.rs[4], pos.rs[5]],
+                        [[0.0; 3]; mrtk_io::sigplan::NFREQPCV],
+                    ))
+                } else {
+                    None
                 }
-                rs.push([pos.rs[0], pos.rs[1], pos.rs[2]]);
-                dts.push(pos.dts[0]);
-                var_rs.push(pos.var);
-                vels.push([pos.rs[3], pos.rs[4], pos.rs[5]]);
-                sat_pco_rows.push([[0.0; 3]; mrtk_io::sigplan::NFREQPCV]);
-                used.push(*o);
-                continue;
-            }
-            let Some(pe) = peps.get(&o.sat) else { continue };
-            let pr = if o.p[0] != 0.0 { o.p[0] } else { o.p[1] };
-            if pr == 0.0 {
-                continue;
-            }
-            let mut t_tx = o.time.timeadd(-pr / CLIGHT);
-            // broadcast clock as the first correction iteration — fidelity: pppseries
-            // fidelity: upstream ephclk/selgeph select by teph (the OBSERVATION epoch),
-            // not t_tx — the 0.1s difference decides boundary cases at the MAXDTOE gate
-            let bdt = if let Some(eph) = nav.eph_for(o.sat, o.time) {
-                let Some(b) = mrtk_nav::ephclk::ephclk_with(t_tx, eph) else {
-                    continue;
-                };
-                b
-            } else if let Some(g) = nav.geph_for(o.sat, o.time) {
-                let mut t = t_tx.timediff(&g.toe);
-                for _ in 0..2 {
-                    t = t_tx.timediff(&g.toe) - (-g.taun + g.gamn * t);
-                }
-                -g.taun + g.gamn * t
             } else {
-                continue;
-            };
-            t_tx = t_tx.timeadd(-bdt);
-            let empty_clk: Vec<Peph> = Vec::new();
-            let pc = if inputs.clk.is_empty() {
-                None
-            } else {
-                Some(
-                    pclks
-                        .get(&o.sat)
-                        .map_or(empty_clk.as_slice(), std::vec::Vec::as_slice),
-                )
-            };
-            let (sys, _) = satno2sysprn(o.sat).unwrap_or((NavSys::Gps, 0));
-            let default_pcv;
-            let pcv = if let Some(found) = inputs
-                .satpcv
-                .get(o.sat as usize - 1)
-                .and_then(|v| v.as_ref())
-            {
-                found
-            } else {
-                default_pcv = mrtk_models::antenna::Pcv::default();
-                &default_pcv
-            };
-            let Some((rs6, dts2, var)) = mrtk_models::satant::peph2pos_apc(
-                t_tx,
-                pe,
-                pc,
-                navsys_bits(sys, o.sat),
-                pcv,
-                Some(&pop.sigplan),
-            ) else {
-                continue;
-            };
-            let mut pco = [[0.0; 3]; mrtk_io::sigplan::NFREQPCV];
-            if use_sat_pco {
-                if let Some((com6, ..)) = mrtk_nav::peph::peph2pos(t_tx, pe, pc) {
-                    let rs_apc = [rs6[0], rs6[1], rs6[2]];
-                    let xyz_com = [com6[0], com6[1], com6[2]];
-                    let codes: Vec<u8> = o.code.iter().map(|code| unpack_obscode(*code)).collect();
-                    mrtk_models::satant::satantpco(
+                (|| {
+                    let pe = peps.get(&o.sat)?;
+                    let pr = if o.p[0] != 0.0 { o.p[0] } else { o.p[1] };
+                    if pr == 0.0 {
+                        return None;
+                    }
+                    let mut t_tx = o.time.timeadd(-pr / CLIGHT);
+                    // broadcast clock as the first correction iteration — fidelity: pppseries
+                    // fidelity: upstream ephclk/selgeph select by teph (the OBSERVATION epoch),
+                    // not t_tx — the 0.1s difference decides boundary cases at the MAXDTOE gate
+                    let bdt = if let Some(eph) = nav.eph_for(o.sat, o.time) {
+                        mrtk_nav::ephclk::ephclk_with(t_tx, eph)?
+                    } else {
+                        let g = nav.geph_for(o.sat, o.time)?;
+                        let mut t = t_tx.timediff(&g.toe);
+                        for _ in 0..2 {
+                            t = t_tx.timediff(&g.toe) - (-g.taun + g.gamn * t);
+                        }
+                        -g.taun + g.gamn * t
+                    };
+                    t_tx = t_tx.timeadd(-bdt);
+                    let empty_clk: Vec<Peph> = Vec::new();
+                    let pc = if inputs.clk.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            pclks
+                                .get(&o.sat)
+                                .map_or(empty_clk.as_slice(), std::vec::Vec::as_slice),
+                        )
+                    };
+                    let (sys, _) = satno2sysprn(o.sat).unwrap_or((NavSys::Gps, 0));
+                    let default_pcv;
+                    let pcv = if let Some(found) = inputs
+                        .satpcv
+                        .get(o.sat as usize - 1)
+                        .and_then(|v| v.as_ref())
+                    {
+                        found
+                    } else {
+                        default_pcv = mrtk_models::antenna::Pcv::default();
+                        &default_pcv
+                    };
+                    let (rs6, dts2, var) = mrtk_models::satant::peph2pos_apc(
                         t_tx,
-                        &rs_apc,
-                        &xyz_com,
+                        pe,
+                        pc,
                         navsys_bits(sys, o.sat),
                         pcv,
-                        pcv.sat == o.sat,
-                        &codes,
-                        &o.p,
-                        &o.l,
                         Some(&pop.sigplan),
-                        &mut pco,
-                    );
-                }
+                    )?;
+                    let mut pco = [[0.0; 3]; mrtk_io::sigplan::NFREQPCV];
+                    if use_sat_pco {
+                        if let Some((com6, ..)) = mrtk_nav::peph::peph2pos(t_tx, pe, pc) {
+                            let rs_apc = [rs6[0], rs6[1], rs6[2]];
+                            let xyz_com = [com6[0], com6[1], com6[2]];
+                            let codes: Vec<u8> =
+                                o.code.iter().map(|code| unpack_obscode(*code)).collect();
+                            mrtk_models::satant::satantpco(
+                                t_tx,
+                                &rs_apc,
+                                &xyz_com,
+                                navsys_bits(sys, o.sat),
+                                pcv,
+                                pcv.sat == o.sat,
+                                &codes,
+                                &o.p,
+                                &o.l,
+                                Some(&pop.sigplan),
+                                &mut pco,
+                            );
+                        }
+                    }
+                    Some((
+                        [rs6[0], rs6[1], rs6[2]],
+                        dts2[0],
+                        var,
+                        [rs6[3], rs6[4], rs6[5]],
+                        pco,
+                    ))
+                })()
+            };
+            if let Some((r, dt, var, vel, pco)) = computed {
+                rs.push(r);
+                dts.push(dt);
+                var_rs.push(var);
+                vels.push(vel);
+                sat_pco_rows.push(pco);
+            } else {
+                rs.push([0.0; 3]);
+                dts.push(0.0);
+                var_rs.push(0.0);
+                vels.push([0.0; 3]);
+                sat_pco_rows.push([[0.0; 3]; mrtk_io::sigplan::NFREQPCV]);
             }
-            rs.push([rs6[0], rs6[1], rs6[2]]);
-            dts.push(dts2[0]);
-            var_rs.push(var);
-            vels.push([rs6[3], rs6[4], rs6[5]]);
-            sat_pco_rows.push(pco);
             used.push(*o);
         }
         if used.len() < 4 {
@@ -1805,7 +1824,7 @@ fn procpos_ppp(
                 dts: dts[i],
                 ddts: 0.0,
                 var: var_rs[i],
-                ok: true,
+                ok: rs[i] != [0.0; 3],
             });
         }
         let mut xseed = [

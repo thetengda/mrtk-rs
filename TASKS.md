@@ -33,7 +33,7 @@
 1. **realtime correction-input scheduling boundary**：rt_clas/rtcm3/sf1gap 有方向不一致的 one-epoch arrival-phase 证据；不能声称 scheduler parity。wall-clock race 与 systematic offset 尚未完全分离。
 2. **HAS/PVS position-parity 残余**：keys/sat_usage 已有 PASS 车道，但 tail300 mean3d 约 0.137 m 的记录仍不是显示级/逐位 parity；wall-clock correction-vintage 是主嫌疑。
 3. **legacy PPP-RTK 深水**：sf 单频 17.8 m、f9p 垂直约 +25 cm、l1cl5 稳态约 0.108、binex/rinex 双链互差。彼此独立，不要用“收敛深度已决胜”笼统覆盖。
-4. **`.stat`/output management 精确面**：postpos/CLI `-y` PPP `.pos.stat` state output已接入并有IGS IFLC gal/glo upstream oracle；PPP dynamics `$VELACC`、SPP/RTK-mode `rtkoutstat`、`SOLF_STAT`、statlevel>1 `$SAT` full-oracle与残余末位差仍未闭合。
+4. **`.stat`/output management 精确面**：postpos/CLI `-y` PPP `.pos.stat` state output已接入并有IGS IFLC gal/glo level1/level2 upstream oracle；PPP dynamics `$VELACC`、SPP/RTK-mode `rtkoutstat`、`SOLF_STAT`、低高度backward `slipc`计数偏差与残余末位差仍未闭合。
 
 ## 队列（价值序）
 
