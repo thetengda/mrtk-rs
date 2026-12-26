@@ -309,6 +309,10 @@ pub struct Inputs {
     pub satpcv: Vec<Option<mrtk_models::antenna::Pcv>>,
     /// rover receiver antenna PCV selected from file-rcvantp at the processing epoch
     pub rcv_pcv: Option<mrtk_models::antenna::Pcv>,
+    /// time-keyword-expanded input patterns for this processing unit. fidelity:
+    /// upstream postpos passes these reppaths results as `ifile` to outheader;
+    /// shell wildcards remain unexpanded here exactly as upstream.
+    pub input_files: Vec<String>,
 }
 
 fn pack_obscode(code: u8) -> u16 {
@@ -475,6 +479,7 @@ fn read_inputs_span(
     let mut nobs_files = 0;
     let mut rcv = 1u8;
     let mut l6e_file: Option<String> = None;
+    let mut input_files = Vec::new();
     let erp = None;
     for f in infile {
         let lower_pattern = f.to_ascii_lowercase();
@@ -489,6 +494,7 @@ fn read_inputs_span(
         } else {
             vec![reppath_time(f, ts, rov, base).0]
         };
+        input_files.extend(paths.iter().cloned());
         let mut expanded = Vec::new();
         for path in &paths {
             expanded.extend(mrtk_io::ionex::expand_path(path));
@@ -639,6 +645,7 @@ fn read_inputs_span(
         erp,
         satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
         rcv_pcv: None,
+        input_files,
     })
 }
 
@@ -2189,7 +2196,8 @@ pub fn postpos_with_solopt(
         };
         let mut unit_header = String::new();
         if write_unit_header {
-            unit_header = postheader(infile, &unit_header_obs, unit_ref_pos);
+            let unit_infile: Vec<&str> = inputs.input_files.iter().map(String::as_str).collect();
+            unit_header = postheader(&unit_infile, &unit_header_obs, unit_ref_pos);
             unit_header.push_str(&solhead());
         }
         unit_outputs.push((unit_out_path, write_unit_header, unit_header, unit_out_sols));
@@ -2413,6 +2421,7 @@ mod tests {
             erp: None,
             satpcv: Vec::new(),
             rcv_pcv: None,
+            input_files: Vec::new(),
         }
     }
 

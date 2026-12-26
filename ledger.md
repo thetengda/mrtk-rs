@@ -1,5 +1,14 @@
 # mrtk-rs execution ledger
 
+## postpos header逐unit input-file expanded list（12-25——task244落地）
+- upstream 语义/基线：`develop @ b9bf8206` `postpos`在单位循环内对每个输入pattern执行`reppaths`，把得到的`ifile`数组传给`execses/outheader`；因此`sol` header的`inp file`行是该unit time-keyword-expanded输入路径，包括不存在但属于session枚举的文件；shell wildcard仍保持字面pattern，不展开成具体文件。
+- 缺口：Rust output header直接打印调用方原始`infile`字符串，time-keyed input暴露`%Y`等未展开pattern，也不列出跨session枚举出的缺失input path。
+- 实现内容：`Inputs`记录`read_inputs_span`内部与upstream同形的reppath/reppaths输入pattern列表（glob展开前），unit header改用该列表；`sol.rs`过期注释同步修正。
+- 证据：直接upstream C oracle在只有`2005040201.05o`存在、pattern`%Y%m%d%h.05o`、session跨00-01h时，header依次打印`2005040200.05o`、`2005040201.05o`和nav路径。TDD红证据：Rust缺第一条且保留未展开pattern；现`postpos_input_time_keywords_expand_across_session_span`断言两条expanded path且无`%Y`。
+- 边界：RTCM3/L6 direct-input复制分支与完整`index[]`输入类型映射仍未建模；wildcard header保持pattern是upstream语义而非缺口。
+- 验证：`cargo test -p mrtk-post` PASS；workspace all-target clippy `-D warnings` PASS；fmt/diff check PASS。
+
+
 ## postpos首unit无数据仍执行后续unit（12-25——task243落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos`逐unit调用`execses_b`并用`sesstat`聚合错误；一个unit在`readobsnav`失败（包括文件存在但ts/te/ti筛选后无observation）只把累计状态置负，不终止后续unit。无时间关键字的输出路径在i>0后清除`flag`；因此首unit失败时，后续成功unit仍以append模式写rows，但不写header。
 - 缺口：Rust在unit循环前预先读取首unit输入，首unit失败会立即返回；同时输入文件存在但窗口内无observation时被误当作成功unit并写header。

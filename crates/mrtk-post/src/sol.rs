@@ -38,8 +38,8 @@ fn sqvar(x: f64) -> f64 {
 }
 
 /// postpos file preamble — fidelity: outheader default SOLF_LLH/TIMES_GPST
-/// branch. Input paths are the caller's original strings, not keyword-expanded
-/// filesystem paths.
+/// branch. Input paths are the processing unit's reppath-expanded patterns,
+/// matching upstream outheader's `ifile` list; shell wildcards remain literal.
 pub fn postheader(
     infile: &[&str],
     obs: &[mrtk_io::rinex_obs::Obs],

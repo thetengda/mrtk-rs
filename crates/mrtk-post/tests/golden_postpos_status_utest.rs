@@ -598,6 +598,19 @@ fn postpos_input_time_keywords_expand_across_session_span() {
     );
     assert_eq!(stat, 0);
     assert!(count_sol(&out) > 0);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(
+        text.contains(&format!("% inp file  : {}/2005040200.05o\n", dir.display())),
+        "upstream headers enumerate the first expanded input path even when missing"
+    );
+    assert!(
+        text.contains(&format!("% inp file  : {}/2005040201.05o\n", dir.display())),
+        "upstream headers enumerate the second expanded input path"
+    );
+    assert!(
+        !text.contains("% inp file  : %Y"),
+        "the header must not expose the unexpanded time-keyword pattern"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
