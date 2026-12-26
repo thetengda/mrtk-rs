@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTCM2/3 file-input wrappers（12-25——task223落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rtcm2f/input_rtcm3f`逐字节泵输入，任一nonzero decode event立即返回；每4096 bytes无event返回0；EOF返回-2。
+- 缺口：Rust只暴露byte输入`input_rtcm2/input_rtcm3`，没有upstream file-input parity surface。
+- 实现内容：补齐`input_rtcm2f/input_rtcm3f` generic-reader wrappers，保持upstream byte pump/event/4096/EOF语义。
+- 证据：TDD红证据为compile error E0432（两个wrapper不存在）；绿后RTCM3 type1041 oracle frame第一call返回ret2、EOF返回-2，4095 filler+frame跨4096边界第一call返回0/第二call ret2，RTCM2 filler验证4096/EOF surface。
+- 边界：RTCM2正向message decode此前仍无完整positive oracle，这里只闭合file wrapper pump/EOF surface；Rust `Read`错误统一按EOF/-2处理，未区分非EOF I/O错误（upstream `fgetc`接口也无错误分类）。SSR correction族、type1029、rtcm2 positive-depth仍缺。
+- 验证：`cargo test -p mrtk-rtcm` PASS（含3个file-input regression）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## RTCM3 type1041 NavIC星历（12-25——task222落地）
 - upstream 语义/基线：`develop @ b9bf8206` `decode_type1041`解码NavIC/IRNSS LNAV星历，按当前接收时间展开GPS week，半周跨界调整，`iode==iodc`且未变时抑制ret2。
 - 缺口：Rust RTCM3 dispatch此前没有type1041，NavIC RTCM星历帧被静默丢弃。

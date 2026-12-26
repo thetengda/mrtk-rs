@@ -147,6 +147,22 @@ pub fn input_rtcm3(rtcm: &mut Rtcm, data: u8) -> i32 {
     decode_rtcm3(rtcm)
 }
 
+/// fidelity: input_rtcm3f — byte-pump file input returning the first nonzero
+/// event, 0 after each 4096-byte batch, and -2 at EOF
+pub fn input_rtcm3f<R: std::io::Read>(rtcm: &mut Rtcm, reader: &mut R) -> i32 {
+    for _ in 0..4096 {
+        let mut data = [0u8; 1];
+        if reader.read_exact(&mut data).is_err() {
+            return -2;
+        }
+        let ret = input_rtcm3(rtcm, data[0]);
+        if ret != 0 {
+            return ret;
+        }
+    }
+    0
+}
+
 /// fidelity: decode_rtcm3 message-type dispatch for the implemented MSM,
 /// ephemeris, legacy, and local-correction families
 fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
