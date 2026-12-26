@@ -60,6 +60,7 @@ pub fn input_rawf<R: std::io::Read>(raw: &mut sbf::Raw, format: i32, reader: &mu
         STRFMT_CRES => return cres::input_cresf(raw, reader),
         STRFMT_STQ => return stq::input_stqf(raw, reader),
         STRFMT_SEPT => return sbf::input_sbff(raw, reader),
+        STRFMT_JAVAD => return javad::input_javadf(raw, reader),
         _ => {}
     }
     // simplified: formats without a dedicated file wrapper use the byte-level

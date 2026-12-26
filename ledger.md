@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## JAVAD input_rawf frame-oriented file input（12-25——task212落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_JAVAD)`调用`input_javadf`；扫描到第4097个非sync字节返回0；decode返回0的消息也在frame boundary直接返回0；EOF或短读调用`endfile` flush完整observation buffer，空flush才返回-2。
+- 缺陷：JAVAD此前只能走byte-level fallback，4096-byte scan边界、frame-boundary零事件控制流和EOF flush语义均不一致。
+- 实现内容：新增`input_javadf`并让shared`input_rawf`对`STRFMT_JAVAD`使用它；实现EOF/短读`endfile` flush。byte-level decoder不变。
+- oracle/证据：TDD红证据：4097垃圾字节+真实`javad_nav_stream.jps`时byte fallback第一次直接泵到UO事件9；upstream语义要求扫描耗尽0，`~~`/`RD`前两个完整frame也分别返回0，第四个调用才返回UO事件9。修复后断言通过。
+- 边界：upstream可选`raw->flag`的`startfile` hook未暴露；正常初始化raw本就具有同样空`tod/obuf`状态，因此默认file-lane行为不受影响，但如果调用者手工设置`raw->flag`触发startfile，这一少见路径仍不完整。EOF flush已有实现但没有独立截断measurement oracle；JAVAD decode内容由既有full/nav/rawnav/negative oracle负责。NVS/RT17等dedicated file wrappers仍未闭合。
+- 验证：`input_rawf_javad_honors_scan_limit_and_frame_boundaries` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## SBF input_rawf frame-oriented file input（12-25——task211落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_SEPT)`调用`input_sbff`；扫描到第4097个非sync字节返回0，然后读取SBF header/length指定的完整block并decode。decode返回0的非输出block也在frame boundary直接返回0。
 - 缺陷：SBF此前只能走byte-level fallback，4096-byte scan边界和frame-boundary零事件控制流均不一致。

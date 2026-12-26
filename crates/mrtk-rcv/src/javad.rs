@@ -1561,6 +1561,62 @@ fn clearbuff(raw: &mut Raw) {
     raw.nbyte = 0;
 }
 
+/// fidelity: endfile — flush any complete buffered JAVAD measurement slots at
+/// EOF. An empty flush is upstream's -2 EOF return.
+fn endfile(raw: &mut Raw) -> i32 {
+    if flushobuf(raw) == 0 {
+        return -2;
+    }
+    raw.javad.obuf.n = 0;
+    1
+}
+
+/// fidelity: input_javadf — frame-oriented file input. EOF and short frame
+/// reads flush the observation buffer through endfile rather than simply
+/// reporting EOF; upstream's optional raw->flag startfile hook is not exposed
+/// because the normal initialized raw state already has the same empty tod/obuf
+/// state used by default.
+pub fn input_javadf<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    if raw.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return endfile(raw);
+            }
+            let mut win = [
+                raw.buff[0],
+                raw.buff[1],
+                raw.buff[2],
+                raw.buff[3],
+                raw.buff[4],
+            ];
+            let hit = sync_javad(&mut win, data[0]);
+            raw.buff[..5].copy_from_slice(&win);
+            if hit {
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    let len = decodelen(&raw.buff[2..]);
+    if len == 0 || len > MAXRAWLEN - 5 {
+        clearbuff(raw);
+        return -1;
+    }
+    raw.len = len + 5;
+    raw.nbyte = 5;
+    if reader.read_exact(&mut raw.buff[5..raw.len]).is_err() {
+        return endfile(raw);
+    }
+    let stat = decode_javad(raw);
+    clearbuff(raw);
+    stat
+}
+
 /// fidelity: input_javad — sync + hex length frame machine
 pub fn input_javad(raw: &mut Raw, data: u8) -> i32 {
     if raw.nbyte == 0 {

@@ -125,3 +125,35 @@ fn javad_navigation_matches_b9bf_oracle() {
     }
     assert_eq!(lines, oracle);
 }
+
+#[test]
+fn input_rawf_javad_honors_scan_limit_and_frame_boundaries() {
+    /* upstream input_javadf is frame-oriented. The first ~~ and RD frames in
+    the navigation stream decode to 0 at their own frame boundaries; the UO
+    frame is the first nonzero event. */
+    let valid = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/javad_nav_stream.jps"
+    ))
+    .unwrap();
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_JAVAD, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_JAVAD, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_JAVAD, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_JAVAD, &mut cur),
+        9
+    );
+}
