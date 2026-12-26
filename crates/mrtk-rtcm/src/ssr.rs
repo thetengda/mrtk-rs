@@ -262,3 +262,144 @@ pub fn decode_ssr2(rtcm: &mut Rtcm, sys: i32) -> i32 {
         10
     }
 }
+
+/// fidelity: decode_ssr4 — RTCM SSR combined orbit+clock corrections
+pub fn decode_ssr4(rtcm: &mut Rtcm, sys: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, refd, nsat)) = decode_ssr1_head(rtcm, sys) else {
+        return -1;
+    };
+    let Some((np, ni, nj, offp)) = ssr1_layout(sys) else {
+        return if sync != 0 { 0 } else { 10 };
+    };
+    for _ in 0..nsat {
+        if i + 191 + np + ni + nj > rtcm.len * 8 {
+            break;
+        }
+        let prn = getbitu(&rtcm.buff, i, np) as i32 + offp;
+        i += np;
+        let iode = getbitu(&rtcm.buff, i, ni) as i32;
+        i += ni;
+        let iodcrc = if nj != 0 {
+            let v = getbitu(&rtcm.buff, i, nj) as i32;
+            i += nj;
+            v
+        } else {
+            0
+        };
+        let mut deph = [0.0; 3];
+        let mut ddeph = [0.0; 3];
+        let mut dclk = [0.0; 3];
+        deph[0] = getbits(&rtcm.buff, i, 22) as f64 * 1E-4;
+        i += 22;
+        deph[1] = getbits(&rtcm.buff, i, 20) as f64 * 4E-4;
+        i += 20;
+        deph[2] = getbits(&rtcm.buff, i, 20) as f64 * 4E-4;
+        i += 20;
+        ddeph[0] = getbits(&rtcm.buff, i, 21) as f64 * 1E-6;
+        i += 21;
+        ddeph[1] = getbits(&rtcm.buff, i, 19) as f64 * 4E-6;
+        i += 19;
+        ddeph[2] = getbits(&rtcm.buff, i, 19) as f64 * 4E-6;
+        i += 19;
+        dclk[0] = getbits(&rtcm.buff, i, 22) as f64 * 1E-4;
+        i += 22;
+        dclk[1] = getbits(&rtcm.buff, i, 21) as f64 * 1E-6;
+        i += 21;
+        dclk[2] = getbits(&rtcm.buff, i, 27) as f64 * 2E-8;
+        i += 27;
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let ssr = &mut rtcm.ssr[(sat - 1) as usize];
+        ssr.vendor = SSR_VENDOR_RTCM;
+        ssr.t0[0] = rtcm.time;
+        ssr.t0[1] = rtcm.time;
+        ssr.udi[0] = udint;
+        ssr.udi[1] = udint;
+        ssr.iod[0] = iod;
+        ssr.iod[1] = iod;
+        ssr.iode = iode;
+        ssr.iodcrc = iodcrc;
+        ssr.refd = refd;
+        ssr.deph = deph;
+        ssr.ddeph = ddeph;
+        ssr.dclk = dclk;
+        ssr.update = 1;
+    }
+    if sync != 0 {
+        0
+    } else {
+        10
+    }
+}
+
+/// fidelity: decode_ssr5 — RTCM SSR user-range accuracy
+pub fn decode_ssr5(rtcm: &mut Rtcm, sys: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr2_head(rtcm, sys) else {
+        return -1;
+    };
+    let Some((np, offp)) = ssr2_layout(sys) else {
+        return if sync != 0 { 0 } else { 10 };
+    };
+    for _ in 0..nsat {
+        if i + 6 + np > rtcm.len * 8 {
+            break;
+        }
+        let prn = getbitu(&rtcm.buff, i, np) as i32 + offp;
+        i += np;
+        let ura = getbitu(&rtcm.buff, i, 6) as i32;
+        i += 6;
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let ssr = &mut rtcm.ssr[(sat - 1) as usize];
+        ssr.vendor = SSR_VENDOR_RTCM;
+        ssr.t0[3] = rtcm.time;
+        ssr.udi[3] = udint;
+        ssr.iod[3] = iod;
+        ssr.ura = ura;
+        ssr.update = 1;
+    }
+    if sync != 0 {
+        0
+    } else {
+        10
+    }
+}
+
+/// fidelity: decode_ssr6 — RTCM SSR high-rate clock corrections
+pub fn decode_ssr6(rtcm: &mut Rtcm, sys: i32) -> i32 {
+    let Some((mut i, sync, iod, udint, nsat)) = decode_ssr2_head(rtcm, sys) else {
+        return -1;
+    };
+    let Some((np, offp)) = ssr2_layout(sys) else {
+        return if sync != 0 { 0 } else { 10 };
+    };
+    for _ in 0..nsat {
+        if i + 22 + np > rtcm.len * 8 {
+            break;
+        }
+        let prn = getbitu(&rtcm.buff, i, np) as i32 + offp;
+        i += np;
+        let hrclk = getbits(&rtcm.buff, i, 22) as f64 * 1E-4;
+        i += 22;
+        let sat = satno_of(sys, prn);
+        if sat == 0 {
+            continue;
+        }
+        let ssr = &mut rtcm.ssr[(sat - 1) as usize];
+        ssr.vendor = SSR_VENDOR_RTCM;
+        ssr.t0[2] = rtcm.time;
+        ssr.udi[2] = udint;
+        ssr.iod[2] = iod;
+        ssr.hrclk = hrclk;
+        ssr.update = 1;
+    }
+    if sync != 0 {
+        0
+    } else {
+        10
+    }
+}

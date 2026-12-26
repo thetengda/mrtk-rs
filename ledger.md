@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RTCM SSR4/5/6 combined/URA/high-rate clock（12-25——task225落地）
+- upstream 语义/基线：`develop @ b9bf8206` `decode_ssr4/5/6`处理六系统SSR combined orbit+clock、URA、high-rate clock message types（GPS 1060-1062、GLO 1066-1068、GAL 1243-1245、QZS 1249-1251、SBAS 1255-1257、BDS 1261-1263）。
+- 缺口：task224只闭合SSR1/2，combined correction、URA和high-rate clock仍被丢弃。
+- 实现内容：复用已移植SSR header/layout/time rollover，补齐SSR4 combined orbit+clock（t0/udi/iod slots0+1）、SSR5 URA（slot3）、SSR6 high-rate clock（slot2）及全部dispatch。
+- 证据：上游C encoder→decoder oracle生成18帧；TDD红证据为type1060 ret left0/right10。初次实现曾按SSR1类推把BDS iode乘8，但独立upstream oracle显示SSR4 lane不乘8（ oracle witness iode=5），已先用测试变红再修正实现。该SSR1/SSR4不对称是upstream原文差异/疑似缺陷，按decoder原文镜像并立案。
+- 边界：SSR3 code bias与SSR7 phase bias仍未实现；SSR correction尚未接入positioning consumption。oracle为合成上游encoder流而非真实服务流。
+- 验证：`cargo test -p mrtk-rtcm` PASS（含30-frame SSR1/2/4/5/6 oracle）；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## RTCM SSR1/2 orbit+clock correction decode（12-25——task224落地）
 - upstream 语义/基线：`develop @ b9bf8206` `decode_ssr1/decode_ssr2`处理GPS 1057/1058、GLO 1063/1064、GAL 1240/1241、QZS 1246/1247、SBAS 1252/1253、BDS 1258/1259；解码结果写入`rtcm->ssr[sat-1]`，非sync末尾返回ret10。
 - 缺口：Rust RTCM之前完全没有SSR correction存储与decode dispatch，RTCM SSR orbit/clock帧被静默丢弃。

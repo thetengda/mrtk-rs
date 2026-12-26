@@ -74,3 +74,75 @@ fn rtcm_ssr_orbit_clock_match_upstream_oracle() {
         }
     }
 }
+
+#[test]
+fn rtcm_ssr_combined_ura_hrclock_match_upstream_oracle() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/rtcm_ssr456_oracle.txt"
+    ))
+    .unwrap();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('|').collect();
+        let type_: i32 = cols[0].parse().unwrap();
+        let frame = hexbytes(cols[1]);
+        let want_sat: i32 = cols[3].parse().unwrap();
+        let mut rtcm = Rtcm::default();
+        rtcm.time = Gtime::gpst(2400, 345600.0);
+        let mut ret = 0;
+        for b in frame {
+            let r = input_rtcm3(&mut rtcm, b);
+            if r != 0 {
+                ret = r;
+            }
+        }
+        assert_eq!(ret, 10, "type {type_}");
+        let ssr = &rtcm.ssr[(want_sat - 1) as usize];
+        assert_eq!(ssr.vendor, 1, "type {type_} vendor");
+        if matches!(type_, 1060 | 1066 | 1243 | 1249 | 1255 | 1261) {
+            assert_eq!(ssr.t0[0].sec, 1767830400, "type {type_} orbit epoch");
+            assert_eq!(ssr.t0[1].sec, 1767830400, "type {type_} clock epoch");
+            close(ssr.udi[0], 60.0, "ssr4 orbit udi");
+            close(ssr.udi[1], 60.0, "ssr4 clock udi");
+            assert_eq!(ssr.iod[0], 3);
+            assert_eq!(ssr.iod[1], 3);
+            assert_eq!(ssr.refd, 1);
+            close(ssr.deph[0], 0.1234, "ssr4 deph radial");
+            close(ssr.deph[1], 0.2, "ssr4 deph along");
+            close(ssr.deph[2], -0.16, "ssr4 deph cross");
+            close(ssr.ddeph[0], 0.001234, "ssr4 ddeph radial");
+            close(ssr.ddeph[1], 0.002, "ssr4 ddeph along");
+            close(ssr.ddeph[2], -0.0016, "ssr4 ddeph cross");
+            close(ssr.dclk[0], 0.1234, "ssr4 dclk c0");
+            close(ssr.dclk[1], 0.001234, "ssr4 dclk c1");
+            close(ssr.dclk[2], 0.000001, "ssr4 dclk c2");
+            match type_ {
+                1261 => {
+                    assert_eq!(
+                        ssr.iode, 5,
+                        "upstream SSR4 BDS lane does not multiply iode by 8"
+                    );
+                    assert_eq!(ssr.iodcrc, 7);
+                }
+                1255 => {
+                    assert_eq!(ssr.iode, 5);
+                    assert_eq!(ssr.iodcrc, 7);
+                }
+                _ => {
+                    assert_eq!(ssr.iode, 5);
+                    assert_eq!(ssr.iodcrc, 0);
+                }
+            }
+        } else if matches!(type_, 1061 | 1067 | 1244 | 1250 | 1256 | 1262) {
+            assert_eq!(ssr.t0[3].sec, 1767830400, "type {type_} ura epoch");
+            close(ssr.udi[3], 120.0, "ssr5 udi");
+            assert_eq!(ssr.iod[3], 6);
+            assert_eq!(ssr.ura, 17);
+        } else {
+            assert_eq!(ssr.t0[2].sec, 1767830400, "type {type_} hrclk epoch");
+            close(ssr.udi[2], 30.0, "ssr6 udi");
+            assert_eq!(ssr.iod[2], 4);
+            close(ssr.hrclk, -0.0567, "ssr6 hrclk");
+        }
+    }
+}
