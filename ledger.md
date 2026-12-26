@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## QGC shared input_raw/input_rawf与rtksvr迁移（12-25——task216落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_raw(STRFMT_QGC)`调用`input_qgc(raw,rtcm,data)`：QGC proprietary frames与embedded RTCM3 stream共享一个byte stream；`rtcm_to_raw`把完成obs epoch/time和单个更新ephemeris slot复制回raw，RTCM SSR ret10按注释丢弃。`input_qgcf`是byte-pump，但每最多4096个file bytes无事件返回0。
+- 缺陷：Rust此前只有独立`QgcInput` owner，`STRFMT_QGC`没有接入shared`input_raw`/Raw ABI，也没有file input；rtksvr在decoder层手工复制embedded RTCM obs/eph，函数内部并不具备完整upstream ABI。
+- 实现内容：shared`Raw`现在拥有`qgc` receiver state和boxed embedded`Rtcm` state；新增`input_qgc_raw/input_qgcf`并接入`input_raw/input_rawf`；`rtcm_to_raw`实现obs/time与单slot ephemeris复制。历史`QgcInput`改为薄compatibility wrapper。rtksvr QGC分支改为直接shared`input_raw`，删除并行QGC状态数组、手工mirror、独立SSR/mcssr初始化。
+- oracle/证据：TDD红证据1：NAV-TIME+PPP-B2b经shared`input_raw`无事件`[]`；修复后事件为`[14]`且`b2b_prn=60`。TDD红证据2：4096垃圾字节+QGC frames经`input_rawf`立即-2；修复后第一批返回0、第二批返回14。删除rtksvr手工mirror后，`golden_rtksvr_qgc_embedded_rtcm_obs_eph_mirror`仍通过，证明embedded RTCM obs/time/ephemeris由shared input内部复制到达raw/rtksvr导航表。
+- 边界：upstream ret5会复制完整`sta_t`；Rust shared Raw仍无完整station object，本lane只保持ret5事件surface，不实现station copy。legacy`QgcInput`仍作为薄wrapper存在以免重写所有低层测试；新shared路径已是主路径。RTCM SSR ret10继续按upstream QGC注释丢弃。raw receiver generator surfaces仍未闭合。
+- 验证：`cargo test -p mrtk-rcv` PASS（30 suites）；`cargo test -p mrtk-rtksvr` PASS；embedded RTCM copyback integration PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## rtksvr DGS caller迁移到shared Raw ABI（12-25——task215落地）
 - upstream 语义/基线：`develop @ b9bf8206`实时输入对`STRFMT_DGS`直接调用shared`input_raw/input_dgs`，frame状态、L6 tag/frame、ephemeris index与MADOCA/SSR store都位于同一个`raw/rtcm`共享通道，不存在并行DGS input owner后再手工复制。
 - 缺陷：Rust rtksvr仍保留独立`DgsInput`数组，decode后手工复制`l6tag/l6frame/ephsat`，SSR store也独立于shared Raw。

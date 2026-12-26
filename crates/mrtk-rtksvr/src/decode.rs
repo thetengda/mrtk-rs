@@ -325,7 +325,7 @@ impl RtkSvr {
                 &self.nav_eph,
                 &self.nav_geph,
                 &mut self.nav_ssr_ch,
-                &mut self.qgc[index].ssr,
+                &mut self.raw[index].ssr,
             ),
             STRFMT_L6E => Self::update_ssr_store(
                 &self.nav_eph,
@@ -355,7 +355,6 @@ impl RtkSvr {
         for i in 0..3 {
             mrtk_rcv::mcssr::init_mcssr(&mut self.raw[i].mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.ubx[i].raw.mcssr, gt);
-            mrtk_rcv::mcssr::init_mcssr(&mut self.qgc[i].mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.l6e[i].mc, gt);
         }
         self.mcssr_init = true;
@@ -894,9 +893,9 @@ impl RtkSvr {
         if self.b2b.is_none() {
             return;
         }
-        let prn = self.qgc[index].b2b_prn;
-        let msg = self.qgc[index].b2b_msg;
-        let time = self.qgc[index].b2b_time;
+        let prn = self.raw[index].b2b_prn;
+        let msg = self.raw[index].b2b_msg;
+        let time = self.raw[index].b2b_time;
         let b2b = self.b2b.as_mut().unwrap();
         if mrtk_nav::b2b::b2b_input_msg(b2b, prn, &msg, time) == 10 {
             Self::copy_service_ssr(&mut self.nav_ssr_ch, &mut b2b.ssr, time);
@@ -942,9 +941,9 @@ impl RtkSvr {
         if self.has.is_none() {
             return;
         }
-        let prn = self.qgc[index].has_prn;
-        let time = self.qgc[index].has_time;
-        let msg = mrtk_rcv::qgc::qgc_has_msg(&self.qgc[index]).map(|m| m.to_vec());
+        let prn = self.raw[index].has_prn;
+        let time = self.raw[index].has_time;
+        let msg = mrtk_rcv::qgc::qgc_has_msg(&self.raw[index]).map(|m| m.to_vec());
         let Some(msg) = msg else {
             return;
         };
@@ -1099,49 +1098,9 @@ impl RtkSvr {
                     mrtk_rcv::input_raw(&mut self.raw[index], STRFMT_DGS, data)
                 }
                 STRFMT_QGC => {
-                    let ret = mrtk_rcv::qgc::input_qgc(&mut self.qgc[index], data);
-                    /* fidelity: rtcm_to_raw — the embedded RTCM3 decoder is the
-                    decode-side store, while decoderaw/update_svr consume the
-                    receiver-raw lane. Mirror the completed observation,
-                    ephemeris and clock exactly as upstream input_qgc does. */
-                    match ret {
-                        1 => {
-                            self.raw[index].obs = self.qgc[index].rtcm.obs.clone();
-                            self.raw[index].time = self.qgc[index].rtcm.time;
-                        }
-                        2 => {
-                            let sat = self.qgc[index].rtcm.ephsat;
-                            let set = self.qgc[index].rtcm.ephset;
-                            self.raw[index].ephsat = sat;
-                            self.raw[index].ephset = set;
-                            let (sys, prn) = satsys(sat);
-                            if sys == NavSys::Glo {
-                                let idx = (prn - 1).max(0) as usize;
-                                if let (Some(&src), Some(dst)) = (
-                                    self.qgc[index].rtcm.nav_geph.get(idx),
-                                    self.raw[index].nav_geph.get_mut(idx),
-                                ) {
-                                    *dst = src;
-                                }
-                            } else if sat > 0 {
-                                let src_idx = (sat - 1) as usize + MAXSAT * set.max(0) as usize;
-                                let dst_idx = src_idx;
-                                if let (Some(&src), Some(dst)) = (
-                                    self.qgc[index].rtcm.nav_eph.get(src_idx),
-                                    self.raw[index].nav_eph.get_mut(dst_idx),
-                                ) {
-                                    *dst = src;
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                    if ret == 10 || ret == 16 {
-                        self.raw[index].l6tag = self.qgc[index].l6tag;
-                        self.raw[index].l6frame = self.qgc[index].l6frame;
-                        self.raw[index].ephsat = self.qgc[index].ephsat;
-                    }
-                    ret
+                    /* fidelity: upstream input_raw STRFMT_QGC operates directly
+                    on raw_t, including embedded RTCM3 rtcm_to_raw copies. */
+                    mrtk_rcv::input_raw(&mut self.raw[index], STRFMT_QGC, data)
                 }
                 STRFMT_L6E => mrtk_rcv::mcssr::input_qzssl6e(&mut self.l6e[index], data),
                 STRFMT_OEM4 | STRFMT_OEM3 | STRFMT_SS2 | STRFMT_CRES | STRFMT_JAVAD

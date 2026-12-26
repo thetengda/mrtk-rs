@@ -238,7 +238,7 @@ fn zero_iode_madoca_orbit_does_not_match_empty_ephemeris_slot() {
     correction.iod[1] = 2;
     correction.iode = 0;
     correction.update = 1;
-    svr.qgc[0].ssr[79] = correction;
+    svr.raw[0].ssr[79] = correction;
 
     svr.update_ssr(0);
 

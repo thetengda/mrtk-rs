@@ -125,9 +125,9 @@ fn feed(f: &Fmt, d: &[u8]) -> i32 {
             }
         }
         "qgc" => {
-            let mut inp = mrtk_rcv::qgc::QgcInput::default();
+            let mut inp = mrtk_rcv::sbf::Raw::default();
             for &b in d {
-                let r = mrtk_rcv::qgc::input_qgc(&mut inp, b);
+                let r = mrtk_rcv::qgc::input_qgc_raw(&mut inp, b);
                 if r > max {
                     max = r;
                 }

@@ -1,10 +1,11 @@
 //! fidelity: utest_qgc.c — QGC stream lanes: container validation, spec
-//! examples, NAV-TIME rate gating, HAS chain, false syncs. Deferral
-//! (ledger-noted): the RTCM3 ephemeris/station lanes need the RTCM3 ephemeris
-//! decoder chain (1019/1020/1033) not yet ported
+//! examples, NAV-TIME rate gating, HAS chain, false syncs, embedded-RTCM3
+//! copyback, and shared input dispatch. Deferral (ledger-noted): ret5 station
+//! copyback still lacks a full upstream sta_t object in shared Raw.
 
 use mrtk_rcv::mcssr::{satno, SYS_GAL, SYS_QZS};
 use mrtk_rcv::qgc::*;
+use mrtk_rcv::sbf::Raw;
 
 const EX_NAVTIME: [u8; 56] = [
     0x51, 0x47, 0x08, 0x21, 0x30, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x0D, 0x1F, 0x2F, 0xFB, 0x00,
@@ -57,10 +58,10 @@ const EX_HASE6: [u8; 138] = [
 
 const GQGSV: &[u8] = b"$GQGSV,1,1,00,1*65\r\n";
 
-fn feed(inp: &mut QgcInput, buff: &[u8]) -> i32 {
+fn feed(inp: &mut Raw, buff: &[u8]) -> i32 {
     let mut ret = 0;
     for &b in buff {
-        let r = input_qgc(inp, b);
+        let r = input_qgc_raw(inp, b);
         if r != 0 {
             ret = r;
         }
@@ -157,7 +158,7 @@ fn golden_qgc_container() {
 
 #[test]
 fn golden_qgc_examples() {
-    let mut inp = QgcInput::default();
+    let mut inp = Raw::default();
     let mut f = [0u8; 282];
     assert_eq!(
         feed(&mut inp, &EX_PPPB2B),
@@ -179,7 +180,7 @@ fn golden_qgc_examples() {
         "NAV-TIME week / tow: {week} {tow}"
     );
     assert!(
-        inp.q.time.timediff(&inp.time) == 0.0,
+        inp.qgc.time.timediff(&inp.time) == 0.0,
         "NAV-TIME also sets rtcm time"
     );
     assert_eq!(feed(&mut inp, &EX_PPPB2B), 14, "PPP-B2b staged");
@@ -234,7 +235,7 @@ fn golden_qgc_examples() {
 
 #[test]
 fn golden_qgc_navtime_rate() {
-    let mut inp = QgcInput::default();
+    let mut inp = Raw::default();
     let mut nav = EX_NAVTIME;
     let tag0 = 2393.0 * 604800.0 + 567125.251;
     feed(&mut inp, &EX_NAVTIME);
@@ -308,7 +309,7 @@ fn golden_qgc_has_chain() {
     pay[8] = 2; /* pages */
     let mut f = [0u8; 8 + 24 + 2 * 53];
     let n = make_qgc(&mut f, 0x0A, 0xE6, &pay);
-    let mut inp = QgcInput::default();
+    let mut inp = Raw::default();
     let mut nav = EX_NAVTIME;
     make_navtime(&mut nav, 2400, (3600 * 10 + 903) * 1000, 2); /* 3 s after the TOH */
     feed(&mut inp, &nav);
@@ -329,7 +330,7 @@ fn golden_qgc_has_chain() {
 
 #[test]
 fn golden_qgc_false_sync() {
-    let mut inp = QgcInput::default();
+    let mut inp = Raw::default();
     let mut buff = Vec::new();
     buff.extend_from_slice(GQGSV);
     buff.extend_from_slice(&EX_NAVTIME);
@@ -365,7 +366,7 @@ no longer deferred ---- */
 #[test]
 fn golden_qgc_rtcm3() {
     let data = data_file("GMSD7_20121014.rtcm3");
-    let mut inp = QgcInput::default();
+    let mut inp = Raw::default();
     let mut nav = EX_NAVTIME;
     make_navtime(&mut nav, 1710, 3600000, 2); /* 2012-10-14 in GPS week 1710 */
     feed(&mut inp, &nav);
@@ -429,12 +430,12 @@ fn data_file(name: &str) -> Vec<u8> {
 #[test]
 fn golden_qgc_real() {
     let buf = data_file("qgc_lg290p.bin");
-    let mut inp = QgcInput::default();
+    let mut inp = Raw::default();
     let (mut n14, mut n15, mut nerr, mut n17, mut nl6) = (0, 0, 0, 0, 0);
     let (mut tagok, mut other, mut timeok) = (true, true, true);
     let mut last = 0.0f64;
     for &c in &buf {
-        let r = input_qgc(&mut inp, c);
+        let r = input_qgc_raw(&mut inp, c);
         if r == 14 {
             n14 += 1;
         } else if r == 15 {
@@ -471,4 +472,41 @@ fn golden_qgc_real() {
         "L6 tags increase on whole NAV-TIME seconds"
     );
     println!("real: n14={n14} n15={n15} nerr={nerr} n17={n17} nl6={nl6}");
+}
+
+#[test]
+fn shared_input_raw_dispatches_qgc_navtime_and_pppb2b() {
+    /* upstream input_raw STRFMT_QGC dispatches to input_qgc rather than
+    requiring a protocol-specific input owner. */
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    let mut rets = Vec::new();
+    for b in EX_NAVTIME.iter().chain(EX_PPPB2B.iter()) {
+        let ret = mrtk_rcv::input_raw(&mut raw, mrtk_rcv::STRFMT_QGC, *b);
+        if ret != 0 {
+            rets.push(ret);
+        }
+    }
+    assert_eq!(rets, [14]);
+    assert_eq!(raw.b2b_prn, 60);
+    assert!(raw.b2b_time.sec != 0);
+}
+
+#[test]
+fn input_rawf_qgc_byte_pump_honors_4096_byte_batch() {
+    /* upstream input_qgcf is a byte pump over input_qgc but returns 0 after
+    each batch of at most 4096 file bytes when no event was decoded. */
+    let mut bytes = vec![0u8; 4096];
+    bytes.extend_from_slice(&EX_NAVTIME);
+    bytes.extend_from_slice(&EX_PPPB2B);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = mrtk_rcv::sbf::Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_QGC, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_QGC, &mut cur),
+        14
+    );
+    assert_eq!(raw.b2b_prn, 60);
 }

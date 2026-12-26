@@ -193,6 +193,12 @@ pub struct Raw {
     pub icpc: f64,
     pub icpp: [f64; 256],
     pub off: [f64; 256],
+    /// fidelity: qgc_t receiver-dependent state and the embedded RTCM3 stream
+    /// state used by upstream input_qgc(raw,rtcm,data). The RTCM object is
+    /// boxed because it is large; ownership remains inside shared Raw rather
+    /// than in a parallel protocol input object.
+    pub qgc: crate::qgc::QgcState,
+    pub rtcm: Box<mrtk_rtcm::rtcm::Rtcm>,
     /// fidelity: raw->sbsmsg — last SBAS message
     pub sbs_week: i32,
     pub sbs_tow: i32,
@@ -268,6 +274,8 @@ impl Default for Raw {
             icpc: 0.0,
             icpp: [0.0; 256],
             off: [0.0; 256],
+            qgc: crate::qgc::QgcState::new(),
+            rtcm: Box::new(mrtk_rtcm::rtcm::Rtcm::default()),
             sbs_week: 0,
             sbs_tow: 0,
             sbs_band: 0,

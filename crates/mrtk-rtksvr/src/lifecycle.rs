@@ -103,7 +103,6 @@ impl RtkSvr {
             not leak across an in-process restart */
             self.raw[i] = mrtk_rcv::sbf::Raw::default();
             self.ubx[i] = mrtk_rcv::ubx::UbxInput::default();
-            self.qgc[i] = mrtk_rcv::qgc::QgcInput::default();
             self.l6e[i] = mrtk_rcv::mcssr::L6eInput::default();
             self.configure_raw_signal_options(i);
             mrtk_rtcm::rtcm::init_rtcm(&mut self.rtcm[i]);

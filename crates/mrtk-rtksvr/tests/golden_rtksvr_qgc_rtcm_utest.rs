@@ -66,7 +66,7 @@ fn golden_rtksvr_qgc_embedded_rtcm_obs_eph_mirror() {
                 "embedded RTCM observations must reach the rtksvr rover buffers"
             );
             assert_eq!(
-                svr.raw[0].time, svr.qgc[0].rtcm.time,
+                svr.raw[0].time, svr.raw[0].rtcm.time,
                 "receiver-raw rover clock mirrors the embedded RTCM observation time"
             );
             assert!(

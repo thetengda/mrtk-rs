@@ -28,8 +28,7 @@ pub const STRFMT_DGS: i32 = 23;
 pub const STRFMT_QGC: i32 = 24;
 
 /// fidelity: input_raw — byte dispatch for receiver-native formats. DGS and
-/// QGC keep their dedicated/incomplete input-state lanes and are not collapsed
-/// into this shared Raw facade yet.
+/// QGC operate directly on this shared Raw facade as upstream does.
 pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
     match format {
         STRFMT_OEM4 => novatel::input_oem4(raw, data),
@@ -44,6 +43,7 @@ pub fn input_raw(raw: &mut sbf::Raw, format: i32, data: u8) -> i32 {
         STRFMT_RT17 => rt17::input_rt17(raw, data),
         STRFMT_SEPT => sbf::input_sbf(raw, data),
         STRFMT_DGS => dgs::input_dgs_raw(raw, data),
+        STRFMT_QGC => qgc::input_qgc_raw(raw, data),
         _ => 0,
     }
 }
@@ -64,6 +64,7 @@ pub fn input_rawf<R: std::io::Read>(raw: &mut sbf::Raw, format: i32, reader: &mu
         STRFMT_JAVAD => javad::input_javadf(raw, reader),
         STRFMT_RT17 => rt17::input_rt17f(raw, reader),
         STRFMT_NVS => nvs::input_nvsf(raw, reader),
+        STRFMT_QGC => qgc::input_qgcf(raw, reader),
         _ => -2,
     }
 }

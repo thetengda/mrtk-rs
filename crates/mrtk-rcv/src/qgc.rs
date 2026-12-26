@@ -2,7 +2,8 @@
 //! an embedded RTCM3 stream in one byte stream. NAV-TIME gated staging of
 //! PPP-B2b / HAS / QZSSL6 raw messages
 
-use crate::mcssr::{satno, Mcssr, Ssr, MAXSAT, SYS_CMP, SYS_QZS};
+use crate::mcssr::{satno, MAXSAT, SYS_CMP, SYS_QZS};
+use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
 
 pub const QGC_SYNC1: u8 = 0x51;
@@ -49,61 +50,6 @@ impl QgcState {
         QgcState {
             has_msg: vec![0u8; QGC_HAS_MAXMSG],
             ..Default::default()
-        }
-    }
-}
-
-/// streaming control — raw_t lane analogue
-pub struct QgcInput {
-    pub nbyte: usize,
-    pub len: usize,
-    pub buff: Vec<u8>,
-    pub q: QgcState,
-    /// caller-visible outputs (raw_t fields upstream)
-    pub time: Gtime,
-    pub l6tag: f64,
-    pub ephsat: i32,
-    pub b2b_msg: [u8; 61],
-    pub b2b_prn: i32,
-    pub b2b_time: Gtime,
-    pub has_prn: i32,
-    pub has_time: Gtime,
-    /// L6 frame data of the last routed frame + decoder state
-    pub l6frame: [u8; 250],
-    pub mcssr: Mcssr,
-    pub ssr: Vec<Ssr>,
-    /// embedded RTCM3 stream state
-    pub rtcm: mrtk_rtcm::rtcm::Rtcm,
-    /// rtcm-side outputs mirrored for rtcm_to_raw (obs copies etc.)
-    pub obs_copied: bool,
-    pub rtcm_ephsat: i32,
-    pub rtcm_ephset: i32,
-    pub ephset: i32,
-}
-
-impl Default for QgcInput {
-    fn default() -> Self {
-        QgcInput {
-            nbyte: 0,
-            len: 0,
-            buff: vec![0u8; 16384],
-            q: QgcState::new(),
-            time: Gtime::default(),
-            l6tag: 0.0,
-            ephsat: 0,
-            b2b_msg: [0; 61],
-            b2b_prn: 0,
-            b2b_time: Gtime::default(),
-            has_prn: 0,
-            has_time: Gtime::default(),
-            l6frame: [0; 250],
-            mcssr: Mcssr::default(),
-            ssr: vec![Ssr::default(); MAXSAT],
-            rtcm: mrtk_rtcm::rtcm::Rtcm::default(),
-            obs_copied: false,
-            rtcm_ephsat: 0,
-            rtcm_ephset: 0,
-            ephset: 0,
         }
     }
 }
@@ -172,11 +118,11 @@ pub fn qgc_navtime(payload: &[u8]) -> bool {
 }
 
 /// fidelity: qgc_has_msg — staged HAS message access
-pub fn qgc_has_msg(inp: &QgcInput) -> Option<&[u8]> {
-    if inp.q.has_nbyte == 0 {
+pub fn qgc_has_msg(inp: &Raw) -> Option<&[u8]> {
+    if inp.qgc.has_nbyte == 0 {
         return None;
     }
-    Some(&inp.q.has_msg[..inp.q.has_nbyte])
+    Some(&inp.qgc.has_msg[..inp.qgc.has_nbyte])
 }
 
 /// fidelity: qgc_tag — frame time valid only with a 1 Hz-or-faster NAV-TIME
@@ -192,29 +138,29 @@ fn qgc_tag(q: &mut QgcState, prn: i32, is_l6d: bool) -> f64 {
     week as f64 * 604800.0 + tow
 }
 
-fn decode_navtime(inp: &mut QgcInput, p: &[u8]) -> i32 {
+fn decode_navtime(inp: &mut Raw, p: &[u8]) -> i32 {
     if !qgc_navtime(p) {
-        inp.q.time_ok = false;
+        inp.qgc.time_ok = false;
         return 0;
     }
     let week = u2(&p[10..]) as i32;
     let tow = u4(&p[12..]) as f64 * 1e-3;
     let time = Gtime::gpst(week, tow);
-    inp.q.dt_nav = if inp.q.time_ok {
-        time.timediff(&inp.q.time)
+    inp.qgc.dt_nav = if inp.qgc.time_ok {
+        time.timediff(&inp.qgc.time)
     } else {
         0.0
     };
-    inp.q.l6seen[0] = 0;
-    inp.q.l6seen[1] = 0;
+    inp.qgc.l6seen[0] = 0;
+    inp.qgc.l6seen[1] = 0;
     inp.time = time;
-    inp.q.time = time;
-    inp.q.time_ok = true;
+    inp.qgc.time = time;
+    inp.qgc.time_ok = true;
     inp.rtcm.time = time; /* week of the RTCM3 MSM time of week */
     0
 }
 
-fn decode_qzssl6(inp: &mut QgcInput, p: &[u8]) -> i32 {
+fn decode_qzssl6(inp: &mut Raw, p: &[u8]) -> i32 {
     let prn = p[5] as i32;
     let rs = p[6] & 3;
     let is_l6d = (p[6] >> 7) & 1 != 0;
@@ -223,7 +169,7 @@ fn decode_qzssl6(inp: &mut QgcInput, p: &[u8]) -> i32 {
     }
     inp.l6frame
         .copy_from_slice(&p[RAW_WRAP_LEN..RAW_WRAP_LEN + 250]);
-    inp.l6tag = qgc_tag(&mut inp.q, prn, is_l6d);
+    inp.l6tag = qgc_tag(&mut inp.qgc, prn, is_l6d);
     inp.mcssr.ftag = inp.l6tag;
     let frame = inp.l6frame;
     let mut mc = std::mem::take(&mut inp.mcssr);
@@ -239,9 +185,9 @@ fn decode_qzssl6(inp: &mut QgcInput, p: &[u8]) -> i32 {
     ret
 }
 
-fn decode_pppb2b(inp: &mut QgcInput, p: &[u8]) -> i32 {
+fn decode_pppb2b(inp: &mut Raw, p: &[u8]) -> i32 {
     let prn = p[5] as i32;
-    if !inp.q.time_ok || satno(SYS_CMP, prn) == 0 {
+    if !inp.qgc.time_ok || satno(SYS_CMP, prn) == 0 {
         return 0;
     }
     if p[6] & 0x20 != 0 {
@@ -250,28 +196,28 @@ fn decode_pppb2b(inp: &mut QgcInput, p: &[u8]) -> i32 {
     inp.b2b_msg[..60].copy_from_slice(&p[RAW_WRAP_LEN..RAW_WRAP_LEN + 60]);
     inp.b2b_msg[60] = p[RAW_WRAP_LEN + 60] & 0xFC; /* 486 bits */
     inp.b2b_prn = prn;
-    inp.b2b_time = inp.q.time;
+    inp.b2b_time = inp.qgc.time;
     14
 }
 
-fn decode_hase6(inp: &mut QgcInput, p: &[u8], payload_len: usize) -> i32 {
+fn decode_hase6(inp: &mut Raw, p: &[u8], payload_len: usize) -> i32 {
     let prn = p[4] as i32;
     let mt = p[6];
     let pages = p[8] as usize;
     let nbyte = payload_len - RAW_WRAP_LEN;
-    inp.q.has_nbyte = 0;
-    if !inp.q.time_ok || mt != 1 || pages * HAS_PAGE_LEN != nbyte {
+    inp.qgc.has_nbyte = 0;
+    if !inp.qgc.time_ok || mt != 1 || pages * HAS_PAGE_LEN != nbyte {
         return 0;
     }
-    inp.q.has_msg[..nbyte].copy_from_slice(&p[RAW_WRAP_LEN..RAW_WRAP_LEN + nbyte]);
-    inp.q.has_nbyte = nbyte;
+    inp.qgc.has_msg[..nbyte].copy_from_slice(&p[RAW_WRAP_LEN..RAW_WRAP_LEN + nbyte]);
+    inp.qgc.has_nbyte = nbyte;
     inp.has_prn = prn;
-    inp.has_time = inp.q.time;
+    inp.has_time = inp.qgc.time;
     18
 }
 
 /// fidelity: decode_qgc — checksum gate + dispatch
-pub fn decode_qgc(inp: &mut QgcInput) -> i32 {
+pub fn decode_qgc(inp: &mut Raw) -> i32 {
     let id = qgc_id(inp.buff[2], inp.buff[3]);
     if !qgc_frame_ok(&inp.buff, inp.len) {
         return -1;
@@ -289,15 +235,39 @@ pub fn decode_qgc(inp: &mut QgcInput) -> i32 {
 
 /// fidelity: rtcm_to_raw — RTCM3 results handed to the raw caller; ephemeris
 /// and station copies are indexed exactly as upstream (raw mirrors rtcm here)
-fn rtcm_to_raw(inp: &mut QgcInput, ret: i32) -> i32 {
+fn rtcm_to_raw(inp: &mut Raw, ret: i32) -> i32 {
     match ret {
         1 => {
-            /* fidelity: obs/time copy — the rtcm obs store is the single store
-            in this port, so copying is identity; time mirrors upstream */
+            /* fidelity: rtcm_to_raw — copy the completed RTCM observation
+            epoch and receiver time into raw. */
+            let n = inp.rtcm.obs.n.min(inp.obs.data.len());
+            inp.obs.n = inp.rtcm.obs.n;
+            for i in 0..n {
+                inp.obs.data[i] = inp.rtcm.obs.data[i];
+            }
             inp.time = inp.rtcm.time;
             1
         }
         2 => {
+            /* fidelity: rtcm_to_raw — copy the single updated ephemeris slot
+            rather than the whole navigation table. */
+            let sat = inp.rtcm.ephsat;
+            let set = inp.rtcm.ephset.max(0) as usize;
+            if (33..=59).contains(&sat) {
+                let idx = (sat - 33) as usize;
+                if let (Some(&src), Some(dst)) =
+                    (inp.rtcm.nav_geph.get(idx), inp.nav_geph.get_mut(idx))
+                {
+                    *dst = src;
+                }
+            } else if sat > 0 {
+                let idx = (sat - 1) as usize + MAXSAT * set;
+                if let (Some(&src), Some(dst)) =
+                    (inp.rtcm.nav_eph.get(idx), inp.nav_eph.get_mut(idx))
+                {
+                    *dst = src;
+                }
+            }
             inp.ephsat = inp.rtcm.ephsat;
             inp.ephset = inp.rtcm.ephset;
             2
@@ -310,7 +280,7 @@ fn rtcm_to_raw(inp: &mut QgcInput, ret: i32) -> i32 {
 
 /// fidelity: input_qgc — demux of QGC frames and the embedded RTCM3 stream;
 /// a byte failing the QGC header check is reprocessed as a potential sync
-pub fn input_qgc(inp: &mut QgcInput, data: u8) -> i32 {
+pub fn input_qgc_raw(inp: &mut Raw, data: u8) -> i32 {
     if inp.nbyte > 0 {
         inp.buff[inp.nbyte] = data;
         inp.nbyte += 1;
@@ -318,7 +288,7 @@ pub fn input_qgc(inp: &mut QgcInput, data: u8) -> i32 {
         if len < 0 {
             inp.nbyte = 0;
             if data == QGC_SYNC1 || data == RTCM3_PREAMBLE {
-                return input_qgc(inp, data);
+                return input_qgc_raw(inp, data);
             }
             return 0;
         }
@@ -341,6 +311,23 @@ pub fn input_qgc(inp: &mut QgcInput, data: u8) -> i32 {
         inp.nbyte = 1;
     } else if data == RTCM3_PREAMBLE {
         mrtk_rtcm::rtcm::input_rtcm3(&mut inp.rtcm, data);
+    }
+    0
+}
+
+/// fidelity: input_qgcf — upstream file input is a byte pump over input_qgc,
+/// returning the first nonzero event or 0 after each batch of at most 4096
+/// file bytes.
+pub fn input_qgcf<R: std::io::Read>(inp: &mut Raw, reader: &mut R) -> i32 {
+    for _ in 0..4096 {
+        let mut data = [0u8; 1];
+        if reader.read_exact(&mut data).is_err() {
+            return -2;
+        }
+        let ret = input_qgc_raw(inp, data[0]);
+        if ret != 0 {
+            return ret;
+        }
     }
     0
 }
