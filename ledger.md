@@ -8706,3 +8706,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：`cargo test -p mrtk-cli --test golden_nf_reject_utest` 2/2 PASS；`cargo test -p mrtk-rtksvr --test golden_nf_reject_utest` 1/1 PASS。
 - 记录在案边界：本slice只闭合`utest_nf_reject.c`的车道；CLI其他long-option surface未因此声称全覆盖。`-f 1` oracle只要求通过range gate并到达upstream no-input usage error，不要求无输入处理成功。
 - 终验：workspace 222 suites/814 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 utest_rtk_innovation assertion lane closure
+
+- audit finding：既有`golden_innovation_utest.rs`名义对应upstream #563，但只覆盖3个场景且 scaffolding 中 bias covariance helper实际返回`usize::MAX`，不能作为upstream逐断言证据。
+- oracle mapping：按upstream `utest_rtk_innovation.c`重建3-sat/one-populated-frequency fixture。upstream直接检查`vflg` pair row；Rust `ddres_x`不暴露`vflg`，因此采用严格row-count等价：未拒绝前每类2行，被测satellite-1/2 phase/code row各只会使总数减1。覆盖upstream全部9个threshold组合，包括`maxinno_code<0` fallback、独立phase/code threshold、zero只禁用本类gate。
+- green evidence：`cargo test -p mrtk-rtk --test golden_innovation_utest` 1/1 PASS。无生产代码变更；本slice证明既有`ddres` threshold逻辑在upstream这9个断言下已满足。
+- 记录在案边界：row-count等价只在该固定fixture成立；尚未把`vflg` exact pair identity API暴露给测试，因此不能声称任意多system/multi-frequency场景的vflg layout parity。
+- 终验：focused 1/1 PASS；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
