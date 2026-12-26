@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## rtksvr UBX shared-Raw迁移（12-25——task221落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_raw(STRFMT_UBX)`调用`input_ubx(raw,rtcm,data)`，observation/ephemeris/SBAS/iono-UTC/L6 correction state都直接写在同一个raw/rtcm ABI内。
+- 缺陷：task210已把UBX接入shared`input_raw`，但rtksvr仍保留并行`UbxInput`数组并在decoder层手工复制obs/time、单slot ephemeris、SBAS、ion/UTC和L6 tag/frame；`update_ssr`与mcssr初始化也读parallel owner，形成双真相。
+- 实现内容：rtksvr UBX分支改为直接`input_raw(&mut raw[index],STRFMT_UBX,data)`；`update_ssr`与mcssr初始化使用shared Raw；删除rtksvr并行UBX状态数组和restart reset。`UbxInput`仍保留为mrtk-rcv低层测试/options compatibility wrapper，但不再是rtksvr路径。
+- 证据：迁移后UBX decoder/container/MADOCA integration三组关键测试15/15 PASS；full rtksvr待最终验证。
+- 边界：stream receiver option同步仍由`UbxInput` compatibility wrapper承载，rtksvr目前未配置UBX-specific opt，因此该删除不改变现有server行为；upstream raw/rtcm双对象中的rtcm-side correction ownership在Rust由Raw内嵌字段承载。完整raw option parity仍缺。
+- 验证：`cargo test -p mrtk-rtksvr` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## rtksvr POSOPT_RTCM update_antpos（12-25——task220落地）
 - upstream 语义/基线：`develop @ b9bf8206` `update_antpos`在ret5 station message时，仅对base input且`refpos=POSOPT_RTCM(4)`更新`rtk->rb`：先取`rtcm/raw.sta.pos`，deltype非零按XYZ delta并叠加`-hgt`的up分量，deltype为零按ENU delta。
 - 缺陷：Rust rtksvr此前完全没有`update_antpos`，ret5只落入default，station decode即使存在也不会影响RTK base position。

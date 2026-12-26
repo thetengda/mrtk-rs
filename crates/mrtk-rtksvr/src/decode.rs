@@ -313,7 +313,7 @@ impl RtkSvr {
                 &self.nav_eph,
                 &self.nav_geph,
                 &mut self.nav_ssr_ch,
-                &mut self.ubx[index].raw.ssr,
+                &mut self.raw[index].ssr,
             ),
             STRFMT_DGS => Self::update_ssr_store(
                 &self.nav_eph,
@@ -354,7 +354,6 @@ impl RtkSvr {
         let gt = self.rtcm[0].time;
         for i in 0..3 {
             mrtk_rcv::mcssr::init_mcssr(&mut self.raw[i].mcssr, gt);
-            mrtk_rcv::mcssr::init_mcssr(&mut self.ubx[i].raw.mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.l6e[i].mc, gt);
         }
         self.mcssr_init = true;
@@ -1083,55 +1082,9 @@ impl RtkSvr {
                     }
                 }
                 STRFMT_UBX => {
-                    let ret = mrtk_rcv::ubx::input_ubx(&mut self.ubx[index], data);
-                    /* fidelity: input_ubx writes the receiver raw lane; mirror
-                    observation epochs into rtksvr exactly as other raw formats */
-                    match ret {
-                        1 => {
-                            self.raw[index].obs = self.ubx[index].raw.obs.clone();
-                            self.raw[index].time = self.ubx[index].raw.time;
-                        }
-                        2 => {
-                            let sat = self.ubx[index].raw.ephsat;
-                            let set = self.ubx[index].raw.ephset.max(0) as usize;
-                            self.raw[index].ephsat = sat;
-                            self.raw[index].ephset = set as i32;
-                            let idx = (sat - 1).max(0) as usize + MAXSAT * set;
-                            if let (Some(&src), Some(dst)) = (
-                                self.ubx[index].raw.nav_eph.get(idx),
-                                self.raw[index].nav_eph.get_mut(idx),
-                            ) {
-                                *dst = src;
-                            }
-                        }
-                        3 => {
-                            self.raw[index].sbs_week = self.ubx[index].raw.sbs_week;
-                            self.raw[index].sbs_tow = self.ubx[index].raw.sbs_tow;
-                            self.raw[index].sbs_prn = self.ubx[index].raw.sbs_prn;
-                            self.raw[index].sbs_band = self.ubx[index].raw.sbs_band;
-                            self.raw[index].sbs_msg = self.ubx[index].raw.sbs_msg;
-                        }
-                        9 => {
-                            self.raw[index].ion_gps = self.ubx[index].raw.ion_gps;
-                            self.raw[index].ion_gal = self.ubx[index].raw.ion_gal;
-                            self.raw[index].ion_qzs = self.ubx[index].raw.ion_qzs;
-                            self.raw[index].ion_cmp = self.ubx[index].raw.ion_cmp;
-                            self.raw[index].ion_irn = self.ubx[index].raw.ion_irn;
-                            self.raw[index].utc_gps = self.ubx[index].raw.utc_gps;
-                            self.raw[index].utc_glo = self.ubx[index].raw.utc_glo;
-                            self.raw[index].utc_gal = self.ubx[index].raw.utc_gal;
-                            self.raw[index].utc_qzs = self.ubx[index].raw.utc_qzs;
-                            self.raw[index].utc_cmp = self.ubx[index].raw.utc_cmp;
-                            self.raw[index].utc_irn = self.ubx[index].raw.utc_irn;
-                            self.raw[index].utc_sbs = self.ubx[index].raw.utc_sbs;
-                        }
-                        _ => {}
-                    }
-                    if ret == 10 || ret == 16 {
-                        self.raw[index].l6tag = self.ubx[index].raw.l6tag;
-                        self.raw[index].l6frame = self.ubx[index].raw.l6frame;
-                    }
-                    ret
+                    /* fidelity: upstream input_raw STRFMT_UBX operates directly
+                    on raw_t; no parallel input-owner copy is needed. */
+                    mrtk_rcv::input_raw(&mut self.raw[index], STRFMT_UBX, data)
                 }
                 STRFMT_DGS => {
                     /* fidelity: upstream input_raw STRFMT_DGS operates directly

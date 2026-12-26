@@ -122,11 +122,6 @@ pub struct RtkSvr {
     pub nmsg: [[u32; 12]; 3],
     pub raw: Box<[Raw]>,
     pub rtcm: Box<[Rtcm]>,
-    /// dedicated UBX byte-machine state; upstream shares raw_t/rtcm_t, while
-    /// this port keeps the L6-capable receiver protocol decoder separate
-    pub ubx: Box<[mrtk_rcv::ubx::UbxInput]>,
-    /// dedicated DGS L6-container byte-machine state
-    /// dedicated QGC byte-machine state for QGC frames plus embedded RTCM3
     /// dedicated raw QZSS L6E byte-machine state
     pub l6e: Box<[mrtk_rcv::mcssr::L6eInput]>,
     /// server-scoped adaptation of upstream decoderaw's once-only init_mcssr
@@ -219,13 +214,6 @@ impl RtkSvr {
             .into_boxed_slice()
     }
 
-    fn decoder_ubx_state() -> Box<[mrtk_rcv::ubx::UbxInput]> {
-        (0..3)
-            .map(|_| mrtk_rcv::ubx::UbxInput::default())
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-    }
-
     fn decoder_l6e_state() -> Box<[mrtk_rcv::mcssr::L6eInput]> {
         (0..3)
             .map(|_| mrtk_rcv::mcssr::L6eInput::default())
@@ -264,7 +252,6 @@ impl RtkSvr {
             nmsg: [[0; 12]; 3],
             raw,
             rtcm,
-            ubx: Self::decoder_ubx_state(),
             l6e: Self::decoder_l6e_state(),
             mcssr_init: false,
             sstat: Sstat::default(),
