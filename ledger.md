@@ -8368,3 +8368,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - oracle结果：`igs_pppar_ge_isb` 241/241 solution rows 与 upstream oracle逐字节一致。`igs_pppar_ge_ti120` 61/61 rows、q/ns序列一致、25个upstream GF-slip satellite序列一致；前36 rows byte-equal，但后续25 rows存在最大0.715mm height/sub-mm covariance递推残余，skip-30 vs upstream RMS 0.000298m/max0.000715m。该残余按回归上限25 rows记录，不声称byte parity。
 - 测试fixture：Rust runtime实现 upstream `shift_rinex_obs.py` 的offset/iono-rate变换；生成文件与上游Python输出sha256一致（isb `ae4423c8...`，ti120 `0ecb09cf...`），未把1.6MB派生RINEX提交进仓库。
 - 验证：`cargo test -p mrtk-ppp --test golden_ppp_gfslip_utest --quiet` 4/4 PASS；`cargo test --release -p mrtk-post --test golden_postpos_igs_pppar_utest -- --ignored --nocapture` PASS（含ISB byte-exact、ti120 sequence/residual ceiling）。
+
+
+### 2026-12-26 ts-only IGS PPP-AR oracle 闭合（IGS PPP-AR matrix最后一条lane）
+
+- upstream evidence：b9bf `igs_pppar_ge_tsonly` 只传 `-ts 2026/01/21 0:00:00`、不传 `-te`；upstream `postpos` 在 ts-only branch直接把 `te=0`交给`execses`，而`screent`把零end-time解释为无上限。输入观测实际延伸到02:05:30，因此oracle有252个solution rows（sha256 `e0c55ceb26326150d021ff9c91410a4d6c38f54183d1de22b56e54618cd69c49`）。
+- 红绿证据：新增oracle lane后，Rust修复前0 rows（session/unit loop把零end-time当02:00之前的无效上界并跳过）；红测试在0.05s失败。修复为unbounded span不再按`ue<us`剪枝，仍由`screent`独立解释ts/te上下界。修复后252/252 solution rows与upstream oracle逐字节一致。
+- 记录在案：Rust Bias-SINEX仍在`read_inputs_span`静态读取，而不是upstream `udbiass`逐epoch time-keyword reread；本ts-only fixture的静态`.BIA`路径已足够使oracle闭合，不能据此声称dynamic reread对齐。
+- 附带清理：删除上一slice遗留的无条件stderr `GF slip`调试输出；upstream-style slip诊断仅写trace level2。
+- 验证：`cargo test -p mrtk-post --test golden_postpos_igs_pppar_utest --release tsonly -- --ignored` PASS（252/252、bytediffs=0）；`cargo test -p mrtk-post --lib --quiet` 22/22 PASS。

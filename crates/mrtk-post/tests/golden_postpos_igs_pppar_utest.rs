@@ -271,6 +271,7 @@ fn run_lane(configs: &[&str], oracle: &str, tag: &str, exact_data_rows: bool) {
         "30340210.26o",
         0.0,
         if exact_data_rows { 0 } else { 1 },
+        false,
     );
 }
 
@@ -281,6 +282,7 @@ fn run_lane_with_input(
     input_obs: &str,
     tint: f64,
     max_bytediffs: usize,
+    open_end: bool,
 ) {
     let data = std::env::temp_dir().join(format!(
         "mrtk_igs_pppar_data_{}_{}",
@@ -311,7 +313,11 @@ fn run_lane_with_input(
         mrtk_core::trace::tracelevel(None, 2);
     }
     let ts = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 0.0, 0.0, 0.0]);
-    let te = mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 2.0, 0.0, 0.0]);
+    let te = if open_end {
+        mrtk_core::time::Gtime::default()
+    } else {
+        mrtk_core::time::epoch2time(&[2026.0, 1.0, 21.0, 2.0, 0.0, 0.0])
+    };
     let stat = postpos(
         ts,
         te,
@@ -524,6 +530,7 @@ fn run_isb_lane() {
         "igs_pppar_ge_isb.obs",
         0.0,
         0,
+        false,
     );
 }
 
@@ -545,7 +552,26 @@ fn run_ti120_lane() {
         "igs_pppar_ge_ti120.obs",
         120.0,
         25,
+        false,
     );
+}
+
+fn run_tsonly_lane() {
+    run_lane_with_input(
+        &["rnx2rtkp_igspppar.toml", "igs_3034_antenna.toml"],
+        "upstream_igs_pppar_ge_tsonly.pos",
+        "tsonly",
+        "30340210.26o",
+        0.0,
+        0,
+        true,
+    );
+}
+
+#[test]
+#[ignore = "two-hour ts-only IGS precise-products PPP-AR oracle; run explicitly in release mode"]
+fn post_igs_precise_pppar_tsonly_matches_upstream_oracle() {
+    run_tsonly_lane();
 }
 
 #[test]
@@ -599,5 +625,6 @@ fn post_igs_precise_pppar_matches_upstream_oracles() {
     );
     run_isb_lane();
     run_ti120_lane();
+    run_tsonly_lane();
     run_missing_unbias_lane();
 }

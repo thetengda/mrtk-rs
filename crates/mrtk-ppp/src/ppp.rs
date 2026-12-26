@@ -1285,9 +1285,6 @@ fn udbias(ppp: &mut Ppp, obs: &[&Obs], sats: &[i32], ssr: Option<&[mrtk_nav::has
                     }
                 }
             }
-            if gf_slip {
-                eprintln!("GF slip ep{} sat{}", EPOCH_NO.with(|e| e.get()), sat);
-            }
         }
         for f in 0..NFREQ {
             if ppp.opt.ionoopt == IONOOPT_IFLC && f > 0 {

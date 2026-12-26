@@ -2331,7 +2331,7 @@ pub fn postpos_with_solopt(
         } else {
             unit_end
         };
-        if ue.timediff(&us) < 0.0 {
+        if !unbounded && ue.timediff(&us) < 0.0 {
             continue;
         }
         let input_time = us;
