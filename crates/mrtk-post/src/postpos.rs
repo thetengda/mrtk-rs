@@ -2242,10 +2242,10 @@ pub fn postpos_with_solopt(
     rov: &str,
     base: &str,
 ) -> i32 {
-    /* fidelity: postpos set_bdsopt — BeiDou PRN 1-18 generation is configured
-    per run after the 2026 reassignment, not hard-coded. Invalid lists reset to
-    all-BDS-3 inside set_bds2prn as upstream warns and continues. */
-    mrtk_nav::bds::set_bds2prn(Some(&popt.bds2prn));
+    /* fidelity: postpos set_bdsopt — BeiDou generation, BDS-3 IGSO and GEO
+    membership are configured per run. Invalid lists reset that table to
+    upstream defaults as upstream warns and continues. */
+    mrtk_opt::bdsopt::set_bdsopt(popt, true);
     /* fidelity: resolve_correction CORR_AUTO inference — postpos rewrites the
     correction source before any processing, exactly as upstream */
     let mut popt_owned;

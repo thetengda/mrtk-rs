@@ -1511,7 +1511,7 @@
 
 - 定罪链：upstream 在 2026 BeiDou PRN reassignment 后用 `pos2-bds2prn` 显式配置判断 PRN1-18 是否 BDS-2，默认全是 BDS-3；LG290P oracle 只配置 `C09,C10`。Rust PPP 原硬编码 `prn<=18` 为 BDS-2，导致 C07/C08 错用从未估计的 BDS2 clock state（零值），而不是 BDS3 clock state（约14.2m）
 - direct residual oracle（`06:20:26` prefit）：C07 Rust 修前 `21.88/11.74/27.11/11.74m`，upstream `7.5734/-2.6383/12.8196/-2.6383m`；落地后 Rust `7.5007/-2.6383/12.7302/-2.6383m`。C08 同步从约14.3m 偏差收至厘米级；BDS3 C26 守恒
-- 落地：`clk_index` 与 SPP system-clock column 均改为 `is_bds2prn` 配置语义；`start_with_config`/`postpos` 按 upstream `set_bdsopt` 时机应用 `bds2prn`。red-green unit/config regressions 覆盖 C07 默认/显式配置下仍为 BDS3、C09/C10 为 BDS2
+- 落地：`clk_index` 与 SPP system-clock column 均改为 `is_bds2prn` 配置语义；`start_with_config`/`postpos` 应用 `bds2prn`（当时仅第一张表，完整三表`set_bdsopt`在2026-12-26补齐）。red-green unit/config regressions 覆盖 C07 默认/显式配置下仍为 BDS3、C09/C10 为 BDS2
 - LG290P full-window oracle（共同 584/584 epochs）：`(Q,ns)` mismatch 仍为已登记 1 个 G07 10° elevation boundary；mean3d `0.141583→0.027660m`、max3d `0.295441→0.131835m`、tail10 mean/max `0.013570/0.019387m`。covariance display parity 基本闭合：mean/max abs diff `0.000129/0.001700m`，`06:20:16–06:20:41` 前26历元中22历元六项 fields 全逐位一致；剩余最大位置 transient 集中 `06:22:26–42` 垂直约0.12–0.13m，task68 继续定罪
 - conservation/final local verification：aligned raw rover+CLAS realtime replay regression 守恒（122/122 `(Q,ns)` exact、max3d `0.000111m`）；temporary probes 未提交；`cargo fmt --all --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace` 全绿（152 suites, 409 passed, 0 failed）
 
@@ -8473,3 +8473,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - full-lane green：`cargo test --release -p mrtk-rtksvr --test golden_rtksvr_b2b_utest b2b296_lane_passes_upstream_behavioral_gates -- --ignored --nocapture` PASS（194.03s）：epochs rt3451/post3499/common3451、C coverage1.000、`C1 2I+6I` rt29700/post29700 diff +0.000，sat_usage PASS；upstream replay oracle `(Q,ns)` mismatches 0/3451。repair前同版本输入/判据为`2I` vs `2I+6I`双键in-use-only FAIL。
 - 记录在案边界：本slice闭合的是IFLC `$SAT` pair-code generation及其B2B sat_usage gate；它不声称B2B位置输出byte-exact，也不声称完整upstream NFREQ=5 IFLC布局。12-25 ledger中“count -0.116/C33 categorical exclusion”的表述应视为当时未定罪的错误归类；以此条为准。
 - 终验：修复后workspace 772/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。
+
+
+### 2026-12-26 set_bdsopt 完整三表接线
+
+- 缺口：既有实现只在rtksvr/postpos应用`bds2prn`，而upstream b9bf `set_bdsopt`一次性应用BDS-2 generation、BDS-3 IGSO、BDS GEO三张配置表；`bds3igso`/`bdsgeo`虽能解析但在实时与后处理入口被静默忽略，且旧注释把该行为误写成完整`set_bdsopt`对齐。
+- 修复：新增`mrtk_opt::bdsopt::set_bdsopt`复合入口（PrcOpt在opt crate、表在nav crate，直接复用upstream warn/continue语义），rtksvr start按`rtkinit`路径以warn=0应用，postpos按upstream以warn=1应用；非法单表重置该表默认值、后续表仍应用，composite返回false但不中止。
+- red/green：先在真实TOML rtksvr config lane加入非默认`bds3_igso_sats`/`bds_geo_sats`断言，修复前红（start后仍默认表）；修复后同lane绿。新增composite regression覆盖三表同时应用、非法IGSO重置C06-C08、后续GEO表仍应用。
+- 终验：workspace 773/0/38 ignored、workspace all-target clippy `-D warnings` PASS、`cargo fmt --check` PASS。
+- 边界：upstream monolithic `rtkinit`还会在任何rtk engine创建时应用该表；Rust RTK/PPP引擎options不含完整PrcOpt，当前对齐点是rtksvr/postpos入口。绕过这些入口直接构造engine的测试/调用仍需调用者显式应用，这不声称库内部所有构造路径自动等价。

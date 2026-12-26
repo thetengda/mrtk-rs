@@ -311,3 +311,40 @@ fn golden_toml_rtkrcv_combined_save() {
     assert!(text.contains("passwd"), "console-passwd key present");
     assert!(text.contains("start.cmd"), "cmdfile1 value present");
 }
+
+#[test]
+fn set_bdsopt_applies_all_tables_and_resets_only_invalid_entries() {
+    let mut p = mrtk_opt::PrcOpt::default();
+    p.bds2prn = "C09,C10".to_string();
+    p.bds3igso = "C38-C40".to_string();
+    p.bdsgeo = "C59-C62".to_string();
+    assert!(mrtk_opt::bdsopt::set_bdsopt(&p, false));
+    assert!(mrtk_nav::bds::is_bds2prn(9) && mrtk_nav::bds::is_bds2prn(10));
+    assert!(mrtk_nav::bds::is_bds3igso(38) && mrtk_nav::bds::is_bds3igso(40));
+    assert!(!mrtk_nav::bds::is_bds3igso(6));
+    assert!(mrtk_nav::bds::is_bdsgeo(59) && mrtk_nav::bds::is_bdsgeo(62));
+    assert!(!mrtk_nav::bds::is_bdsgeo(1));
+
+    p.bds3igso = "X1".to_string();
+    p.bdsgeo = "C01,C03".to_string();
+    assert!(
+        !mrtk_opt::bdsopt::set_bdsopt(&p, false),
+        "one invalid entry fails the composite operation"
+    );
+    assert!(
+        mrtk_nav::bds::is_bds3igso(6) && !mrtk_nav::bds::is_bds3igso(38),
+        "the invalid IGSO entry resets to upstream C06-C08 defaults"
+    );
+    assert!(
+        mrtk_nav::bds::is_bdsgeo(1) && mrtk_nav::bds::is_bdsgeo(3) && !mrtk_nav::bds::is_bdsgeo(2),
+        "later valid tables are still applied after an invalid entry"
+    );
+    assert!(
+        mrtk_nav::bds::is_bds2prn(9),
+        "the valid generation table is retained"
+    );
+
+    mrtk_nav::bds::set_bds2prn(None);
+    mrtk_nav::bds::set_bds3igso(None);
+    mrtk_nav::bds::set_bdsgeo(None);
+}

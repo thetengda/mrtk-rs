@@ -56,7 +56,11 @@ frequency = "l1+2"
 elevation_mask = 10.0
 systems = ["GPS", "GLONASS", "Galileo", "QZSS"]
 bds2_sats = ["C09", "C10"]
+bds_geo_sats = ["C59", "C60"]
 signals = ["G1C", "G2W", "R1C", "R2C", "E1C", "E5Q", "J1C", "J5Q"]
+
+[ambiguity_resolution]
+bds3_igso_sats = ["C38", "C39"]
 
 [positioning.atmosphere]
 ionosphere = "dual-freq"
@@ -128,6 +132,18 @@ format = "llh"
                 !mrtk_nav::bds::is_bds2prn(7) && !mrtk_nav::bds::is_bds2prn(8),
                 "PRN<=18 is not implicitly BDS-2 after the 2026 reassignment"
             );
+            assert!(
+                mrtk_nav::bds::is_bds3igso(38)
+                    && mrtk_nav::bds::is_bds3igso(39)
+                    && !mrtk_nav::bds::is_bds3igso(6),
+                "start_with_config applies configured BDS-3 IGSO list"
+            );
+            assert!(
+                mrtk_nav::bds::is_bdsgeo(59)
+                    && mrtk_nav::bds::is_bdsgeo(60)
+                    && !mrtk_nav::bds::is_bdsgeo(1),
+                "start_with_config applies configured BDS GEO list"
+            );
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
             loop {
                 if svr.with_worker(|w| w.nsol >= 8).unwrap_or(false) {
@@ -141,6 +157,8 @@ format = "llh"
             }
             svr.stop();
             mrtk_nav::bds::set_bds2prn(None);
+            mrtk_nav::bds::set_bds3igso(None);
+            mrtk_nav::bds::set_bdsgeo(None);
             timereset();
             assert_eq!(svr.nsol, 8, "time-tagged replay produced every rover epoch");
 

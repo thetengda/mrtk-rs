@@ -2,6 +2,7 @@
 //! str2opt/opt2str machinery, TOML + legacy .conf loaders with deprecation
 //! aliases and diagnostics. fidelity: src/pos/mrtk_options.c + src/core/mrtk_toml.c
 
+pub mod bdsopt;
 pub mod conf;
 pub mod enums;
 pub mod legacy;
