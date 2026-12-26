@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## rtksvr POSOPT_RTCM update_antpos（12-25——task220落地）
+- upstream 语义/基线：`develop @ b9bf8206` `update_antpos`在ret5 station message时，仅对base input且`refpos=POSOPT_RTCM(4)`更新`rtk->rb`：先取`rtcm/raw.sta.pos`，deltype非零按XYZ delta并叠加`-hgt`的up分量，deltype为零按ENU delta。
+- 缺陷：Rust rtksvr此前完全没有`update_antpos`，ret5只落入default，station decode即使存在也不会影响RTK base position。
+- 实现内容：新增`update_antpos`并在decoderaw ret5调用；RTCM2/3输入取`rtcm[1]`，其他receiver raw输入取`raw[1]`，与upstream一致。测试同时覆盖direct RTCM3 type1006和QGC embedded RTCM3 type1006（后者先经shared QGC ret5 station copyback）。
+- oracle/证据：TDD红证据为两条lane `rb[0] 0 vs -3957020.4376376006`；修复后两条lane `rb`均与按upstream公式计算的type1006 marker position一致到1e-7m，`nmsg[1][4]=1`。输入type1006 frame本身是upstream encoder+decoder oracle。
+- 边界：这是POSOPT_RTCM consumption的最小闭合；完整`sta_t` marker/ISB/GLO cp-bias仍未实现，`rovpos`与moving-base position consumption未接线。没有独立采收upstream rtksvrthread二进制/线程级oracle，证据是upstream message oracle + upstream公式的直接镜像。
+- 验证：`cargo test -p mrtk-rtksvr` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS；diff-check PASS。
+
 ## RTCM3 station messages与QGC ret5 copyback（12-25——task219落地）
 - upstream 语义/基线：`develop @ b9bf8206` RTCM3 type1005/1006解码station ARP ECEF/ITRF/height，type1007/1008解码antenna descriptor/setup/serial并返回ret5；QGC embedded RTCM3的`rtcm_to_raw`在ret5复制完整`sta_t`到raw。
 - 缺陷：Rust RTCM dispatch此前完全没有1005/1006/1007/1008；`Rtcm`只保留descriptor字符串，没有position/delta/height/itrf；shared Raw没有flattened station object，QGC ret5只透传事件不复制内容。

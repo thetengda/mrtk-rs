@@ -953,6 +953,47 @@ impl RtkSvr {
         }
     }
 
+    /// fidelity: update_antpos — POSOPT_RTCM uses the base input station
+    /// message as the reference-station position, applying antenna delta and
+    /// type1006 antenna height exactly as upstream.
+    fn update_antpos(&mut self, index: usize) {
+        const POSOPT_RTCM: i32 = 4;
+        if self.prcopt.refpos == POSOPT_RTCM && index == 1 {
+            let (sta_pos, sta_deltype, sta_del, sta_hgt) =
+                if matches!(self.format[1], STRFMT_RTCM2 | STRFMT_RTCM3) {
+                    (
+                        self.rtcm[1].sta_pos,
+                        self.rtcm[1].sta_deltype,
+                        self.rtcm[1].sta_del,
+                        self.rtcm[1].sta_hgt,
+                    )
+                } else {
+                    (
+                        self.raw[1].sta_pos,
+                        self.raw[1].sta_deltype,
+                        self.raw[1].sta_del,
+                        self.raw[1].sta_hgt,
+                    )
+                };
+            self.rtk.rb = sta_pos;
+            let pos = mrtk_core::coord::ecef2pos(&self.rtk.rb);
+            if sta_deltype != 0 {
+                /* xyz delta; marker = ARP - antenna height */
+                let dr = mrtk_core::coord::enu2ecef(&pos, &[0.0, 0.0, -sta_hgt]);
+                for i in 0..3 {
+                    self.rtk.rb[i] += sta_del[i] + dr[i];
+                }
+            } else {
+                /* enu delta */
+                let dr = mrtk_core::coord::enu2ecef(&pos, &sta_del);
+                for i in 0..3 {
+                    self.rtk.rb[i] += dr[i];
+                }
+            }
+        }
+        self.nmsg[index][4] += 1;
+    }
+
     /// fidelity: decoderaw observation/ephemeris/SSR lanes. Raw STRFMT_CLAS,
     /// receiver-container CLAS L6 redirection, MADOCA L6D ret16 redirection,
     /// MADOCA/raw-L6E SSR update and QGC HAS/B2B service redirection are wired.
@@ -1172,6 +1213,7 @@ impl RtkSvr {
                         }
                         self.nmsg[index][2] += 1;
                     }
+                    5 => self.update_antpos(index),
                     7 => self.nmsg[index][5] += 1,
                     10 | 15 => {
                         if self.rtksvr_ssr_applicable(index, ret) {
