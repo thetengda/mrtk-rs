@@ -8410,5 +8410,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red evidence：新增 `golden_sbf_first_measepoch_exact_upstream_oracle` 初始失败为47/60颗卫星。逐步修复后发现QZSS L1S/L1Z扩展slot缺失导致3个measurement rows错位/丢失，Doppler也存在float量化次序差。
 - 修复：Rust SBF `sys_of_sat`补齐IRN/SBS canonical ranges；QZSS `CODE_L1Z`扩展slot与`-JL1L/-JL1Z`逻辑对齐；type-1/type-2 Doppler按upstream float assignment/中间量化次序存储。
 - oracle结果：首个MeasEpoch 60/60颗卫星、201/201 rows、P/L/D/SNR/LLI逐row精确一致。该oracle同时证明GPS/GLO/GAL/BDS/QZSS/SBAS common rows的raw pseudorange/carrier已无解码数值差；rt realtime fixture首历元common rows也同样P/L精确一致（剩余6颗缺失者均为SBAS）。
-- 记录在案残余：Rust shared `MAXOBS`仍为64而upstream b9bf为96；当前oracle首epoch最多60未触发截断，不能声称>64卫星epoch对齐。SBF malformed/downstream consumer depth仍另列。
+- 记录在案残余（该oracle落地时点）：Rust shared `MAXOBS`仍为64而upstream b9bf为96；当前oracle首epoch最多60未触发截断，不能声称>64卫星epoch对齐。此容量缺口已由下一条记录闭合。SBF malformed/downstream consumer depth仍另列。
 - 验证：`cargo test -p mrtk-rcv --test golden_sbf_utest golden_sbf_first_measepoch_exact_upstream_oracle` red→green PASS；`cargo test -p mrtk-rcv --quiet` PASS；`cargo clippy -p mrtk-rcv --all-targets -- -D warnings` PASS。
+
+
+### 2026-12-26 shared observation MAXOBS upstream capacity alignment
+
+- upstream evidence：b9bf `mrtk_foundation.h`定义`MAXOBS=96`，`decode_measepoch`循环上界为该常量。合成66-sat MeasEpoch（32 GPS+24 GLONASS+10 QZSS）由upstream C harness完整解出66颗；Rust修复前只保留64颗。
+- red/green：新增 `sbf_measepoch_accepts_more_than_64_satellites`，先红（64/66），将shared `MAXOBS`从64改为96并把SBF循环hardcoded64替换为常量后转绿。
+- 影响边界：该常量同时扩大RTCM/observation working vectors，符合upstream容量语义；本slice不声称所有>64卫星协议的完整oracle，只闭合容量截断本身。
+- 验证：`cargo test -p mrtk-rcv --test golden_sbf_utest sbf_measepoch_accepts_more_than_64_satellites` red→green PASS；`cargo test -p mrtk-rtcm -p mrtk-rcv --quiet` PASS；`cargo clippy -p mrtk-rtcm -p mrtk-rcv --all-targets -- -D warnings` PASS。

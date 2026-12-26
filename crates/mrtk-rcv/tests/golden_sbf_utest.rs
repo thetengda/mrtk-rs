@@ -199,6 +199,71 @@ fn golden_sbf_first_measepoch_exact_upstream_oracle() {
     }
 }
 
+/// fidelity: upstream MAXOBS=96 capacity in decode_measepoch. The synthetic
+/// frame carries 66 valid satellites (32 GPS + 24 GLONASS + 10 QZSS); upstream
+/// accepts all 66 while a 64-slot shared observation buffer truncates the tail.
+#[test]
+fn sbf_measepoch_accepts_more_than_64_satellites() {
+    use mrtk_rcv::sbf::rtk_crc16;
+
+    fn le_u16(v: u16, out: &mut [u8]) {
+        out.copy_from_slice(&v.to_le_bytes());
+    }
+    fn le_u32(v: u32, out: &mut [u8]) {
+        out.copy_from_slice(&v.to_le_bytes());
+    }
+
+    let mut svs = Vec::new();
+    for sv in 1..=32 {
+        svs.push((sv, 0u8)); /* GPS L1C/A */
+    }
+    for sv in 38..=61 {
+        svs.push((sv, 8u8)); /* GLO L1C/A */
+    }
+    for sv in 181..=190 {
+        svs.push((sv, 6u8)); /* QZS L1C/A */
+    }
+    assert_eq!(svs.len(), 66);
+
+    let len = 14 + 6 + svs.len() * 20;
+    let mut blk = vec![0u8; len];
+    blk[0] = 0x24;
+    blk[1] = 0x40;
+    le_u16(4027, &mut blk[4..6]);
+    le_u16(len as u16, &mut blk[6..8]);
+    le_u32(1000, &mut blk[8..12]);
+    le_u16(2328, &mut blk[12..14]);
+    blk[14] = svs.len() as u8;
+    blk[15] = 20;
+    blk[16] = 0;
+    let mut p = 20;
+    for (i, (sv, sig)) in svs.iter().enumerate() {
+        blk[p + 1] = *sig;
+        blk[p + 2] = *sv;
+        let ms = 3_000_000_000u32 + (i as u32) * 1000;
+        le_u32(ms, &mut blk[p + 4..p + 8]);
+        le_u32(100000, &mut blk[p + 8..p + 12]);
+        blk[p + 15] = 200;
+        le_u16(1, &mut blk[p + 16..p + 18]);
+        blk[p + 19] = 0;
+        p += 20;
+    }
+    let crc = rtk_crc16(&blk[4..]);
+    le_u16(crc, &mut blk[2..4]);
+
+    let mut raw = Raw::default();
+    let mut ret = 0;
+    for &b in &blk {
+        ret = input_sbf(&mut raw, b);
+    }
+    assert_eq!(ret, 1, "synthetic MeasEpoch decode");
+    assert_eq!(
+        raw.obs.n, 66,
+        "upstream MAXOBS=96 accepts the 66th satellite"
+    );
+    assert_eq!(raw.obs.data[65].sat, 105, "last QZSS satellite retained");
+}
+
 /// fidelity: utest_glo_l2_pri.c — GLONASS L2 code priority: default L2C/A in
 /// slot 1 else L2P; -RL2P/-RL2C receiver options and sigcfg override
 mod glo_l2_pri {

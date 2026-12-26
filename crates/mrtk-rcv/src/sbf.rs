@@ -6,8 +6,8 @@
 
 use mrtk_core::time::Gtime;
 use mrtk_rtcm::msm::{
-    code2freq, code2freq_idx_plan, sigplan_default, Obs, Obsd, SigPlan, CLIGHT, NEXOBS, NFREQ,
-    SNR_UNIT,
+    code2freq, code2freq_idx_plan, sigplan_default, Obs, Obsd, SigPlan, CLIGHT, MAXOBS, NEXOBS,
+    NFREQ, SNR_UNIT,
 };
 
 const PI: f64 = std::f64::consts::PI;
@@ -601,7 +601,7 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
     let mut obs: Obs = Obs::default();
     std::mem::swap(&mut obs, &mut raw.obs);
     for _i in 0..n1 {
-        if n >= 64 || p + 20 > buf_len {
+        if n >= MAXOBS || p + 20 > buf_len {
             break;
         }
         let svid = u1(&buff, p + 2) as i32;

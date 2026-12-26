@@ -16,7 +16,7 @@ const P2_31: f64 = 4.656612873077393E-10;
 /// 3/0 are overridden — extended slots carry collided lower-priority signals)
 pub const NFREQ: usize = 5;
 pub const NEXOBS: usize = 5;
-pub const MAXOBS: usize = 64;
+pub const MAXOBS: usize = 96;
 pub const SNR_UNIT: f64 = 0.001;
 pub const LLI_SLIP: u8 = 0x01;
 pub const LLI_HALFC: u8 = 0x02;
