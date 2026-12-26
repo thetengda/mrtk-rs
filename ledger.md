@@ -8733,3 +8733,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：`cargo test -p mrtk-rtk --test golden_prefit_gate_utest` 1/1 PASS；`cargo test -p mrtk-rtk` 18/0/0 PASS。
 - 记录在案边界：`rejc`只是udbias reset输入；upstream ARMODE_INST bypass与IFLC cross-frequency slip合并仍属于更大RTK mode/IFLC结构缺口，本slice未声称闭合。`errmsg` trace文本也未在本lane建立oracle；upstream额外`mode>PMODE_DGPS`条件在RTK-only调用面内不改变生产行为，仍作为未逐字移植条件登记。
 - 终验：workspace 222 suites/816 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RTK utest exactness audit batch（LLI/dynamic/holdamb/GLO AR）
+
+- audit：`utest_rtk_lli` Rust golden逐epoch覆盖upstream全部12组byte-exact向量（含HALFS/HALFA/backward/BOCTRK/plain），断言与upstream相同；`utest_rtk_dynamic_state`覆盖upstream constant-acceleration 2s propagation全部position/velocity/acceleration/ambiguity 1e-9断言；`utest_rtk_holdamb`覆盖upstream tight/loose/zero/negative/NaN variance全部断言。
+- test correction：`utest_rtk_glo_ar` fixture原先为了绕开slot问题使用非canonical 5-7号作为GLONASS；审阅确认Rust `MAXSAT=105`覆盖canonical GLO 33-59后，改为upstream satno canonical 33-35，断言不变且PASS。这样该行现在是upstream assertion-level证据，而不是近似fixture。
+- green evidence：`cargo test -p mrtk-rtk --test golden_glo_ar_utest` 1/1 PASS；`cargo test -p mrtk-rtk` 18/0/0 PASS。
+- boundary：`utest_rtk_iflc`仍不升✅：Rust只有`seliflc`+IFLC组合helper测试，upstream utest实际打穿`zdres_sat` integration；Rust RTK主`zdres`尚未实现IONOOPT_IFLC单组合state/measurement layout。
+- 终验：package 18/0/0 PASS；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。

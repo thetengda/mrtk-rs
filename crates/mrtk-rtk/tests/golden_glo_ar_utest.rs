@@ -5,8 +5,7 @@
 use mrtk_rtk::rtk::{ddidx_entry, ib, resamb_lambda_entry, Rtk, RtkOptions, MAXSAT, NR};
 
 fn add_sat(rtk: &mut Rtk, sys: u8, slot: i32) {
-    // this synthetic fixture writes arbitrary slots and keeps constellation
-    // membership in ssat.sys; pairing logic keys on sys, not canonical GLO slot ranges
+    // canonical upstream satno() slots: GPS 1-32, GLONASS 33-59
     rtk.x[ib(slot, 0)] = 1.0;
     let s = &mut rtk.ssat[(slot - 1) as usize];
     s.sys = sys;
@@ -25,7 +24,7 @@ fn make_rtk(glomodear: i32, with_gps: bool) -> Rtk {
             add_sat(&mut rtk, 1, slot);
         }
     }
-    for slot in 5..=7 {
+    for slot in 33..=35 {
         add_sat(&mut rtk, 4, slot);
     }
     rtk
