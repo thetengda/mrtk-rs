@@ -6,7 +6,7 @@ use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
 use mrtk_rtcm::msm::{
     freq_num2freq_idx, satno_of, CODE_L1C, CODE_L1P, CODE_L2C, CODE_L2P, CODE_L2W, CODE_NONE,
-    NEXOBS, NFREQ, SNR_UNIT, SYS_GPS,
+    NEXOBS, NFREQ, SYS_GPS,
 };
 
 const STX: u8 = 0x02;
@@ -330,7 +330,7 @@ fn decode_type17(raw: &mut Raw, rif: u32) -> i32 {
             p += 1;
             p += 3;
             if flags1 & (1 << 6) != 0 {
-                obs.snr[0] = (msg[p] as f64 * 0.25 / SNR_UNIT + 0.5) as u16;
+                obs.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(msg[p] as f64 * 0.25);
                 p += 1;
                 obs.p[0] = r8(&msg, p);
                 p += 8;
@@ -342,7 +342,7 @@ fn decode_type17(raw: &mut Raw, rif: u32) -> i32 {
                 p += 4;
             }
             if flags1 & 1 != 0 {
-                obs.snr[1] = (msg[p] as f64 * 0.25 / SNR_UNIT + 0.5) as u16;
+                obs.snr[1] = mrtk_rtcm::msm::obsd_snr_u16(msg[p] as f64 * 0.25);
                 p += 1;
                 if flags1 & (1 << 5) != 0 {
                     obs.l[1] = -r8(&msg, p);
@@ -370,7 +370,7 @@ fn decode_type17(raw: &mut Raw, rif: u32) -> i32 {
                 return 0;
             }
             if flags1 & (1 << 6) != 0 {
-                obs.snr[0] = (r8(&msg, p) / SNR_UNIT + 0.5) as u16;
+                obs.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(r8(&msg, p));
                 p += 8;
                 obs.p[0] = r8(&msg, p);
                 p += 8;
@@ -383,7 +383,7 @@ fn decode_type17(raw: &mut Raw, rif: u32) -> i32 {
                 p += 8;
             }
             if flags1 & 1 != 0 {
-                obs.snr[1] = (r8(&msg, p) / SNR_UNIT + 0.5) as u16;
+                obs.snr[1] = mrtk_rtcm::msm::obsd_snr_u16(r8(&msg, p));
                 p += 8;
                 if flags1 & (1 << 5) != 0 {
                     obs.l[1] = -r8(&msg, p);

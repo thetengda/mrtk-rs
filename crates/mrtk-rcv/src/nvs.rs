@@ -5,7 +5,7 @@
 use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
 use mrtk_io::sigplan::{DFRQ1_GLO, FREQ1, FREQ1_GLO};
-use mrtk_rtcm::msm::{satno_of, CLIGHT, CODE_L1C, NEXOBS, NFREQ, SNR_UNIT};
+use mrtk_rtcm::msm::{satno_of, CLIGHT, CODE_L1C, NEXOBS, NFREQ};
 
 const NVSSYNC: u8 = 0x10;
 const NVSENDMSG: u8 = 0x03;
@@ -125,7 +125,7 @@ fn decode_xf5raw(raw: &mut Raw) -> i32 {
         let d = &mut raw.obs.data[n];
         d.time = time;
         d.sat = sat;
-        d.snr[0] = (i1(&raw.buff, p + 3) as f64 / SNR_UNIT + 0.5) as u16;
+        d.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(i1(&raw.buff, p + 3) as f64);
         d.l[0] = if sys == SYS_GLO {
             l1 - toff * (FREQ1_GLO + DFRQ1_GLO * carr_no as f64)
         } else {

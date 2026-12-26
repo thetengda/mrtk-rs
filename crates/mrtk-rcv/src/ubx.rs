@@ -6,8 +6,8 @@ use crate::sbf::Raw;
 use mrtk_rtcm::msm::{
     code2freq_idx_plan, code2freq_plan, satno_of, CLIGHT, CODE_L1B, CODE_L1C, CODE_L1P, CODE_L1X,
     CODE_L1Z, CODE_L2C, CODE_L2I, CODE_L2L, CODE_L2S, CODE_L5P, CODE_L5Q, CODE_L6B, CODE_L6I,
-    CODE_L7I, CODE_L7Q, LLI_HALFC, LLI_HALFS, LLI_SLIP, NEXOBS, NFREQ, SNR_UNIT, SYS_CMP, SYS_GAL,
-    SYS_GLO, SYS_GPS, SYS_QZS, SYS_SBS,
+    CODE_L7I, CODE_L7Q, LLI_HALFC, LLI_HALFS, LLI_SLIP, NEXOBS, NFREQ, SYS_CMP, SYS_GAL, SYS_GLO,
+    SYS_GPS, SYS_QZS, SYS_SBS,
 };
 
 pub const UBXSYNC1: u8 = 0xB5;
@@ -117,7 +117,7 @@ pub fn decode_rxmraw(inp: &mut Raw) -> i32 {
         let pr = r8l(&inp.buff[p + 8..]) - toff * CLIGHT;
         let d = r4l(&inp.buff[p + 16..]) as f64;
         let prn = u1(&inp.buff[p + 20..]) as i32;
-        let snr = (i1(&inp.buff[p + 22..]) as f64 / SNR_UNIT + 0.5) as u16;
+        let snr = mrtk_rtcm::msm::obsd_snr_u16(i1(&inp.buff[p + 22..]) as f64);
         let lli = u1(&inp.buff[p + 23..]);
         if invcp {
             l = -l;
@@ -394,7 +394,7 @@ pub fn decode_rxmrawx(inp: &mut Raw) -> i32 {
         e.l[idx] = l;
         e.p[idx] = pr;
         e.d[idx] = mrtk_rtcm::msm::obsd_doppler(d);
-        e.snr[idx] = (cn0 as f64 / SNR_UNIT + 0.5) as u16;
+        e.snr[idx] = mrtk_rtcm::msm::obsd_snr_u16(cn0 as f64);
         e.lli[idx] = lli;
         e.code[idx] = code;
     }
@@ -581,7 +581,7 @@ pub fn decode_trkmeas(inp: &mut Raw) -> i32 {
         e.p[0] = tau * CLIGHT;
         e.l[0] = -adr;
         e.d[0] = (dop as f32) as f64;
-        e.snr[0] = (snr / SNR_UNIT + 0.5) as u16;
+        e.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(snr);
         e.code[0] = if sys == SYS_CMP { CODE_L2I } else { CODE_L1C };
         e.lli[0] = lli;
         for j in 1..NFREQ + NEXOBS {
@@ -706,7 +706,7 @@ pub fn decode_trkd5(inp: &mut Raw) -> i32 {
             e.p[0] = tau * CLIGHT;
             e.l[0] = -adr;
             e.d[0] = (dop as f32) as f64;
-            e.snr[0] = (snr / SNR_UNIT + 0.5) as u16;
+            e.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(snr);
             e.code[0] = if sys == SYS_CMP { CODE_L2I } else { CODE_L1C };
             e.lli[0] = lli;
             for j in 1..NFREQ + NEXOBS {

@@ -213,7 +213,6 @@ pub fn input_oem3(raw: &mut Raw, data: u8) -> i32 {
 
 const CLIGHT: f64 = 299792458.0;
 const MAXVAL: f64 = 8388608.0;
-const SNR_UNIT: f64 = 0.001;
 pub const SYS_GPS: i32 = 1;
 pub const SYS_SBS: i32 = 2;
 pub const SYS_GLO: i32 = 4;
@@ -604,7 +603,7 @@ pub fn decode_rangecmpb(raw: &mut Raw) -> i32 {
             e.l[idx] = adr;
             e.p[idx] = psr;
             e.d[idx] = mrtk_rtcm::msm::obsd_doppler(dop);
-            e.snr[idx] = (snr / SNR_UNIT + 0.5) as u16;
+            e.snr[idx] = mrtk_rtcm::msm::obsd_snr_u16(snr);
             e.lli[idx] = lli;
             e.code[idx] = code;
         }
@@ -706,7 +705,7 @@ pub fn decode_rgeb(raw: &mut Raw) -> i32 {
             e.p[slot] = psr;
             e.d[slot] = mrtk_rtcm::msm::obsd_doppler(dop);
             e.snr[slot] = if (0.0..255.0).contains(&snr) {
-                (snr / SNR_UNIT + 0.5) as u16
+                mrtk_rtcm::msm::obsd_snr_u16(snr)
             } else {
                 0
             };
@@ -800,7 +799,7 @@ pub fn decode_rged(raw: &mut Raw) -> i32 {
             e.l[slot] = adr;
             e.p[slot] = psr;
             e.d[slot] = mrtk_rtcm::msm::obsd_doppler(dop);
-            e.snr[slot] = (snr / SNR_UNIT + 0.5) as u16;
+            e.snr[slot] = mrtk_rtcm::msm::obsd_snr_u16(snr);
             e.lli[slot] = lli;
             e.code[slot] = code;
         }
@@ -998,7 +997,7 @@ pub fn decode_rangeb(raw: &mut Raw) -> i32 {
             e.l[idx] = -adr;
             e.p[idx] = psr;
             e.d[idx] = mrtk_rtcm::msm::obsd_doppler(dop);
-            e.snr[idx] = (snr / SNR_UNIT + 0.5) as u16;
+            e.snr[idx] = mrtk_rtcm::msm::obsd_snr_u16(snr);
             e.lli[idx] = lli;
             e.code[idx] = code;
         }

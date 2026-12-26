@@ -7,7 +7,7 @@
 use mrtk_core::time::Gtime;
 use mrtk_rtcm::msm::{
     code2freq, code2freq_idx_plan, sigplan_default, Obs, Obsd, SigPlan, CLIGHT, MAXOBS, NEXOBS,
-    NFREQ, SNR_UNIT,
+    NFREQ,
 };
 
 const PI: f64 = std::f64::consts::PI;
@@ -678,7 +678,7 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
             if u1(&buff, p + 15) != 255 {
                 let s1 =
                     u1(&buff, p + 15) as f64 * 0.25 + if sig == 1 || sig == 2 { 0.0 } else { 10.0 };
-                obs.data[n].snr[idx] = (s1 / SNR_UNIT + 0.5) as u16;
+                obs.data[n].snr[idx] = mrtk_rtcm::msm::obsd_snr_u16(s1);
             }
             obs.data[n].code[idx] = code;
         }
@@ -752,7 +752,7 @@ pub fn decode_measepoch(raw: &mut Raw) -> i32 {
                     if u1(&buff, q + 2) != 255 {
                         let s2 = u1(&buff, q + 2) as f64 * 0.25
                             + if sig2 == 1 || sig2 == 2 { 0.0 } else { 10.0 };
-                        obs.data[n].snr[idx2] = (s2 / SNR_UNIT + 0.5) as u16;
+                        obs.data[n].snr[idx2] = mrtk_rtcm::msm::obsd_snr_u16(s2);
                     }
                     obs.data[n].code[idx2] = code2;
                 }

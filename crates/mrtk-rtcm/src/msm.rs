@@ -343,6 +343,15 @@ pub fn obsd_doppler(d: f64) -> f64 {
     (d as f32) as f64
 }
 
+/// Store a dBHz input in upstream `obsd_t::SNR` units: uint16 ticks of
+/// `SNR_UNIT`. C's float-to-uint16 conversion is undefined by the C standard outside the
+/// representable range; the development-host oracle truncates through a wide
+/// integer and keeps the low 16 bits, which this reproduces instead of Rust's
+/// saturating float cast.
+pub fn obsd_snr_u16(snr: f64) -> u16 {
+    (snr / SNR_UNIT + 0.5).trunc() as i64 as u16
+}
+
 #[derive(Clone, Copy)]
 pub struct Obsd {
     pub time: Gtime,
@@ -752,7 +761,7 @@ pub fn save_msm_obs(
                 let slip = lossoflock(&mut rtcm.lock, sat, slot, lock[j]);
                 rtcm.obs.data[index as usize].lli[slot] =
                     (if slip { LLI_SLIP } else { 0 }) | (if half[j] != 0 { LLI_HALFC } else { 0 });
-                rtcm.obs.data[index as usize].snr[slot] = (cnr[j] / SNR_UNIT + 0.5) as u16;
+                rtcm.obs.data[index as usize].snr[slot] = obsd_snr_u16(cnr[j]);
                 rtcm.obs.data[index as usize].code[slot] = code[k];
             }
             j += 1;
@@ -1400,5 +1409,19 @@ pub fn set_obsdef(plan: &mut SigPlan, sys: i32, freq_nums: &[i32; MAXFREQ]) {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod snr_tests {
+    use super::obsd_snr_u16;
+
+    #[test]
+    fn obsd_snr_u16_matches_development_host_uint16_conversion() {
+        assert_eq!(obsd_snr_u16(42.1234), 42123);
+        assert_eq!(obsd_snr_u16(42.1235), 42124);
+        assert_eq!(obsd_snr_u16(65.5355), 0);
+        assert_eq!(obsd_snr_u16(70.0), 4464);
+        assert_eq!(obsd_snr_u16(99.999), 34463);
     }
 }

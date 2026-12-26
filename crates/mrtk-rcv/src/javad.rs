@@ -10,8 +10,8 @@ use mrtk_rtcm::ephdec::{adjgpsweek, timeget};
 use mrtk_rtcm::msm::{
     code2freq_idx_plan, code2freq_plan, satno_of, Obs, CLIGHT, CODE_L1C, CODE_L1P, CODE_L1W,
     CODE_L1X, CODE_L1Z, CODE_L2C, CODE_L2I, CODE_L2P, CODE_L2W, CODE_L2X, CODE_L3X, CODE_L5X,
-    CODE_L6I, CODE_L6X, CODE_L7I, CODE_L7X, CODE_L8X, MAXOBS, MAXSAT, NEXOBS, NFREQ, SNR_UNIT,
-    SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS,
+    CODE_L6I, CODE_L6X, CODE_L7I, CODE_L7X, CODE_L8X, MAXOBS, MAXSAT, NEXOBS, NFREQ, SYS_CMP,
+    SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS, SYS_SBS,
 };
 
 pub const MAXRAWLEN: usize = 16384;
@@ -803,7 +803,7 @@ fn decode_ex(raw: &mut Raw, sig: u8) -> i32 {
             if !settag(d, time) {
                 continue;
             }
-            d.snr[idx as usize] = (cnr as f64 / SNR_UNIT + 0.5) as u16;
+            d.snr[idx as usize] = mrtk_rtcm::msm::obsd_snr_u16(cnr as f64);
         }
     }
     0
@@ -839,7 +839,7 @@ fn decode_xe(raw: &mut Raw, sig: u8) -> i32 {
             if !settag(d, time) {
                 continue;
             }
-            d.snr[idx as usize] = (cnr as f64 * 0.25 / SNR_UNIT + 0.5) as u16;
+            d.snr[idx as usize] = mrtk_rtcm::msm::obsd_snr_u16(cnr as f64 * 0.25);
         }
     }
     0

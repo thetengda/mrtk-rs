@@ -1222,7 +1222,7 @@ fn fill_bnx_slot(
     data.p[slot] = chan.range;
     data.l[slot] = chan.phase * freq / mrtk_rtcm::msm::CLIGHT;
     data.d[slot] = mrtk_rtcm::msm::obsd_doppler(chan.doppler);
-    data.snr[slot] = (chan.cnr / mrtk_rtcm::msm::SNR_UNIT + 0.5) as u16;
+    data.snr[slot] = mrtk_rtcm::msm::obsd_snr_u16(chan.cnr);
     data.code[slot] = code;
     data.lli[slot] = if chan.slip != 0 { 1 } else { 0 };
 }
@@ -1351,6 +1351,32 @@ mod tests {
         );
         assert_eq!(data.d[0], 1.1f32 as f64);
         assert_ne!(data.d[0], 1.1f64);
+    }
+
+    #[test]
+    fn bnx_epoch_to_obs_preserves_upstream_snr_quantum() {
+        let mut sat = BnxSatObs {
+            sys: 0,
+            prn: 1,
+            nchan: 1,
+            ..Default::default()
+        };
+        sat.chans[0] = BnxChan {
+            code_idx: 0,
+            range: 20_000_000.0,
+            phase: 20_000_000.0,
+            cnr: 42.1234,
+            doppler: 1.0,
+            ..Default::default()
+        };
+        let ep = BnxEpoch {
+            time_gps_s: 1.0,
+            clkoff: 0.0,
+            sats: vec![sat],
+        };
+        let obs = bnx_epoch_to_obs(&ep);
+        assert_eq!(obs.len(), 1);
+        assert_eq!(obs[0].snr[0], 42.123);
     }
 
     /// golden: 0627157U.bnx first epochs — E13 must show idx4(E1)/idx9(E5a)
@@ -1560,7 +1586,10 @@ pub fn bnx_epoch_to_obs(ep: &BnxEpoch) -> Vec<mrtk_io::rinex_obs::Obs> {
                 o.p[f] = c.range;
                 o.l[f] = c.phase / lam;
                 o.d[f] = c.doppler as f32 as f64;
-                o.snr[f] = c.cnr;
+                // fidelity: although this middleware bypasses the integer
+                // shared-Obsd representation, upstream consumers would only
+                // see the uint16 0.001 dBHz quantum after decode.
+                o.snr[f] = mrtk_io::rinex_obs::obsd_snr_dbhz(c.cnr);
                 o.lli[f] = c.slip;
                 let cc: &[u8; 2] = match (sys, c.code_idx) {
                     (NavSys::Gps, 0) | (NavSys::Gps, 1) => b"1C",

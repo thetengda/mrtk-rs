@@ -36,7 +36,7 @@ fn snratio(snr: f64) -> u16 {
     if snr <= 0.0 || 100.0 <= snr {
         0
     } else {
-        (snr / SNR_UNIT + 0.5) as u16
+        crate::msm::obsd_snr_u16(snr)
     }
 }
 

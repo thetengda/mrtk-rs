@@ -7,7 +7,7 @@ use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
 use mrtk_rtcm::msm::{
     satno_of, CODE_L1C, CODE_L1X, CODE_L2C, CODE_L2I, CODE_L2X, CODE_L3X, CODE_L5X, CODE_L6I,
-    CODE_L6X, CODE_L7I, CODE_L7X, NEXOBS, NFREQ, SNR_UNIT,
+    CODE_L6X, CODE_L7I, CODE_L7X, NEXOBS, NFREQ,
 };
 
 const STQSYNC1: u8 = 0xA0;
@@ -125,7 +125,7 @@ fn decode_stqraw(raw: &mut Raw) -> i32 {
         } else {
             r4(&raw.buff, p + 18) as f32 as f64
         };
-        d.snr[0] = (u1(&raw.buff, p + 1) as f64 / SNR_UNIT + 0.5) as u16;
+        d.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(u1(&raw.buff, p + 1) as f64);
         d.lli[0] = 0;
         d.code[0] = if sys == SYS_CMP { CODE_L2I } else { CODE_L1C };
         raw.lockt[(sat - 1) as usize][0] = if ind & 8 != 0 { 1.0 } else { 0.0 };
@@ -259,7 +259,7 @@ fn decode_stqrawx(raw: &mut Raw) -> i32 {
         } else {
             r4(&raw.buff, p + 20) as f32 as f64
         };
-        d.snr[0] = (u1(&raw.buff, p + 3) as f64 / SNR_UNIT + 0.5) as u16;
+        d.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(u1(&raw.buff, p + 3) as f64);
         d.lli[0] = 0;
         d.code[0] = if sys == SYS_CMP { CODE_L2I } else { CODE_L1C };
         raw.lockt[(sat - 1) as usize][0] = if ind & 8 != 0 { 1.0 } else { 0.0 };

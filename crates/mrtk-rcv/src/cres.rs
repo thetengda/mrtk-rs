@@ -5,7 +5,7 @@
 use crate::sbf::Raw;
 use mrtk_core::time::Gtime;
 use mrtk_rtcm::msm::{
-    code2freq_idx_plan, code2freq_plan, sigplan_default, SigPlan, CLIGHT, SNR_UNIT, SYS_GLO,
+    code2freq_idx_plan, code2freq_plan, sigplan_default, SigPlan, CLIGHT, SYS_GLO,
 };
 
 pub const FREQ1: f64 = 1.57542E9;
@@ -202,7 +202,7 @@ fn decode_cresraw2(raw: &mut Raw) -> i32 {
                 cp[j] - toff * freq[j] / CLIGHT
             };
             d.d[f] = (-(dop[j] as f32)) as f64;
-            d.snr[f] = (snr[j] / SNR_UNIT + 0.5) as u16;
+            d.snr[f] = mrtk_rtcm::msm::obsd_snr_u16(snr[j]);
             d.lli[f] = lli[j] as u8;
             d.code[f] = codes[j];
         }
@@ -224,7 +224,6 @@ fn decode_cresraw(raw: &mut Raw) -> i32 {
     }
     const CLIGHT: f64 = 299792458.0;
     const FREQ1: f64 = 1.57542e9;
-    const SNR_UNIT: f64 = 0.001;
     const SNR2CN0_L1: f64 = 30.0;
     let b = raw.buff;
     let week = u16::from_le_bytes([b[8 + 2], b[8 + 3]]) as i32;
@@ -280,7 +279,7 @@ fn decode_cresraw(raw: &mut Raw) -> i32 {
             e.p[0] = pr;
             e.l[0] = cp * FREQ1 / CLIGHT;
             e.d[0] = (-(dop * FREQ1 / CLIGHT)) as f32 as f64;
-            e.snr[0] = (snr / SNR_UNIT + 0.5) as u16;
+            e.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(snr);
             e.lli[0] = lli;
             e.code[0] = 1;
             n += 1;
@@ -459,7 +458,7 @@ fn decode_cresgloraw(raw: &mut Raw) -> i32 {
                 cp[j] - toff * freq[j] / CLIGHT
             };
             d.d[f] = (-(dop[j] as f32)) as f64;
-            d.snr[f] = (snr[j] / SNR_UNIT + 0.5) as u16;
+            d.snr[f] = mrtk_rtcm::msm::obsd_snr_u16(snr[j]);
             d.lli[f] = lli[j] as u8;
             d.code[f] = code;
         }

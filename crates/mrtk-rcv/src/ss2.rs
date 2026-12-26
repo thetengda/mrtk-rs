@@ -9,7 +9,6 @@ pub const SS2SOH: u8 = 0x01;
 pub const MAXRAWLEN: usize = 16384;
 const CLIGHT: f64 = 299792458.0;
 const FREQ1: f64 = 1.57542e9;
-const SNR_UNIT: f64 = 0.001;
 const NFREQ: usize = 5;
 
 fn u1(p: &[u8]) -> u32 {
@@ -153,7 +152,7 @@ fn decode_ss2meas(raw: &mut Raw) -> i32 {
             e.p[0] = CLIGHT * (code + if code < 0.0 { 1.0 } else { 0.0 });
             e.l[0] = icp + raw.icpc;
             e.d[0] = 0.0;
-            e.snr[0] = (b[1] as f64 * 0.25 / SNR_UNIT + 0.5) as u16;
+            e.snr[0] = mrtk_rtcm::msm::obsd_snr_u16(b[1] as f64 * 0.25);
             e.lli[0] = (lli as u8) | if b[6] & 1 != 0 { 2 } else { 0 };
             e.code[0] = 1; /* CODE_L1C */
             for j in 1..NFREQ {

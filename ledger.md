@@ -8650,3 +8650,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green evidence：`cargo test -p mrtk-io` rc0；workspace 221 suites/803 passed/0 failed/42 ignored。该项对既有position oracle无可观察回归（主RINEX2 fixture没有S types；多数behavioral full-hour lanes仍为ignored regression资产）。
 - 记录在案边界：闭合的是RINEX2/3 reader输入面SNR quantum、Doppler width和低两位LLI bits，不声称所有raw receiver decoder的SNR scaling/LLI semantic逐协议闭合。phase/pseudorange upstream本就为double，本slice确认无需额外量化。RINEX `ss` signal-strength digit仍与upstream一样不作为SNR观测量消费。upstream uint16 wrap在C标准层属于out-of-range conversion边缘；这里记录的是b9bf开发主机实际oracle行为。
 - 终验：workspace 221 suites/803 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 raw/RTCM SNR uint16 conversion and BINEX middleware quantum
+
+- red evidence：RINEX representation slice后继续审计raw/RTCM final shared-`Obsd` SNR writes。upstream receiver/RTCM decoders普遍直接执行`(uint16_t)(snr/SNR_UNIT+0.5)`；Rust使用`as u16`，在通常0–65.535dBHz范围内一致，但超出uint16范围时Rust saturating cast与开发主机upstream low-16-bit conversion不同。另一实质缺口是BINEX Rust-specific `bnx_epoch_to_obs` middleware bypass integer shared-`Obsd` representation，直接把f64 `cnr`送入RINEX-facing row，丢失upstream consumer可见的0.001dBHz quantum；新增synthetic regression先红（42.1234保持未量化 vs upstream 42.123）。
+- 实现：新增shared `obsd_snr_u16`，按开发主机b9bf oracle复现宽整数trunc后取低16bit（42.1234→42123、42.1235→42124、65.5355→0、70.0→4464、99.999→34463）；RTCM MSM/legacy与BINEX、Crescent、JAVAD、NovAtel、NVS、RT17、SBF、SS2、SkyTraq、UBX final shared-`Obsd` writes统一改用。RTCM legacy `snratio`保留upstream negative/>=100 invalid gate。BINEX middleware用`obsd_snr_dbhz`补齐quantum。
+- green evidence：`obsd_snr_u16` direct oracle unit PASS；BINEX middleware synthetic regression PASS；`cargo test -p mrtk-rcv -p mrtk-rtcm` 164 passed/0 failed；workspace 221 suites/805 passed/0 failed/42 ignored。
+- 记录在案边界：本slice统一的是审计到的final shared-`Obsd` SNR conversion与BINEX middleware bypass，不改变正常0–65.535dBHz范围内数值；65.535+ wrap属于开发主机upstream编译行为而非C标准可移植语义。raw decoder LLI semantics逐协议审计仍未闭合；`phase/pseudorange`上游本就是double，无额外storage quantization。
+- 终验：workspace 221 suites/805 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --check` rc0；`git diff --check` rc0。
