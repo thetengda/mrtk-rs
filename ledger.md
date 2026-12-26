@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## rtksvr DGS caller迁移到shared Raw ABI（12-25——task215落地）
+- upstream 语义/基线：`develop @ b9bf8206`实时输入对`STRFMT_DGS`直接调用shared`input_raw/input_dgs`，frame状态、L6 tag/frame、ephemeris index与MADOCA/SSR store都位于同一个`raw/rtcm`共享通道，不存在并行DGS input owner后再手工复制。
+- 缺陷：Rust rtksvr仍保留独立`DgsInput`数组，decode后手工复制`l6tag/l6frame/ephsat`，SSR store也独立于shared Raw。
+- 实现内容：rtksvr`STRFMT_DGS`分支改为直接`input_raw(&mut raw[index],STRFMT_DGS,data)`；`update_ssr`改用`raw[index].ssr`；删除rtksvr的并行`DgsInput`状态数组、重启重置与独立mcssr初始化。shared Raw路径按upstream production lane decode L6 correction，而不是旧caller传入`None` hook。
+- oracle/证据：task214已用真实DGS capture验证shared input事件计数；本lane验证rtksvr全部既有测试在迁移后保持PASS，说明删除复制层没有破坏既有CLAS/realtime regressions。
+- 边界：该lane只迁移rtksvr DGS caller；legacy`DgsInput`类型仍保留给mrtk-rcv测试/其他潜在调用者。QGC仍是独立`QgcInput`并依赖rtksvr手工`rtcm_to_raw`复制，shared-Raw ABI未闭合。
+- 验证：`cargo test -p mrtk-rtksvr` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## DGS shared input_raw dispatch/Raw ABI（12-25——task214落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_raw(STRFMT_DGS)`调用`input_dgs(raw,rtcm,data)`；DGS frame assembly使用shared`raw->buff/nbyte/len`和`dgs_align` partial-sync realignment，usable frame写`raw->time/l6tag/ephsat`，L6 frame进入shared MADOCA/L6 correction lane；RS error返回-1，unusable time flags返回0。
 - 缺陷：Rust此前只有独立`DgsInput` owner，`STRFMT_DGS`没有接入shared`input_raw`/Raw ABI。

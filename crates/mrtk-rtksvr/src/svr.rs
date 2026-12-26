@@ -126,7 +126,6 @@ pub struct RtkSvr {
     /// this port keeps the L6-capable receiver protocol decoder separate
     pub ubx: Box<[mrtk_rcv::ubx::UbxInput]>,
     /// dedicated DGS L6-container byte-machine state
-    pub dgs: Box<[mrtk_rcv::dgs::DgsInput]>,
     /// dedicated QGC byte-machine state for QGC frames plus embedded RTCM3
     pub qgc: Box<[mrtk_rcv::qgc::QgcInput]>,
     /// dedicated raw QZSS L6E byte-machine state
@@ -228,13 +227,6 @@ impl RtkSvr {
             .into_boxed_slice()
     }
 
-    fn decoder_dgs_state() -> Box<[mrtk_rcv::dgs::DgsInput]> {
-        (0..3)
-            .map(|_| mrtk_rcv::dgs::DgsInput::default())
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-    }
-
     fn decoder_qgc_state() -> Box<[mrtk_rcv::qgc::QgcInput]> {
         (0..3)
             .map(|_| mrtk_rcv::qgc::QgcInput::default())
@@ -281,7 +273,6 @@ impl RtkSvr {
             raw,
             rtcm,
             ubx: Self::decoder_ubx_state(),
-            dgs: Self::decoder_dgs_state(),
             qgc: Self::decoder_qgc_state(),
             l6e: Self::decoder_l6e_state(),
             mcssr_init: false,

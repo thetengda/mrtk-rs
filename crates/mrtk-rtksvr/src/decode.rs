@@ -319,7 +319,7 @@ impl RtkSvr {
                 &self.nav_eph,
                 &self.nav_geph,
                 &mut self.nav_ssr_ch,
-                &mut self.dgs[index].ssr,
+                &mut self.raw[index].ssr,
             ),
             STRFMT_QGC => Self::update_ssr_store(
                 &self.nav_eph,
@@ -355,7 +355,6 @@ impl RtkSvr {
         for i in 0..3 {
             mrtk_rcv::mcssr::init_mcssr(&mut self.raw[i].mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.ubx[i].raw.mcssr, gt);
-            mrtk_rcv::mcssr::init_mcssr(&mut self.dgs[i].mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.qgc[i].mcssr, gt);
             mrtk_rcv::mcssr::init_mcssr(&mut self.l6e[i].mc, gt);
         }
@@ -1095,13 +1094,9 @@ impl RtkSvr {
                     ret
                 }
                 STRFMT_DGS => {
-                    let ret = self.dgs[index].input(data, None);
-                    if ret == 10 || ret == 16 {
-                        self.raw[index].l6tag = self.dgs[index].l6tag;
-                        self.raw[index].l6frame = self.dgs[index].l6frame;
-                        self.raw[index].ephsat = self.dgs[index].ephsat;
-                    }
-                    ret
+                    /* fidelity: upstream input_raw STRFMT_DGS operates directly
+                    on raw_t; no parallel input-owner copy is needed. */
+                    mrtk_rcv::input_raw(&mut self.raw[index], STRFMT_DGS, data)
                 }
                 STRFMT_QGC => {
                     let ret = mrtk_rcv::qgc::input_qgc(&mut self.qgc[index], data);
