@@ -1,5 +1,10 @@
 # mrtk-rs execution ledger
 
+## CI all-target lint接线（12-25——task217落地）
+- upstream/工程语义：Rust workspace local gate自task101以来要求`cargo clippy --workspace --all-targets -- -D warnings`；但GitHub CI只跑`cargo clippy --workspace -- -D warnings`，test-target lint regression可以local红而CI绿。
+- 实现内容：CI lint命令改为与local gate一致的`--all-targets`。
+- 验证：`cargo clippy --workspace --all-targets -- -D warnings` PASS；fmt PASS。
+
 ## QGC shared input_raw/input_rawf与rtksvr迁移（12-25——task216落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_raw(STRFMT_QGC)`调用`input_qgc(raw,rtcm,data)`：QGC proprietary frames与embedded RTCM3 stream共享一个byte stream；`rtcm_to_raw`把完成obs epoch/time和单个更新ephemeris slot复制回raw，RTCM SSR ret10按注释丢弃。`input_qgcf`是byte-pump，但每最多4096个file bytes无事件返回0。
 - 缺陷：Rust此前只有独立`QgcInput` owner，`STRFMT_QGC`没有接入shared`input_raw`/Raw ABI，也没有file input；rtksvr在decoder层手工复制embedded RTCM obs/eph，函数内部并不具备完整upstream ABI。
