@@ -73,6 +73,86 @@ pub fn decode_oem4(raw: &mut Raw) -> i32 {
     }
 }
 
+/// fidelity: input_oem4f — frame-oriented file input with upstream's
+/// 4096-byte sync scan limit and block reads. EOF or a short frame read
+/// returns -2.
+pub fn input_oem4f<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    if raw.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            let mut win = [raw.buff[0], raw.buff[1], raw.buff[2]];
+            let hit = sync_oem4(&mut win, data[0]);
+            raw.buff[..3].copy_from_slice(&win);
+            if hit {
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    if reader.read_exact(&mut raw.buff[3..10]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 10;
+    raw.len = u16::from_le_bytes([raw.buff[8], raw.buff[9]]) as usize + OEM4HLEN;
+    if raw.len > MAXRAWLEN - 4 {
+        raw.nbyte = 0;
+        return -1;
+    }
+    /* raw.len excludes the four CRC bytes; after ten header bytes upstream
+    reads raw.len-6 more bytes, yielding raw.len+4 total frame bytes. */
+    if reader.read_exact(&mut raw.buff[10..raw.len + 4]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 0;
+    decode_oem4(raw)
+}
+
+/// fidelity: input_oem3f — frame-oriented OEM3 file input. Unlike the byte
+/// machine, malformed lengths below the 12-byte header attempt an impossible
+/// upstream fread and therefore surface as a short read (-2).
+pub fn input_oem3f<R: std::io::Read>(raw: &mut Raw, reader: &mut R) -> i32 {
+    if raw.nbyte == 0 {
+        let mut i = 0usize;
+        loop {
+            let mut data = [0u8; 1];
+            if reader.read_exact(&mut data).is_err() {
+                return -2;
+            }
+            let mut win = [raw.buff[0], raw.buff[1], raw.buff[2]];
+            let hit = sync_oem3(&mut win, data[0]);
+            raw.buff[..3].copy_from_slice(&win);
+            if hit {
+                break;
+            }
+            if i >= 4096 {
+                return 0;
+            }
+            i += 1;
+        }
+    }
+    if reader.read_exact(&mut raw.buff[3..12]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 12;
+    raw.len = u32::from_le_bytes(raw.buff[8..12].try_into().unwrap()) as usize;
+    if raw.len > MAXRAWLEN {
+        raw.nbyte = 0;
+        return -1;
+    }
+    if raw.len < 12 || reader.read_exact(&mut raw.buff[12..raw.len]).is_err() {
+        return -2;
+    }
+    raw.nbyte = 0;
+    decode_oem3(raw)
+}
+
 /// fidelity: input_oem4 — AA4412 sync, len at offset 8, crc-tail frame
 pub fn input_oem4(raw: &mut Raw, data: u8) -> i32 {
     if raw.nbyte == 0 {

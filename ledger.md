@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## OEM3/OEM4 input_rawf frame-oriented file input（12-25——task209落地）
+- upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_OEM3/STRFMT_OEM4)`分别调用`input_oem3f/input_oem4f`；两者都在第4097个非sync字节返回0，随后按header/length整块读取frame。OEM4的`raw.len`不含4-byte CRC，file wrapper读取后得到`raw.len+4`总frame bytes；OEM3 malformed `len<12`在upstream file lane会导致不可能完成的大短读并返回-2，这与byte machine的提前decode路径不同。
+- 缺陷：OEM3/OEM4此前只能走byte-level fallback，4096-byte sync-scan边界与upstream file wrapper不一致。
+- 实现内容：新增`input_oem3f/input_oem4f`并让shared`input_rawf`对两个格式使用它们；byte-level decoder不变。
+- oracle/证据：TDD红证据：4097垃圾字节+真实`corpus/oem3/14`或`corpus/oem4/41`时byte fallback第一次直接返回2；upstream语义要求第一次0、第二次2。修复后OEM3 ephemeris sat14、OEM4 ephemeris sat11均通过。
+- 边界：该lane闭合OEM3/OEM4 file wrapper控制流，不新增measurement/nav内容oracle（既有corpus oracle已覆盖）；其他协议的dedicated`input_*f`仍为byte-level fallback。短读精确字节消费量依赖Rust`Read::read_exact`与C`fread`语义，未做全部分段I/O矩阵。
+- 验证：`input_rawf_oem3_honors_upstream_sync_scan_limit_and_event` PASS；`input_rawf_oem4_honors_upstream_sync_scan_limit_and_event` PASS；`cargo test -p mrtk-rcv` PASS；workspace all-target clippy `-D warnings` PASS；fmt PASS。
+
 ## SS2 input_rawf frame-oriented file input（12-25——task208落地）
 - upstream 语义/基线：`develop @ b9bf8206` `input_rawf(STRFMT_SS2)`调用`input_ss2f`；扫描到第4097个非sync字节返回0，然后按SOH/type/len frame整块读取并decode；EOF/短读返回-2。
 - 缺陷：SS2此前只能走byte-level fallback，4096-byte sync-scan边界与upstream file wrapper不一致。

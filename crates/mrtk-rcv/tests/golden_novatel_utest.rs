@@ -709,3 +709,43 @@ fn oem4_accepts_upstream_maxrawlen_sized_frames() {
     assert_eq!(feed_oem4(&mut raw, &frame), 1);
     assert_eq!(raw.obs.n, 0);
 }
+
+#[test]
+fn input_rawf_oem3_honors_upstream_sync_scan_limit_and_event() {
+    /* upstream input_oem3f returns 0 after the 4097th non-sync byte instead of
+    continuing into the following valid frame. */
+    let valid = corpus("oem3/14");
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_OEM3, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_OEM3, &mut cur),
+        2
+    );
+    assert_eq!(raw.ephsat, 14);
+}
+
+#[test]
+fn input_rawf_oem4_honors_upstream_sync_scan_limit_and_event() {
+    /* upstream input_oem4f shares the same 4096-byte scan limit, then reads
+    header, payload, and CRC as one frame-oriented file operation. */
+    let valid = corpus("oem4/41");
+    let mut bytes = vec![0u8; 4097];
+    bytes.extend_from_slice(&valid);
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut raw = Raw::default();
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_OEM4, &mut cur),
+        0
+    );
+    assert_eq!(
+        mrtk_rcv::input_rawf(&mut raw, mrtk_rcv::STRFMT_OEM4, &mut cur),
+        2
+    );
+    assert_eq!(raw.ephsat, 11);
+}
