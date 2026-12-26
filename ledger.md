@@ -8438,3 +8438,14 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red/green：新增 `ppp_outstat_estg_writes_upstream_trpg_gradient_record` 先红（无`$TRPG`），实现后转绿；同步修正outstat中仍声称NT=1/`$TRPG`未实现的过期注释。
 - 记录在案残余：dynamics `$VELACC`、RTK-mode `rtkoutstat`、`SOLF_STAT`和full-hour `.stat` exact oracle仍缺；本slice只闭合`$TRPG` formatting。
 - 验证：`cargo test -p mrtk-ppp --test golden_ppp_outstat_utest ppp_outstat_estg_writes_upstream_trpg_gradient_record` red→green PASS；`cargo test -p mrtk-ppp -p mrtk-rtksvr --quiet` PASS；`cargo clippy -p mrtk-ppp -p mrtk-rtksvr --all-targets -- -D warnings` PASS。
+
+
+### 2026-12-26 realtime PPP satellite-ANTEX wiring and rt behavioral-lane closure
+
+- 根因证据：rt rover raw P/L已与upstream exact一致，但修复前 corrected phase measurements 与upstream相差一个频率无关、星相关且随历元近乎常值的mm级偏移；该偏移逐星等于upstream `ppp_res`的`ac`天线改正（例：G10 +0.0044m、G12 +0.0084m、G28 -0.0130m）。因此差异不是raw decoder、phase windup或SSR bias，而是realtime PPP没有应用satellite antenna correction。
+- upstream evidence：b9bf `apps/rtkrcv/rcvcmd.c readant`在server start后读取`file-rcvantfile`与`file-satantfile`，把receiver PCV写入processing state并逐satellite填充`nav->pcvs`；`ppp_res`用`satantpcv`形成`dants`并在`corr_meas`中从L/P扣除。Rust realtime此前只把receiver PCV留在server外壳，且注释错误地把satellite PCV标成“later lane”。
+- red/green：新增 `rt_config_loads_satellite_antenna_pcv_into_ppp_engine`，先红（realtime worker的PPP engine无G10 satpcv）；实现upstream readant satellite table wiring、receiver PCV/antenna-delta传递后转绿。
+- 修复后首历元对照：2024-08-22 10:59:54 upstream selective trace与Rust env diagnostic在 corrected measurement、geometry/rr、dtsm、receiver clock、iono/trop、ambiguity bias、phase windup上达到显示精度一致。例G10 L1C upstream/Rust均为`y/meas=23858637.182,res=-5.626,dion=8.622,dtrp=9.622,bias=15.485`；J02 L1C均为`37487012.726,res≈-2.687`。
+- full-hour behavioral evidence（wall-clock release lane，host：当前4-vCPU VM，2026-12-26）：`rt sat_usage` PASS；official compare_pos gates PASS——rows 3637、common 3046、missing 0、rms3d 0.0324m、ref_fix 83.72%、test_fix 82.44%、delta -1.28%（gate >= -5%）；first Q1与upstream replay同为11:11:19。upstream replay oracle positional-Q mismatch残余4 epochs。
+- 记录在案边界：该lane仍是wall-clock realtime replay，不等于correction scheduler deterministic parity；`positional Q mismatches 4`、wall-clock arrival race、rt_clas/rtcm3/sf1gap arrival-boundary仍列在scheduler深水。本slice闭合的是realtime PPP satellite-antenna wiring及其造成的PPP-AR fix-rate主缺口，不声称所有realtime numeric parity byte-exact。
+- 验证：`cargo test -p mrtk-rtksvr --test golden_rtksvr_rt_utest rt_config_loads_satellite_antenna_pcv_into_ppp_engine` red→green PASS；`cargo test --release -p mrtk-rtksvr --test golden_rtksvr_rt_utest rt_lane_passes_upstream_behavioral_gates -- --ignored --nocapture` PASS（88.26s）。

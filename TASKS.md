@@ -22,18 +22,17 @@
 
 - **realtime MADOCA GLONASS 零使用**：根因为 SBF GLORawCA(4026) raw-string 星历解码缺失；已移植，rt lane R coverage 0.929、十个 sat_usage keys 全 PASS。
 - **l6gap 83s 收敛主体**：同因 GLONASS 星历缺失；修复后 first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838、行为判据 PASS。残余 14s vs 5s 是 correction-availability/lock-startup 量级，不再单列大深水。
-- **rt lane position 面**：rms3d 0.1142 → 0.0431，missing 0；同宿主 upstream replay 自身 fix rate 约 69%，Rust 72.72%，因此 fix-rate 残余不再能简单解释为 Rust 位置精度缺陷。
+- **rt lane realtime PPP-AR 主缺口**：根因为rtksvr未把ANTEX satellite PCV装入PPP引擎；修复后official gates PASS（rms3d 0.0324、fix82.44% vs ref83.72%、delta-1.28%）、first Q1与upstream replay同为11:11:19。残余仅按wall-clock/scheduler边界跟踪，不再单列fix-rate深水。
 - **post-twin MADOCA SSR PPP-AR deterministic oracle**：当前`PppOptions` surface完整映射与SSR PCV/antenna wiring后，full-hour post lane 3646/3646 rows、Q序列逐历元一致（Q1 2550/Q6 1096）、skip-600 3D RMS 0.001632 m；仍非byte-equal，毫米级递推残余在案。
 
 ### 当前最高价值深水区
 
-1. **realtime PPP-AR fix-rate numerics**：deterministic post MADOCA oracle已闭合到毫米级且Q序列一致；剩余是realtime same-host对照 rust fix 2215 vs upstream 2509，星集与ns相同，差异集中在wall-clock correction timing/AR ratio/filter time evolution。父会话暂停的 x/v/H/R/P bitwise 战役属于此族。
-2. **empty_epoch lane RAIM/valsol numeric**：mean3d 1.763 m、upstream 5 vs 6 sats；iono 假说已证伪。
-3. **B2B positioning consumption**：C1 2I+6I count -0.116 FAIL，与 C33 categorical exclusion 同族；coverage 本身已通。
-4. **realtime correction-input scheduling boundary**：rt_clas/rtcm3/sf1gap 有方向不一致的 one-epoch arrival-phase 证据；不能声称 scheduler parity。wall-clock race 与 systematic offset 尚未完全分离。
-5. **HAS/PVS position-parity 残余**：keys/sat_usage 已有 PASS 车道，但 tail300 mean3d 约 0.137 m 的记录仍不是显示级/逐位 parity；wall-clock correction-vintage 是主嫌疑。
-6. **legacy PPP-RTK 深水**：sf 单频 17.8 m、f9p 垂直约 +25 cm、l1cl5 稳态约 0.108、binex/rinex 双链互差。彼此独立，不要用“收敛深度已决胜”笼统覆盖。
-7. **`.stat`/output management 精确面**：PPP dynamics `$VELACC`、RTK-mode `rtkoutstat`、`SOLF_STAT`、full-hour residual-value exact oracle 仍未闭合。
+1. **empty_epoch lane RAIM/valsol numeric**：mean3d 1.763 m、upstream 5 vs 6 sats；iono 假说已证伪。
+2. **B2B positioning consumption**：C1 2I+6I count -0.116 FAIL，与 C33 categorical exclusion 同族；coverage 本身已通。
+3. **realtime correction-input scheduling boundary**：rt_clas/rtcm3/sf1gap 有方向不一致的 one-epoch arrival-phase 证据；不能声称 scheduler parity。wall-clock race 与 systematic offset 尚未完全分离。
+4. **HAS/PVS position-parity 残余**：keys/sat_usage 已有 PASS 车道，但 tail300 mean3d 约 0.137 m 的记录仍不是显示级/逐位 parity；wall-clock correction-vintage 是主嫌疑。
+5. **legacy PPP-RTK 深水**：sf 单频 17.8 m、f9p 垂直约 +25 cm、l1cl5 稳态约 0.108、binex/rinex 双链互差。彼此独立，不要用“收敛深度已决胜”笼统覆盖。
+6. **`.stat`/output management 精确面**：PPP dynamics `$VELACC`、RTK-mode `rtkoutstat`、`SOLF_STAT`、full-hour residual-value exact oracle 仍未闭合。
 
 ## 队列（价值序）
 

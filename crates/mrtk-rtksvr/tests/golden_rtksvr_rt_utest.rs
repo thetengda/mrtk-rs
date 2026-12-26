@@ -93,6 +93,54 @@ fn rt_fixture_matches_upstream_release_contract() {
     }
 }
 
+#[test]
+fn rt_config_loads_satellite_antenna_pcv_into_ppp_engine() {
+    let dir = data_dir();
+    let out = std::env::temp_dir().join(format!(
+        "rtksvr_rt_antenna_probe_{}.pos",
+        std::process::id()
+    ));
+    let template = std::fs::read_to_string(dir.join("rtkrcv_rt.template.toml")).unwrap();
+    let text = template
+        .replace(
+            "{{ROVER}}",
+            dir.join("MALIB_OSS_data_obsnav_240822-1100.sbf")
+                .to_str()
+                .unwrap(),
+        )
+        .replace(
+            "{{L6E}}",
+            dir.join("MALIB_OSS_data_l6e_240822-1100.sbf")
+                .to_str()
+                .unwrap(),
+        )
+        .replace("{{OUT}}", out.to_str().unwrap())
+        .replace(
+            "{{ATX}}",
+            dir.join("igs14_20230719_KMD_add.atx").to_str().unwrap(),
+        );
+    let cfg = load_config_str(&text, true).unwrap();
+    let mut svr = RtkSvr::new();
+    svr.start_with_config(&cfg).unwrap();
+    let worker = svr.worker.as_ref().expect("configured worker").clone();
+    let has_g10_pcv = {
+        let w = worker.lock().unwrap();
+        w.ppp_engine
+            .as_ref()
+            .expect("ppp-kine engine")
+            .satpcv
+            .get(9)
+            .and_then(|pcv| pcv.as_ref())
+            .is_some()
+    };
+    assert!(
+        has_g10_pcv,
+        "upstream readant must populate the realtime PPP satellite PCV for G10"
+    );
+    svr.stop();
+    let _ = std::fs::remove_file(out);
+}
+
 fn run_lane(out: &Path, stat: Option<&Path>) {
     let dir = data_dir();
     let template = std::fs::read_to_string(dir.join("rtkrcv_rt.template.toml")).unwrap();

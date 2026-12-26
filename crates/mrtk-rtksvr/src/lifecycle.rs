@@ -168,9 +168,10 @@ impl RtkSvr {
         }
         if (6..=8).contains(&prcopt.mode) {
             // fidelity: rtksvrstart resets persistent PPP state on every start
-            self.ppp_engine = Some(mrtk_ppp::ppp::Ppp::new(
-                crate::ppp_realtime::ppp_options_from_prcopt(prcopt),
-            ));
+            let mut ppp =
+                mrtk_ppp::ppp::Ppp::new(crate::ppp_realtime::ppp_options_from_prcopt(prcopt));
+            ppp.rcv_antdel = prcopt.antdel[0];
+            self.ppp_engine = Some(ppp);
         } else {
             self.ppp_engine = None;
         }

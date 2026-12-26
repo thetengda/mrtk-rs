@@ -405,29 +405,62 @@ impl crate::svr::RtkSvr {
                     }
                 }
             }
-            /* readant receiver half: read rcvantp, search the configured rover
-            antenna type and copy it into the processing state. Satellite PCV
-            loading into nav.pcvs is a later navigation-table lane. */
-            if !config.sys.filopt.rcvantp.is_empty() && !config.sys.prcopt.anttype[0].is_empty() {
-                match mrtk_models::antenna::read_antex(std::path::Path::new(
-                    &config.sys.filopt.rcvantp,
-                )) {
-                    Ok(pcvs) => {
-                        w.rcv_pcv = mrtk_models::antenna::searchpcv(
-                            0,
-                            &config.sys.prcopt.anttype[0],
-                            mrtk_core::time::Gtime::default(),
-                            &pcvs,
-                        )
-                        .cloned();
-                        if w.rcv_pcv.is_none() {
-                            eprintln!(
-                                "no antenna {} in {}",
-                                config.sys.prcopt.anttype[0], config.sys.filopt.rcvantp
-                            );
+            /* fidelity: rcvcmd readant. The receiver half is copied into the
+            rover processing state; the satellite half fills the per-satellite
+            table consumed by PPP's satantpcv residual model. */
+            if !config.sys.filopt.rcvantp.is_empty() {
+                let ant_time = mrtk_core::time::timeget();
+                if !config.sys.prcopt.anttype[0].is_empty() {
+                    match mrtk_models::antenna::read_antex(std::path::Path::new(
+                        &config.sys.filopt.rcvantp,
+                    )) {
+                        Ok(pcvs) => {
+                            w.rcv_pcv = mrtk_models::antenna::searchpcv(
+                                0,
+                                &config.sys.prcopt.anttype[0],
+                                ant_time,
+                                &pcvs,
+                            )
+                            .cloned();
+                            if w.rcv_pcv.is_none() {
+                                eprintln!(
+                                    "no antenna {} in {}",
+                                    config.sys.prcopt.anttype[0], config.sys.filopt.rcvantp
+                                );
+                            }
+                        }
+                        Err(_) => {
+                            eprintln!("antenna file open error {}", config.sys.filopt.rcvantp)
                         }
                     }
-                    Err(_) => eprintln!("antenna file open error {}", config.sys.filopt.rcvantp),
+                }
+                let rcv_pcv = w.rcv_pcv.clone();
+                if let Some(ppp) = w.ppp_engine.as_mut() {
+                    ppp.rcv_pcv = rcv_pcv;
+                }
+                if !config.sys.filopt.satantp.is_empty() {
+                    match mrtk_models::antenna::read_antex(std::path::Path::new(
+                        &config.sys.filopt.satantp,
+                    )) {
+                        Ok(pcvs) => {
+                            let mut satpcv = vec![None; mrtk_ppp::ppp::MAXSAT];
+                            for (i, slot) in satpcv.iter_mut().enumerate() {
+                                *slot = mrtk_models::antenna::searchpcv(
+                                    i as i32 + 1,
+                                    "",
+                                    ant_time,
+                                    &pcvs,
+                                )
+                                .cloned();
+                            }
+                            if let Some(ppp) = w.ppp_engine.as_mut() {
+                                ppp.satpcv = satpcv;
+                            }
+                        }
+                        Err(_) => {
+                            eprintln!("antenna file open error {}", config.sys.filopt.satantp)
+                        }
+                    }
                 }
             }
             /* CLAS grid ocean-loading BLQ: upstream readblqgrid is likewise a
