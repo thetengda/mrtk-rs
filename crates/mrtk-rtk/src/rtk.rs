@@ -148,9 +148,14 @@ pub struct RtkOptions {
     pub glomodear: i32,
     /// fidelity: prcopt bdsmodear — BDS AR switch
     pub bdsmodear: i32,
+    /// fidelity: prcopt modear — ambiguity-resolution mode (0:off,
+    /// 1:continuous, 2:instantaneous, 3:fix-and-hold). Upstream gates the whole
+    /// LAMBDA lane on modear != ARMODE_OFF; mode 2 reset semantics remain open.
+    pub modear: i32,
     /// fidelity: prcopt minfixsats — minimum satellites of the DD search
     pub minfixsats: i32,
-    /// fidelity: prcopt.mode — static mode keeps the position state fixed after
+    /// fidelity: prcopt.mode — upstream PMODE numbering (DGPS=1, kinematic=2,
+    /// static=3). Static mode keeps the position state fixed after
     /// first initialization instead of re-seeding it every epoch (udpos).
     pub mode: i32,
     /// fidelity: prcopt.ru — fixed-mode rover antenna position (ECEF m). PMODE_FIXED
@@ -200,6 +205,7 @@ impl Default for RtkOptions {
             elmaskar: 0.0,
             glomodear: 0,
             bdsmodear: 0,
+            modear: 0,
             minfixsats: 0,
             mode: 0,
             ru: [0.0; 3],
@@ -1964,7 +1970,7 @@ pub fn process_epoch(
         posvar += rtk.p[i + i * NX];
     }
     posvar /= 3.0;
-    let armode_on = rtk.opt.arthres >= 1.0;
+    let armode_on = rtk.opt.mode > 1 && rtk.opt.modear != 0 && rtk.opt.arthres >= 1.0;
     let nbfix = if armode_on && (rtk.opt.thresar1 <= 0.0 || posvar <= rtk.opt.thresar1) {
         let nb0 = resamb_lambda(rtk);
         if std::env::var("ARBDBG").is_ok() && nb0 <= 0 && posvar < 0.01 {

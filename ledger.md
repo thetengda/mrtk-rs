@@ -8731,7 +8731,7 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - oracle mapping：upstream `utest_rtk_prefit_gate.c`直接检查`vflg` pair row与`rejc`。Rust不暴露`vflg`，固定3-sat fixture中用`nb[0]`（被接受的L1 phase rows）作严格等价：fresh predicted-P为2行/rejc0，existing bias与all-zero-P均为1行/rejc1。另补upstream exact-equality边界：`P==std[0]^2`才打开10x gate，`s0+5e-13`不得因近似比较打开。
 - implementation：ddres phase outlier rejection按upstream对sat[j]（非reference）`rejc[f]`做uint8 wrapping increment；fresh-bias detection从`abs diff<1e-12`改为upstream exact `P[b,b]==std[0]^2`。
 - green evidence：`cargo test -p mrtk-rtk --test golden_prefit_gate_utest` 1/1 PASS；`cargo test -p mrtk-rtk` 18/0/0 PASS。
-- 记录在案边界：`rejc`只是udbias reset输入；upstream ARMODE_INST bypass与IFLC cross-frequency slip合并仍属于更大RTK mode/IFLC结构缺口，本slice未声称闭合。`errmsg` trace文本也未在本lane建立oracle；upstream额外`mode>PMODE_DGPS`条件在RTK-only调用面内不改变生产行为，仍作为未逐字移植条件登记。
+- 记录在案边界：`rejc`只是udbias reset输入；upstream ARMODE_INST bypass与IFLC cross-frequency slip合并仍属于更大RTK mode/IFLC结构缺口，本slice未声称闭合。`errmsg` trace文本也未在本lane建立oracle；upstream额外`mode>PMODE_DGPS`条件当时尚未逐字移植，随后在2026-12-26 modear/mode gate slice闭合。
 - 终验：workspace 222 suites/816 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
 
 ### 2026-12-26 RTK utest exactness audit batch（LLI/dynamic/holdamb/GLO AR）
@@ -8748,3 +8748,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - audit：`utest_ppp_ar_wavelength`现有Rust golden已逐项覆盖upstream断言：observed L5Q覆盖plan slot、未观测slot回退plan L2/L5、卫星缺失回退plan。
 - green evidence：red为`search_amb_lambda_entry`未导出编译失败；暴露entry后`cargo test -p mrtk-ppp --test golden_exc_sat_utest` 2/2 PASS；`cargo test -p mrtk-ppp` 77/0/1 ignored PASS。
 - 终验：package 77/0/1 ignored PASS；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 RTK modear/mode upstream AR gate closure
+
+- defect：Rust RTK只要`arthres>=1`就进入LAMBDA，完全忽略upstream `manage_amb_LAMBDA`基础门中的`mode<=PMODE_DGPS`与`modear==ARMODE_OFF`；`RtkOptions`甚至没有`modear`字段，postprocessing/realtime配置中的`pos2-armode=off`因此不能真正关闭RTK AR。这是会错误提升fixed解的真实fidelity缺陷，不只是测试缺口。
+- fix：`RtkOptions`新增upstream语义的`modear`（默认0/off），AR gate改为`mode>PMODE_DGPS && modear!=ARMODE_OFF && thresar[0]>=1`；postpos把`pop.modear`传入RTK。显式参考车道更新为kinematic continuous AR，VRS example按fix-and-hold/forensic no-hold分别使用modear3/1。
+- red/green：新增`golden_modear_utest`先因`RtkOptions.modear`不存在编译红；实现后DGPS+continuous仍错误fixed、单断言红；补齐mode gate后3/3 PASS——kinematic continuous 120/120 solutions且≥115 fixed、kinematic modear off 20/20 float、DGPS continuous 20/20 float。
+- audit：`utest_t_lambda` Rust golden已逐项复现upstream 6维/10维LAMBDA vectors，F逐元素和s均在upstream 1e-4容差内，可升✅；同批复核`utest_navic_l5_tgd`、`utest_msm_bds_b2b`、`utest_msm_half_lli`、`utest_msm_unselected_band`、`utest_legacy_l2_slot`均已有逐断言upstream reproduction（含RTCM/Crescent两段legacy lane），对照矩阵同步升✅。
+- boundary：ARMODE_INST每历元ambiguity reset、GLO fix-and-hold second pass/gpsmodear/qzsmodear完整矩阵仍未实现；`fixhold` bool目前仍是Rust内部派生便利字段，必须与modear一致地由调用侧设置。
+- 终验：workspace 223 suites/820 passed/0 failed/42 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。

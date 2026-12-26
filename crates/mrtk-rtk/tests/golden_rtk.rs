@@ -53,7 +53,10 @@ fn golden_rtk_series() {
     }
     let repochs: Vec<_> = re.values().collect();
     let bepochs: Vec<_> = be.values().collect();
-    let mut rtk = Rtk::new(rb, RtkOptions::default());
+    let mut ropt = RtkOptions::default();
+    ropt.modear = 1; // upstream reference config: kinematic continuous AR
+    ropt.mode = 2;
+    let mut rtk = Rtk::new(rb, ropt);
     let opt = SppOptions {
         use_iflc: false,
         ..SppOptions::default()

@@ -31,7 +31,10 @@ fn main() {
     let bepochs: Vec<_> = be.values().collect();
     // base position from RINEX header (30400920.05o): -3976219.5082 3382372.5671 3652512.9849 is ROVER's; base header:
     let rb = read_base_pos(dir);
-    let mut rtk = Rtk::new(rb, RtkOptions::default());
+    let mut ropt = RtkOptions::default();
+    ropt.modear = 1;
+    ropt.mode = 2;
+    let mut rtk = Rtk::new(rb, ropt);
     let opt = SppOptions::default();
     println!("# tow lat lon h q nsat ratio");
     for (robs, bobs) in repochs.iter().zip(bepochs.iter()) {

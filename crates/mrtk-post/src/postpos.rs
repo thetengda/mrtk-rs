@@ -1277,6 +1277,7 @@ fn procpos_rtk(
         elmaskar: pop.elmaskar,
         glomodear: pop.glomodear,
         bdsmodear: pop.bdsmodear,
+        modear: pop.modear,
         minfixsats: pop.minfixsats,
         mode: pop.mode,
         ru: pop.ru,

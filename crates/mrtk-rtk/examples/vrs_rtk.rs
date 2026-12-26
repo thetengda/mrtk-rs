@@ -49,6 +49,8 @@ fn main() {
     let rb = read_base_pos(&format!("{data}/{base_file}"));
     eprintln!("base pos: {rb:?}");
     let mut opts = RtkOptions::default();
+    opts.modear = 1;
+    opts.mode = 12; // PMODE_VRS_RTK in upstream numbering
     opts.dynamics = true; // upstream rnx2rtkp_vrs.toml dynamics=true
     opts.alphaar = 4; // upstream alpha=10% row — nb-dependent F-table validation
     opts.armaxdelsat = 4; // upstream partial_ar max_excluded_sats=4
@@ -78,6 +80,7 @@ fn main() {
     // to no-hold on this dataset (12-23 experiment) — the upstream default is
     // now enabled in force. VRS_NOFIXHOLD reverses for forensics.
     if std::env::var("VRS_NOFIXHOLD").is_err() {
+        opts.modear = 3;
         opts.fixhold = true;
         opts.minfix = std::env::var("MINFIX")
             .ok()
