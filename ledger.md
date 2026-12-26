@@ -1,5 +1,13 @@
 # mrtk-rs execution ledger
 
+## RINEX2 convcode exhaustive upstream matrix oracle（12-25——task204落地）
+- upstream 语义/基线：`develop @ b9bf8206` `mrtk_rinex.c convcode`把RINEX2两字符type映射成RINEX3三字符code；特殊P1/P2/C1/C2分支优先，generic分支按ver/sys/str[1]分配。upstream把scaled integer version与decimal2.12比较，这使正常RINEX2（ver=200-299）总走`>=2.12` generic分支。
+- 缺陷：Rust此前没有obs.code，PPP broadcast lane无法确定频率；初修后又需确认直接P1/P2分支、版本比较quirk和全系统/全type矩阵没有隐形偏差。
+- 实现内容：直接编译upstream`mrtk_rinex.c`生成1848行oracle（ver={0,200,210,211,212,299} × 7个canonical system bits × C/L/D/S/X四十四种type-label），Rust unit逐行比较`convcode`输出。
+- oracle/证据：`convcode_matches_b9bf_exhaustive_type_matrix` PASS，确认Rust实现包括P1/P2硬编码C-type、`ver>=212`整数分支、decimal2.12 generic quirk和所有system fallback均与b9bf逐字段一致。
+- 边界：这闭合的是`convcode`函数矩阵，不是完整RINEX2 reader： `# / TYPES OF OBSERV` continuation、混合系统逐卫星type表、signal-priority/slot选择及全系统真实文件oracle仍需单独审计。
+- 验证：`cargo test -p mrtk-io convcode_matches_b9bf_exhaustive_type_matrix --lib` PASS；`cargo test -p mrtk-io -p mrtk-post -p mrtk-ppp -p mrtk-cli` PASS；all-target clippy PASS；fmt PASS。
+
 ## broadcast-only PPP postpos forward/backward/combined（12-25——task203落地）
 - upstream 语义/基线：`develop @ b9bf8206` `postpos/execses`在PPP mode下仍先跑`pntpos`播种；`EPHOPT_BRDC`时`pntpos/satposs`直接使用broadcast ephemeris，不要求SP3/CLK precise products。非PMODE_SINGLE的`pntpos`强制IFLC ionosphere（nf>1）与Saastamoinen troposphere播种；`soltype=backward`逐epoch反向，`combined`独立跑forward/backward后由`combres/smoother`融合。RINEX2 reader经`convcode`生成packed obs code，PPP依赖这些code确定频率/信号。
 - 缺陷：Rust PPP postpos硬要求SP3/CLK，`EPHOPT_BRDC`返回`stat=-1`；RINEX2 reader不写`obs.code`，PPP所有频率为0；PPP忽略`soltype`；broadcast lane还被人造的`pntpos_ext`第二次重解扰动直接`pntpos`种子；`modear/arsys/correction/semicodeless/phase-windup/armaxiter`等postpos选项未接线。
