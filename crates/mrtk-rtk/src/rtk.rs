@@ -130,6 +130,17 @@ pub struct RtkOptions {
     /// chisqr table) is below this; wrong integer lanes inflate post-fix residuals
     /// and are rejected here. 0 disables the gate.
     pub fixchi: f64,
+    /// fidelity: upstream maxinno_ext[0..4] — individual normalized residual,
+    /// dispersive, non-dispersive, hold-chi and fix-chi thresholds consumed by
+    /// VRS filter2/residual_test.
+    pub maxinno_ext: [f64; 5],
+    /// fidelity: upstream adaptive-filter controls for estimated ionosphere and
+    /// position/velocity/acceleration process noise.
+    pub forgetion: f64,
+    pub afgainion: f64,
+    pub prnadpt: bool,
+    pub forgetpva: f64,
+    pub afgainpva: f64,
     /// fidelity: prcopt thresar[1] — posvar gate: AR skipped when mean position variance
     /// exceeds this (default 0.9999 upstream); <=0 disables the gate
     pub thresar1: f64,
@@ -152,6 +163,9 @@ pub struct RtkOptions {
     /// fidelity: upstream ionoopt>=IONOOPT_EST (vrs conf: est-adaptive) —
     /// per-satellite ionospheric delay states injected into the DD residuals
     pub iono_est: bool,
+    /// fidelity: upstream ionoopt==IONOOPT_EST_ADPT — adaptive per-satellite
+    /// ionosphere process noise driven by filter2 vd vd'.
+    pub iono_adaptive: bool,
     /// fidelity: upstream prnionomax — adaptive process-noise clamp (m/sqrt(s))
     pub prnionomax: f64,
     /// fidelity: upstream opt.beta — ionosphere Gauss-Markov AR(1) decay time
@@ -212,6 +226,12 @@ impl Default for RtkOptions {
             alphaar: 6,
             armaxdelsat: 0,
             fixchi: 0.0,
+            maxinno_ext: [0.0; 5],
+            forgetion: 0.0,
+            afgainion: 0.0,
+            prnadpt: false,
+            forgetpva: 0.0,
+            afgainpva: 0.0,
             thresar1: 0.9999,
             maxout: 5,
             maxinno: 30.0,
@@ -222,6 +242,7 @@ impl Default for RtkOptions {
             sclkstab: 5e-12,
             ionoopt: 0,
             iono_est: false,
+            iono_adaptive: false,
             prnionomax: 0.05,
             beta: 0.0,
             elmaskar: 0.0,
@@ -333,6 +354,9 @@ pub struct Rtk {
     pub opt: RtkOptions,
     pub x: Vec<f64>,
     pub p: Vec<f64>, // col-major nx x nx
+    /// adaptive process-noise matrix. fidelity: rtk_t.Q used by VRS udpos/udion;
+    /// zero means the nominal process noise is used until filter2 adapts it.
+    pub q: Vec<f64>,
     pub xa: Vec<f64>,
     pub pa: Vec<f64>,
     pub rb: [f64; 3],
@@ -372,6 +396,7 @@ impl Rtk {
             opt,
             x: vec![0.0; NX],
             p: vec![0.0; NX * NX],
+            q: vec![0.0; NX * NX],
             xa: vec![0.0; NX],
             pa: vec![0.0; NX * NX],
             rb,
@@ -640,8 +665,8 @@ fn zdres(
     true
 }
 
-/// fidelity: filter_ Joseph-form update (mrtk_mat.c:507-530)
-pub fn filter_joseph(
+/// compacting Joseph-form update returning the adaptive vd vd' matrix
+fn filter_joseph_qp(
     x: &mut [f64],
     p: &mut [f64],
     h: &[f64],
@@ -649,7 +674,7 @@ pub fn filter_joseph(
     r: &[f64],
     n: usize,
     m: usize,
-) -> bool {
+) -> Option<Vec<f64>> {
     // select active states: x!=0 && P_ii>0
     let mut ix = Vec::new();
     for i in 0..n {
@@ -659,7 +684,7 @@ pub fn filter_joseph(
     }
     let k = ix.len();
     if k == 0 {
-        return false;
+        return None;
     }
     // extract submatrices
     let mut xs = vec![0.0; k];
@@ -697,7 +722,7 @@ pub fn filter_joseph(
     }
     let mut qm = Mat::from_col_major(m, m, q);
     if mrtk_core::linalg::matinv(&mut qm).is_err() {
-        return false;
+        return None;
     }
     // K = F Q^-1
     let mut km = vec![0.0; k * m];
@@ -763,6 +788,20 @@ pub fn filter_joseph(
             pp[i + j * k] += acc;
         }
     }
+    /* fidelity: adaptive filter process-noise estimate vd vd', where
+     * vd=K*v in the compact active-state space (filter2_ mrtk_vrs.c). */
+    let mut vd = vec![0.0; k];
+    for a in 0..k {
+        for j in 0..m {
+            vd[a] += km[a + j * k] * v[j];
+        }
+    }
+    let mut qproc = vec![0.0; n * n];
+    for (a, &ii) in ix.iter().enumerate() {
+        for (b, &jj) in ix.iter().enumerate() {
+            qproc[ii + jj * n] = vd[a] * vd[b];
+        }
+    }
     // commit
     for (a, &ii) in ix.iter().enumerate() {
         x[ii] = xp[a];
@@ -770,7 +809,250 @@ pub fn filter_joseph(
             p[ii + jj * n] = pp[a + b * k];
         }
     }
-    true
+    Some(qproc)
+}
+
+/// fidelity: filter_ Joseph-form update (mrtk_mat.c:507-530)
+pub fn filter_joseph(
+    x: &mut [f64],
+    p: &mut [f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    n: usize,
+    m: usize,
+) -> bool {
+    filter_joseph_qp(x, p, h, v, r, n, m).is_some()
+}
+
+const FREQ1: f64 = 1.57542e9;
+const FREQ2: f64 = 1.2276e9;
+const LAM_CARR_L1: f64 = CLIGHT / FREQ1;
+const LAM_CARR_L2: f64 = CLIGHT / FREQ2;
+
+fn compact_innovation_covariance(
+    x: &[f64],
+    p: &[f64],
+    h: &[f64],
+    r: &[f64],
+    n: usize,
+    m: usize,
+) -> Option<Vec<f64>> {
+    let mut ix = Vec::new();
+    for i in 0..n {
+        if x[i] != 0.0 && p[i + i * n] > 0.0 {
+            ix.push(i);
+        }
+    }
+    let k = ix.len();
+    if k == 0 {
+        return None;
+    }
+    let mut ps = vec![0.0; k * k];
+    let mut hs = vec![0.0; k * m];
+    for (a, &ii) in ix.iter().enumerate() {
+        for (b, &jj) in ix.iter().enumerate() {
+            ps[a + b * k] = p[ii + jj * n];
+        }
+        for j in 0..m {
+            hs[a + j * k] = h[ii + j * n];
+        }
+    }
+    let mut fm = vec![0.0; k * m];
+    for j in 0..m {
+        for a in 0..k {
+            let mut acc = 0.0;
+            for b in 0..k {
+                acc += ps[a + b * k] * hs[b + j * k];
+            }
+            fm[a + j * k] = acc;
+        }
+    }
+    let mut q = vec![0.0; m * m];
+    for i in 0..m {
+        for j in 0..m {
+            let mut acc = r[i + j * m];
+            for b in 0..k {
+                acc += hs[b + i * k] * fm[b + j * k];
+            }
+            q[i + j * m] = acc;
+        }
+    }
+    Some(q)
+}
+
+/// fidelity: upstream VRS residual_test — cross-frequency dispersive and
+/// non-dispersive validation, individual normalized-residual rejection, and the
+/// carrier chi-square statistic. Returns accepted row indices and vrs_chisq.
+fn residual_test(rtk: &mut Rtk, vflg: &[u32], v: &[f64], q: &[f64], m: usize) -> (Vec<usize>, f64) {
+    let nf = NFREQ;
+    let inno = rtk.opt.maxinno_ext;
+    let mut resc = vec![0.0; MAXSAT * nf];
+    let mut resp = vec![0.0; MAXSAT * nf];
+    let mut cnt2 = 0usize;
+    for i in 0..m {
+        let sat2 = ((vflg[i] >> 8) & 0xff) as usize;
+        let ty = ((vflg[i] >> 4) & 0xf) as usize;
+        let freq = (vflg[i] & 0xf) as usize;
+        if ty == 0 && sat2 > 0 && sat2 <= MAXSAT && freq < nf {
+            resc[(sat2 - 1) * nf + freq] = v[i];
+            resp[(sat2 - 1) * nf + freq] = q[i + i * m];
+            cnt2 += 1;
+        }
+    }
+
+    for sat in 0..MAXSAT {
+        for k in 1..nf {
+            let qi = 0usize;
+            let qj = k;
+            if resp[sat * nf + qi] == 0.0 || resp[sat * nf + qj] == 0.0 {
+                continue;
+            }
+            let lam = [LAM_CARR_L1, LAM_CARR_L2];
+            let gamma = (lam[qj] / lam[qi]).powi(2);
+            let vvf = FREQ1 / FREQ2 * (resc[sat * nf + qi] - resc[sat * nf + qj]) / (1.0 - gamma);
+            let vv0 = (gamma * resc[sat * nf + qi] - resc[sat * nf + qj]) / (gamma - 1.0);
+            let sig2 = resp[sat * nf + qi].max(resp[sat * nf + qj]);
+            if inno[1] > 0.0 && vvf * vvf > inno[1] * inno[1] * sig2 {
+                rtk.ssat[sat].vsat[qi] = 0;
+                rtk.ssat[sat].vsat[qj] = 0;
+                rtk.ssat[sat].rejc[qi] = rtk.ssat[sat].rejc[qi].saturating_add(1);
+                rtk.ssat[sat].rejc[qj] = rtk.ssat[sat].rejc[qj].saturating_add(1);
+                continue;
+            }
+            if inno[2] > 0.0 && vv0 * vv0 > inno[2] * inno[2] * sig2 {
+                rtk.ssat[sat].vsat[qi] = 0;
+                rtk.ssat[sat].vsat[qj] = 0;
+                rtk.ssat[sat].rejc[qi] = rtk.ssat[sat].rejc[qi].saturating_add(1);
+                rtk.ssat[sat].rejc[qj] = rtk.ssat[sat].rejc[qj].saturating_add(1);
+            }
+        }
+    }
+
+    let mut iv = Vec::new();
+    let mut vv = 0.0;
+    let mut cnt = 0usize;
+    for i in 0..m {
+        let sat2 = ((vflg[i] >> 8) & 0xff) as usize;
+        let ty = ((vflg[i] >> 4) & 0xf) as usize;
+        let freq = (vflg[i] & 0xf) as usize;
+        let qii = q[i + i * m];
+        if qii == 0.0 || inno[0] == 0.0 || v[i] * v[i] < qii * inno[0] * inno[0] {
+            if ty == 0 {
+                if sat2 == 0 || sat2 > MAXSAT || freq >= nf || rtk.ssat[sat2 - 1].vsat[freq] == 0 {
+                    continue;
+                }
+                vv += v[i] * v[i] / qii;
+                cnt += 1;
+            }
+            iv.push(i);
+        } else if ty == 0 && sat2 > 0 && sat2 <= MAXSAT && freq < nf {
+            rtk.ssat[sat2 - 1].vsat[freq] = 0;
+        }
+    }
+
+    let np = if rtk.opt.dynamics { 9 } else { 3 };
+    let chi = if cnt > np {
+        vv / CHISQR[(cnt - np - 1).min(99)]
+    } else if cnt2 > 0 && (cnt as f64 / cnt2 as f64) < 0.5 {
+        100.0
+    } else {
+        0.0
+    };
+    (iv, chi)
+}
+
+fn select_filter_rows(
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    rows: &[usize],
+    n: usize,
+    m: usize,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let k = rows.len();
+    let mut hh = vec![0.0; n * k];
+    let mut vv = vec![0.0; k];
+    let mut rr = vec![0.0; k * k];
+    for (a, &ia) in rows.iter().enumerate() {
+        vv[a] = v[ia];
+        for state in 0..n {
+            hh[state + a * n] = h[state + ia * n];
+        }
+        for (b, &ib) in rows.iter().enumerate() {
+            rr[a + b * k] = r[ia + ib * m];
+        }
+    }
+    (hh, vv, rr)
+}
+
+/// fidelity: upstream VRS filter2 stage0 measurement update. Rows rejected by
+/// residual_test are removed before the Joseph update. Returns the postfit chi
+/// statistic produced by the same residual pass.
+fn filter2_update(
+    rtk: &mut Rtk,
+    x: &mut [f64],
+    p: &mut [f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    n: usize,
+    m: usize,
+    vflg: &[u32],
+) -> Option<(f64, Vec<f64>)> {
+    let q = compact_innovation_covariance(x, p, h, r, n, m)?;
+    let (rows, chi) = residual_test(rtk, vflg, v, &q, m);
+    if rows.is_empty() {
+        return None;
+    }
+    let (hh, vv, rr) = select_filter_rows(h, v, r, &rows, n, m);
+    filter_joseph_qp(x, p, &hh, &vv, &rr, n, rows.len()).map(|qproc| (chi, qproc))
+}
+
+/// fidelity: upstream VRS filter2 validation stages (flg>0): run residual_test
+/// against the innovation covariance but do not update the state.
+fn filter2_validate(
+    rtk: &mut Rtk,
+    x: &[f64],
+    p: &[f64],
+    h: &[f64],
+    v: &[f64],
+    r: &[f64],
+    n: usize,
+    m: usize,
+    vflg: &[u32],
+) -> Option<f64> {
+    let q = compact_innovation_covariance(x, p, h, r, n, m)?;
+    let (_rows, chi) = residual_test(rtk, vflg, v, &q, m);
+    Some(chi)
+}
+
+/// fidelity: upstream relposvrs adaptive process-noise smoothing. Qp is the
+/// vd vd' matrix emitted by the stage-0 filter; entries are zero when the
+/// measurement update failed or a state was inactive.
+fn update_adaptive_process_noise(rtk: &mut Rtk, input_rover: &[&Obs], qproc: &[f64]) {
+    if rtk.opt.iono_adaptive {
+        for obs in input_rover {
+            let j = ii(obs.sat);
+            rtk.q[j + j * NX] = rtk.opt.forgetion * rtk.q[j + j * NX]
+                + (1.0 - rtk.opt.forgetion)
+                    * rtk.opt.afgainion
+                    * rtk.opt.afgainion
+                    * qproc[j + j * NX];
+        }
+    }
+    if rtk.opt.prnadpt {
+        let np = if rtk.opt.dynamics { 9 } else { 3 };
+        for i in 0..np {
+            for j in 0..np {
+                rtk.q[i + j * NX] = rtk.opt.forgetpva * rtk.q[i + j * NX]
+                    + (1.0 - rtk.opt.forgetpva)
+                        * rtk.opt.afgainpva
+                        * rtk.opt.afgainpva
+                        * qproc[i + j * NX];
+            }
+        }
+    }
 }
 
 // ---------- epoch processing chain ----------
@@ -936,15 +1218,22 @@ fn udbias(
             } else {
                 let el = rtk.ssat[sat[i] as usize - 1].azel[1];
                 let fact = el.cos();
-                let mut qi = rtk.opt.prn[1] * fact;
-                qi *= qi;
-                let qmax = rtk.opt.prnionomax * rtk.opt.prnionomax;
-                let qmin = rtk.opt.prn[1] * rtk.opt.prn[1];
-                if qi > qmax {
-                    qi = qmax;
-                } else if qi < qmin {
-                    qi = qmin;
-                }
+                let nominal = rtk.opt.prn[1] * fact;
+                let nominal = nominal * nominal;
+                let qi = if rtk.opt.iono_adaptive {
+                    let qj = j + j * NX;
+                    if rtk.q[qj] == 0.0 {
+                        rtk.q[qj] = nominal;
+                    } else {
+                        let qmax = rtk.opt.prnionomax * rtk.opt.prnionomax;
+                        let qmin = rtk.opt.prn[1] * rtk.opt.prn[1];
+                        rtk.q[qj] = rtk.q[qj].clamp(qmin, qmax);
+                    }
+                    rtk.q[qj]
+                } else {
+                    rtk.q[j + j * NX] = nominal;
+                    nominal
+                };
                 rtk.p[j + j * NX] += qi * tt.abs();
             }
         }
@@ -2127,6 +2416,7 @@ pub fn process_epoch(
     // measurement update on local copies, iterating zdres+ddres+filter (fidelity: relpos)
     let mut xp = rtk.x.clone();
     let mut pp = rtk.p.clone();
+    let mut qproc = vec![0.0; NX * NX];
     let mut ok = false;
     for _iter in 0..1 {
         // fidelity: upstream matcpy(Pp, rtk->P) before each filter() — covariance
@@ -2172,7 +2462,7 @@ pub fn process_epoch(
         }
         // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
         let dte = rover[0].time.timediff(&base[0].time);
-        let (v, h, r, nv, _nb, _vflg) = ddres_x(
+        let (v, h, r, nv, _nb, vflg) = ddres_x(
             rtk,
             rover,
             base,
@@ -2199,10 +2489,25 @@ pub fn process_epoch(
         if nv < 4 {
             break;
         }
-        if !filter_joseph(&mut xp, &mut pp, &h, &v, &r, NX, nv) {
+        let updated = if rtk.opt.mode == 12 {
+            if let Some((_chi, qp)) =
+                filter2_update(rtk, &mut xp, &mut pp, &h, &v, &r, NX, nv, &vflg)
+            {
+                qproc = qp;
+                true
+            } else {
+                false
+            }
+        } else {
+            filter_joseph(&mut xp, &mut pp, &h, &v, &r, NX, nv)
+        };
+        if !updated {
             break;
         }
         ok = true;
+    }
+    if rtk.opt.mode == 12 {
+        update_adaptive_process_noise(rtk, input_rover, &qproc);
     }
     if !ok {
         rtk.nfix = 0;
@@ -2249,7 +2554,7 @@ pub fn process_epoch(
         freq[i] = fr[i];
     }
     let dte2 = rover[0].time.timediff(&base[0].time);
-    let (v, _h, r, nv, _nb, _vflg) = ddres_x(
+    let (v, h, r, nv, _nb, vflg) = ddres_x(
         rtk,
         rover,
         base,
@@ -2265,7 +2570,18 @@ pub fn process_epoch(
         &ir,
         ns,
     );
-    if nv >= 1 && !valpos(&v, &r, nv, 4.0) {
+    let float_rejected = if rtk.opt.mode == 12 {
+        /* fidelity: upstream retries with another reference satellite when the
+         * postfit chi statistic reaches 100. Reference retry is still open, so
+         * this lane conservatively rejects the epoch instead of accepting a
+         * measurement update residual_test has invalidated. */
+        nv >= 1
+            && filter2_validate(rtk, &xp, &pp, &h, &v, &r, NX, nv, &vflg)
+                .is_some_and(|chi| chi >= 100.0)
+    } else {
+        nv >= 1 && !valpos(&v, &r, nv, 4.0)
+    };
+    if float_rejected {
         rtk.nfix = 0;
         relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
@@ -2372,54 +2688,65 @@ pub fn process_epoch(
     // That recompute is unconditional in conventional RTK (not tied to the
     // optional Rust/VRS chi gate) because it also owns the exported resp/resc state.
     let mut fixed = nbfix > 1;
+    let mut vrs_fixed_chi: Option<f64> = None;
     if fixed {
         if let Some((v2, h2, r2, nv2, _nb2, vflg2)) = fixed_postfit_ddres(
             rtk, time, rover, base, &rs, &dts, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
         ) {
-            if nv2 >= 1 && !valpos(&v2, &r2, nv2, 4.0) {
-                fixed = false;
-            }
-            if fixed && rtk.opt.fixchi > 0.0 {
-                /* fidelity: VRS filter2/residual_test post-fix validation —
-                 * normalized carrier residuals use the innovation covariance
-                 * H'PfloatH+R, not the measurement covariance alone. */
-                let mut vv = 0.0;
-                let mut cnt = 0usize;
-                for i in 0..nv2 {
-                    let ty = (vflg2[i] >> 4) & 0xf;
-                    if ty != 0 {
-                        continue;
-                    }
-                    let sat2 = ((vflg2[i] >> 8) & 0xff) as usize;
-                    let frq = (vflg2[i] & 0xf) as usize;
-                    if sat2 == 0 || sat2 > MAXSAT || rtk.ssat[sat2 - 1].vsat[frq] == 0 {
-                        continue;
-                    }
-                    let mut q = r2[i + i * nv2];
-                    for a in 0..NX {
-                        let ha = h2[a + i * NX];
-                        if ha == 0.0 {
+            if rtk.opt.mode == 12 {
+                /* fidelity: upstream VRS validates the fixed solution through
+                 * filter2/residual_test with the float covariance. maxinno_ext[3]
+                 * gates fix-and-hold and maxinno_ext[4] gates SOLQ_FIX. */
+                vrs_fixed_chi = filter2_validate(rtk, &xp, &pp, &h2, &v2, &r2, NX, nv2, &vflg2);
+                fixed = vrs_fixed_chi.is_some_and(|chi| chi < rtk.opt.maxinno_ext[4]);
+                if !fixed {
+                    rtk.ratio = 0.0;
+                }
+            } else {
+                if nv2 >= 1 && !valpos(&v2, &r2, nv2, 4.0) {
+                    fixed = false;
+                }
+                if fixed && rtk.opt.fixchi > 0.0 {
+                    /* conventional RTK has no upstream fixchi consumer; this
+                     * optional Rust/VRS-era gate remains for non-mode12 tests. */
+                    let mut vv = 0.0;
+                    let mut cnt = 0usize;
+                    for i in 0..nv2 {
+                        let ty = (vflg2[i] >> 4) & 0xf;
+                        if ty != 0 {
                             continue;
                         }
-                        for b in 0..NX {
-                            let hb = h2[b + i * NX];
-                            if hb != 0.0 {
-                                q += ha * pp[a + b * NX] * hb;
+                        let sat2 = ((vflg2[i] >> 8) & 0xff) as usize;
+                        let frq = (vflg2[i] & 0xf) as usize;
+                        if sat2 == 0 || sat2 > MAXSAT || rtk.ssat[sat2 - 1].vsat[frq] == 0 {
+                            continue;
+                        }
+                        let mut q = r2[i + i * nv2];
+                        for a in 0..NX {
+                            let ha = h2[a + i * NX];
+                            if ha == 0.0 {
+                                continue;
+                            }
+                            for b in 0..NX {
+                                let hb = h2[b + i * NX];
+                                if hb != 0.0 {
+                                    q += ha * pp[a + b * NX] * hb;
+                                }
                             }
                         }
+                        if q > 0.0 {
+                            vv += v2[i] * v2[i] / q;
+                            cnt += 1;
+                        }
                     }
-                    if q > 0.0 {
-                        vv += v2[i] * v2[i] / q;
-                        cnt += 1;
-                    }
-                }
-                let np = if rtk.opt.dynamics { 9 } else { 3 };
-                if cnt > np {
-                    let dof = (cnt - np - 1).min(99);
-                    let chi = vv / CHISQR[dof];
-                    if chi >= rtk.opt.fixchi {
-                        fixed = false;
-                        rtk.ratio = 0.0;
+                    let np = if rtk.opt.dynamics { 9 } else { 3 };
+                    if cnt > np {
+                        let dof = (cnt - np - 1).min(99);
+                        let chi = vv / CHISQR[dof];
+                        if chi >= rtk.opt.fixchi {
+                            fixed = false;
+                            rtk.ratio = 0.0;
+                        }
                     }
                 }
             }
@@ -2431,7 +2758,12 @@ pub fn process_epoch(
     // fidelity: upstream continuous-fix counter — increment only after the
     // fixed-solution validation passes, and reset on every non-fixed epoch that
     // reaches the relpos solution epilogue. nfix is the input to fix-and-hold.
-    if fixed {
+    let hold_chi_pass = if rtk.opt.mode == 12 {
+        vrs_fixed_chi.is_some_and(|chi| chi < rtk.opt.maxinno_ext[3])
+    } else {
+        fixed
+    };
+    if hold_chi_pass {
         rtk.nfix += 1;
     } else {
         rtk.nfix = 0;
@@ -2439,10 +2771,16 @@ pub fn process_epoch(
     // fidelity: upstream fix-and-hold — after validation passes and nfix
     // reaches minfix, pin fixed ambiguities as DD pseudo-measurements
     // (mrtk_rtkpos.c:2173-2176); fix flags advance 2->3 per held satellite
-    if fixed && rtk.opt.fixhold && rtk.nfix as i32 >= rtk.opt.minfix {
+    if hold_chi_pass && rtk.opt.fixhold && rtk.nfix as i32 >= rtk.opt.minfix {
+        /* fidelity: upstream VRS holdamb collects every constellation/frequency
+         * constraint against the same pre-hold x/xa and applies one combined
+         * filter update. Per-group sequential updates recompute innovations
+         * against an already-constrained state and are not byte-faithful. */
         let xa_snapshot = rtk.xa.clone();
-        for f in 0..NFREQ {
-            for group in 0..6 {
+        let x_snapshot = rtk.x.clone();
+        let mut constraints = Vec::new();
+        for group in 0..6 {
+            for f in 0..NFREQ {
                 let mut index: Vec<usize> = Vec::new();
                 for si in 0..MAXSAT {
                     if !test_sysbit(rtk.ssat[si].sys, group)
@@ -2454,21 +2792,41 @@ pub fn process_epoch(
                     }
                     index.push(ib((si + 1) as i32, f));
                 }
+                for &bi in &index {
+                    let si = (bi - NR) % MAXSAT;
+                    rtk.ssat[si].fix[f] = 3;
+                }
                 if index.len() >= 2 {
-                    for &bi in &index {
-                        let si = (bi - NR) % MAXSAT;
-                        rtk.ssat[si].fix[f] = 3;
+                    for &bi in index.iter().skip(1) {
+                        constraints.push((
+                            index[0],
+                            bi,
+                            (xa_snapshot[index[0]] - xa_snapshot[bi])
+                                - (x_snapshot[index[0]] - x_snapshot[bi]),
+                        ));
                     }
-                    crate::holdamb::holdamb_core(
-                        &mut rtk.x,
-                        &mut rtk.p,
-                        NX,
-                        &xa_snapshot,
-                        &index,
-                        rtk.opt.varholdamb,
-                    );
                 }
             }
+        }
+        let nv = constraints.len();
+        if nv > 0 {
+            let mut v = vec![0.0; nv];
+            let mut h = vec![0.0; NX * nv];
+            for (row, &(iref, isat, innov)) in constraints.iter().enumerate() {
+                v[row] = innov;
+                h[iref + row * NX] = 1.0;
+                h[isat + row * NX] = -1.0;
+            }
+            let var = if rtk.opt.varholdamb > 0.0 && rtk.opt.varholdamb.is_finite() {
+                rtk.opt.varholdamb
+            } else {
+                0.001
+            };
+            let mut r = vec![0.0; nv * nv];
+            for row in 0..nv {
+                r[row + row * nv] = var;
+            }
+            crate::holdamb::kalman_update(&mut rtk.x, &mut rtk.p, &h, &v, &r, NX, nv);
         }
     }
     let rr = if fixed {
