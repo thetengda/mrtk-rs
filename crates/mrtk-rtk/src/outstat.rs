@@ -28,12 +28,67 @@ fn satno2id(sat: usize) -> String {
     }
 }
 
+fn state_std(rtk: &Rtk, stat: i32, i: usize) -> f64 {
+    // fidelity: upstream pppoutstat's STD() indexes Pa/P with the full-state
+    // leading dimension even though VRS Pa is packed with na. That upstream
+    // out-of-layout read is observable in VRS .stat output and is reproduced
+    // here rather than "corrected".
+    let cov = if stat == 1 { &rtk.pa } else { &rtk.p };
+    cov[i + i * crate::rtk::NX].max(0.0).sqrt()
+}
+
+fn ppp_style_outstat(rtk: &Rtk, time: Gtime, stat: i32) -> String {
+    let (week, tow) = time.time2gpst();
+    let x = if stat == 1 { &rtk.xa } else { &rtk.x };
+    let mut out = format!(
+        "$POS,{},{:.3},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\n",
+        week,
+        tow,
+        stat,
+        x[0],
+        x[1],
+        x[2],
+        state_std(rtk, stat, 0),
+        state_std(rtk, stat, 1),
+        state_std(rtk, stat, 2)
+    );
+    if rtk.opt.dynamics {
+        let pos = ecef2pos(&[rtk.x[0], rtk.x[1], rtk.x[2]]);
+        let vel = ecef2enu(&pos, &[rtk.x[3], rtk.x[4], rtk.x[5]]);
+        let acc = ecef2enu(&pos, &[rtk.x[6], rtk.x[7], rtk.x[8]]);
+        out.push_str(&format!(
+            "$VELACC,{},{:.3},{},{:.4},{:.4},{:.4},{:.5},{:.5},{:.5},{:.4},{:.4},{:.4},{:.5},{:.5},{:.5}\n",
+            week, tow, stat, vel[0], vel[1], vel[2], acc[0], acc[1], acc[2], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        ));
+    }
+    // fidelity: pppoutstat is selected for every mode >= PMODE_PPP_KINEMA,
+    // including VRS-RTK. Its PPP receiver-clock index lands in VRS ionosphere
+    // storage; for the normal missing first satellites this yields the zero
+    // clock record visible in upstream VRS .stat output.
+    let ic0 = if rtk.opt.dynamics { 9 } else { 3 };
+    out.push_str(&format!(
+        "$CLK,{},{:.3},{},{},{:.3},{:.3},{:.3},{:.3}\n",
+        week,
+        tow,
+        stat,
+        1,
+        x[ic0] * 1e9 / 299_792_458.0,
+        x[ic0 + 1] * 1e9 / 299_792_458.0,
+        state_std(rtk, stat, ic0) * 1e9 / 299_792_458.0,
+        state_std(rtk, stat, ic0 + 1) * 1e9 / 299_792_458.0
+    ));
+    out
+}
+
 /// fidelity: conventional-mode rtkoutstat state rows. `sol_rr` is the full
 /// six-element solution vector after the SPP seed velocity has been preserved;
 /// `dtr` is the SPP-seeded receiver clock vector in seconds.
 pub fn rtk_outstat(rtk: &Rtk, time: Gtime, stat: i32, sol_rr: [f64; 6], dtr: [f64; 7]) -> String {
     if stat <= SOLQ_NONE {
         return String::new();
+    }
+    if rtk.opt.mode >= 6 {
+        return ppp_style_outstat(rtk, time, stat);
     }
     let (week, tow) = time.time2gpst();
     let est = rtk.opt.mode >= 1;

@@ -9149,3 +9149,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red/green probe：同一120-epoch VRS fixture生成level2 `.stat`，记录topology原本已5040/5040一致；修改前aligned byte-lines4362/5040、`$SAT` mismatch319，其中240行正是E30/J07两个unpaired satellites在120个epoch的L1 SNR（upstream恒0.0，Rust误报实际SNR）。修改后aligned byte-lines4602/5040、`$SAT` 4601/4680 byte-equal；剩余79行全部是first-transient/孤立数值`resp/resc`残余，不再是SNR structural mismatch。
 - regression：VRS mode12 oracle test现在直接断言first epoch `$SAT`中unpaired E30/J07 L1 SNR为0.0，paired G14 L1 SNR为45.8。
 - boundary：VRS `.stat`仍未闭合——`$POS`的float/fixed state numerics与upstream xa行为、`$CLK` receiver-clock字段、`$VELACC` fixed velocity/acceleration字段和first 5 epoch transient残余均未对齐；本节只关闭SNR seed-clearing这一个source-proven structural差异。
+
+### 2026-12-27 VRS status PPP-outstat dispatch closure
+
+- source conviction：upstream `rtkoutstat`对`mode >= PMODE_PPP_KINEMA`无条件委托`pppoutstat`，因此VRS-RTK也使用PPP record semantics而不是conventional RTK semantics。`$POS`第一triplet按stat选`x/xa`，第二triplet是`STD()`；`$VELACC`固定后半恒零；`$CLK`使用PPP clock index并落在VRS ionosphere storage（本lane因此恒零）。这同时解释了upstream fixed `$POS`中`.0275,0,0`并不是fixed ECEF坐标，而是标准差字段；上游`STD()`对VRS `Pa`仍用full-state leading dimension的out-of-layout读取也被复刻为输出语义，而不是擅自修正。
+- red/green evidence：同一120-epoch level2 oracle中，SNR slice后aligned byte-lines4602/5040，`$POS/$VELACC/$CLK`分别0/1/0条byte-equal；按upstream dispatch修正后aligned byte-lines4949/5040，`$POS`115/120、`$VELACC`113/120、`$CLK`120/120、`$SAT`4601/4680。剩余91行全部属于first-transient/孤立数值残余：`$SAT`79（resp/resc）、`$VELACC`7、`$POS`5；不再有record-shape、clock或fixed-row structural mismatch。
+- oracle/regression：committed `crates/mrtk-cli/tests/data/vrs/upstream_oracle.stat`（373745 bytes，低于1MB限制）；VRS mode12 regression现在逐行检查record topology/order并设置byte-equality下限，同时保留unpaired SNR语义断言。
+- boundary：`.stat`尚未达到全文byte-equal。剩余差异是solver first 5 epochs及少量孤立历元的数值递推残余，不是output formatter缺口；upstream `STD()` leading-dimension行为属于observable quirk，已在代码注释和本节记录。

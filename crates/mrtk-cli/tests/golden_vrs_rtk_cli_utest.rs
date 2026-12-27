@@ -122,6 +122,60 @@ fn vrs_rtk_post_matches_upstream_mode12_oracle() {
         let fields: Vec<&str> = row.split(',').collect();
         assert_eq!(fields[10], want, "unexpected first-epoch {sat} L1 SNR");
     }
+
+    // fidelity: rtkoutstat delegates every mode >= PMODE_PPP_KINEMA, including
+    // VRS-RTK, to pppoutstat. The oracle therefore uses PPP state semantics:
+    // fixed/float x or xa in the first $POS triplet, covariance-like STD fields
+    // in the second, zero fixed half of $VELACC, and the PPP clock indexing
+    // quirk. Remaining mismatches are the documented first-transient numeric
+    // residual, not record-shape differences.
+    let oracle_stat = std::fs::read_to_string(data.join("upstream_oracle.stat")).unwrap();
+    let oracle_lines: Vec<&str> = oracle_stat.lines().collect();
+    let rust_lines: Vec<&str> = stat.lines().collect();
+    assert_eq!(
+        rust_lines.len(),
+        oracle_lines.len(),
+        "stat topology changed"
+    );
+    assert_eq!(rust_lines.len(), 5040);
+    let mut exact_total = 0usize;
+    let mut exact_sat = 0usize;
+    let mut exact_pos = 0usize;
+    let mut exact_velacc = 0usize;
+    let mut exact_clk = 0usize;
+    for (&up, &rs) in oracle_lines.iter().zip(rust_lines.iter()) {
+        let key: String = up.split(',').take(4).collect::<Vec<_>>().join(",");
+        assert!(
+            rs.starts_with(&key),
+            "stat row ordering/type mismatch: upstream={up} rust={rs}"
+        );
+        let same = up == rs;
+        exact_total += same as usize;
+        match up.split(',').next().unwrap() {
+            "$SAT" => exact_sat += same as usize,
+            "$POS" => exact_pos += same as usize,
+            "$VELACC" => exact_velacc += same as usize,
+            "$CLK" => exact_clk += same as usize,
+            other => panic!("unexpected stat record {other}"),
+        }
+    }
+    assert!(
+        exact_sat >= 4601,
+        "$SAT byte equality regressed: {exact_sat}/4680"
+    );
+    assert!(
+        exact_pos >= 115,
+        "$POS byte equality regressed: {exact_pos}/120"
+    );
+    assert!(
+        exact_velacc >= 113,
+        "$VELACC byte equality regressed: {exact_velacc}/120"
+    );
+    assert_eq!(exact_clk, 120, "$CLK structural parity regressed");
+    assert!(
+        exact_total >= 4949,
+        "total stat byte equality regressed: {exact_total}/5040"
+    );
 }
 
 fn write_refsat_retry_rover(data: &Path, dir: &Path) -> PathBuf {
