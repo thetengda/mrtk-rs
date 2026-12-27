@@ -9320,3 +9320,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - persistent oracle evidence：synthetic RINEX3 nav input（sept_2019239.nav插入GPSA/GPSB/GPUT/LEAP lines）`-oi -ot -ol` lane 967 records nav uncompressed total 590599 bytes byte-equal；4 header lines（含LEAP SECONDS full form`18/18/377/5`）按upstream column layout emit。artifacts/hash/command记录于`PROVENANCE.txt`，compressed size 126479 bytes<1MB。
 - documented boundary：RINEX2 header`ION ALPHA/ION BETA/DELTA-UTC` input parse未闭合（RINEX2 typed-nav positive lanes本身未闭合）；raw stream iono/utc decode来源稀少（UBX corpus probe无iono输出），SBAS SBUT parse已实现但无oracle；separate-nav（sep_nav）模式header emission未闭合（`-g/-h/-q/-l/-b/-i`输出文件未实现）。
 - validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 907 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。
+
+### 2026-12-27 RINEX multi-input conversion handover closure
+
+- implementation：删除`multi-input RINEX conversion is not implemented`硬错误，`scan_rinex`重构为wildcard-expanded多文件循环：每文件独立判型/parse，obs epochs按文件序拼接、type scan跨文件union、file mask仅在事件通过prefilter时置位、post-te仅终止当前文件loop；nav records同样逐文件screening/termination；`merge_navh`按upstream单一累积nav header store语义——后到的文件仅覆盖其实际携带的非零system arrays。跨文件epoch duplicate suppression复用convobs通用`tend`逻辑。
+- red/green evidence：实现前测试失败`Error: multi-input RINEX conversion is not implemented`；修复后obs/nav两个oracle lanes header/body均byte-equal。
+- persistent oracle evidence：obs lane（vrs2019239Q_120epoch.obs按epoch-60 split成input1/input2）120 epochs uncompressed total 151510 bytes byte-equal（header两行log、body与单文件转换byte-identical、空nav删除）；nav lane（sept_2019239.nav按中间record split）uncompressed total 590356 bytes byte-equal（body与单文件byte-identical、空obs删除）。artifacts/hash/command记录于`PROVENANCE.txt`，compressed sizes均<1MB。
+- documented boundary：RINEX streaming blank-slip state跨文件边界carryover无专门oracle（split点均在record/epoch边界，文件内各行自带LLI）；empty/error-only RINEX file mask边角与mixed obs+nav多文件组合无oracle。
+- validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 909 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。

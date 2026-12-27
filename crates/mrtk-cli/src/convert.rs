@@ -1220,100 +1220,108 @@ fn convnav_time_accept(record: &NavRecord, ts: Option<Gtime>, te: Option<Gtime>)
     convnav_screen_at(time, sat, ts, te)
 }
 
-fn harvest_navh(nav: &mrtk_nav::Nav) -> mrtk_nav::Nav {
-    let mut out = mrtk_nav::Nav::default();
-    out.ion_gps = nav.ion_gps;
-    out.ion_gal = nav.ion_gal;
-    out.ion_qzs = nav.ion_qzs;
-    out.ion_cmp = nav.ion_cmp;
-    out.ion_irn = nav.ion_irn;
-    out.utc_gps = nav.utc_gps;
-    out.utc_glo = nav.utc_glo;
-    out.utc_gal = nav.utc_gal;
-    out.utc_qzs = nav.utc_qzs;
-    out.utc_cmp = nav.utc_cmp;
-    out.utc_irn = nav.utc_irn;
-    out.utc_sbs = nav.utc_sbs;
-    out
-}
-
-fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
-    let (ts, te, ttol, navsys) = (opt.ts, opt.te, opt.ttol, opt.navsys);
-    let text = String::from_utf8_lossy(data);
-    let first = text.lines().next().unwrap_or("");
-    let rinex_type = first.chars().nth(20);
-    let version = first[..9.min(first.len())]
-        .trim()
-        .parse::<f64>()
-        .unwrap_or(0.0);
-    if rinex_type != Some('O') {
-        let mut records = Vec::new();
-        let mut navh = mrtk_nav::Nav::default();
-        if version < 3.0 && rinex_type == Some('G') {
-            if let Ok(input_nav) = mrtk_io::rinex2_nav::read_rinex2_nav_str(&text) {
-                records.extend(input_nav.geph.into_iter().map(NavRecord::Geph));
+// fidelity: multi-file RINEX inputs share one accumulated nav header store in
+// upstream; a later file overwrites only the system arrays it actually carries.
+fn merge_navh(dst: &mut mrtk_nav::Nav, src: &mrtk_nav::Nav) {
+    macro_rules! merge {
+        ($field:ident) => {
+            if src.$field.iter().any(|v| *v != 0.0) {
+                dst.$field = src.$field;
             }
-        } else if version >= 3.0 {
-            if let Ok(input_nav) = mrtk_io::rinex_nav::read_rinex_nav_str(&text) {
-                navh = harvest_navh(&input_nav);
-                records = rinex_nav_input_records(&text, input_nav);
-            }
-        }
-        let mut screened = Vec::new();
-        for record in records {
-            // fidelity: readrnxnavb applies the navsys mask while decoding the
-            // RINEX record, so an excluded-system navigation record is not an
-            // input event and cannot terminate the post-te scan.
-            if nav_record_system(&record).is_some_and(|sys| sys_bits(sys) & navsys == 0) {
-                continue;
-            }
-            let time = convnav_event_time(&record);
-            // fidelity: the conversion input loop first applies the unshifted
-            // event-time prefilter and terminates at the first post-te event;
-            // convnav's own MAXDTOE-backshifted screen runs only after that.
-            if ts.is_some_and(|start| time.timediff(&start) < -ttol) {
-                continue;
-            }
-            if te.is_some_and(|end| time.timediff(&end) > -ttol) {
-                break;
-            }
-            if convnav_time_accept(&record, ts, te) {
-                screened.push(record);
-            }
-        }
-        return Scan {
-            epochs: Vec::new(),
-            nav: screened,
-            station: station_from_parts(
-                "", "", "", "", "", "", 0, [0.0; 3], 0, [0.0; 3], 0.0, &[0; 27], [0.0; 4],
-            ),
-            types: BTreeMap::new(),
-            file_mask: vec![true],
-            halfc: new_halfc_table(),
-            navh,
         };
     }
-    let epochs = rinex_input_epochs(data);
+    merge!(ion_gps);
+    merge!(ion_gal);
+    merge!(ion_qzs);
+    merge!(ion_cmp);
+    merge!(ion_irn);
+    merge!(utc_gps);
+    merge!(utc_glo);
+    merge!(utc_gal);
+    merge!(utc_qzs);
+    merge!(utc_cmp);
+    merge!(utc_irn);
+    merge!(utc_sbs);
+}
+
+fn scan_rinex(datas: &[Vec<u8>], opt: &Options) -> Scan {
+    let (ts, te, ttol, navsys) = (opt.ts, opt.te, opt.ttol, opt.navsys);
+    // fidelity: multiple wildcard-expanded RINEX inputs are converted in one
+    // pass per file; a post-te event terminates only the current file's input
+    // loop, the type scan unions every file, and convobs handover duplicate
+    // suppression applies across file boundaries.
+    let mut epochs = Vec::new();
+    let mut nav = Vec::new();
     let mut type_scan = TypeScan::new();
     let mut halfc = new_halfc_table();
-    for epoch in &epochs {
-        if epoch.n > 0 && scan_type_time_accept(epoch.data[0].time, ts, te, ttol) {
-            update_type_scan(&mut type_scan, epoch, navsys);
-            if opt.halfcyc {
-                update_halfc_epoch(&mut halfc, epoch);
+    let mut navh = mrtk_nav::Nav::default();
+    let mut file_mask = vec![false; datas.len()];
+    for (file_index, data) in datas.iter().enumerate() {
+        let text = String::from_utf8_lossy(data);
+        let first = text.lines().next().unwrap_or("");
+        let rinex_type = first.chars().nth(20);
+        let version = first[..9.min(first.len())]
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0);
+        if rinex_type != Some('O') {
+            let mut records = Vec::new();
+            if version < 3.0 && rinex_type == Some('G') {
+                if let Ok(input_nav) = mrtk_io::rinex2_nav::read_rinex2_nav_str(&text) {
+                    records.extend(input_nav.geph.into_iter().map(NavRecord::Geph));
+                }
+            } else if version >= 3.0 {
+                if let Ok(input_nav) = mrtk_io::rinex_nav::read_rinex_nav_str(&text) {
+                    merge_navh(&mut navh, &input_nav);
+                    records = rinex_nav_input_records(&text, input_nav);
+                }
+            }
+            for record in records {
+                // fidelity: readrnxnavb applies the navsys mask while decoding the
+                // RINEX record, so an excluded-system navigation record is not an
+                // input event and cannot terminate the post-te scan.
+                if nav_record_system(&record).is_some_and(|sys| sys_bits(sys) & navsys == 0) {
+                    continue;
+                }
+                let time = convnav_event_time(&record);
+                // fidelity: the conversion input loop first applies the unshifted
+                // event-time prefilter and terminates at the first post-te event;
+                // convnav's own MAXDTOE-backshifted screen runs only after that.
+                if ts.is_some_and(|start| time.timediff(&start) < -ttol) {
+                    continue;
+                }
+                file_mask[file_index] = true;
+                if te.is_some_and(|end| time.timediff(&end) > -ttol) {
+                    break;
+                }
+                if convnav_time_accept(&record, ts, te) {
+                    nav.push(record);
+                }
+            }
+            continue;
+        }
+        let file_epochs = rinex_input_epochs(data);
+        for epoch in &file_epochs {
+            if epoch.n > 0 && scan_type_time_accept(epoch.data[0].time, ts, te, ttol) {
+                file_mask[file_index] = true;
+                update_type_scan(&mut type_scan, epoch, navsys);
+                if opt.halfcyc {
+                    update_halfc_epoch(&mut halfc, epoch);
+                }
             }
         }
+        epochs.extend(file_epochs);
     }
     Scan {
         epochs,
-        nav: Vec::new(),
+        nav,
         station: station_from_parts(
             "", "", "", "", "", "", 0, [0.0; 3], 0, [0.0; 3], 0.0, &[0; 27], [0.0; 4],
         ),
         types: finish_type_scan(type_scan),
-        file_mask: vec![true],
+        file_mask,
         halfc,
-        navh: mrtk_nav::Nav::default(),
+        navh,
     }
 }
 
@@ -2494,14 +2502,10 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
-    if input_files.len() > 1 && opt.format == Some(Format::Rinex) {
-        eprintln!("Error: multi-input RINEX conversion is not implemented");
-        return 1;
-    }
     let scan = match opt.format.unwrap() {
         Format::Rtcm2 => scan_rtcm2(&datas, opt.trtcm, &opt),
         Format::Rtcm3 => scan_rtcm3(&datas, opt.trtcm, &opt),
-        Format::Rinex => scan_rinex(&datas[0], &opt),
+        Format::Rinex => scan_rinex(&datas, &opt),
         format => scan_raw(&datas, format, &opt),
     };
     let input_logs: Vec<String> = input_files

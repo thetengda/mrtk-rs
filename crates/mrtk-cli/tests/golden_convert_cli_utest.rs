@@ -587,6 +587,136 @@ fn convert_rinex_input_matches_upstream_obs_oracle() {
 }
 
 #[test]
+fn convert_rinex_multi_input_handover_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_convert_rinex_handover_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/vrs/vrs2019239Q_120epoch.obs");
+    let text = std::fs::read_to_string(source).unwrap();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let hend = lines
+        .iter()
+        .position(|l| l.contains("END OF HEADER"))
+        .unwrap()
+        + 1;
+    let body = &lines[hend..];
+    let epoch_starts: Vec<usize> = body
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with('>'))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(epoch_starts.len(), 120);
+    let mid = epoch_starts[60];
+    let part1: String = lines[..hend]
+        .iter()
+        .copied()
+        .chain(body[..mid].iter().copied())
+        .collect();
+    let part2: String = lines[..hend]
+        .iter()
+        .copied()
+        .chain(body[mid..].iter().copied())
+        .collect();
+    std::fs::write(dir.join("input1.obs"), part1).unwrap();
+    std::fs::write(dir.join("input2.obs"), part2).unwrap();
+    let args = vec![
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input*.obs".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let obs = dir.join("out.obs");
+    assert_eq!(
+        header_lines_without_date(&obs),
+        oracle_header_lines_without_date("upstream_rinex_handover_convert.obs.gz"),
+        "RINEX multi-input obs header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&obs),
+        oracle_body_bytes("upstream_rinex_handover_convert.obs.gz"),
+        "RINEX multi-input obs body differs from upstream convert oracle"
+    );
+    assert!(
+        !dir.join("out.nav").exists(),
+        "upstream removes the empty RINEX multi-input nav output"
+    );
+}
+
+#[test]
+fn convert_rinex_nav_multi_input_handover_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_convert_rinex_nav_handover_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/vrs/sept_2019239.nav");
+    let text = std::fs::read_to_string(source).unwrap();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let hend = lines
+        .iter()
+        .position(|l| l.contains("END OF HEADER"))
+        .unwrap()
+        + 1;
+    let body = &lines[hend..];
+    let starts: Vec<usize> = body
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.as_bytes().first().is_some_and(|c| b"GREJCSI".contains(c)))
+        .map(|(i, _)| i)
+        .collect();
+    let mid = starts[starts.len() / 2];
+    let part1: String = lines[..hend]
+        .iter()
+        .copied()
+        .chain(body[..mid].iter().copied())
+        .collect();
+    let part2: String = lines[..hend]
+        .iter()
+        .copied()
+        .chain(body[mid..].iter().copied())
+        .collect();
+    std::fs::write(dir.join("input1.nav"), part1).unwrap();
+    std::fs::write(dir.join("input2.nav"), part2).unwrap();
+    let args = vec![
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input*.nav".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let nav = dir.join("out.nav");
+    assert_eq!(
+        header_lines_without_date(&nav),
+        oracle_header_lines_without_date("upstream_rinex_nav_handover_convert.nav.gz"),
+        "RINEX nav multi-input header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&nav),
+        oracle_body_bytes("upstream_rinex_nav_handover_convert.nav.gz"),
+        "RINEX nav multi-input body differs from upstream convert oracle"
+    );
+}
+
+#[test]
 fn convert_rinex_mixed_nav_input_matches_upstream_order_oracle() {
     let dir = std::env::temp_dir().join(format!(
         "mrtk_convert_rinex_mixed_nav_{}",
