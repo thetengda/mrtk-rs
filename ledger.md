@@ -9296,3 +9296,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - persistent oracle evidence：RTCM3 `-nomask CL2I` lane移除BDS 2I全部C/L/D/S types，257 epochs uncompressed obs total/body 223231/221449 bytes、31 nav records total/body 14739/14334 bytes byte-equal；`-mask CL6I` lane先清全mask后仅保留BDS 6I，header仅剩`C 3 C6I L6I S6I`，257 epochs uncompressed obs total/body 123886/122185 bytes、nav total/body 14739/14334 bytes byte-equal。artifacts与hash/command记录于`PROVENANCE.txt`，compressed sizes均<1MB。
 - documented boundary：mask lanes已按RINEX3 combined writer闭合；RINEX2 writer、freqtype `-f` filtering、scan 32-type cap/version-specific code filtering、half-cycle与station events仍未实现。`-mask` repeated occurrence last-clears语义已由实现复刻但尚无独立oracle。
 - validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 904 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。
+
+### 2026-12-27 convert frequency-count filtering closure
+
+- implementation：接入upstream `-f <nf>` frequency-count surface，default5。scan-derived RINEX3 observation types现在同时按signal mask与`code2freq_idx < nf`过滤；这复刻upstream `freqtype` bit filtering作用于header types、phase-shift header与row emission的间接效果。BDS ordering按signal-plan frequency index而非RINEX digit order。
+- red/green evidence：实现前`-f`直接失败`unknown option '-f'`。修复后两个oracle lanes均header/body byte-equal。
+- persistent oracle evidence：RTCM3 `-f 1` lane仅保留BDS 2I（`C 4 C2I L2I D2I S2I`），257 epochs uncompressed obs total/body 156974/155273 bytes、31 nav records total/body 14739/14334 bytes byte-equal；`-f 2` lane保留2I+6I而非2I+7I（`C 7 ...`），257 epochs uncompressed obs total/body 256319/254537 bytes、nav total/body 14739/14334 bytes byte-equal。artifacts与hash/command记录于`PROVENANCE.txt`，compressed sizes均<1MB。
+- documented boundary：frequency-count已在RINEX3 combined writer闭合；RINEX2 writer/version-specific filtering、scan 32-type cap、half-cycle、station events仍缺。`-f` repeated/ malformed values尚无独立oracle。
+- validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 905 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。

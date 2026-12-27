@@ -75,6 +75,7 @@ struct Options {
     navsys: u32,
     exsats: Vec<i32>,
     signal_mask: [[u8; 71]; 7],
+    freq_count: i32,
     doppler: bool,
     snr: bool,
     header: HeaderOptions,
@@ -213,6 +214,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut navsys = SYS_GPS | SYS_GLO | SYS_GAL | SYS_QZS | SYS_SBS | SYS_CMP | SYS_IRN;
     let mut exsats = Vec::new();
     let mut signal_mask = [[b'1'; 71]; 7];
+    let mut freq_count = 5;
     let mut doppler = true;
     let mut snr = true;
     let mut header = HeaderOptions::default();
@@ -270,6 +272,13 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     _ => te = Some(time),
                 }
                 i += 2;
+            }
+            "-f" => {
+                freq_count = args
+                    .get(i + 1)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+                i += 1;
             }
             "-tt" => {
                 if i + 1 >= args.len() {
@@ -414,6 +423,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         navsys,
         exsats,
         signal_mask,
+        freq_count,
         doppler,
         snr,
         header,
@@ -681,7 +691,12 @@ fn finish_type_scan(systems: TypeScan) -> ObsTypeMap {
 fn filter_type_map_signal_masks(mut types: ObsTypeMap, opt: &Options) -> ObsTypeMap {
     for (sys, list) in types.values_mut() {
         let index = sys_order(*sys);
-        list.retain(|ty| ty.code > 0 && opt.signal_mask[index][(ty.code - 1) as usize] == b'1');
+        let bits = sys_bits(*sys);
+        list.retain(|ty| {
+            ty.code > 0
+                && opt.signal_mask[index][(ty.code - 1) as usize] == b'1'
+                && code2freq_idx(bits, ty.code, None) < opt.freq_count
+        });
     }
     types
 }

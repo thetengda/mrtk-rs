@@ -1329,6 +1329,64 @@ fn convert_rtcm3_signal_masks_match_upstream() {
 }
 
 #[test]
+fn convert_rtcm3_frequency_count_matches_upstream() {
+    for (nf, obs_oracle, nav_oracle) in [
+        (
+            "1",
+            "upstream_rtcm3_f1_convert.obs.gz",
+            "upstream_rtcm3_f1_convert.nav.gz",
+        ),
+        (
+            "2",
+            "upstream_rtcm3_f2_convert.obs.gz",
+            "upstream_rtcm3_f2_convert.nav.gz",
+        ),
+    ] {
+        let dir =
+            std::env::temp_dir().join(format!("mrtk_convert_rtcm3_f{nf}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mrtk-rcv/tests/data/GMSD7_20121014.rtcm3");
+        std::fs::write(dir.join("in.rtcm3"), std::fs::read(input).unwrap()).unwrap();
+        let args = vec![
+            "-r".into(),
+            "rtcm3".into(),
+            "-tr".into(),
+            "2012/10/14".into(),
+            "00:00:00".into(),
+            "-f".into(),
+            nf.into(),
+            "-o".into(),
+            "out.obs".into(),
+            "-n".into(),
+            "out.nav".into(),
+            "in.rtcm3".into(),
+        ];
+        let out = run_convert(&args, &dir);
+        assert!(
+            out.status.success(),
+            "-f {nf}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for (output, oracle) in [("out.obs", obs_oracle), ("out.nav", nav_oracle)] {
+            let output = dir.join(output);
+            assert!(output.exists());
+            assert_eq!(
+                header_lines_without_date(&output),
+                oracle_header_lines_without_date(oracle),
+                "-f {nf} {oracle} header differs from upstream convert oracle"
+            );
+            assert_eq!(
+                body_bytes(&output),
+                oracle_body_bytes(oracle),
+                "-f {nf} {oracle} body differs from upstream convert oracle"
+            );
+        }
+    }
+}
+
+#[test]
 fn convert_qgc_mixed_stream_matches_direct_rtcm3_bodies() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data");
     let rtcm = std::fs::read(base.join("GMSD7_20121014.rtcm3")).unwrap();

@@ -153,3 +153,15 @@ upstream_rtcm3_mask_convert.nav.gz sha256=b9edfa7735e58590db75a41ec235aae3154bdd
   input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 copied as in.rtcm3
   command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -mask CL6I -o out.obs -n out.nav in.rtcm3
   note: positive signal-mask lane: -mask first clears all signal masks then retains only BDS 6I, leaving C/L/S 6I types; 257 obs epochs uncompressed total/body 123886/122185 bytes and 31 nav records total/body 14739/14334 bytes.
+
+upstream_rtcm3_f1_convert.obs.gz sha256=057312294dca5f8bca0ad9a37b7f37217ab50b0893c5df4e60e13a49f42467db
+upstream_rtcm3_f1_convert.nav.gz sha256=d5d83c302af20bfece133f6cd4cc81f44d0120dea26b234ab32b1f721592fd19
+  input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 copied as in.rtcm3
+  command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -f 1 -o out.obs -n out.nav in.rtcm3
+  note: frequency-count lane: upstream freqtype keeps only the first BDS frequency-index group (2I), leaving C/L/D/S 2I; 257 obs epochs uncompressed total/body 156974/155273 bytes and 31 nav records total/body 14739/14334 bytes.
+
+upstream_rtcm3_f2_convert.obs.gz sha256=54bf2b918bb693182ce3df813275c76d1093d9d27c802d29b84798475b8b66b2
+upstream_rtcm3_f2_convert.nav.gz sha256=d5d83c302af20bfece133f6cd4cc81f44d0120dea26b234ab32b1f721592fd19
+  input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 copied as in.rtcm3
+  command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -f 2 -o out.obs -n out.nav in.rtcm3
+  note: frequency-count lane: upstream freqtype keeps the first two BDS frequency-index groups (2I+6I, not RINEX digit order 2I+7I); 257 obs epochs uncompressed total/body 256319/254537 bytes and 31 nav records total/body 14739/14334 bytes.
