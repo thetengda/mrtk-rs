@@ -381,7 +381,16 @@ pub fn read_rinex_obs_file_opt_plan(
 }
 
 pub fn read_rinex_obs_str(text: &str) -> Result<Vec<Obs>, MrtkError> {
-    read_impl(text, "", None, None, None)
+    read_impl(text, "", None, None, None, false)
+}
+
+/// fidelity: input_rnxctr/readrnxobsb streaming semantics — parse rows as
+/// independent epoch events without the whole-file readrnxobs slip cache.
+/// Conversion callers apply their own convobs save_slips/rest_slips state, so
+/// blank-phase LLI bits remain visible on the blank row and are also remembered
+/// for the next valid phase.
+pub fn read_rinex_obs_str_stream(text: &str) -> Result<Vec<Obs>, MrtkError> {
+    read_impl(text, "", None, None, None, true)
 }
 
 /// fidelity: readrnx opt + readrnxt time window — opt carries the -xLnn signal
@@ -392,7 +401,7 @@ pub fn read_rinex_obs_opt(
     ts: Option<mrtk_core::time::Gtime>,
     te: Option<mrtk_core::time::Gtime>,
 ) -> Result<Vec<Obs>, MrtkError> {
-    read_impl(text, opt, ts, te, None)
+    read_impl(text, opt, ts, te, None, false)
 }
 
 /// fidelity: readrnxobs with the caller-owned signal plan. `None` is the
@@ -404,7 +413,7 @@ pub fn read_rinex_obs_opt_plan(
     te: Option<mrtk_core::time::Gtime>,
     plan: Option<&crate::sigplan::SigPlan>,
 ) -> Result<Vec<Obs>, MrtkError> {
-    read_impl(text, opt, ts, te, plan)
+    read_impl(text, opt, ts, te, plan, false)
 }
 
 fn read_impl(
@@ -413,6 +422,7 @@ fn read_impl(
     ts: Option<mrtk_core::time::Gtime>,
     te: Option<mrtk_core::time::Gtime>,
     plan: Option<&crate::sigplan::SigPlan>,
+    stream: bool,
 ) -> Result<Vec<Obs>, MrtkError> {
     let mut lines = text.lines();
     let (header, _ver) = parse_header(&mut lines, opt, plan)?;
@@ -527,11 +537,12 @@ fn read_impl(
                 let cb = tlabel.as_bytes();
                 obs.code[slot] = ((cb[1] as u16) << 8) | cb[2] as u16;
             }
-            // fidelity: saveslips then restslips — harvest any slip bits (incl. blank-phase
-            // ones) into the pending cache, then apply pending slips to valid phases and
-            // clear. blank phases lose their lli here: the slip now lives only in the cache
+            // fidelity: whole-file readrnxobs saveslips/restslips — harvest any slip
+            // bits (incl. blank-phase ones) into the pending cache, then apply them
+            // to valid phases and clear. In streaming conversion this cache is
+            // intentionally skipped because convobs owns the slip state there.
             let si = (obs.sat - 1) as usize;
-            if si < slips.len() {
+            if !stream && si < slips.len() {
                 for f in 0..NOBSSLOT {
                     if obs.lli[f] & 1 != 0 {
                         slips[si][f] |= 1;

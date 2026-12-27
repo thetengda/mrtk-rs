@@ -433,6 +433,12 @@ fn adjust_rinex2_collision(p: &mut [i32], types: &[Rnx2TypeIndex], val: &[f64], 
     }
 }
 
+/// fidelity: input_rnxctr/readrnxobsb streaming semantics for RINEX 2 — no
+/// whole-file readrnxobs slip cache; conversion applies convobs slip state.
+pub fn read_rinex2_obs_str_stream(text: &str) -> Result<Vec<Obs>, MrtkError> {
+    read_rinex2_impl(text, "", None, true)
+}
+
 /// fidelity: readrnx opt path for RINEX 2 observations. `opt` carries the
 /// upstream -xLnn priority/phase-shift options into set_index.
 pub fn read_rinex2_obs_str_opt(text: &str, opt: &str) -> Result<Vec<Obs>, MrtkError> {
@@ -444,6 +450,15 @@ pub fn read_rinex2_obs_str_opt_plan(
     text: &str,
     opt: &str,
     plan: Option<&crate::sigplan::SigPlan>,
+) -> Result<Vec<Obs>, MrtkError> {
+    read_rinex2_impl(text, opt, plan, false)
+}
+
+fn read_rinex2_impl(
+    text: &str,
+    opt: &str,
+    plan: Option<&crate::sigplan::SigPlan>,
+    stream: bool,
 ) -> Result<Vec<Obs>, MrtkError> {
     let mut lines = text.lines();
     let mut types: Vec<String> = Vec::new();
@@ -619,10 +634,11 @@ pub fn read_rinex2_obs_str_opt_plan(
                     _ => {}
                 }
             }
-            // fidelity: saveslips then restslips — harvest slip bits (including
-            // blank-phase ones), move pending slips to the next valid phase.
+            // fidelity: whole-file saveslips/restslips — harvest slip bits
+            // (including blank-phase ones), move pending slips to the next valid
+            // phase. Streaming conversion skips this cache because convobs owns it.
             let si = (obs.sat - 1) as usize;
-            if si < slips.len() {
+            if !stream && si < slips.len() {
                 for f in 0..crate::rinex_obs::NOBSSLOT {
                     if obs.lli[f] & 1 != 0 {
                         slips[si][f] |= 1;

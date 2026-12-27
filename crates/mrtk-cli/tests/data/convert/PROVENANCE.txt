@@ -63,3 +63,28 @@ upstream_rtcm2_convert.obs.gz sha256=ed67c81531b792db59d6f0135d77ce47e3ff737c7ea
   input: crates/mrtk-rcv/tests/data/testglo.rtcm2 sha256=da0f11b847a26b035762d425f469e71f77c4af23538c606d3c3318d735957a54 copied as input.rtcm2
   command: mrtk convert -tr 2020/01/01 00:00:00 -o out.obs -n out.nav input.rtcm2
   note: no -r is passed so the committed lane also covers .rtcm2 extension inference; upstream removes the empty .nav output because the fixture contains no navigation records.
+
+upstream_rinex_input_convert.obs.gz sha256=38fb3d8afb9a308951064b3d1b8b600f3051c79da9217671213792738c4f1518
+  input: crates/mrtk-cli/tests/data/vrs/vrs2019239Q_120epoch.obs sha256=ff96b9f7375e1e5f82993b9ecc1bded33f4c7c0275efbe0ba59d5fd52bb4f258 copied as input.obs
+  command: mrtk convert -r rinex -o out.obs -n out.nav input.obs
+  note: the committed Rust lane passes input.obs without -r so it also covers .obs extension inference; upstream removes the empty .nav output. Oracle totals: 120 epochs, 151429 bytes total, 2349-byte header, 149080-byte body.
+
+upstream_rinex_nav_input_convert.nav.gz sha256=3455690dc92054fa56ee48fa38200d07fd61f540413af875c78fe62921b6665d
+  input: crates/mrtk-cli/tests/data/vrs/sept_2019239.nav sha256=6234177c9cf4d9357084f52503dffcc0b4eb80a320d2188fb5175ceda4d50312 copied as input.nav
+  command: mrtk convert -r rinex -o out.obs -n out.nav input.nav
+  note: the committed Rust lane passes input.nav without -r so it also covers .nav extension inference; upstream removes the empty .obs output. Input/output both contain 967 navigation records in the same input order.
+
+upstream_rinex2_input_convert.obs.gz sha256=b035897e1adc0ecc2cc397057216b14fb56dfeebd764a569faaa80a9203fd01e
+  input: crates/mrtk-io/tests/data/30400920.05o sha256=732ba88d70412b6a70c145494a8030f79b844e99bd5225d0e7b7d982d2e2b540 copied as input.05o
+  command: mrtk convert -o out.obs -n out.nav input.05o
+  note: no -r is passed so the lane also covers compact RINEX2 .05o extension inference; upstream removes the empty .nav output.
+
+upstream_rinex_blank_slip_convert.obs.gz sha256=8a809ed5f4b6ae84dca78f46e0f76da696208fb516c78814b96a956c776fdbdf
+  input: synthetic two-epoch RINEX3 fixture generated in the committed test; first L1C field is blank but carries LLI slip, second L1C field is valid
+  command: mrtk convert -r rinex -o out.obs -n out.nav input.obs
+  note: locks input_rnxctr streaming semantics: the blank row keeps its LLI bit and convobs save/rest slip state also applies the slip to the next valid carrier.
+
+upstream_rinex_mixed_nav_input_convert.nav.gz sha256=8c972e10d24c494d3c50cc047c9fb763a8f3b055209c027ac5ab85e3a39fe638
+  input: crates/mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav sha256=b593884ae2678b9cfc576381d7182e04a8d8aa2da1660228f8c1b2ca31290ad5 copied as input.nav
+  command: mrtk convert -r rinex -o out.obs -n out.nav input.nav
+  note: mixed interleaved RINEX3 nav input with 437 records (E85/S196/R73/C48/G23/J12) and 74 system transitions; upstream removes the empty .obs output.

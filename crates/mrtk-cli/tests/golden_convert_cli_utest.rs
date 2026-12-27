@@ -534,6 +534,238 @@ fn convert_sbf_fuet_matches_upstream_obs_nav() {
 }
 
 #[test]
+fn convert_rinex_input_matches_upstream_obs_oracle() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_rinex_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/vrs/vrs2019239Q_120epoch.obs");
+    std::fs::write(dir.join("input.obs"), std::fs::read(input).unwrap()).unwrap();
+    let obs = dir.join("out.obs");
+    let nav = dir.join("out.nav");
+    let args = vec![
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.obs".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        header_lines_without_date(&obs),
+        oracle_header_lines_without_date("upstream_rinex_input_convert.obs.gz"),
+        "RINEX-input obs header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&obs),
+        oracle_body_bytes("upstream_rinex_input_convert.obs.gz"),
+        "RINEX-input obs body differs from upstream convert oracle"
+    );
+    assert!(
+        !nav.exists(),
+        "upstream removes the empty RINEX-input nav output"
+    );
+}
+
+#[test]
+fn convert_rinex_mixed_nav_input_matches_upstream_order_oracle() {
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_convert_rinex_mixed_nav_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav");
+    std::fs::write(dir.join("input.nav"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "rinex".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.nav".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!dir.join("out.obs").exists());
+    assert_eq!(
+        header_lines_without_date(&dir.join("out.nav")),
+        oracle_header_lines_without_date("upstream_rinex_mixed_nav_input_convert.nav.gz"),
+        "mixed RINEX nav input header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&dir.join("out.nav")),
+        oracle_body_bytes("upstream_rinex_mixed_nav_input_convert.nav.gz"),
+        "mixed RINEX nav input record order/content differs from upstream convert oracle"
+    );
+}
+
+#[test]
+fn convert_rinex_input_blank_slip_matches_upstream_stream_semantics() {
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_convert_rinex_blank_slip_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let field = |value: &str, lli: char| format!("{value:>14}{lli} ");
+    let epoch1 = format!("G01{}{}", field("22345678.123", ' '), field("", '1'));
+    let epoch2 = format!(
+        "G01{}{}",
+        field("22345778.223", ' '),
+        field("123456.789", ' ')
+    );
+    let text = format!(
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+        "     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE",
+        "G    2 C1C L1C                                                SYS / # / OBS TYPES",
+        "                                                            END OF HEADER       ",
+        "> 2024 03 15 02 00 00.0000000  0  1                     ",
+        epoch1,
+        "> 2024 03 15 02 00 30.0000000  0  1                     ",
+        epoch2,
+    );
+    std::fs::write(dir.join("input.obs"), text).unwrap();
+    let args = vec![
+        "-r".into(),
+        "rinex".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.obs".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        body_bytes(&dir.join("out.obs")),
+        oracle_body_bytes("upstream_rinex_blank_slip_convert.obs.gz"),
+        "blank-phase slip streaming behavior differs from upstream convert oracle"
+    );
+}
+
+#[test]
+fn convert_rinex2_input_matches_upstream_obs_oracle() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_rinex2_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/30400920.05o");
+    std::fs::write(dir.join("input.05o"), std::fs::read(input).unwrap()).unwrap();
+    let obs = dir.join("out.obs");
+    let nav = dir.join("out.nav");
+    let args = vec![
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.05o".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        header_lines_without_date(&obs),
+        oracle_header_lines_without_date("upstream_rinex2_input_convert.obs.gz"),
+        "RINEX2-input obs header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&obs),
+        oracle_body_bytes("upstream_rinex2_input_convert.obs.gz"),
+        "RINEX2-input obs body differs from upstream convert oracle"
+    );
+    assert!(
+        !nav.exists(),
+        "upstream removes the empty RINEX2-input nav output"
+    );
+}
+
+// fidelity: upstream input_rnxctr passes SYS_NONE for RINEX 2 type-N input and
+// readrnxnavb never backfills `sys` for prefixless GPS records, so the system
+// mask rejects every record. This is an upstream empty-output quirk, not proof
+// that typed RINEX 2 G/H/L/J navigation input is unsupported.
+#[test]
+fn convert_rinex2_nav_input_matches_upstream_empty_output() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_rinex2_nav_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/30400920.05n");
+    std::fs::write(dir.join("input.05n"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec![
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.05n".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !dir.join("out.obs").exists() && !dir.join("out.nav").exists(),
+        "upstream RINEX2 nav conversion produces no valid records and removes both empty outputs"
+    );
+}
+
+#[test]
+fn convert_rinex_nav_input_matches_upstream_nav_oracle() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_rinex_nav_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/vrs/sept_2019239.nav");
+    std::fs::write(dir.join("input.nav"), std::fs::read(input).unwrap()).unwrap();
+    let obs = dir.join("out.obs");
+    let nav = dir.join("out.nav");
+    let args = vec![
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.nav".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !obs.exists(),
+        "upstream removes the empty RINEX-nav-input obs output"
+    );
+    assert_eq!(
+        header_lines_without_date(&nav),
+        oracle_header_lines_without_date("upstream_rinex_nav_input_convert.nav.gz"),
+        "RINEX nav-input nav header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&nav),
+        oracle_body_bytes("upstream_rinex_nav_input_convert.nav.gz"),
+        "RINEX nav-input nav body differs from upstream convert oracle"
+    );
+}
+
+#[test]
 fn convert_receiver_fileinput_formats_match_upstream_oracles() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data");
     for (tag, source, input, format, has_obs, has_nav) in [

@@ -3,13 +3,13 @@
 //! file-input, filtering, and event-output shape; this is not yet the complete
 //! upstream conversion matrix.
 //!
-//! Current documented boundary: rtcm2/rtcm3 and receiver-native raw inputs
-//! except RINEX, one input file,
-//! combined 3.04 obs/nav output, and the small option subset used by the
-//! upstream qgc/x20 checkers plus RINEX header overrides. RINEX 2 output,
-//! separate system nav files, half-cycle resolution, exclusion/signal masks,
-//! multiple-input handover, station-list transitions/events, time-tag/file-time
-//! inference and the rest of convbin's option matrix are not implemented here.
+//! Current documented boundary: rtcm2/rtcm3, RINEX, and receiver-native raw
+//! inputs, one input file, combined 3.04 obs/nav output, and the small option
+//! subset used by the upstream qgc/x20 checkers plus RINEX header overrides.
+//! RINEX 2 output, separate system nav files, half-cycle resolution,
+//! exclusion/signal masks, multiple-input handover, station-list
+//! transitions/events, time-tag/file-time inference and the rest of convbin's
+//! option matrix are not implemented here.
 
 use mrtk_core::coord::{ecef2enu, ecef2pos};
 use mrtk_core::time::{epoch2time, timeget, Gtime};
@@ -19,7 +19,7 @@ use mrtk_io::NavSys;
 use mrtk_nav::eph::{Eph, Geph, Seph};
 use mrtk_rtcm::msm::{Obs, LLI_SLIP, NEXOBS, NFREQ, SNR_UNIT};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -42,6 +42,7 @@ enum Format {
     Rt17,
     Sbf,
     Qgc,
+    Rinex,
 }
 
 #[derive(Default)]
@@ -130,6 +131,10 @@ fn infer_format(input: &str) -> Option<Format> {
         "rt17" => Some(Format::Rt17),
         "sbf" => Some(Format::Sbf),
         "qgc" => Some(Format::Qgc),
+        "obs" | "rnx" | "nav" => Some(Format::Rinex),
+        _ if ext.len() == 3 && matches!(ext.as_bytes()[2], b'o' | b'O' | b'n' | b'N') => {
+            Some(Format::Rinex)
+        }
         _ => None,
     }
 }
@@ -166,6 +171,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     "rt17" => Format::Rt17,
                     "sbf" => Format::Sbf,
                     "qgc" => Format::Qgc,
+                    "rinex" => Format::Rinex,
                     other => return Err(format!("unsupported input format '{other}'")),
                 });
                 i += 1;
@@ -692,6 +698,176 @@ fn scan_rtcm_file(
     }
 }
 
+fn rinex_slot_code(packed: u16) -> u8 {
+    if packed == 0 {
+        return 0;
+    }
+    let hi = (packed >> 8) as u8 as char;
+    let lo = packed as u8 as char;
+    mrtk_io::sigplan::obs2code(&format!("{hi}{lo}"))
+}
+
+fn rinex_input_epochs(data: &[u8]) -> Vec<Obs> {
+    let text = String::from_utf8_lossy(data);
+    let version = text
+        .lines()
+        .next()
+        .and_then(|line| line[..9.min(line.len())].trim().parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let rows = if version < 3.0 {
+        mrtk_io::rinex2_obs::read_rinex2_obs_str_stream(&text)
+    } else {
+        mrtk_io::rinex_obs::read_rinex_obs_str_stream(&text)
+    };
+    let Ok(rows) = rows else {
+        return Vec::new();
+    };
+    let mut epochs: Vec<Obs> = Vec::new();
+    for row in rows {
+        let new_epoch = epochs.last().is_none_or(|epoch: &Obs| {
+            epoch.n == 0 || epoch.data[0].time.timediff(&row.time) != 0.0
+        });
+        if new_epoch {
+            epochs.push(Obs::default());
+        }
+        let Some(epoch) = epochs.last_mut() else {
+            continue;
+        };
+        if epoch.n >= epoch.data.len() {
+            continue;
+        }
+        let dst = &mut epoch.data[epoch.n];
+        *dst = mrtk_rtcm::msm::Obsd::default();
+        dst.time = row.time;
+        dst.sat = row.sat;
+        dst.rcv = row.rcv as i32;
+        for slot in 0..SLOTS {
+            dst.code[slot] = rinex_slot_code(row.code[slot]);
+            dst.l[slot] = row.l[slot];
+            dst.p[slot] = row.p[slot];
+            dst.d[slot] = row.d[slot];
+            dst.snr[slot] = if row.snr[slot] == 0.0 {
+                0
+            } else {
+                mrtk_rtcm::msm::obsd_snr_u16(row.snr[slot])
+            };
+            dst.lli[slot] = row.lli[slot];
+        }
+        epoch.n += 1;
+    }
+    epochs
+}
+
+fn rinex_nav_record_ids(text: &str) -> Vec<String> {
+    let mut body = false;
+    let mut ids = Vec::new();
+    for line in text.lines() {
+        if !body {
+            if line.contains("END OF HEADER") {
+                body = true;
+            }
+            continue;
+        }
+        let bytes = line.as_bytes();
+        if bytes.len() >= 3
+            && matches!(bytes[0], b'G' | b'R' | b'E' | b'J' | b'C' | b'S' | b'I')
+            && bytes[1].is_ascii_digit()
+            && bytes[2].is_ascii_digit()
+        {
+            ids.push(line[..3].to_string());
+        }
+    }
+    ids
+}
+
+fn pop_eph_record(ephs: &mut VecDeque<Eph>, id: &str) -> Option<NavRecord> {
+    let matches = ephs
+        .front()
+        .and_then(|eph| sat_id(eph.sat))
+        .is_some_and(|(_, _, rid)| rid == id);
+    if matches {
+        ephs.pop_front().map(NavRecord::Eph)
+    } else {
+        None
+    }
+}
+
+fn pop_geph_record(gephs: &mut VecDeque<Geph>, id: &str) -> Option<NavRecord> {
+    let matches = gephs
+        .front()
+        .and_then(|geph| sat_id(geph.sat))
+        .is_some_and(|(_, _, rid)| rid == id);
+    if matches {
+        gephs.pop_front().map(NavRecord::Geph)
+    } else {
+        None
+    }
+}
+
+fn pop_seph_record(sephs: &mut VecDeque<Seph>, id: &str) -> Option<NavRecord> {
+    let matches = sephs
+        .front()
+        .and_then(|seph| sat_id(seph.sat))
+        .is_some_and(|(_, _, rid)| rid == id);
+    if matches {
+        sephs.pop_front().map(NavRecord::Seph)
+    } else {
+        None
+    }
+}
+
+fn rinex_nav_input_records(text: &str, input_nav: mrtk_nav::Nav) -> Vec<NavRecord> {
+    let mut ephs: VecDeque<Eph> = input_nav.eph.into_iter().collect();
+    let mut gephs: VecDeque<Geph> = input_nav.geph.into_iter().collect();
+    let mut sephs: VecDeque<Seph> = input_nav.seph.into_iter().collect();
+    let mut records = Vec::new();
+    for id in rinex_nav_record_ids(text) {
+        let record = match id.as_bytes()[0] {
+            b'R' => pop_geph_record(&mut gephs, &id),
+            b'S' => pop_seph_record(&mut sephs, &id),
+            _ => pop_eph_record(&mut ephs, &id),
+        };
+        if let Some(record) = record {
+            records.push(record);
+        }
+    }
+    records
+}
+
+fn scan_rinex(data: &[u8], ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
+    let text = String::from_utf8_lossy(data);
+    let rinex_type = text.lines().next().and_then(|line| line.chars().nth(20));
+    if rinex_type != Some('O') {
+        let mut records = Vec::new();
+        if let Ok(input_nav) = mrtk_io::rinex_nav::read_rinex_nav_str(&text) {
+            records = rinex_nav_input_records(&text, input_nav);
+        }
+        return Scan {
+            epochs: Vec::new(),
+            nav: records,
+            station: station_from_parts(
+                "", "", "", "", "", "", 0, [0.0; 3], 0, [0.0; 3], 0.0, &[0; 27], [0.0; 4],
+            ),
+            types: BTreeMap::new(),
+        };
+    }
+    let epochs = rinex_input_epochs(data);
+    let mut type_scan = TypeScan::new();
+    for epoch in &epochs {
+        if epoch.n > 0 && scan_type_time_accept(epoch.data[0].time, ts, te) {
+            update_type_scan(&mut type_scan, epoch);
+        }
+    }
+    Scan {
+        epochs,
+        nav: Vec::new(),
+        station: station_from_parts(
+            "", "", "", "", "", "", 0, [0.0; 3], 0, [0.0; 3], 0.0, &[0; 27], [0.0; 4],
+        ),
+        types: finish_type_scan(type_scan),
+    }
+}
+
 fn scan_rtcm2(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     scan_rtcm_file(data, trtcm, ts, te, |rtcm, cursor| {
         mrtk_rtcm::rtcm2::input_rtcm2f(rtcm, cursor)
@@ -718,7 +894,7 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
         Format::Rt17 => mrtk_rcv::STRFMT_RT17,
         Format::Sbf => mrtk_rcv::STRFMT_SEPT,
         Format::Qgc => mrtk_rcv::STRFMT_QGC,
-        Format::Rtcm2 | Format::Rtcm3 => unreachable!(),
+        Format::Rtcm2 | Format::Rtcm3 | Format::Rinex => unreachable!(),
     };
     let mut raw = mrtk_rcv::sbf::Raw::default();
     let mut type_scan = TypeScan::new();
@@ -981,6 +1157,7 @@ fn format_name(format: Format) -> &'static str {
         Format::Rt17 => "Trimble RT17",
         Format::Sbf => "Septentrio SBF",
         Format::Qgc => "Quectel QGC",
+        Format::Rinex => "RINEX",
     }
 }
 
@@ -1621,6 +1798,7 @@ pub fn run(args: &[String]) -> i32 {
     let scan = match opt.format.unwrap() {
         Format::Rtcm2 => scan_rtcm2(&data, opt.trtcm, opt.ts, opt.te),
         Format::Rtcm3 => scan_rtcm3(&data, opt.trtcm, opt.ts, opt.te),
+        Format::Rinex => scan_rinex(&data, opt.ts, opt.te),
         format => scan_raw(&data, format, opt.ts, opt.te),
     };
     let nav_records = scan.nav.clone();

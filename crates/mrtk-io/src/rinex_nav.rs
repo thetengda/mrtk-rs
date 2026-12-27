@@ -1,8 +1,10 @@
-//! RINEX 3 navigation file reading (LNAV path).
-//! fidelity: src/data/mrtk_rinex.c decode_eph + str2num + adjweek (MRTKLIB develop @ b9bf8206)
+//! RINEX 3 navigation file reading.
+//! fidelity: src/data/mrtk_rinex.c decode_eph/decode_geph/decode_seph + str2num + adjweek
+//! (MRTKLIB develop @ b9bf8206)
 
 use mrtk_core::time::{epoch2time, Gtime};
 use mrtk_core::MrtkError;
+use mrtk_nav::eph::Seph;
 use mrtk_nav::satpos::NavSys;
 use mrtk_nav::{Eph, Geph, Nav};
 use std::path::Path;
@@ -187,6 +189,64 @@ pub fn parse_geph_record(lines: &str) -> Result<Geph, NavParseError> {
     })
 }
 
+/// Parse one RINEX 3 SBAS navigation record. fidelity: decode_seph — positions,
+/// velocities and accelerations are stored in metres after km-input scaling;
+/// `tof` is week-adjusted against the record epoch and `sva` uses uraindex.
+pub fn parse_seph_record(lines: &str) -> Result<Seph, NavParseError> {
+    let mut rows = lines.lines();
+    let head = rows
+        .next()
+        .ok_or_else(|| NavParseError::BadRecord("empty".into()))?;
+    if head.len() < 23 {
+        return Err(NavParseError::BadRecord("short header".into()));
+    }
+    let prn: i32 = head[1..3]
+        .trim()
+        .parse()
+        .map_err(|_| NavParseError::BadRecord("prn".into()))?;
+    let y: f64 = head[4..8].trim().parse().unwrap_or(0.0);
+    let (mo, d, h, mi, sec) = (
+        head[9..11].trim().parse().unwrap_or(0.0),
+        head[12..14].trim().parse().unwrap_or(0.0),
+        head[15..17].trim().parse().unwrap_or(0.0),
+        head[18..20].trim().parse().unwrap_or(0.0),
+        str2num(&head[20..23]),
+    );
+    let toc = epoch2time(&[y, mo, d, h, mi, sec]);
+    let mut data = [0.0f64; 14];
+    let f0line = format!("{:<80}", head);
+    for (k, fld) in fields19(&f0line[23..]).iter().enumerate().take(3) {
+        data[k] = str2num(fld);
+    }
+    for (ri, row) in rows.take(3).enumerate() {
+        let rl = format!("{:<80}", row);
+        for (k, fld) in fields19(&rl[4..]).iter().enumerate().take(4) {
+            if 3 + ri * 4 + k < 14 {
+                data[3 + ri * 4 + k] = str2num(fld);
+            }
+        }
+    }
+    // RINEX3 SBAS ids omit the +100 PRN offset, as in observation satellite ids.
+    let sat = crate::sig::satno(NavSys::Sbs, prn + 100);
+    if sat == 0 {
+        return Err(NavParseError::BadRecord("sat".into()));
+    }
+    let (week, _) = toc.time2gpst();
+    let tof = adjweek(Gtime::gpst(week, data[2]), toc);
+    Ok(Seph {
+        sat,
+        t0: toc,
+        tof,
+        sva: uraindex(data[10]),
+        svh: data[6] as i32,
+        pos: [data[3] * 1e3, data[7] * 1e3, data[11] * 1e3],
+        vel: [data[4] * 1e3, data[8] * 1e3, data[12] * 1e3],
+        acc: [data[5] * 1e3, data[9] * 1e3, data[13] * 1e3],
+        af0: data[0],
+        af1: data[1],
+    })
+}
+
 pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError> {
     let mut rows = lines.lines();
     let head = rows
@@ -292,18 +352,24 @@ pub fn parse_nav_record(_sys: NavSys, lines: &str) -> Result<Eph, NavParseError>
     };
     eph.flag = data[22] as i32;
     eph.tgd[0] = data[25];
-    // fidelity: decode_eph SYS_GAL — tgd[1] is BGD E5b/E1 at data[26]
-    if sys == NavSys::Gal {
+    // fidelity: decode_eph — Galileo tgd[1] is BGD E5b/E1 and BDS tgd[1]
+    // is TGD2 B2/B3, both at data[26].
+    if sys == NavSys::Gal || sys == NavSys::Cmp {
         eph.tgd[1] = data[26];
     }
     eph.fit = data[28];
     Ok(eph)
 }
 
-/// Read a RINEX 3.x navigation file (mixed or per-system, LNAV records).
+/// Read a RINEX 3.x navigation file (mixed or per-system records).
 pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
     let bytes = crate::read_file_maybe_gz(path)?;
-    let text = String::from_utf8_lossy(&bytes);
+    read_rinex_nav_str(&String::from_utf8_lossy(&bytes))
+}
+
+/// Read RINEX 3.x navigation text. fidelity: the same record parser as
+/// read_rinex_nav, exposed for stream-like consumers that already hold bytes.
+pub fn read_rinex_nav_str(text: &str) -> Result<Nav, MrtkError> {
     let mut nav = Nav::default();
     let mut lines = text.lines().peekable();
     // skip header to END OF HEADER
@@ -385,8 +451,10 @@ pub fn read_rinex_nav(path: &Path) -> Result<Nav, MrtkError> {
                 }
             }
         }
-        // SBAS records use a different layout and are not decoded here yet.
         if matches!(sys, NavSys::Sbs) {
+            if let Ok(seph) = parse_seph_record(&rec) {
+                nav.seph.push(seph);
+            }
             continue;
         }
         if matches!(sys, NavSys::Glo) {
