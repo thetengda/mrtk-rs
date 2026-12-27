@@ -165,3 +165,9 @@ upstream_rtcm3_f2_convert.nav.gz sha256=d5d83c302af20bfece133f6cd4cc81f44d0120de
   input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 copied as in.rtcm3
   command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -f 2 -o out.obs -n out.nav in.rtcm3
   note: frequency-count lane: upstream freqtype keeps the first two BDS frequency-index groups (2I+6I, not RINEX digit order 2I+7I); 257 obs epochs uncompressed total/body 256319/254537 bytes and 31 nav records total/body 14739/14334 bytes.
+
+upstream_ubx_halfc_convert.obs.gz sha256=c664d99193e350845cf86eb072dc1f506ea74c2d245f1f54b11f81ba6da1c5b2
+upstream_ubx_halfc_convert.nav.gz sha256=5c68d6193325746fc8773c914d88794d56c84a091b6766d2403db69e304a0d0b
+  input: crates/mrtk-rcv/tests/data/ubx_20080526.ubx sha256=8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870 copied as in.ubx
+  command: mrtk convert -r ubx -halfc -o out.obs -n out.nav in.ubx
+  note: half-cycle resolution lane: UBX RXM-RAWX halfv/halfc flags drive upstream update_halfc/resolve_halfc; 237 obs epochs uncompressed total/body 192486/190785 bytes and 22 nav records total/body 12681/12276 bytes. Versus the non-halfc baseline, 11 satellite phase lines shift by 0.5 cycles (e.g. G26 L1 132283387.957 -> 132283387.457).

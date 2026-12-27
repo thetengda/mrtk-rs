@@ -21,7 +21,7 @@ use mrtk_io::sigplan::{
 };
 use mrtk_io::NavSys;
 use mrtk_nav::eph::{Eph, Geph, Seph};
-use mrtk_rtcm::msm::{Obs, LLI_SLIP, NEXOBS, NFREQ, SNR_UNIT};
+use mrtk_rtcm::msm::{Obs, LLI_HALFC, LLI_HALFS, LLI_SLIP, NEXOBS, NFREQ, SNR_UNIT};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 const SLOTS: usize = NFREQ + NEXOBS;
 const DTTOL: f64 = 0.025;
+const LLI_HALFA: u8 = 0x40;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -76,9 +77,23 @@ struct Options {
     exsats: Vec<i32>,
     signal_mask: [[u8; 71]; 7],
     freq_count: i32,
+    halfcyc: bool,
     doppler: bool,
     snr: bool,
     header: HeaderOptions,
+}
+
+#[derive(Clone, Copy)]
+struct HalfcEntry {
+    ts: Gtime,
+    te: Gtime,
+    stat: u8,
+}
+
+type HalfcTable = Vec<Vec<Vec<HalfcEntry>>>;
+
+fn new_halfc_table() -> HalfcTable {
+    vec![vec![Vec::new(); SLOTS]; 256]
 }
 
 #[derive(Clone)]
@@ -105,6 +120,7 @@ struct Scan {
     station: StationInfo,
     types: ObsTypeMap,
     file_mask: Vec<bool>,
+    halfc: HalfcTable,
 }
 
 fn parse_time(date: &str, time: &str) -> Option<Gtime> {
@@ -215,6 +231,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut exsats = Vec::new();
     let mut signal_mask = [[b'1'; 71]; 7];
     let mut freq_count = 5;
+    let mut halfcyc = false;
     let mut doppler = true;
     let mut snr = true;
     let mut header = HeaderOptions::default();
@@ -323,6 +340,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 }
                 i += 1;
             }
+            "-halfc" => halfcyc = true,
             "-od" => doppler = true,
             "-os" => snr = true,
             "-hc" | "-hm" | "-hn" | "-ht" | "-ho" | "-hr" | "-ha" | "-hp" | "-hd" => {
@@ -424,6 +442,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         exsats,
         signal_mask,
         freq_count,
+        halfcyc,
         doppler,
         snr,
         header,
@@ -597,6 +616,82 @@ fn station_from_raw(raw: &mrtk_rcv::sbf::Raw) -> StationInfo {
 
 type TypeScan = BTreeMap<usize, (NavSys, Vec<(u8, u8)>)>;
 type ObsTypeMap = BTreeMap<usize, (NavSys, Vec<ObsType>)>;
+
+fn update_halfc(halfc: &mut HalfcTable, row: &mrtk_rtcm::msm::Obsd) {
+    if row.sat <= 0 {
+        return;
+    }
+    for slot in 0..SLOTS {
+        if row.l[slot] == 0.0 {
+            continue;
+        }
+        let entries = &mut halfc[(row.sat - 1) as usize][slot];
+        if entries.is_empty() {
+            entries.push(HalfcEntry {
+                ts: row.time,
+                te: row.time,
+                stat: 0,
+            });
+        }
+        let current = entries.last_mut().unwrap();
+        if row.lli[slot] & LLI_SLIP != 0 {
+            current.stat = 0;
+        }
+        if row.lli[slot] & LLI_HALFC != 0 {
+            if current.stat == 0 {
+                current.ts = row.time;
+            }
+            current.te = row.time;
+            current.stat = 1;
+        } else if current.stat == 1 {
+            current.stat = if row.lli[slot] & LLI_HALFA != 0 {
+                2
+            } else if row.lli[slot] & LLI_HALFS != 0 {
+                3
+            } else {
+                4
+            };
+            entries.push(HalfcEntry {
+                ts: row.time,
+                te: row.time,
+                stat: 0,
+            });
+        }
+    }
+}
+
+fn update_halfc_epoch(halfc: &mut HalfcTable, epoch: &Obs) {
+    for row in &epoch.data[..epoch.n] {
+        update_halfc(halfc, row);
+    }
+}
+
+fn resolve_halfc(halfc: &HalfcTable, epoch: &mut Obs) {
+    for row in &mut epoch.data[..epoch.n] {
+        if row.sat <= 0 {
+            continue;
+        }
+        for slot in 0..SLOTS {
+            for entry in &halfc[(row.sat - 1) as usize][slot] {
+                if entry.stat <= 1 {
+                    continue;
+                }
+                if row.time.timediff(&entry.ts) < -DTTOL || row.time.timediff(&entry.te) > DTTOL {
+                    continue;
+                }
+                // fidelity: resolve_halfc — stat2 adds no correction, stat3
+                // adds +0.5 cycles and stat4 subtracts +0.5 cycles.
+                if entry.stat == 3 {
+                    row.l[slot] += 0.5;
+                } else if entry.stat == 4 {
+                    row.l[slot] -= 0.5;
+                }
+                row.lli[slot] &= !LLI_HALFC;
+            }
+            row.lli[slot] &= !(LLI_HALFA | LLI_HALFS);
+        }
+    }
+}
 
 fn scan_type_time_accept(time: Gtime, ts: Option<Gtime>, te: Option<Gtime>, ttol: f64) -> bool {
     // fidelity: scan_file/conversion input-loop prefilter uses the user ttol
@@ -826,6 +921,7 @@ fn scan_rtcm_file(
     // input file with one persistent decoder. A post-te event terminates only
     // the current file's input loop, as in upstream convrnx_s.
     let mut type_scan = TypeScan::new();
+    let mut halfc = new_halfc_table();
     let mut file_mask = vec![false; datas.len()];
     for (file_index, data) in datas.iter().enumerate() {
         let mut cursor = std::io::Cursor::new(data.as_slice());
@@ -843,6 +939,9 @@ fn scan_rtcm_file(
             file_mask[file_index] = true;
             if ret == 1 && rtcm.obs.n > 0 {
                 update_type_scan(&mut type_scan, &rtcm.obs, navsys);
+                if opt.halfcyc {
+                    update_halfc_epoch(&mut halfc, &rtcm.obs);
+                }
             }
         }
     }
@@ -917,6 +1016,7 @@ fn scan_rtcm_file(
         station,
         types,
         file_mask,
+        halfc,
     }
 }
 
@@ -1154,13 +1254,18 @@ fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
             ),
             types: BTreeMap::new(),
             file_mask: vec![true],
+            halfc: new_halfc_table(),
         };
     }
     let epochs = rinex_input_epochs(data);
     let mut type_scan = TypeScan::new();
+    let mut halfc = new_halfc_table();
     for epoch in &epochs {
         if epoch.n > 0 && scan_type_time_accept(epoch.data[0].time, ts, te, ttol) {
             update_type_scan(&mut type_scan, epoch, navsys);
+            if opt.halfcyc {
+                update_halfc_epoch(&mut halfc, epoch);
+            }
         }
     }
     Scan {
@@ -1171,6 +1276,7 @@ fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
         ),
         types: finish_type_scan(type_scan),
         file_mask: vec![true],
+        halfc,
     }
 }
 
@@ -1205,6 +1311,7 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
     };
     let mut raw = mrtk_rcv::sbf::Raw::default();
     let mut type_scan = TypeScan::new();
+    let mut halfc = new_halfc_table();
     let mut file_mask = vec![false; datas.len()];
     for (file_index, data) in datas.iter().enumerate() {
         let mut cursor = std::io::Cursor::new(data.as_slice());
@@ -1222,6 +1329,9 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
             file_mask[file_index] = true;
             if ret == 1 && raw.obs.n > 0 {
                 update_type_scan(&mut type_scan, &raw.obs, navsys);
+                if opt.halfcyc {
+                    update_halfc_epoch(&mut halfc, &raw.obs);
+                }
             }
         }
     }
@@ -1310,10 +1420,11 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
         station,
         types,
         file_mask,
+        halfc,
     }
 }
 
-fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options) -> Vec<Obs> {
+fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options, halfc: &HalfcTable) -> Vec<Obs> {
     let ttol = if opt.ttol > 0.0 { opt.ttol } else { DTTOL };
     let mut merged: Vec<Obs> = Vec::new();
     // fidelity: convobs save_slips/rest_slips. Slip bits are remembered before
@@ -1370,6 +1481,9 @@ fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options) -> Vec<Obs> {
                     *remembered = false;
                 }
             }
+        }
+        if opt.halfcyc {
+            resolve_halfc(halfc, &mut epoch);
         }
         merged.push(epoch);
     }
@@ -2186,7 +2300,7 @@ pub fn run(args: &[String]) -> i32 {
         .map(|(file, _)| file.clone())
         .collect();
     let nav_records = scan.nav.clone();
-    let epochs = filtered_epochs(scan.epochs, &opt);
+    let epochs = filtered_epochs(scan.epochs, &opt, &scan.halfc);
     let output_types = filter_type_map_signal_masks(scan.types.clone(), &opt);
     let nav_count = match write_nav(&opt.nav_path, &nav_records, &opt, &input_logs) {
         Ok(n) => n,

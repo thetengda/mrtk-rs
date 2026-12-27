@@ -1387,6 +1387,49 @@ fn convert_rtcm3_frequency_count_matches_upstream() {
 }
 
 #[test]
+fn convert_ubx_half_cycle_resolution_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_ubx_halfc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/ubx_20080526.ubx");
+    std::fs::write(dir.join("in.ubx"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "ubx".into(),
+        "-halfc".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "in.ubx".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (output, oracle) in [
+        ("out.obs", "upstream_ubx_halfc_convert.obs.gz"),
+        ("out.nav", "upstream_ubx_halfc_convert.nav.gz"),
+    ] {
+        let output = dir.join(output);
+        assert!(output.exists());
+        assert_eq!(
+            header_lines_without_date(&output),
+            oracle_header_lines_without_date(oracle),
+            "{oracle} header differs from upstream convert oracle"
+        );
+        assert_eq!(
+            body_bytes(&output),
+            oracle_body_bytes(oracle),
+            "{oracle} body differs from upstream convert oracle"
+        );
+    }
+}
+
+#[test]
 fn convert_qgc_mixed_stream_matches_direct_rtcm3_bodies() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data");
     let rtcm = std::fs::read(base.join("GMSD7_20121014.rtcm3")).unwrap();

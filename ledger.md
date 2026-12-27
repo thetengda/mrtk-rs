@@ -9304,3 +9304,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - persistent oracle evidence：RTCM3 `-f 1` lane仅保留BDS 2I（`C 4 C2I L2I D2I S2I`），257 epochs uncompressed obs total/body 156974/155273 bytes、31 nav records total/body 14739/14334 bytes byte-equal；`-f 2` lane保留2I+6I而非2I+7I（`C 7 ...`），257 epochs uncompressed obs total/body 256319/254537 bytes、nav total/body 14739/14334 bytes byte-equal。artifacts与hash/command记录于`PROVENANCE.txt`，compressed sizes均<1MB。
 - documented boundary：frequency-count已在RINEX3 combined writer闭合；RINEX2 writer/version-specific filtering、scan 32-type cap、half-cycle、station events仍缺。`-f` repeated/ malformed values尚无独立oracle。
 - validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 905 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。
+
+### 2026-12-27 convert half-cycle resolution closure
+
+- implementation：接入upstream `-halfc` flag与`update_halfc`/`resolve_halfc`状态机。scan pass按satellite×slot跟踪halfc段（slip重置stat0、HALFC进入stat1 unresolved、HALFA→stat2 add/HALFS→stat3 subtract/无→stat4 none并开新段）；output pass按历元时间落入[ts-DTTOL, te+DTTOL]时stat3 +0.5周、stat4 -0.5周、stat2不动，随后清HALFC与HALFA/HALFS bits。RTCM/RINEX/raw scan均填充halfc表。
+- red/green evidence：实现前`-halfc`失败`unknown option '-halfc'`；真实UBX数据base vs upstream `-halfc`输出diff取证——11行载波相位变化0.5周。修复后oracle header/body byte-equal。
+- persistent oracle evidence：UBX `-halfc` lane 237 epochs uncompressed obs total/body 192486/190785 bytes、22 nav records total/body 12681/12276 bytes byte-equal；artifacts/hash/command记录于`PROVENANCE.txt`，compressed sizes均<1MB。
+- documented boundary：`-halfc`统计解析已闭合；其余convbin option matrix（`-os/-oi/-ot/-ol/-scan/-x`外的版本/元数据/通道选项等）仍未闭合；stat2"add"语义照抄upstream不修正（fidelity quirk）。
+- validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 906 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。
