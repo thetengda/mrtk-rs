@@ -214,3 +214,5 @@ upstream_rnx212_rtcm3_obs.gz: upstream b9bf mrtk convert -v 2.12 -r rtcm3 -tr 20
 upstream_rnx212_rtcm3_nav.gz: same conversion; output in.nav sha256 d1127e1d6bd23b353fd34243ffaf497b68d12cd72f50eea753751529dd56dc6c
 upstream_rnx212_rtcm3_gnav.gz: same conversion; output in.gnav sha256 7adfa3886676eb297609f4363f092ad2198c06aa528f95b8d7b9412a96e53814
 upstream_ephall_ubx_nav.gz: upstream b9bf mrtk convert -r ubx -ro -EPHALL in.ubx -o out.obs -n out.nav (ubx_20080526.ubx); output out.nav sha256 3c025a0afe5b49c0b340e9c22cafb72ece205a88cecb1ecd778601eda3a6b083 (72 ephemeris records vs 18 without -EPHALL: duplicate iode/toe/toc ephemerides kept)
+upstream_span_rtcm3_obs.gz: upstream b9bf mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -ts 2012/10/14 00:00:00 -span 1 in.rtcm3 (GMSD7); output in.obs sha256 63882ab3140280684a86cdddff62f2d64a44ace65558ebfce8514fa885dca190 (255 epochs; convbin never sets tunit so multi-session splitting is unreachable and -span only derives -te)
+upstream_span_rtcm3_nav.gz: same conversion; output in.nav sha256 1280d877c60ed08458d638eb8807ed8d019d28fed4bbc14933122e3a54756acb

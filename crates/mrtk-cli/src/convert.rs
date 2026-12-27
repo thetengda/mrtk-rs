@@ -297,6 +297,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut sep_paths: [Option<PathBuf>; 6] = [None, None, None, None, None, None];
     let mut rnxver = 304i32;
     let mut rcvopt = String::new();
+    let mut span = 0.0f64;
     let mut trtcm = None;
     let mut ts = None;
     let mut te = None;
@@ -384,6 +385,10 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             "-i" => {
                 sep_paths[5] = Some(PathBuf::from(args.get(i + 1).ok_or("missing -i value")?));
+                i += 1;
+            }
+            "-span" => {
+                span = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0.0);
                 i += 1;
             }
             "-ro" => {
@@ -650,6 +655,17 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let obs_path = obs_path.map(apply_outdir);
     let nav_path = nav_path.map(apply_outdir);
     let sep_paths: [Option<PathBuf>; 6] = sep_paths.map(|p| p.map(apply_outdir));
+    // fidelity: convbin derives -te from -span once at parse time; the
+    // multi-session splitting loop is unreachable because convbin never sets
+    // opt->tunit, so conversion always runs the single-session branch.
+    let te = if span > 0.0 {
+        match ts {
+            Some(start) => Some(start.timeadd(span * 3600.0 - 1e-3)),
+            None => te,
+        }
+    } else {
+        te
+    };
     Ok(Options {
         format,
         input,

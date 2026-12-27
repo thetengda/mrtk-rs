@@ -9391,3 +9391,16 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   scan_rtcm_file. Oracle: UBX `-ro -EPHALL` nav output 45621 bytes / 72
   ephemeris records (vs 18 without) byte-equal to upstream modulo runtime
   DATE (artifact upstream_ephall_ubx_nav.gz).
+
+## 2026-12-27 convert `-span` closure
+
+- convbin derives `-te` from `-span` once at parse time
+  (`te = ts + span*3600 - 1e-3`, only when `-ts` is set). The upstream
+  multi-session splitting loop in convrnx is unreachable because convbin
+  never sets opt->tunit, so conversion always runs the single-session
+  branch — recorded as upstream design reality, not a Rust simplification.
+  Oracle: GMSD7 `-tr/-ts/-span 1` obs/nav byte-equal modulo runtime DATE
+  (255 epochs; artifacts upstream_span_rtcm3_*.gz).
+- Probe also confirmed RTCM3 `-ts/-te` without `-tr` yields empty output
+  upstream because obs epochs decode at wrong absolute times — consistent
+  with the trtcm absolute-time seeding already replicated.

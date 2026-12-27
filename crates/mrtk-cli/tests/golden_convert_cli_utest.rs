@@ -1772,6 +1772,47 @@ fn normalize_convert_date(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn convert_rtcm3_span_window_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_span_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/GMSD7_20121014.rtcm3");
+    std::fs::write(dir.join("in.rtcm3"), std::fs::read(&input).unwrap()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "rtcm3".into(),
+        "-tr".into(),
+        "2012/10/14".into(),
+        "00:00:00".into(),
+        "-ts".into(),
+        "2012/10/14".into(),
+        "00:00:00".into(),
+        "-span".into(),
+        "1".into(),
+        "in.rtcm3".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (output, oracle) in [
+        ("in.obs", "upstream_span_rtcm3_obs.gz"),
+        ("in.nav", "upstream_span_rtcm3_nav.gz"),
+    ] {
+        let output = dir.join(output);
+        assert!(output.exists(), "missing output {}", output.display());
+        assert_eq!(
+            normalize_convert_date(&std::fs::read(&output).unwrap()),
+            normalize_convert_date(&gz_bytes(oracle)),
+            "{oracle} differs from upstream -span convert oracle"
+        );
+    }
+}
+
+#[test]
 fn convert_ubx_ephall_receiver_option_matches_upstream() {
     let dir = std::env::temp_dir().join(format!("mrtk_convert_ubx_ephall_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
