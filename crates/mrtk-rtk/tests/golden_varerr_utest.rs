@@ -107,10 +107,11 @@ fn varerr_full_upstream_probe_vectors() {
 
 fn ddres_first_phase_variance(snr2_rover: f64, snr2_base: f64, halfc: bool) -> f64 {
     use mrtk_io::rinex_obs::Obs;
-    use mrtk_rtk::rtk::{ddres_x, ib, Rtk, NFREQ as RTKNF, NX};
+    use mrtk_rtk::rtk::{ddres_x, ib, Rtk, NX};
     let mut opt = opts();
     opt.err[5] = 45.0;
     opt.err[6] = 0.001;
+    let mnf = opt.nf;
     let pos = [-3961904.0, 3348994.0, 3698211.0];
     let mut rtk = Rtk::new(pos, opt);
     let ns = 3;
@@ -118,16 +119,16 @@ fn ddres_first_phase_variance(snr2_rover: f64, snr2_base: f64, halfc: bool) -> f
     let iu = [0usize, 1, 2];
     let ir = [0usize, 1, 2];
     let el = [80.0f64, 50.0, 40.0];
-    let mut y = vec![0.0f64; ns * 2 * RTKNF * 2];
+    let mut y = vec![0.0f64; ns * 2 * mnf * 2];
     let mut e = vec![0.0f64; ns * 2 * 3];
     let mut azel = vec![0.0f64; ns * 2 * 2];
-    let freq = vec![1.57542e9f64; ns * 2 * RTKNF];
+    let freq = vec![1.57542e9f64; ns * 2 * mnf];
     for i in 0..ns {
         rtk.ssat[sat[i] as usize - 1].sys = 1;
         for r in 0..2 {
             let o = i + r * ns;
-            y[o * RTKNF * 2] = 1.0;
-            y[RTKNF + o * RTKNF * 2] = 1.0;
+            y[o * mnf * 2] = 1.0;
+            y[mnf + o * mnf * 2] = 1.0;
             azel[1 + o * 2] = el[i].to_radians();
             e[2 + o * 3] = 1.0;
         }

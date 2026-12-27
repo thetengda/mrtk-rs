@@ -1571,6 +1571,7 @@ fn procpos_rtk(
         elmaskhold: pop.elmaskhold,
         varholdamb: pop.varholdamb,
         minfix: pop.minfix,
+        nf: pop.nf.max(1) as usize,
         snrmask: mrtk_core::misc::SnrMask {
             ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
             mask: pop.snrmask.mask,
@@ -1760,7 +1761,11 @@ impl PostStatWriter {
     ) {
         let mut text = mrtk_rtk::outstat::rtk_outstat(rtk, time, stat, rr, dtr);
         if stat > 0 && self.level > 1 {
-            let nfreq = if rtk.opt.mode >= 1 { 2 } else { 1 };
+            let nfreq = if rtk.opt.mode >= 1 {
+                mrtk_rtk::rtk::active_nf(&rtk.opt)
+            } else {
+                1
+            };
             text.push_str(&mrtk_rtk::outstat::rtk_satstat(rtk, time, nfreq));
         }
         use std::io::Write;

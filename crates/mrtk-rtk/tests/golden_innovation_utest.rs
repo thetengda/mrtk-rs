@@ -10,12 +10,13 @@
 //! of each type can disappear.
 
 use mrtk_io::rinex_obs::Obs;
-use mrtk_rtk::rtk::{ddres_x, ib, Rtk, RtkOptions, NFREQ, NX};
+use mrtk_rtk::rtk::{ddres_x, ib, Rtk, RtkOptions, NX};
 
 fn nv_for(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64) -> (usize, Rtk) {
     let mut opt = RtkOptions::default();
     opt.maxinno = maxinno;
     opt.maxinno_code = maxinno_code;
+    let nf = opt.nf;
     let pos = [-3961904.0, 3348994.0, 3698211.0];
     let mut rtk = Rtk::new(pos, opt);
     let ns = 3;
@@ -23,22 +24,22 @@ fn nv_for(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64) -> (usiz
     let iu = [0usize, 1, 2];
     let ir = [0usize, 1, 2];
     let el = [80.0f64, 50.0, 40.0];
-    let mut y = vec![0.0f64; ns * 2 * NFREQ * 2];
+    let mut y = vec![0.0f64; ns * 2 * nf * 2];
     let mut e = vec![0.0f64; ns * 2 * 3];
     let mut azel = vec![0.0f64; ns * 2 * 2];
-    let freq = vec![1.57542e9f64; ns * 2 * NFREQ];
+    let freq = vec![1.57542e9f64; ns * 2 * nf];
     for (i, &s) in sat.iter().enumerate() {
         rtk.ssat[s as usize - 1].sys = 1;
         for r in 0..2 {
             let o = i + r * ns;
-            y[o * NFREQ * 2] = 1.0;
-            y[NFREQ + o * NFREQ * 2] = 1.0;
+            y[o * nf * 2] = 1.0;
+            y[nf + o * nf * 2] = 1.0;
             azel[1 + o * 2] = el[i].to_radians();
             e[2 + o * 3] = 1.0;
         }
     }
-    y[iu[1] * NFREQ * 2] += phase_dd;
-    y[NFREQ + iu[1] * NFREQ * 2] += code_dd;
+    y[iu[1] * nf * 2] += phase_dd;
+    y[nf + iu[1] * nf * 2] += code_dd;
 
     let mut x = vec![0.0f64; NX];
     x[0] = pos[0] + 10.0;

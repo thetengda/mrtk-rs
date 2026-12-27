@@ -18,10 +18,27 @@ use mrtk_nav::satpos::satpos_eph;
 use mrtk_nav::Nav;
 
 /// solver storage width for the currently ported lane. upstream b9bf builds
-/// NFREQ=5 and derives the active width dynamically in prcopt.nf; using three
-/// here covers the CLAS/VRS L1/L2/L5 lane but is not the complete upstream
-/// frequency architecture.
+/// NFREQ=5 and derives the active width dynamically in prcopt.nf. The Rust
+/// residual/detector/AR loops now consume that dynamic width, but storage is
+/// still capped at three here: wider upstream configurations are clamped and
+/// the complete NFREQ=5 architecture remains open.
 pub const NFREQ: usize = 3;
+
+/// configured frequency count, clamped to the solver storage width.
+fn configured_nf(opt: &RtkOptions) -> usize {
+    opt.nf.clamp(1, NFREQ)
+}
+
+/// upstream NF(opt): the ionosphere-free linear combination solver collapses
+/// its measurement vector to one combined frequency; otherwise prcopt.nf is
+/// the active width. State storage itself remains compile-time NFREQ wide.
+pub fn active_nf(opt: &RtkOptions) -> usize {
+    if opt.ionoopt == 3 {
+        1
+    } else {
+        configured_nf(opt)
+    }
+}
 
 fn sysbit_for_sat(sat: i32) -> u8 {
     match satno2sysprn(sat).map(|(sys, _)| sys) {
@@ -215,6 +232,10 @@ pub struct RtkOptions {
     pub varholdamb: f64,
     /// fidelity: prcopt minfix — consecutive fixed epochs before hold engages
     pub minfix: i32,
+    /// fidelity: prcopt.nf — active measurement width. Storage remains the
+    /// compile-time NFREQ lane width, while residual layout, detectors, bias
+    /// updates and AR scans use this dynamic width like upstream NF(opt).
+    pub nf: usize,
     /// rover/base SNR masks — fidelity: opt.snrmask consumed by zdres_sat.
     pub snrmask: mrtk_core::misc::SnrMask,
 }
@@ -262,6 +283,7 @@ impl Default for RtkOptions {
             elmaskhold: 0.0,
             varholdamb: 0.001,
             minfix: 0,
+            nf: 2,
             snrmask: mrtk_core::misc::SnrMask::default(),
         }
     }
@@ -560,6 +582,7 @@ fn zdres_sat(
     el: f64,
     dant: &[f64; NFREQ],
     snrmask: &mrtk_core::misc::SnrMask,
+    nf: usize,
     y: &mut [f64],
     freq: &mut [f64],
 ) {
@@ -572,7 +595,7 @@ fn zdres_sat(
     // Galileo uses E1+E5a in the CLAS slot layout. Secondary slot bits are
     // 1=slot1, 2=slot2; L1 is always eligible.
     let freq_pair = vrs_freq_pair_mask(obs);
-    for i in 0..NFREQ {
+    for i in 0..nf {
         let f = obs_frequency(obs, i);
         freq[i] = f;
         if i > 0 && (i & freq_pair) == 0 {
@@ -587,7 +610,7 @@ fn zdres_sat(
             y[i] = obs.l[i] * CLIGHT / f - r - dant[i];
         }
         if obs.p[i] != 0.0 {
-            y[i + NFREQ] = obs.p[i] - r - dant[i];
+            y[i + nf] = obs.p[i] - r - dant[i];
         }
     }
 }
@@ -646,13 +669,14 @@ fn zdres(
     e: &mut [f64],
     azel: &mut [f64],
     freq: &mut [f64],
+    nf: usize,
     base: usize,
     snrmask: &mrtk_core::misc::SnrMask,
     elmin: f64,
     pcv: Option<&mrtk_models::antenna::Pcv>,
 ) -> bool {
     let n = obs.len();
-    for v in y.iter_mut().take(n * NFREQ * 2) {
+    for v in y.iter_mut().take(n * nf * 2) {
         *v = 0.0;
     }
     if rr.iter().map(|v| v * v).sum::<f64>().sqrt() <= 0.0 {
@@ -699,8 +723,9 @@ fn zdres(
             el,
             &dant,
             snrmask,
-            &mut y[i * NFREQ * 2..(i + 1) * NFREQ * 2],
-            &mut freq[i * NFREQ..(i + 1) * NFREQ],
+            nf,
+            &mut y[i * nf * 2..(i + 1) * nf * 2],
+            &mut freq[i * nf..(i + 1) * nf],
         );
         if std::env::var("ZDDBG").is_ok() {
             static mut ZC: usize = 0;
@@ -712,9 +737,9 @@ fn zdres(
                         zc,
                         obs[i].sat,
                         el.to_degrees(),
-                        y[i * NFREQ * 2],
-                        y[i * NFREQ * 2 + 1],
-                        y[i * NFREQ * 2 + NFREQ]
+                        y[i * nf * 2],
+                        y[i * nf * 2 + usize::from(nf > 1)],
+                        y[i * nf * 2 + nf]
                     );
                 }
                 if i == n - 1 {
@@ -946,7 +971,8 @@ fn compact_innovation_covariance(
 /// non-dispersive validation, individual normalized-residual rejection, and the
 /// carrier chi-square statistic. Returns accepted row indices and vrs_chisq.
 fn residual_test(rtk: &mut Rtk, vflg: &[u32], v: &[f64], q: &[f64], m: usize) -> (Vec<usize>, f64) {
-    let nf = NFREQ;
+    // fidelity: upstream VRS residual_test uses raw opt.nf rather than NF(opt).
+    let nf = configured_nf(&rtk.opt);
     let inno = rtk.opt.maxinno_ext;
     let mut resc = vec![0.0; MAXSAT * nf];
     let mut resp = vec![0.0; MAXSAT * nf];
@@ -1183,6 +1209,7 @@ fn vrs_freq_pair_mask(obs: &Obs) -> usize {
 /// observed this epoch, new states initialize at 1e-6/std[1]^2, and adaptive
 /// process noise is elevation-scaled then clamped in rtk.Q.
 fn udion_vrs(rtk: &mut Rtk, tt: f64, rover: &[&Obs]) {
+    let cnf = configured_nf(&rtk.opt);
     for sat in 1..=MAXSAT as i32 {
         let j = ii(sat);
         if rtk.x[j] == 0.0 {
@@ -1192,7 +1219,7 @@ fn udion_vrs(rtk: &mut Rtk, tt: f64, rover: &[&Obs]) {
             continue;
         };
         let pair = vrs_freq_pair_mask(obs);
-        for f in 0..NFREQ {
+        for f in 0..cnf {
             if f > 0 && (f & pair) == 0 {
                 continue;
             }
@@ -1262,9 +1289,10 @@ fn gfmeas_l1l5_rover(obs: &Obs) -> f64 {
 /// backward run crosses the jump one epoch later and therefore reuses the
 /// previous low-bit LLI slip bit with the current half-cycle bit.
 fn detslp_ll_vrs(rtk: &mut Rtk, rover: &[&Obs], signed_tt: f64) {
+    let cnf = configured_nf(&rtk.opt);
     for obs in rover {
         let si = obs.sat as usize - 1;
-        for k in 0..NFREQ {
+        for k in 0..cnf {
             if obs.l[k] == 0.0 {
                 continue;
             }
@@ -1300,6 +1328,9 @@ fn detslp_gf_vrs(rtk: &mut Rtk, rover: &[&Obs]) {
             }
         }
     }
+    if configured_nf(&rtk.opt) <= 2 {
+        return;
+    }
     for obs in rover {
         let g1 = gfmeas_l1l5_rover(obs);
         if g1 != 0.0 {
@@ -1320,15 +1351,17 @@ fn detslp_gf_vrs(rtk: &mut Rtk, rover: &[&Obs]) {
 /// after subtracting com_bias. These differences are intentional upstream
 /// virtual-reference semantics, not a simplification.
 fn udbias_vrs(rtk: &mut Rtk, tt: f64, rover: &[&Obs]) {
+    let cnf = configured_nf(&rtk.opt);
+    let nf = active_nf(&rtk.opt);
     for ssat in rtk.ssat.iter_mut() {
-        for k in 0..NFREQ {
+        for k in 0..cnf {
             ssat.slip[k] &= 0xFC;
             ssat.pbreset[k] = 0;
         }
     }
     detslp_ll_vrs(rtk, rover, tt);
     detslp_gf_vrs(rtk, rover);
-    for k in 0..NFREQ {
+    for k in 0..nf {
         for i in 1..=MAXSAT {
             rtk.ssat[i - 1].outc[k] += 1;
             let reset = rtk.ssat[i - 1].outc[k] > rtk.opt.maxout;
@@ -1399,9 +1432,11 @@ fn udbias(
     ir: &[usize],
     ns: usize,
 ) {
+    let cnf = configured_nf(&rtk.opt);
+    let nf = active_nf(&rtk.opt);
     // clear slip flags for common sats
     for i in 0..ns {
-        for k in 0..NFREQ {
+        for k in 0..cnf {
             rtk.ssat[sat[i] as usize - 1].slip[k] &= 0xFC;
         }
     }
@@ -1415,7 +1450,7 @@ fn udbias(
         let si = sat[i] as usize - 1;
         detslp_code(rtk, rover[iu[i]], 1);
         detslp_code(rtk, base[ir[i]], 2);
-        for k in 0..NFREQ {
+        for k in 0..cnf {
             if rover[iu[i]].l[k] != 0.0 {
                 let tsec = rover[iu[i]].time.sec as f64 + rover[iu[i]].time.frac;
                 let (byte, half) = crate::detslp_ll::detslp_ll(
@@ -1486,7 +1521,7 @@ fn udbias(
             if !observed {
                 continue;
             }
-            for f in 0..NFREQ {
+            for f in 0..nf {
                 if rtk.ssat[s as usize - 1].outc[f] > rtk.opt.maxout {
                     rtk.x[j] = 0.0;
                     break;
@@ -1526,7 +1561,7 @@ fn udbias(
             }
         }
     }
-    for k in 0..NFREQ {
+    for k in 0..nf {
         // outage/reset logic
         for i in 1..=MAXSAT {
             rtk.ssat[i - 1].outc[k] += 1;
@@ -1605,6 +1640,7 @@ fn udbias(
 /// after udbias does not suppress the update. Earlier exits (initial base
 /// residual failure or no common satellite) leave the previous memory untouched.
 fn save_phase_memory(rtk: &mut Rtk, rover: &[&Obs], base: &[&Obs]) {
+    let nf = active_nf(&rtk.opt);
     for (obs, rcv) in rover
         .iter()
         .map(|o| (*o, 0usize))
@@ -1612,7 +1648,7 @@ fn save_phase_memory(rtk: &mut Rtk, rover: &[&Obs], base: &[&Obs]) {
     {
         let sat = obs.sat as usize - 1;
         let tsec = obs.time.sec as f64 + obs.time.frac;
-        for f in 0..NFREQ {
+        for f in 0..nf {
             if obs.l[f] == 0.0 {
                 continue;
             }
@@ -1626,6 +1662,7 @@ fn save_phase_memory(rtk: &mut Rtk, rover: &[&Obs], base: &[&Obs]) {
 /// detslp_dop — remove the mean valid difference as the common receiver-clock
 /// jump before comparing each satellite with thresdop.
 fn detslp_dop(rtk: &mut Rtk, obs: &[&Obs], ix: &[usize], rcv: usize) {
+    let cnf = configured_nf(&rtk.opt);
     if rtk.opt.thresdop <= 0.0 {
         return;
     }
@@ -1636,7 +1673,7 @@ fn detslp_dop(rtk: &mut Rtk, obs: &[&Obs], ix: &[usize], rcv: usize) {
     for (i, &ii) in ix.iter().enumerate() {
         let sat = obs[ii].sat as usize - 1;
         let tsec = obs[ii].time.sec as f64 + obs[ii].time.frac;
-        for f in 0..NFREQ {
+        for f in 0..cnf {
             if obs[ii].l[f] == 0.0 || obs[ii].d[f] == 0.0 || rtk.ssat[sat].ph[rcv - 1][f] == 0.0 {
                 continue;
             }
@@ -1659,7 +1696,7 @@ fn detslp_dop(rtk: &mut Rtk, obs: &[&Obs], ix: &[usize], rcv: usize) {
     mean_dop /= ndop as f64;
     for (i, &ii) in ix.iter().enumerate() {
         let sat = obs[ii].sat as usize - 1;
-        for f in 0..NFREQ {
+        for f in 0..cnf {
             if dopdif[i][f] != 0.0 && (dopdif[i][f] - mean_dop).abs() > rtk.opt.thresdop {
                 rtk.ssat[sat].slip[f] |= 1;
             }
@@ -1672,7 +1709,7 @@ fn detslp_dop(rtk: &mut Rtk, obs: &[&Obs], ix: &[usize], rcv: usize) {
 /// tracked code marks a slip, while a missing code leaves memory untouched.
 fn detslp_code(rtk: &mut Rtk, obs: &Obs, rcv: usize) {
     let idx = obs.sat as usize - 1;
-    for f in 0..NFREQ {
+    for f in 0..configured_nf(&rtk.opt) {
         let code = obs.code[f];
         if code == 0 {
             continue;
@@ -1732,12 +1769,13 @@ fn detslp_gf(rtk: &mut Rtk, rover: &Obs, base: &Obs, sat: i32) {
         return;
     }
     let idx = sat as usize - 1;
-    for k in 0..NFREQ {
+    let cnf = configured_nf(&rtk.opt);
+    for k in 0..cnf {
         if rtk.ssat[idx].slip[k] & 1 != 0 {
             return;
         }
     }
-    for k in 1..NFREQ {
+    for k in 1..cnf {
         let g1 = gfobs(rover, base, k);
         if g1 == 0.0 {
             continue;
@@ -1783,7 +1821,7 @@ pub fn ddres_x(
     ir: &[usize],
     ns: usize,
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>, Vec<u32>) {
-    let nf = NFREQ;
+    let nf = active_nf(&rtk.opt);
     let x = xin.to_vec();
     let bl = ((x[0] - rtk.rb[0]).powi(2) + (x[1] - rtk.rb[1]).powi(2) + (x[2] - rtk.rb[2]).powi(2))
         .sqrt();
@@ -2043,11 +2081,12 @@ fn validobs_pair(y: &[f64], i: usize, jbase: usize, nu: usize, f: usize, nf: usi
 /// fidelity: restamb — restore fixed ambiguity values into xa
 #[allow(dead_code)]
 fn restamb(rtk: &Rtk, bias: &[f64], xa: &mut [f64]) {
+    let nf = active_nf(&rtk.opt);
     for i in 0..NX {
         xa[i] = rtk.x[i];
     }
     let mut nv = 0;
-    for f in 0..NFREQ {
+    for f in 0..nf {
         let mut index = Vec::new();
         for i in 0..MAXSAT {
             if rtk.ssat[i].fix[f] != 2 {
@@ -2088,6 +2127,7 @@ const SYS_SBS: i32 = 2;
 /// satellites with constellation AR switches (glomodear/bdsmodear) and elmaskar
 fn ddidx(rtk: &mut Rtk, gps: i32, glo: i32, sbs: i32) -> (Vec<(usize, usize)>, usize) {
     let na = NR;
+    let nf = active_nf(&rtk.opt);
     let mut ix = Vec::new();
     for i in 0..MAXSAT {
         for f in 0..NFREQ {
@@ -2106,7 +2146,7 @@ fn ddidx(rtk: &mut Rtk, gps: i32, glo: i32, sbs: i32) -> (Vec<(usize, usize)>, u
         let nofix = (m == 0 && gps == 0)
             || (m == 1 && (glo == 0 || rtk.opt.glomodear == 0))
             || (m == 3 && rtk.opt.bdsmodear == 0);
-        for f in 0..NFREQ {
+        for f in 0..nf {
             let k = na + MAXSAT * f;
             // find reference satellite
             let mut iref: i32 = -1;
@@ -2334,8 +2374,9 @@ fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
     let mut nv = 0usize;
     // fidelity: conventional restamb scans m<5; VRS restamb scans m<6.
     let groups = if rtk.opt.mode == 12 { 6 } else { 5 };
+    let nf = active_nf(&rtk.opt);
     for m in 0..groups {
-        for f in 0..NFREQ {
+        for f in 0..nf {
             let mut index = Vec::new();
             for i in 0..MAXSAT {
                 if !test_sys(rtk.ssat[i].sys, m) || rtk.ssat[i].fix[f] != 2 {
@@ -2362,8 +2403,9 @@ fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
 /// every satellite, not only the currently paired set, and increments when the
 /// low slip bit survived udbias/detector processing for this epoch.
 fn count_cycle_slips(rtk: &mut Rtk) {
+    let nf = active_nf(&rtk.opt);
     for ssat in rtk.ssat.iter_mut() {
-        for f in 0..NFREQ {
+        for f in 0..nf {
             if ssat.slip[f] & 1 != 0 {
                 ssat.slipc[f] += 1;
             }
@@ -2383,8 +2425,9 @@ fn relpos_ssat_epilogue(
     iu: &[usize],
 ) {
     save_phase_memory(rtk, input_rover, input_base);
+    let nf = active_nf(&rtk.opt);
     for i in 0..sat.len() {
-        for f in 0..NFREQ {
+        for f in 0..nf {
             rtk.ssat[sat[i] as usize - 1].snr[f] = obs_snr_units(rover[iu[i]], f as i32) as u16;
         }
     }
@@ -2413,6 +2456,7 @@ fn fixed_postfit_ddres(
     ns: usize,
 ) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>, Vec<u32>)> {
     let nu = rover.len();
+    let nf = active_nf(&rtk.opt);
     // fidelity: upstream preserves the existing base-station half of y/e/azel/freq
     // (including any time interpolation) and recomputes only the rover half at xa.
     let mut y2 = y.to_vec();
@@ -2420,10 +2464,10 @@ fn fixed_postfit_ddres(
     let mut az2 = azel.to_vec();
     let mut fq2 = freq.to_vec();
     let xa_pos = [rtk.xa[0], rtk.xa[1], rtk.xa[2]];
-    let mut yr = vec![0.0; nu * NFREQ * 2];
+    let mut yr = vec![0.0; nu * nf * 2];
     let mut er = vec![0.0; nu * 3];
     let mut ar = vec![0.0; nu * 2];
-    let mut fr = vec![0.0; nu * NFREQ];
+    let mut fr = vec![0.0; nu * nf];
     if !zdres(
         time,
         rover,
@@ -2434,6 +2478,7 @@ fn fixed_postfit_ddres(
         &mut er,
         &mut ar,
         &mut fr,
+        nf,
         0,
         &rtk.opt.snrmask,
         rtk.opt.elmin,
@@ -2441,7 +2486,7 @@ fn fixed_postfit_ddres(
     ) {
         return None;
     }
-    for i in 0..nu * NFREQ * 2 {
+    for i in 0..nu * nf * 2 {
         y2[i] = yr[i];
     }
     for i in 0..nu * 3 {
@@ -2450,7 +2495,7 @@ fn fixed_postfit_ddres(
     for i in 0..nu * 2 {
         az2[i] = ar[i];
     }
-    for i in 0..nu * NFREQ {
+    for i in 0..nu * nf {
         fq2[i] = fr[i];
     }
     let dte = rover[0].time.timediff(&base[0].time);
@@ -2525,6 +2570,7 @@ pub fn process_epoch(
     let base = base_s.as_slice();
     let nu = rover.len();
     let nr = base.len();
+    let nf = active_nf(&rtk.opt);
     if nu == 0 || nr == 0 {
         return None;
     }
@@ -2543,20 +2589,20 @@ pub fn process_epoch(
         rs[i * 6 + 2] = sp.1[2];
         dts[i * 2] = sp.2;
     }
-    let mut y = vec![0.0; all.len() * NFREQ * 2];
+    let mut y = vec![0.0; all.len() * nf * 2];
     let mut e = vec![0.0; all.len() * 3];
     let mut azel = vec![0.0; all.len() * 2];
-    let mut freq = vec![0.0; all.len() * NFREQ];
+    let mut freq = vec![0.0; all.len() * nf];
     let rover_slice: Vec<&Obs> = rover.to_vec();
     let base_slice: Vec<&Obs> = base.to_vec();
     // fidelity: upstream relpos computes only the base UD residuals before
     // satellite selection; rover zdres first occurs inside the measurement
     // iteration at xp, never as a preliminary state-dependent pass.
     {
-        let mut yb = vec![0.0; nr * NFREQ * 2];
+        let mut yb = vec![0.0; nr * nf * 2];
         let mut eb = vec![0.0; nr * 3];
         let mut ab = vec![0.0; nr * 2];
-        let mut fb = vec![0.0; nr * NFREQ];
+        let mut fb = vec![0.0; nr * nf];
         let rsb: Vec<f64> = rs[nu * 6..(nu + nr) * 6].to_vec();
         let dtb: Vec<f64> = dts[nu * 2..(nu + nr) * 2].to_vec();
         if !zdres(
@@ -2569,6 +2615,7 @@ pub fn process_epoch(
             &mut eb,
             &mut ab,
             &mut fb,
+            nf,
             1,
             &rtk.opt.snrmask,
             rtk.opt.elmin,
@@ -2576,14 +2623,14 @@ pub fn process_epoch(
         ) {
             return None;
         }
-        for i in 0..nr * NFREQ * 2 {
-            y[nu * NFREQ * 2 + i] = yb[i];
+        for i in 0..nr * nf * 2 {
+            y[nu * nf * 2 + i] = yb[i];
         }
         for i in 0..nr * 2 {
             azel[nu * 2 + i] = ab[i];
         }
-        for i in 0..nr * NFREQ {
-            freq[nu * NFREQ + i] = fb[i];
+        for i in 0..nr * nf {
+            freq[nu * nf + i] = fb[i];
         }
     }
     // selsat: common satellites by matching sat id, base elevation above mask
@@ -2744,10 +2791,10 @@ pub fn process_epoch(
         // relinearizes but never accumulates multiple measurement updates per epoch
         pp.copy_from_slice(&rtk.p);
         let ru2 = [xp[0], xp[1], xp[2]];
-        let mut yr = vec![0.0; nu * NFREQ * 2];
+        let mut yr = vec![0.0; nu * nf * 2];
         let mut er = vec![0.0; nu * 3];
         let mut ar = vec![0.0; nu * 2];
-        let mut fr = vec![0.0; nu * NFREQ];
+        let mut fr = vec![0.0; nu * nf];
         let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
         let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
         if !zdres(
@@ -2760,6 +2807,7 @@ pub fn process_epoch(
             &mut er,
             &mut ar,
             &mut fr,
+            nf,
             0,
             &rtk.opt.snrmask,
             rtk.opt.elmin,
@@ -2769,7 +2817,7 @@ pub fn process_epoch(
             relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
             return None;
         }
-        for i in 0..nu * NFREQ * 2 {
+        for i in 0..nu * nf * 2 {
             y[i] = yr[i];
         }
         for i in 0..nu * 3 {
@@ -2778,7 +2826,7 @@ pub fn process_epoch(
         for i in 0..nu * 2 {
             azel[i] = ar[i];
         }
-        for i in 0..nu * NFREQ {
+        for i in 0..nu * nf {
             freq[i] = fr[i];
         }
         // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
@@ -2837,10 +2885,10 @@ pub fn process_epoch(
     }
     // postfit validation residuals at final xp
     let ru2 = [xp[0], xp[1], xp[2]];
-    let mut yr = vec![0.0; nu * NFREQ * 2];
+    let mut yr = vec![0.0; nu * nf * 2];
     let mut er = vec![0.0; nu * 3];
     let mut ar = vec![0.0; nu * 2];
-    let mut fr = vec![0.0; nu * NFREQ];
+    let mut fr = vec![0.0; nu * nf];
     let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
     let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
     if !zdres(
@@ -2853,6 +2901,7 @@ pub fn process_epoch(
         &mut er,
         &mut ar,
         &mut fr,
+        nf,
         0,
         &rtk.opt.snrmask,
         rtk.opt.elmin,
@@ -2862,7 +2911,7 @@ pub fn process_epoch(
         relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
     }
-    for i in 0..nu * NFREQ * 2 {
+    for i in 0..nu * nf * 2 {
         y[i] = yr[i];
     }
     for i in 0..nu * 3 {
@@ -2871,7 +2920,7 @@ pub fn process_epoch(
     for i in 0..nu * 2 {
         azel[i] = ar[i];
     }
-    for i in 0..nu * NFREQ {
+    for i in 0..nu * nf {
         freq[i] = fr[i];
     }
     let dte2 = rover[0].time.timediff(&base[0].time);
@@ -2912,7 +2961,7 @@ pub fn process_epoch(
     let mut valid_l1 = 0usize;
     for i in 0..ns {
         let si = sat[i] as usize - 1;
-        for f in 0..NFREQ {
+        for f in 0..nf {
             if rtk.ssat[si].vsat[f] == 0 {
                 continue;
             }
@@ -3121,7 +3170,7 @@ pub fn process_epoch(
         let x_snapshot = rtk.x.clone();
         let mut constraints = Vec::new();
         for group in 0..6 {
-            for f in 0..NFREQ {
+            for f in 0..nf {
                 let mut index: Vec<usize> = Vec::new();
                 for si in 0..MAXSAT {
                     if !test_sysbit(rtk.ssat[si].sys, group)
@@ -3274,6 +3323,7 @@ mod tests {
     fn vrs_gf_l1l5_marks_l1_and_l5_only_after_memory_seed() {
         let mut opt = RtkOptions::default();
         opt.thresslip = 0.05;
+        opt.nf = 3;
         let mut rtk = Rtk::new([0.0; 3], opt);
         let mut obs = one_obs();
         obs.code[0] = packed_code("1C");
@@ -3554,6 +3604,7 @@ mod tests {
             60.0f64.to_radians(),
             &[0.0; NFREQ],
             &snrmask,
+            NFREQ,
             &mut y,
             &mut freq,
         );
@@ -3570,6 +3621,7 @@ mod tests {
             60.0f64.to_radians(),
             &[0.0; NFREQ],
             &snrmask,
+            NFREQ,
             &mut yb,
             &mut freq,
         );
