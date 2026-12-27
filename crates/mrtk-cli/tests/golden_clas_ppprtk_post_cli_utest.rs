@@ -369,6 +369,8 @@ fn run_post_window(
         .arg("1")
         .arg("-l6msg")
         .arg("1")
+        .arg("-y")
+        .arg("2")
         .arg("-o")
         .arg(out);
     for input in inputs {
@@ -564,4 +566,80 @@ fn post_clas_ppprtk_regularly_matches_upstream() {
         3575,
         "upstream regularly_check recovered-epoch count"
     );
+}
+
+#[test]
+#[ignore = "ten-minute external-data lane; run in release with MRTK_CLASLIB_DIR or ~/.cache/mrtk-rs-data/claslib"]
+fn post_clas_ppprtk_qzs_ar_off_stat_matches_upstream_semantics() {
+    let data = external_claslib_dir();
+    for name in [
+        "0627239Q.obs",
+        "sept_2019239.nav",
+        "2019239Q.l6",
+        "clas_grid.def",
+        "clas_grid.blq",
+        "igu00p01.erp",
+        "igs14_L5copy.atx",
+        "isb.tbl",
+        "l2csft.tbl",
+    ] {
+        assert!(data.join(name).is_file(), "missing external input {name}");
+    }
+    let dir = std::env::temp_dir().join(format!("mrtk_claspost_qzsar_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let template = std::fs::read_to_string(fixture_dir().join("rnx2rtkp.toml.template")).unwrap();
+    let conf_text = template
+        .replace("@D@", data.to_string_lossy().as_ref())
+        .replace("igs14_mini.atx", "igs14_L5copy.atx")
+        .replace("qzs_ar = true", "qzs_ar = false");
+    let conf = dir.join("rnx2rtkp.toml");
+    std::fs::write(&conf, conf_text).unwrap();
+    let out = dir.join("qzs_ar_off.nmea");
+    run_post_window(
+        &conf,
+        &out,
+        &[
+            data.join("0627239Q.obs"),
+            data.join("sept_2019239.nav"),
+            data.join("2019239Q.l6"),
+        ],
+        "2019/08/27",
+        "16:00:00",
+        "2019/08/27",
+        "16:09:59",
+    );
+
+    let stat = out.with_extension("nmea.stat");
+    let lines: Vec<String> = std::fs::read_to_string(&stat)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let count_tag = |tag: &str| lines.iter().filter(|l| l.starts_with(tag)).count();
+    assert_eq!(count_tag("$POS,"), 580, "upstream $POS count");
+    assert_eq!(count_tag("$VELACC,"), 580, "upstream $VELACC count");
+    assert_eq!(count_tag("$ION,"), 7540, "upstream $ION count");
+    assert_eq!(count_tag("$SAT,"), 22620, "upstream $SAT count");
+
+    let mut valid = [0usize; 4];
+    let mut fixed_or_held = 0usize;
+    for line in &lines {
+        let f: Vec<&str> = line.split(',').collect();
+        if f.len() > 11 && f[0] == "$SAT" && f[3].starts_with('J') && f[9] == "1" {
+            let freq: usize = f[4].parse().unwrap();
+            valid[freq] += 1;
+            if f[11] == "2" || f[11] == "3" {
+                fixed_or_held += 1;
+            }
+        }
+    }
+    assert_eq!(valid[1], 1348, "upstream QZSS valid L1 records");
+    assert_eq!(valid[2], 1349, "upstream QZSS valid L2 records");
+    assert_eq!(valid[3], 0, "QZSS must not use L5 in the l1+l2 lane");
+    assert_eq!(fixed_or_held, 0, "qzs_ar=off must leave QZSS float");
+
+    let rows = parse_gga(&out);
+    assert_eq!(rows.len(), 580, "upstream output epoch count");
+    assert_eq!(rows.values().filter(|r| r.q == 4).count(), 575);
+    assert_eq!(rows.values().filter(|r| r.q == 5).count(), 5);
 }

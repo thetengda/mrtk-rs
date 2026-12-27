@@ -9052,3 +9052,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - oracle：用b9bf在同一committed fixture生成`ref_2ch_first11.nmea.stat`（982行/67KiB）与`ref_2ch_first61.nmea.stat`（5482行/373KiB）。first11 upstream/Rust type counts为`$SAT 720/723,$ION 240/241,$POS 11/11,$VELACC 11/11`；first61为`$SAT 4020/4023,$ION 1340/1341,$POS 61/61,$VELACC 61/61`。全部upstream `$SAT/$ION` topology key均存在；唯一topology extra是首历元G07（3条`$SAT`+1条`$ION`），属于独立SPP-seed acceptance残余。keyed exact `$SAT`为first11 415/720、first61 2353/4020。
 - boundary：这不是`.stat` byte parity。`$POS`状态位置最大差2.46cm、`$VELACC`最大差7.84mm/s，属于mode9 filter-state numerics残余而非writer formatting；首历元G07 acceptance未定罪。qzs_ar_off semantic checker尚未跑，因此upstream CMake consumer parity只证明到topology/wiring层。
 - validation：`post_clas_ppprtk_2ch_first_epochs_match_upstream` PASS（2.47s）；ignored first-minute lane PASS（11.27s）；既有NMEA tight gates同Pass。完整workspace 226 suites/856 passed/0 failed/47 ignored；workspace all-target clippy `-D warnings` rc0；fmt/diff check rc0。
+
+### 2026-12-27 CLAS qzs_ar_off solution-status semantic oracle closure
+
+- lane：upstream `claslib_ppp_rtk_qzs_ar_off/check`，2019/08/27 16:00–16:09，`qzs_ar=false`，post mode9 `.stat` level2。该lane是`.stat` consumer parity的直接验证。
+- implementation/testing：新增release external regression `post_clas_ppprtk_qzs_ar_off_stat_matches_upstream_semantics`；发现并修正测试helper此前没有传`-y 2`导致`.stat`缺失的harness错误。生产代码本slice未变。
+- upstream b9bf oracle：`out.nmea`1160行/`.nmea.stat`31320行；`$SAT/$ION/$POS/$VELACC` counts `22620/7540/580/580`；NMEA epochs580，q4=575/q5=5；QZSS valid frequency records L1=1348/L2=1349/L5=0，fixed-or-held=0。
+- Rust current：所有上述counts逐项完全一致，`.`stat` line count同为31320；`$SAT/$ION` topology keys无missing/extra。与fresh upstream oracle逐行zip exact为30266/31320，keyed exact `$SAT`为22042/22620；差异为filter-state数值残余而非frequency/AR topology。
+- validation：targeted release ignored lane PASS（11.64s）；官方`check_vrs_qzs_freq.py --freqs 1,2 --no-fix`在Rust输出上直接PASS，输出计数与upstream PASS文本完全相同。完整workspace 226 suites/856 passed/0 failed/48 ignored；workspace all-target clippy `-D warnings` rc0；fmt/diff check rc0。
