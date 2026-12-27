@@ -3,7 +3,9 @@
 //! time view: per-satellite orbit/clock/bias corrections plus per-grid trop/stec.
 
 use crate::atmos::CLAS_MAX_GP;
-use crate::bank::{corr_bias_slot, sub_get_close_cssr, sub_get_close_cssr_realtime, BankCtrl};
+use crate::bank::{
+    add_base_value, corr_bias_slot, sub_get_close_cssr, sub_get_close_cssr_realtime, BankCtrl,
+};
 use crate::ssr::{MAXCODE, MAXSAT};
 
 pub const CLAS_CSSRINVALID: f64 = -10000.0;
@@ -154,11 +156,12 @@ fn bank_get_close_impl(
         sub_get_close_cssr(bank, time, network, fastfix)?
     };
     let mut corr = ClasCorr::default();
-    // delta+base composition experiment regressed frozen-truth residuals
-    // (sat26 -5.1->-6.2, QZS -0.3->+5.5) — the raw bank entries are already
-    // absolute; composition is not applied
-    let pb = &bank.bias[set.pbias];
-    let cb = &bank.bias[set.cbias];
+    // fidelity: upstream sub_get_close_cssr composes compact delta rows with
+    // the counterpart-network absolute base before snapshot assembly.
+    let pb_comp = add_base_value(bank, set.pbias, 0x02, network);
+    let cb_comp = add_base_value(bank, set.cbias, 0x01, network);
+    let pb = &pb_comp;
+    let cb = &cb_comp;
     let ob = &bank.orbits[set.orbit];
     let ck = &bank.clocks[set.clock];
     let tr = &bank.trop[set.trop];

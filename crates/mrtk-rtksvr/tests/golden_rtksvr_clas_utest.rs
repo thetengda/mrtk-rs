@@ -241,9 +241,9 @@ fn golden_rtksvr_clas_correction_arrival_decode() {
             );
 
             let ch0 = &svr.nav_ssr_ch[..mrtk_rtksvr::svr::MAXSAT];
-            assert_eq!(ch0.iter().filter(|s| s.update != 0).count(), 14);
-            assert_eq!(ch0.iter().filter(|s| s.t0[0].sec != 0).count(), 14);
-            assert_eq!(ch0.iter().filter(|s| s.t0[1].sec != 0).count(), 14);
+            assert_eq!(ch0.iter().filter(|s| s.update != 0).count(), 13);
+            assert_eq!(ch0.iter().filter(|s| s.t0[0].sec != 0).count(), 13);
+            assert_eq!(ch0.iter().filter(|s| s.t0[1].sec != 0).count(), 13);
             assert_eq!(ch0.iter().filter(|s| s.t0[4].sec != 0).count(), 13);
             let s14 = &ch0[13];
             assert_eq!(s14.t0[0].sec, 1_566_921_600);

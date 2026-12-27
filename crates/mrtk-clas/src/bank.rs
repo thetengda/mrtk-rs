@@ -174,7 +174,7 @@ pub fn set_bank_orbit(bank: &mut BankCtrl, dec: &[DecSsr], time: f64, network: i
     };
     let orbit = &mut bank.orbits[idx];
     for (i, ssr) in dec.iter().enumerate() {
-        if ssr.update_oc {
+        if ssr.update_oc && ssr.deph[0] != crate::ssr::CSSR_INVALID_VALUE {
             orbit.prn[i] = (i + 1) as i32;
             orbit.udi[i] = ssr.udi[0];
             orbit.iod[i] = ssr.iod[0];
@@ -211,7 +211,7 @@ pub fn set_bank_clock(bank: &mut BankCtrl, dec: &[DecSsr], time: f64, network: i
     let clk = &mut bank.clocks[idx];
     clk.l6prn = l6prn;
     for (i, ssr) in dec.iter().enumerate() {
-        if ssr.update_cc {
+        if ssr.update_cc && ssr.dclk[0] != crate::ssr::CSSR_INVALID_VALUE {
             clk.prn[i] = (i + 1) as i32;
             clk.udi[i] = ssr.udi[1];
             clk.iod[i] = ssr.iod[1];
@@ -283,7 +283,7 @@ mod tests {
         bank.bias[1].pbias[0][0] = 0.0;
         bank.bias[1].discnt[0][0] = (2 | 0x04) << 4;
 
-        let out = add_base_value(&bank, 0, 0x02, 7).expect("base composition");
+        let out = add_base_value(&bank, 0, 0x02, 7);
         assert_eq!(out.discnt[0][0], (1 | 0x04) | ((2 | 0x04) << 4));
     }
 }
@@ -756,51 +756,31 @@ fn sub_get_close_cssr_shift(
 /// fidelity: add_base_value_to_cbias/pbias — compact SSR transmits absolute
 /// base biases in the entry at each 30-second boundary and delta-only values
 /// in between. retrieval composes final = delta + base, matching signals by
-/// smode value. returns None when the entry IS the base or no base entry with
-/// the family flag exists at the boundary (composition is then a no-op).
 /// `family` is 0x01 for code, 0x02 for phase.
+/// fidelity: add_base_value_to_cbias/pbias — compose a compact SSR delta entry
+/// with the counterpart-network absolute base at its 30-second boundary. If no
+/// base exists the source entry is used unchanged, exactly as upstream. Phase
+/// biases additionally OR discontinuity bits; code biases intentionally do not.
 pub fn add_base_value(
     bank: &BankCtrl,
     entry_idx: usize,
     family: i32,
     req_network: i32,
-) -> Option<BiasBankEntry> {
+) -> BiasBankEntry {
     let e = &bank.bias[entry_idx];
     let basetime = e.time_gps_s - (e.time_gps_s % 30.0);
-    if (basetime - e.time_gps_s).abs() < 1e-9 {
-        return None;
-    }
-    // fidelity: upstream pairs across the network-0 boundary — a network-0
-    // entry composes with the requested network's base; a network-specific
-    // entry composes with the network-0 base
     let base_net = if e.network == 0 { req_network } else { 0 };
-    let base = bank
+    let Some(base) = bank
         .bias
         .iter()
-        .find(|b| b.in_use && b.time_gps_s == basetime && b.network == base_net)?;
+        .find(|b| b.in_use && b.time_gps_s == basetime && b.network == base_net)
+    else {
+        return e.clone();
+    };
     if base.bflag & family != family {
-        return None;
+        return e.clone();
     }
-    let mut out = BiasBankEntry {
-        in_use: e.in_use,
-        time_gps_s: e.time_gps_s,
-        network: e.network,
-        bflag: e.bflag,
-        prn: e.prn,
-        udi: e.udi,
-        iod: e.iod,
-        smode: e.smode.clone(),
-        sflag: e.sflag.clone(),
-        cbias: e.cbias.clone(),
-        pbias: e.pbias.clone(),
-        discnt: e.discnt.clone(),
-    };
-    let (src_field, dst_is_phase) = if family == 0x02 {
-        (&base.pbias, true)
-    } else {
-        (&base.cbias, false)
-    };
-    let _ = dst_is_phase;
+    let mut out = e.clone();
     for i in 0..MAXSAT {
         if out.prn[i] == 0 || base.prn[i] == 0 {
             continue;
@@ -809,27 +789,35 @@ pub fn add_base_value(
             if base.smode[i][j] == 0 || (base.sflag[i][j] & family) == 0 {
                 continue;
             }
-            // find the slot in the delta entry holding the same signal mode
-            let Some(pos) = (0..MAXCODE).find(|&p| out.smode[i][p] == base.smode[i][j]) else {
+            let Some(pos) = (0..MAXCODE)
+                .find(|&p| out.smode[i][p] == base.smode[i][j])
+                .or_else(|| (0..MAXCODE).find(|&p| out.smode[i][p] == 0))
+            else {
                 continue;
             };
-            let base_v = src_field[i][j];
+            let base_v = if family == 0x02 {
+                base.pbias[i][j]
+            } else {
+                base.cbias[i][j]
+            };
             let dst = if family == 0x02 {
                 &mut out.pbias[i][pos]
             } else {
                 &mut out.cbias[i][pos]
             };
-            // sentinel-invalid propagates; valid pairs sum
-            if *dst > -9000.0 && base_v > -9000.0 {
+            if *dst != crate::ssr::CSSR_INVALID_VALUE && base_v != crate::ssr::CSSR_INVALID_VALUE {
                 *dst += base_v;
             } else {
-                *dst = -10000.0;
+                *dst = crate::ssr::CSSR_INVALID_VALUE;
             }
-            out.discnt[i][pos] |= base.discnt[i][j];
+            if family == 0x02 {
+                out.discnt[i][pos] |= base.discnt[i][j];
+            }
+            out.smode[i][pos] = base.smode[i][j];
             out.sflag[i][pos] |= family;
         }
     }
-    Some(out)
+    out
 }
 
 // fidelity: corr_bias_slot — exact mode slot else first empty
