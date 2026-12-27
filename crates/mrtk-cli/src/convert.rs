@@ -712,8 +712,19 @@ fn scan_rtcm_file(
         if ret < -1 {
             break;
         }
-        if ret == 1 && rtcm.obs.n > 0 && scan_type_time_accept(rtcm.obs.data[0].time, ts, te, ttol)
-        {
+        if ret >= 1 {
+            // fidelity: the conversion input loop screens the stream event
+            // time before dispatch and terminates the whole input at the
+            // first post-te event. Decoding side effects before `continue`
+            // are intentional upstream state carryover.
+            if ts.is_some_and(|start| rtcm.time.timediff(&start) < -ttol) {
+                continue;
+            }
+            if te.is_some_and(|end| rtcm.time.timediff(&end) > -ttol) {
+                break;
+            }
+        }
+        if ret == 1 && rtcm.obs.n > 0 {
             update_type_scan(&mut type_scan, &rtcm.obs, navsys);
         }
     }
@@ -730,13 +741,18 @@ fn scan_rtcm_file(
         if ret < -1 {
             break;
         }
+        if ret >= 1 {
+            if ts.is_some_and(|start| rtcm.time.timediff(&start) < -ttol) {
+                continue;
+            }
+            if te.is_some_and(|end| rtcm.time.timediff(&end) > -ttol) {
+                break;
+            }
+        }
         match ret {
             1 => {
                 epochs.push(rtcm.obs.clone());
-                if auto_pos.is_none()
-                    && !valid_norm3(station.approx_pos)
-                    && scan_type_time_accept(rtcm.obs.data[0].time, ts, te, ttol)
-                {
+                if auto_pos.is_none() && !valid_norm3(station.approx_pos) {
                     let nav_store = nav_from_ephemeris_store(
                         &rtcm.nav_eph,
                         &rtcm.nav_geph,
@@ -752,14 +768,19 @@ fn scan_rtcm_file(
             }
             2 => {
                 let sat = rtcm.ephsat;
-                if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
-                    if let Some(geph) = rtcm.nav_geph.get((prn - 1) as usize) {
-                        nav.push(NavRecord::Geph(*geph));
-                    }
+                let record = if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
+                    rtcm.nav_geph
+                        .get((prn - 1) as usize)
+                        .map(|geph| NavRecord::Geph(*geph))
                 } else if sat > 0 {
                     let idx = (sat - 1) as usize + 231 * rtcm.ephset.max(0) as usize;
-                    if let Some(eph) = rtcm.nav_eph.get(idx) {
-                        nav.push(NavRecord::Eph(*eph));
+                    rtcm.nav_eph.get(idx).map(|eph| NavRecord::Eph(*eph))
+                } else {
+                    None
+                };
+                if let Some(record) = record {
+                    if convnav_screen_at(rtcm.time, sat, ts, te) {
+                        nav.push(record);
                     }
                 }
             }
@@ -930,17 +951,12 @@ fn convnav_event_time(record: &NavRecord) -> Gtime {
     }
 }
 
-fn convnav_time_accept(record: &NavRecord, ts: Option<Gtime>, te: Option<Gtime>) -> bool {
+fn convnav_screen_at(time: Gtime, sat: i32, ts: Option<Gtime>, te: Option<Gtime>) -> bool {
     const DTTOL: f64 = 0.025;
     const MAXDTOE_SBS: f64 = 360.0;
     if ts.is_none() && te.is_none() {
         return true;
     }
-    let (time, sat) = match record {
-        NavRecord::Eph(eph) => (eph.ttr, eph.sat),
-        NavRecord::Geph(geph) => (geph.tof, geph.sat),
-        NavRecord::Seph(seph) => (seph.tof, seph.sat),
-    };
     let dtoe = match satno2sysprn(sat).map(|(sys, _)| sys) {
         Some(mrtk_io::NavSys::Glo) => mrtk_nav::MAXDTOE_GLO,
         Some(mrtk_io::NavSys::Gal) => mrtk_nav::MAXDTOE_GAL,
@@ -950,10 +966,20 @@ fn convnav_time_accept(record: &NavRecord, ts: Option<Gtime>, te: Option<Gtime>)
         _ => mrtk_nav::MAXDTOE,
     };
     // fidelity: convnav shifts only the start bound back by the per-system
-    // MAXDTOE before applying the ordinary screent DTTOL inequalities.
+    // MAXDTOE before applying the ordinary screent DTTOL inequalities to the
+    // stream event time (not independently to ephemeris reference times).
     let ts = ts.map(|time| time.timeadd(-dtoe));
     ts.is_none_or(|start| time.timediff(&start) >= -DTTOL)
         && te.is_none_or(|end| time.timediff(&end) < DTTOL)
+}
+
+fn convnav_time_accept(record: &NavRecord, ts: Option<Gtime>, te: Option<Gtime>) -> bool {
+    let (time, sat) = match record {
+        NavRecord::Eph(eph) => (eph.ttr, eph.sat),
+        NavRecord::Geph(geph) => (geph.tof, geph.sat),
+        NavRecord::Seph(seph) => (seph.tof, seph.sat),
+    };
+    convnav_screen_at(time, sat, ts, te)
 }
 
 fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
@@ -1061,7 +1087,15 @@ fn scan_raw(data: &[u8], format: Format, opt: &Options) -> Scan {
         if ret < -1 {
             break;
         }
-        if ret == 1 && raw.obs.n > 0 && scan_type_time_accept(raw.obs.data[0].time, ts, te, ttol) {
+        if ret >= 1 {
+            if ts.is_some_and(|start| raw.time.timediff(&start) < -ttol) {
+                continue;
+            }
+            if te.is_some_and(|end| raw.time.timediff(&end) > -ttol) {
+                break;
+            }
+        }
+        if ret == 1 && raw.obs.n > 0 {
             update_type_scan(&mut type_scan, &raw.obs, navsys);
         }
     }
@@ -1083,13 +1117,18 @@ fn scan_raw(data: &[u8], format: Format, opt: &Options) -> Scan {
         if ret < -1 {
             break;
         }
+        if ret >= 1 {
+            if ts.is_some_and(|start| raw.time.timediff(&start) < -ttol) {
+                continue;
+            }
+            if te.is_some_and(|end| raw.time.timediff(&end) > -ttol) {
+                break;
+            }
+        }
         match ret {
             1 => {
                 epochs.push(raw.obs.clone());
-                if auto_pos.is_none()
-                    && !valid_norm3(station.approx_pos)
-                    && scan_type_time_accept(raw.obs.data[0].time, ts, te, ttol)
-                {
+                if auto_pos.is_none() && !valid_norm3(station.approx_pos) {
                     let nav_store = nav_from_ephemeris_store(
                         &raw.nav_eph,
                         &raw.nav_geph,
@@ -1105,18 +1144,23 @@ fn scan_raw(data: &[u8], format: Format, opt: &Options) -> Scan {
             }
             2 => {
                 let sat = raw.ephsat;
-                if let Some((mrtk_io::NavSys::Sbs, prn)) = satno2sysprn(sat) {
-                    if let Some(seph) = raw.nav_seph.get((prn - 120) as usize) {
-                        nav.push(NavRecord::Seph(*seph));
-                    }
+                let record = if let Some((mrtk_io::NavSys::Sbs, prn)) = satno2sysprn(sat) {
+                    raw.nav_seph
+                        .get((prn - 120) as usize)
+                        .map(|seph| NavRecord::Seph(*seph))
                 } else if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
-                    if let Some(geph) = raw.nav_geph.get((prn - 1) as usize) {
-                        nav.push(NavRecord::Geph(*geph));
-                    }
+                    raw.nav_geph
+                        .get((prn - 1) as usize)
+                        .map(|geph| NavRecord::Geph(*geph))
                 } else if sat > 0 {
                     let idx = (sat - 1) as usize + 231 * raw.ephset.max(0) as usize;
-                    if let Some(eph) = raw.nav_eph.get(idx) {
-                        nav.push(NavRecord::Eph(*eph));
+                    raw.nav_eph.get(idx).map(|eph| NavRecord::Eph(*eph))
+                } else {
+                    None
+                };
+                if let Some(record) = record {
+                    if convnav_screen_at(raw.time, sat, ts, te) {
+                        nav.push(record);
                     }
                 }
             }
