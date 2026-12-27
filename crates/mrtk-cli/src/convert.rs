@@ -5,10 +5,10 @@
 //!
 //! Current documented boundary: rtcm2/rtcm3, RINEX, and receiver-native raw
 //! inputs, combined 3.04 obs/nav output, wildcard-expanded multi-file raw/RTCM
-//! handover, and the small option subset used by the upstream qgc/x20 checkers
-//! plus RINEX header overrides.
-//! RINEX 2 output, separate system nav files, half-cycle resolution, signal
-//! masks, multi-input RINEX handover, station-list transitions/events,
+//! handover, signal masks, and the small option subset used by the upstream
+//! qgc/x20 checkers plus RINEX header overrides.
+//! RINEX 2 output, separate system nav files, half-cycle resolution,
+//! multi-input RINEX handover, station-list transitions/events,
 //! time-tag/file-time inference and the rest of convbin's option matrix are
 //! not implemented here.
 
@@ -16,8 +16,8 @@ use mrtk_core::coord::{ecef2enu, ecef2pos};
 use mrtk_core::time::{epoch2time, timeget, Gtime};
 use mrtk_io::sig::{satno, satno2sysprn};
 use mrtk_io::sigplan::{
-    code2freq_idx, code2obs, getcodepri, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS,
-    SYS_SBS,
+    code2freq_idx, code2obs, getcodepri, obs2code, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN,
+    SYS_QZS, SYS_SBS,
 };
 use mrtk_io::NavSys;
 use mrtk_nav::eph::{Eph, Geph, Seph};
@@ -74,6 +74,7 @@ struct Options {
     ttol: f64,
     navsys: u32,
     exsats: Vec<i32>,
+    signal_mask: [[u8; 71]; 7],
     doppler: bool,
     snr: bool,
     header: HeaderOptions,
@@ -176,6 +177,29 @@ fn infer_format(input: &str) -> Option<Format> {
     }
 }
 
+fn apply_signal_mask_arg(arg: &str, mask: &mut [[u8; 71]; 7], value: u8) {
+    for token in arg.split(',') {
+        let bytes = token.as_bytes();
+        if bytes.len() < 4 || bytes[1] != b'L' {
+            continue;
+        }
+        let system = match bytes[0] {
+            b'G' => 0,
+            b'R' => 1,
+            b'E' => 2,
+            b'J' => 3,
+            b'S' => 4,
+            b'C' => 5,
+            b'I' => 6,
+            _ => continue,
+        };
+        let code = obs2code(&token[2..]);
+        if code > 0 {
+            mask[system][(code - 1) as usize] = value;
+        }
+    }
+}
+
 fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut format = None;
     let mut input = String::new();
@@ -188,6 +212,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut ttol = 0.0;
     let mut navsys = SYS_GPS | SYS_GLO | SYS_GAL | SYS_QZS | SYS_SBS | SYS_CMP | SYS_IRN;
     let mut exsats = Vec::new();
+    let mut signal_mask = [[b'1'; 71]; 7];
     let mut doppler = true;
     let mut snr = true;
     let mut header = HeaderOptions::default();
@@ -251,6 +276,20 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     return Err("missing -tt value".to_string());
                 }
                 ttol = args[i + 1].parse().unwrap_or(0.0);
+                i += 1;
+            }
+            "-mask" | "-nomask" => {
+                let value = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("missing {} value", args[i]))?;
+                if args[i] == "-mask" {
+                    // fidelity: each -mask occurrence first clears the complete
+                    // system/code mask, then enables only the listed signals.
+                    signal_mask = [[b'0'; 71]; 7];
+                    apply_signal_mask_arg(value, &mut signal_mask, b'1');
+                } else {
+                    apply_signal_mask_arg(value, &mut signal_mask, b'0');
+                }
                 i += 1;
             }
             "-y" => {
@@ -374,6 +413,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         ttol,
         navsys,
         exsats,
+        signal_mask,
         doppler,
         snr,
         header,
@@ -636,6 +676,14 @@ fn finish_type_scan(systems: TypeScan) -> ObsTypeMap {
         out.insert(order, (sys, types));
     }
     out
+}
+
+fn filter_type_map_signal_masks(mut types: ObsTypeMap, opt: &Options) -> ObsTypeMap {
+    for (sys, list) in types.values_mut() {
+        let index = sys_order(*sys);
+        list.retain(|ty| ty.code > 0 && opt.signal_mask[index][(ty.code - 1) as usize] == b'1');
+    }
+    types
 }
 
 fn reset_eph_store(ephs: &mut [Eph], gephs: &mut [Geph]) {
@@ -2124,6 +2172,7 @@ pub fn run(args: &[String]) -> i32 {
         .collect();
     let nav_records = scan.nav.clone();
     let epochs = filtered_epochs(scan.epochs, &opt);
+    let output_types = filter_type_map_signal_masks(scan.types.clone(), &opt);
     let nav_count = match write_nav(&opt.nav_path, &nav_records, &opt, &input_logs) {
         Ok(n) => n,
         Err(_) => {
@@ -2136,7 +2185,7 @@ pub fn run(args: &[String]) -> i32 {
         &epochs,
         &opt,
         &scan.station,
-        &scan.types,
+        &output_types,
         &input_logs,
     ) {
         Ok(n) => n,

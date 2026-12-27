@@ -141,3 +141,15 @@ upstream_rtcm3_handover_convert.nav.gz sha256=5a7a46fc9a8b10b604ca69bab10def38cc
   input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 split at RTCM frame indexes 560/572 into overlapping input1.rtcm3/input2.rtcm3 (overlap 3066 bytes)
   command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -tt 0.5 -o out.obs -n out.nav 'input*.rtcm3'
   note: locks upstream wildcard expansion, persistent cross-file decoder state, multi-log headers, and positive-ttol handover duplicate suppression; 257 obs epochs uncompressed total/body 355745/353801 bytes and 31 nav records total/body 14820/14334 bytes. Without convobs handover suppression the overlap would add duplicated epochs.
+
+upstream_rtcm3_nomask_convert.obs.gz sha256=9b3799c8a669cec93f7326b65e606e2e4db021f44e4bb5fe59ae64e2d5e217ea
+upstream_rtcm3_nomask_convert.nav.gz sha256=22069b742a62b9096606a15517fb826d3b5261343007c6361a6fa80ff28ec6bd
+  input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 copied as in.rtcm3
+  command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -nomask CL2I -o out.obs -n out.nav in.rtcm3
+  note: negative signal-mask lane: BDS C/L/D/S 2I observations and scan types are removed; 257 obs epochs uncompressed total/body 223231/221449 bytes and 31 nav records total/body 14739/14334 bytes.
+
+upstream_rtcm3_mask_convert.obs.gz sha256=d56f7eeef5834e5c38b4c1a69da350b3b5831e46eb631dc49723a2e4f35ab242
+upstream_rtcm3_mask_convert.nav.gz sha256=b9edfa7735e58590db75a41ec235aae3154bdd013f237e724d929a14ba7015b0
+  input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 copied as in.rtcm3
+  command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -mask CL6I -o out.obs -n out.nav in.rtcm3
+  note: positive signal-mask lane: -mask first clears all signal masks then retains only BDS 6I, leaving C/L/S 6I types; 257 obs epochs uncompressed total/body 123886/122185 bytes and 31 nav records total/body 14739/14334 bytes.
