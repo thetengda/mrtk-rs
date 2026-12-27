@@ -2737,15 +2737,14 @@ pub fn process_epoch(
     // fidelity: rtkpos runs after the SPP seed; pntpos clears every ssat azel
     // and writes the seed solution's per-satellite geometry before relpos starts.
     // relpos itself never overwrites these values with its measurement zdres pass.
+    // Conventional relpos clears only snr[1..] and therefore preserves the
+    // seed's primary SNR; mrtk_vrs.c clears every SNR slot instead.
     for (i, ssat) in rtk.ssat.iter_mut().enumerate() {
         ssat.sys = sysbit_for_sat(i as i32 + 1);
         ssat.azel = [0.0; 2];
         ssat.vsat = [0; NFREQ];
-        // fidelity: the consumed pntpos seed clears vs and snr[0]; relpos itself
-        // clears only snr[1..] here.
         ssat.vs = false;
-        ssat.snr[0] = 0;
-        for snr in ssat.snr.iter_mut().skip(1) {
+        for snr in ssat.snr.iter_mut() {
             *snr = 0;
         }
     }
@@ -2753,7 +2752,9 @@ pub fn process_epoch(
         if (1..=MAXSAT as i32).contains(&row.sat) {
             let ssat = &mut rtk.ssat[row.sat as usize - 1];
             ssat.azel = row.azel;
-            ssat.snr[0] = row.snr;
+            if rtk.opt.mode != 12 {
+                ssat.snr[0] = row.snr;
+            }
             ssat.vs = row.valid;
         }
     }

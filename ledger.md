@@ -9142,3 +9142,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 
 - source-level fidelity：`zdres`不再把solver epoch传入NMF troposphere mapping；按upstream `tropmapf(obs[i].time,...)`使用每个observation自己的时刻。standard-atmosphere `tropmodel`本身upstream虽接收time但不消费，Rust签名本就不含time，因此此处无额外差异。
 - regression evidence：shifted-input intpres forward/backward upstream oracles与unit interpolation regression仍全部通过；该修正主要影响non-exact reference epochs的seasonal NMF输入，当前120-epoch oracle的显示精度未出现新增数值残余。
+
+### 2026-12-27 VRS status SNR seed-clearing semantics
+
+- source conviction：upstream conventional `relpos`保留SPP seed写入的`snr[0]`、只清`snr[1..]`；`mrtk_vrs.c`却在epoch start把所有`vsat/snr`槽清零，随后只在epilogue为paired rover satellites重写SNR。Rust原先把conventional SNR seed semantics错误套到VRS。
+- red/green probe：同一120-epoch VRS fixture生成level2 `.stat`，记录topology原本已5040/5040一致；修改前aligned byte-lines4362/5040、`$SAT` mismatch319，其中240行正是E30/J07两个unpaired satellites在120个epoch的L1 SNR（upstream恒0.0，Rust误报实际SNR）。修改后aligned byte-lines4602/5040、`$SAT` 4601/4680 byte-equal；剩余79行全部是first-transient/孤立数值`resp/resc`残余，不再是SNR structural mismatch。
+- regression：VRS mode12 oracle test现在直接断言first epoch `$SAT`中unpaired E30/J07 L1 SNR为0.0，paired G14 L1 SNR为45.8。
+- boundary：VRS `.stat`仍未闭合——`$POS`的float/fixed state numerics与upstream xa行为、`$CLK` receiver-clock字段、`$VELACC` fixed velocity/acceleration字段和first 5 epoch transient残余均未对齐；本节只关闭SNR seed-clearing这一个source-proven structural差异。

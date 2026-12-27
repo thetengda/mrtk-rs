@@ -109,6 +109,19 @@ fn vrs_rtk_post_matches_upstream_mode12_oracle() {
         "unexpected position residuals: {unexpected:?}"
     );
     assert!(max_dist < 0.005, "max residual {max_dist} m");
+
+    // fidelity: unlike conventional relpos, upstream mrtk_vrs.c clears every
+    // ssat SNR slot after the SPP seed and then writes SNR only for paired
+    // rover satellites. E30/J07 remain visible but unpaired in this lane.
+    let stat = std::fs::read_to_string(format!("{}.stat", out.display())).unwrap();
+    for (sat, want) in [("E30", "0.0"), ("J07", "0.0"), ("G14", "45.8")] {
+        let row = stat
+            .lines()
+            .find(|line| line.starts_with(&format!("$SAT,2068,230420.000,{sat},1,")))
+            .unwrap_or_else(|| panic!("missing first-epoch {sat} status row"));
+        let fields: Vec<&str> = row.split(',').collect();
+        assert_eq!(fields[10], want, "unexpected first-epoch {sat} L1 SNR");
+    }
 }
 
 fn write_refsat_retry_rover(data: &Path, dir: &Path) -> PathBuf {
