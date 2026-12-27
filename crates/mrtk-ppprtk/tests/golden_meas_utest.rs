@@ -196,6 +196,10 @@ fn first_valid_epoch_assembles_upstream_shaped_residuals() {
         .unwrap(),
     )
     .unwrap();
+    /* The upstream oracle run had no readable ERP rows. nav.erp is still an
+    embedded object, so tidedisp receives a non-NULL ERP pointer and evaluates
+    the pole-tide branch with zero-filled erpv. */
+    let erp = mrtk_io::erp::Erp::default();
     let mut asm = MeasAssembler::default();
     let epoch = asm
         .assemble_epoch(
@@ -209,6 +213,7 @@ fn first_valid_epoch_assembles_upstream_shaped_residuals() {
             &mrtk_ppprtk::meas::TideCfg {
                 mode: 3,
                 oloads: Some(oloads.as_slice()),
+                erp: Some(&erp),
                 ..Default::default()
             },
             {
@@ -232,7 +237,10 @@ fn first_valid_epoch_assembles_upstream_shaped_residuals() {
     // to seed that probe, so the gate is 3e-10 m rather than bitwise.
     let want_tide = [0.076023259992298, -0.036882984817692, -0.099711854308998];
     for (got, want) in epoch.tide_disp.iter().zip(want_tide) {
-        assert!((got - want).abs() < 3e-10, "grid OTL+solid/pole tide");
+        assert!(
+            (got - want).abs() < 3e-10,
+            "grid OTL+solid/pole tide got={got:.15e} want={want:.15e}"
+        );
     }
     assert_eq!(
         epoch.obs.len(),

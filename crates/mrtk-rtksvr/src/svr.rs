@@ -180,6 +180,8 @@ pub struct RtkSvr {
     pub isb: Option<mrtk_clas::isb::IsbTable>,
     /// network/gridpoint-keyed CLAS ocean-loading BLQ harmonics
     pub oloads: Vec<mrtk_clas::oload::ClasOload>,
+    /// upstream nav.erp table loaded from file-eopfile when configured
+    pub erp: Option<mrtk_io::erp::Erp>,
     /// upstream nav.eph/geph/seph heap tables — sizes pinned by init
     pub nav_eph: Vec<Eph>,
     pub nav_geph: Vec<Geph>,
@@ -282,6 +284,7 @@ impl RtkSvr {
             oloads: (0..mrtk_clas::griddef::CLAS_MAX_NETWORK)
                 .map(|_| mrtk_clas::oload::ClasOload::default())
                 .collect(),
+            erp: None,
             /* fidelity: nav table allocation sizes — upstream n=MAXSAT*4,
             ng=NSATGLO*2, ns=NSATSBS*2 */
             nav_eph: vec![empty_eph(); MAXSAT * 4],

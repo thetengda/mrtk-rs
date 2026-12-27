@@ -451,6 +451,12 @@ impl crate::svr::RtkSvr {
                     None => eprintln!("blq grid file error: {}", config.sys.filopt.blq),
                 }
             }
+            if !config.sys.filopt.eop.is_empty() {
+                match mrtk_io::erp::readerp(std::path::Path::new(&config.sys.filopt.eop)) {
+                    Ok(erp) => w.erp = Some(erp),
+                    Err(_) => eprintln!("erp file open error {}", config.sys.filopt.eop),
+                }
+            }
             /* ISB correction table: upstream readisb + setisb keyed on the rover
             receiver type. Base-station ISB is not part of the single-rover CLAS
             lane. */

@@ -1112,6 +1112,8 @@ impl RtkSvr {
             self.check_clas_facility(nch);
             self.detect_clas_phase_discontinuity(&meas_obs, nch, nf);
         }
+        let empty_erp = mrtk_io::erp::Erp::default();
+        let erp = self.erp.as_ref().unwrap_or(&empty_erp);
         let mut epochs = Vec::new();
         for ch in 0..nch {
             if !corrections_ready {
@@ -1128,6 +1130,7 @@ impl RtkSvr {
                     None
                 },
                 oloads: Some(self.oloads.as_slice()),
+                erp: Some(erp),
             };
             let epoch = {
                 let nav = &self.nav;

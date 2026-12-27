@@ -25,7 +25,7 @@ use mrtk_core::time::{epoch2time, time2epoch, Gtime};
 use mrtk_io::sigplan::{freq_idx2freq_num, sat_lambda, SigPlan};
 use mrtk_models::antenna::{antmodel, Pcv};
 use mrtk_models::geoid::geoidh;
-use mrtk_models::tides::{enu2ecef_geocentric, tide_oload, tidedisp};
+use mrtk_models::tides::{enu2ecef_geocentric, tide_oload, tidedisp_erp};
 use mrtk_nav::satpos::NavSys;
 use mrtk_nav::{eph::Eph, ephclk::ephclk_with, satpos::satpos_eph, Nav};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -99,6 +99,44 @@ impl Default for MeasObs {
             lli: [0; 10],
         }
     }
+}
+
+/// Convert one post-processing RINEX/BINEX observation row into the semantic
+/// CLAS measurement-slot layout. Rust input rows carry packed two-byte RINEX
+/// code suffixes in their physical slots; PPP-RTK assembly consumes canonical
+/// obs codes keyed by frequency number (L1/E1 -> slot0, L2 -> slot1,
+/// L5/E5a/E5Q -> slot2), matching the upstream CLAS engine layout.
+pub fn meas_obs_from_rinex(o: &mrtk_io::rinex_obs::Obs) -> MeasObs {
+    let mut out = MeasObs {
+        time: o.time,
+        sat: o.sat,
+        ..Default::default()
+    };
+    for slot in 0..mrtk_io::sig::NFREQ {
+        let packed = o.code[slot];
+        if packed == 0 {
+            continue;
+        }
+        let label = [(packed >> 8) as u8 as char, (packed & 0xff) as u8 as char]
+            .iter()
+            .collect::<String>();
+        let code = mrtk_io::sigplan::obs2code(label.trim());
+        if code == 0 {
+            continue;
+        }
+        let dst = match mrtk_io::sigplan::code2freq_num(code) {
+            1 => 0usize,
+            2 => 1,
+            5 => 2,
+            _ => continue,
+        };
+        out.code[dst] = code;
+        out.l[dst] = o.l[slot];
+        out.p[dst] = o.p[slot];
+        out.snr[dst] = o.snr[slot];
+        out.lli[dst] = o.lli[slot];
+    }
+    out
 }
 
 /// inputs needed to re-evaluate upstream compensatedisp during nonlinear
@@ -182,6 +220,10 @@ pub struct TideCfg<'a> {
     pub mode: i32,
     pub station_odisp: Option<&'a [f64]>,
     pub oloads: Option<&'a [ClasOload]>,
+    /// upstream nav->erp input to tidedisp. Positioning callers pass the
+    /// embedded object even when no ERP rows were read; an empty table still
+    /// enables the pole-tide branch with zero-filled erpv.
+    pub erp: Option<&'a mrtk_io::erp::Erp>,
 }
 
 pub struct MeasEpoch {
@@ -773,7 +815,7 @@ impl MeasAssembler {
         if tidecorr.mode != 0 {
             let tutc = time.gpst2utc();
             let optmask = tideopt_mask(tidecorr.mode);
-            disp = tidedisp(tutc, &rr_cur, optmask, &[0.0; 3], tidecorr.station_odisp);
+            disp = tidedisp_erp(tutc, &rr_cur, optmask, tidecorr.erp, tidecorr.station_odisp);
             if tidecorr.mode == 3 {
                 if let Some(grid_otl) = ocean_tide_clasgrid(time, &rr_cur, grid, tidecorr.oloads) {
                     for i in 0..3 {

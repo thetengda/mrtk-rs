@@ -136,6 +136,18 @@ pub struct L6Seq {
     inseg: bool,
 }
 
+impl Clone for L6Seq {
+    fn clone(&self) -> Self {
+        // a cloned plan describes the same input sequence but has not consumed
+        // it; playback state intentionally restarts at the first byte
+        Self {
+            path: self.path.clone(),
+            seg: self.seg.clone(),
+            ..Default::default()
+        }
+    }
+}
+
 impl Default for L6Seq {
     fn default() -> Self {
         // fidelity: fpfile starts at -1 — 0 would fake the first file already

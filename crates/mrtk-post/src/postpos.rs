@@ -403,6 +403,7 @@ fn detect_rinex(path: &Path) -> RnxKind {
 /// upstream set_clas_files result. In sequence mode `files[ch]` is only the
 /// nonempty channel marker upstream keeps in clas_file[ch]; bytes are owned by
 /// the per-channel L6Seq. In legacy mode files are reppath-opened directly.
+#[derive(Clone)]
 pub struct ClasInputPlan {
     pub seq_on: bool,
     pub files: [String; 2],
@@ -446,7 +447,8 @@ pub struct Inputs {
     /// reopen/swap and local iono/trop correction transfer are still gaps.
     pub rtcm_file: Option<String>,
     /// CLAS L6/L6D correction inputs in input order. fidelity: clas_in passed
-    /// to set_clas_files; scheduling/engine consumption is still open.
+    /// to set_clas_files; mode9 scheduling/engine consumption is implemented,
+    /// while mode12 uses pre-generated VRS observations rather than L6 input.
     pub clas_files: Vec<String>,
     /// MADOCA-PPP L6D ionospheric correction inputs in input order.
     /// fidelity: qzssl6d_file slots; decoder consumption is still open.
@@ -1060,7 +1062,7 @@ fn read_inputs_at(
     )
 }
 
-fn screent_input(time: Gtime, ts: Gtime, te: Gtime, tint: f64) -> bool {
+pub(crate) fn screent_input(time: Gtime, ts: Gtime, te: Gtime, tint: f64) -> bool {
     // fidelity: screent with the default (non-OBS_100HZ) DTTOL=0.025 s.
     const DTTOL: f64 = INPUT_DTTOL;
     let (_, tow) = time.time2gpst();
@@ -1473,7 +1475,7 @@ fn combine_forward_backward(forward: &[Sol], backward: &[Sol], mode: i32) -> Vec
     out
 }
 
-fn rtk_spp_obs(rows: &[&mrtk_io::rinex_obs::Obs]) -> Vec<SppObs> {
+pub(crate) fn rtk_spp_obs(rows: &[&mrtk_io::rinex_obs::Obs]) -> Vec<SppObs> {
     rows.iter()
         .filter_map(|o| {
             satno2sysprn(o.sat).map(|(sys, _)| SppObs {
@@ -3100,6 +3102,8 @@ pub fn postpos_with_solopt(
                     } else {
                         procpos_ppp(&inputs, us, ue, ti, popt, statout.as_mut())
                     }
+                } else if popt.mode == 9 {
+                    crate::ppprtkpost::procpos_ppprtk(&inputs, us, ue, ti, popt, fopt)
                 } else if popt.mode == 0 {
                     procpos_single(
                         obs,

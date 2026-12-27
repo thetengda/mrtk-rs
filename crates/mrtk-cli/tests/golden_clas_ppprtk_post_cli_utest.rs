@@ -1,0 +1,180 @@
+//! upstream `claslib_ppp_rtk_2ch` post-processing oracle.
+//!
+//! The fixture is a self-contained first-minute reduction of the upstream
+//! 2025/157 dual-channel CLAS lane. Every file is below the repository 1 MiB
+//! test-data limit; the receiver ANTEX block keeps only the frequencies used
+//! by the configured signals, and both the fixture oracle and this test use
+//! that same reduced resource set.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Clone, Debug)]
+struct Gga {
+    lat: f64,
+    lon: f64,
+    h: f64,
+    q: i32,
+    ns: i32,
+    refid: String,
+}
+
+fn nmea_angle(v: &str, hemi: &str, lon: bool) -> f64 {
+    let deg_digits = if lon { 3 } else { 2 };
+    let deg: f64 = v[..deg_digits].parse().unwrap();
+    let min: f64 = v[deg_digits..].parse().unwrap();
+    let mut out = deg + min / 60.0;
+    if hemi == "S" || hemi == "W" {
+        out = -out;
+    }
+    out
+}
+
+fn parse_gga(path: &Path) -> BTreeMap<String, Gga> {
+    let mut out = BTreeMap::new();
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let line = line.split('*').next().unwrap_or("");
+        let f: Vec<&str> = line.split(',').collect();
+        if f.len() < 14 || (f[0] != "$GNGGA" && f[0] != "$GPGGA") {
+            continue;
+        }
+        let q: i32 = f[6].parse().unwrap_or(0);
+        if q == 0 || f[2].is_empty() || f[4].is_empty() {
+            continue;
+        }
+        out.insert(
+            f[1].to_string(),
+            Gga {
+                lat: nmea_angle(f[2], f[3], false),
+                lon: nmea_angle(f[4], f[5], true),
+                h: f[9].parse().unwrap(),
+                q,
+                ns: f[7].parse().unwrap(),
+                refid: f[13].to_string(),
+            },
+        );
+    }
+    out
+}
+
+fn blh2xyz(lat: f64, lon: f64, h: f64) -> [f64; 3] {
+    const A: f64 = 6378137.0;
+    const E2: f64 = 6.6943799901413165e-3;
+    let (slat, clat) = lat.to_radians().sin_cos();
+    let (slon, clon) = lon.to_radians().sin_cos();
+    let n = A / (1.0 - E2 * slat * slat).sqrt();
+    [
+        (n + h) * clat * clon,
+        (n + h) * clat * slon,
+        (n * (1.0 - E2) + h) * slat,
+    ]
+}
+
+fn xyz2enu(dx: [f64; 3], lat: f64, lon: f64) -> [f64; 3] {
+    let (slat, clat) = lat.to_radians().sin_cos();
+    let (slon, clon) = lon.to_radians().sin_cos();
+    [
+        -slon * dx[0] + clon * dx[1],
+        -slat * clon * dx[0] - slat * slon * dx[1] + clat * dx[2],
+        clat * clon * dx[0] + clat * slon * dx[1] + slat * dx[2],
+    ]
+}
+
+fn fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/claspost2ch")
+}
+
+fn run_case(te: &str, oracle_name: &str, rms_gate: f64, max_gate: f64) {
+    let root = fixture_dir();
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_claspost_{}_{}",
+        te.replace(':', ""),
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conf_template = std::fs::read_to_string(root.join("rnx2rtkp.toml.template")).unwrap();
+    let conf = dir.join("rnx2rtkp.toml");
+    std::fs::write(
+        &conf,
+        conf_template.replace("@D@", root.to_string_lossy().as_ref()),
+    )
+    .unwrap();
+    let out = dir.join("out.nmea");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-ts")
+        .arg("2025/06/06")
+        .arg("20:00:00")
+        .arg("-te")
+        .arg("2025/06/06")
+        .arg(te)
+        .arg("-ti")
+        .arg("1")
+        .arg("-l6msg")
+        .arg("1")
+        .arg("-o")
+        .arg(&out)
+        .arg(root.join("0627157U_1min.bnx"))
+        .arg(root.join("0627157U.nav"))
+        .arg(root.join("2025157U_ch1_100s.l6"))
+        .arg(root.join("2025157U_ch2_100s.l6"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+
+    let reference = parse_gga(&root.join(oracle_name));
+    let test = parse_gga(&out);
+    assert_eq!(test.len(), reference.len(), "solution epoch count");
+    let keys: Vec<&String> = reference.keys().collect();
+    let mut missing = 0usize;
+    let (mut se2, mut sn2, mut su2) = (0.0, 0.0, 0.0);
+    let mut max3d = 0.0f64;
+    let mut common = 0usize;
+    for key in keys {
+        let Some(t) = test.get(key) else {
+            missing += 1;
+            continue;
+        };
+        let r = &reference[key];
+        assert_eq!(t.q, r.q, "quality sequence mismatch at {key}");
+        assert_eq!(t.ns, r.ns, "satellite-count sequence mismatch at {key}");
+        assert_eq!(t.refid, r.refid, "NMEA refid mismatch at {key}");
+        let rx = blh2xyz(r.lat, r.lon, r.h);
+        let tx = blh2xyz(t.lat, t.lon, t.h);
+        let enu = xyz2enu([tx[0] - rx[0], tx[1] - rx[1], tx[2] - rx[2]], r.lat, r.lon);
+        se2 += enu[0] * enu[0];
+        sn2 += enu[1] * enu[1];
+        su2 += enu[2] * enu[2];
+        max3d = max3d.max((enu[0] * enu[0] + enu[1] * enu[1] + enu[2] * enu[2]).sqrt());
+        common += 1;
+    }
+    assert_eq!(missing, 0, "missing epochs");
+    assert!(common > 0);
+    let rms3d = ((se2 + sn2 + su2) / common as f64).sqrt();
+    assert!(
+        rms3d < rms_gate,
+        "3D RMS {rms3d:.6}m exceeds the tight oracle gate"
+    );
+    assert!(
+        max3d < max_gate,
+        "3D maximum {max3d:.6}m exceeds the tight oracle gate"
+    );
+}
+
+#[test]
+fn post_clas_ppprtk_2ch_first_epochs_match_upstream() {
+    run_case("20:00:10", "ref_2ch_first11.nmea", 0.020, 0.035);
+}
+
+#[test]
+#[ignore = "13 s in a debug build; the 11-epoch default lane covers the same integration surface"]
+fn post_clas_ppprtk_2ch_first_minute_matches_upstream() {
+    run_case("20:01:00", "ref_2ch_first61.nmea", 0.010, 0.040);
+}

@@ -603,8 +603,14 @@ mod tests {
         ];
         for (j, (mode, cbias, pbias, disc)) in sat26.iter().enumerate() {
             assert_eq!(ch.current.smode[25][j], *mode, "sat26 mode slot {j}");
-            assert!((ch.current.cbias[25][j] - cbias).abs() < 1e-12, "sat26 cbias slot {j}");
-            assert!((ch.current.pbias[25][j] - pbias).abs() < 1e-12, "sat26 pbias slot {j}");
+            assert!(
+                (ch.current.cbias[25][j] - cbias).abs() < 1e-12,
+                "sat26 cbias slot {j}"
+            );
+            assert!(
+                (ch.current.pbias[25][j] - pbias).abs() < 1e-12,
+                "sat26 pbias slot {j}"
+            );
             assert_eq!(ch.current.discnt[25][j], *disc, "sat26 disc slot {j}");
         }
         assert!((ch.current.stec[0].data[0].iono - (-0.5355314)).abs() < 1e-6);
