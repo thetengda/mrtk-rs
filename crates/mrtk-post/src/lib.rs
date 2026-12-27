@@ -2,5 +2,6 @@
 //! postpos orchestrates input reading (obs/nav auto-detect), epoch looping,
 //! engine dispatch by mode, and solution-file writing.
 
+pub mod claspost;
 pub mod postpos;
 pub mod sol;

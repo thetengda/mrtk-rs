@@ -3,10 +3,10 @@
 //! byte-stream assembly with the subtype decoders into a channel-level machine.
 
 use crate::atmos::SsrNet;
-use crate::bank::BankCtrl;
+use crate::bank::{get_close_orbit, get_close_trop, BankCtrl};
 use crate::bytestream::{getbitu, input_cssr, L6Buf, CSSR_REF_MAX};
 use crate::decode::{decode_cssr_mask, CssrMask, WeekRefAnchor, CSSR_REF_MASK};
-use crate::ssr::{decode_cssr_cc, decode_cssr_oc, DecSsr, MAXSAT};
+use crate::ssr::{decode_cssr_cc, decode_cssr_oc, DecSsr, CSSR_INVALID_VALUE, MAXSAT};
 
 pub const CSSR_MAX_NET: usize = 32;
 
@@ -483,6 +483,7 @@ pub fn decode_available_with_anchor(
             break 'one;
         }
         let ctype = getbitu(&ch.l6.buff, i0, 12) as i32;
+        ch.l6.ctype = ctype;
         if ctype != 4073 {
             if std::env::var("SEQ_DEBUG").is_ok() {
                 let mut nonzero = 0usize;
@@ -505,6 +506,7 @@ pub fn decode_available_with_anchor(
             break 'one;
         }
         let subtype = getbitu(&ch.l6.buff, i0 + 12, 4) as i32;
+        ch.l6.subtype = subtype;
         if subtype != 1 && !ch.l6.decode_start {
             break 'one;
         }
@@ -1065,6 +1067,73 @@ pub fn check_grid_status(ch: &mut ChannelState, corr: &crate::corr::ClasCorr) {
     }
 }
 
+/// fidelity: clas_check_grid_status_time — rebuild every preliminary network's
+/// grid validity table directly from the correction bank at an observation
+/// time. Unlike check_grid_status (which consumes an already assembled corr),
+/// this is the post-processing scheduler's epoch-end scan and preserves the
+/// upstream outer-index `i` used for trop rows even when a global orbit makes
+/// `network` differ from preliminary+1.
+pub fn check_grid_status_time(ch: &mut ChannelState, time: f64) {
+    if !ch.bank.in_use {
+        return;
+    }
+    for i in 0..crate::griddef::CLAS_MAX_NETWORK - 1 {
+        let preliminary = (i + 1) as i32;
+        let Some(orbit_idx) = get_close_orbit(&ch.bank, time, preliminary, 180.0)
+            .or_else(|| get_close_orbit(&ch.bank, time, 0, 180.0))
+        else {
+            for stat in ch.grid_stat[preliminary as usize].iter_mut() {
+                *stat = 0;
+            }
+            continue;
+        };
+        let orbit_network = ch.bank.orbits[orbit_idx].network;
+        let network = if orbit_network != 0 {
+            orbit_network
+        } else {
+            preliminary
+        };
+        let orbit_time = ch.bank.orbits[orbit_idx].time_gps_s;
+        let nu = network as usize;
+        let trop_idx =
+            get_close_trop(&ch.bank, time, orbit_time, network, 30.0, true).or_else(|| {
+                if ch.bank.fastfix[nu] {
+                    get_close_trop(&ch.bank, time, orbit_time, network, 30.0, false)
+                } else {
+                    None
+                }
+            });
+        let Some(trop_idx) = trop_idx else {
+            for stat in ch.grid_stat[preliminary as usize].iter_mut() {
+                *stat = 0;
+            }
+            continue;
+        };
+
+        let trop_time = ch.bank.trop[trop_idx].time_gps_s;
+        let gridnum = ch.bank.trop[trop_idx].gridnum[i].max(0) as usize;
+        let mut stats = [0i32; crate::atmos::CLAS_MAX_GP];
+        for (j, stat) in stats.iter_mut().enumerate().take(gridnum) {
+            let trop = &ch.bank.trop[trop_idx];
+            if trop.total[i][j] == CSSR_INVALID_VALUE || trop.wet[i][j] == CSSR_INVALID_VALUE {
+                continue;
+            }
+            let satnum = trop.satnum[i][j].max(0) as usize;
+            let mut valid = satnum;
+            for k in 0..satnum.min(crate::atmos::CSSR_MAX_LOCAL_SV) {
+                if trop.iono[i][j][k] == CSSR_INVALID_VALUE {
+                    valid -= 1;
+                }
+            }
+            *stat = if valid >= 8 { 1 } else { 0 };
+        }
+        if ch.bank.fastfix[nu] && time - trop_time >= 0.0 {
+            ch.bank.fastfix[nu] = false;
+        }
+        ch.grid_stat[nu].copy_from_slice(&stats);
+    }
+}
+
 /// upstream clas_week_ref_isset — the shared week base is valid when nonzero
 pub fn week_ref_isset(channels: &[ChannelState]) -> bool {
     channels
@@ -1120,4 +1189,59 @@ pub fn feed_byte_with_anchor(
         }
     }
     decode_available_with_anchor(ch, week, anchor)
+}
+
+#[cfg(test)]
+mod grid_status_time_tests {
+    use super::*;
+
+    fn seed_network1(ch: &mut ChannelState, orbit_time: f64, trop_time: f64) {
+        ch.bank.orbits[0].in_use = true;
+        ch.bank.orbits[0].time_gps_s = orbit_time;
+        ch.bank.orbits[0].network = 0;
+        ch.bank.trop[0].in_use = true;
+        ch.bank.trop[0].time_gps_s = trop_time;
+        ch.bank.trop[0].gridnum[0] = 2;
+        for j in 0..2 {
+            ch.bank.trop[0].total[0][j] = 0.2;
+            ch.bank.trop[0].wet[0][j] = 0.1;
+            ch.bank.trop[0].satnum[0][j] = 8;
+            for k in 0..8 {
+                ch.bank.trop[0].iono[0][j][k] = 0.3;
+            }
+        }
+        ch.bank.trop[0].iono[0][1][7] = CSSR_INVALID_VALUE;
+    }
+
+    #[test]
+    fn grid_status_time_uses_orbit_trop_validity_and_fastfix_rule() {
+        let mut ch = ChannelState::default();
+        seed_network1(&mut ch, 1000.0, 1000.0);
+        check_grid_status_time(&mut ch, 1000.0);
+        assert_eq!(ch.grid_stat[1][0], 1, "eight valid STEC rows usable");
+        assert_eq!(ch.grid_stat[1][1], 0, "seven valid STEC rows unusable");
+        assert_eq!(ch.grid_stat[1][2], 0);
+        assert_eq!(ch.grid_stat[2][0], 0, "other networks remain empty");
+        assert!(!ch.bank.fastfix[1], "reached trop epoch ends fastfix");
+
+        let mut ch = ChannelState::default();
+        seed_network1(&mut ch, 1000.0, 1010.0);
+        check_grid_status_time(&mut ch, 1000.0);
+        assert_eq!(ch.grid_stat[1][0], 1, "fastfix accepts future trop");
+        assert!(ch.bank.fastfix[1], "future trop does not end fastfix");
+    }
+
+    #[test]
+    fn grid_status_time_zeroes_missing_or_invalid_network_rows() {
+        let mut ch = ChannelState::default();
+        ch.grid_stat[1][0] = 1;
+        check_grid_status_time(&mut ch, 1000.0);
+        assert_eq!(ch.grid_stat[1][0], 0, "missing orbit/trop clears row");
+
+        seed_network1(&mut ch, 1000.0, 1000.0);
+        ch.bank.trop[0].total[0][0] = CSSR_INVALID_VALUE;
+        check_grid_status_time(&mut ch, 1000.0);
+        assert_eq!(ch.grid_stat[1][0], 0, "invalid total trop clear gridpoint");
+        assert_eq!(ch.grid_stat[1][1], 0, "seven valid STEC rows unusable");
+    }
 }

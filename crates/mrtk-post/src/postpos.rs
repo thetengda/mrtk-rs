@@ -107,7 +107,7 @@ fn repstr(path: &mut String, key: &str, value: &str) -> bool {
 /// reppath %-keyword expansion — fidelity: mrtk_sys.c reppath. Returns the
 /// expanded path and upstream status (1: any replacement, 0: no keyword,
 /// -1: time keyword without valid time).
-fn reppath_time(path: &str, time: Gtime, rov: &str, base: &str) -> (String, i32) {
+pub(crate) fn reppath_time(path: &str, time: Gtime, rov: &str, base: &str) -> (String, i32) {
     use mrtk_core::time::{epoch2time, time2epoch};
     let mut out = path.to_string();
     if !out.contains('%') {

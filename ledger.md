@@ -8984,3 +8984,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - evidence：新增synthetic ST1 frame-file unit oracle：same-pattern+l6mrg on强制sequence并合并为ch0两段；distinct-pattern+l6mrg on保持legacy file-per-channel；l6mrg off聚合单channel；任何`%`keyword path禁用scan并保持legacy。既有`mrtk-clas` `utest_clas_l6seq` golden已覆盖sequence内容构造，本slice闭合postpos wrapper dispatch。
 - boundary：仍只闭合文件分配层，不消费L6 bytes；`update_clas` correction scheduling、grid-status-time、bootstrap network scan、global SSR copy和mode9 positioning均未接通。真实2ch文件因ptn0/ptn1不同且`l6mrg=1`，按upstream应走legacy file-per-channel而不是sequence mode。
 - 终验：workspace 225 suites/844 passed/0 failed/44 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 post CLAS correction-byte scheduler closure
+
+- defect：post 只有`set_clas_files`文件分配，没有upstream `update_clas`的per-epoch L6 byte scheduling。Rust共享decoder还漏写upstream `l6->ctype/subtype`元数据，导致即使调度器实现也无法在“下一個future mask boundary”停下；红测第一次实现会读完整个879KiB L6文件（subtype=0、bank rings全满）。
+- implementation：补齐`decode_qzs_msg`的`l6.ctype/subtype`写回；移植`clas_check_grid_status_time`；新增`mrtk-post::claspost::PostClasRuntime`，按upstream `update_clas`初始化week reference、legacy file open/swap或`L6Seq`取byte、每次最多4096-byte message-feed loop、首次orbit后读到超过观测epoch的下一个mask停止、刷新grid status，并在network未知时做bootstrap network scan/global SSR copy。
+- evidence：用b9bf C public API在同一committed `2019239Q.l6`+`clas_grid.def`上驱动`clas_input_cssrf`/`clas_check_grid_status_time`生成对照表；Rust sequential update在+0/30/60/120/300/600/1800s七点的`(subtype,dt,orbit,clock,trop,gridstat)`全部与upstream一致：dt均30s，bank计数`(2,12,6)/(4,24,12)/(6,32,18)/(10,32,30)/(22,32,32)/(32,32,32)/(32,32,32)`，gridstat `211/211/211/211/211/196/211`。 synthetic bank tests覆盖fastfix future-trop、8-STEC阈值、invalid total/wet与missing orbit清零。
+- boundary：该slice闭合byte scheduling和bank状态，不向PPP-RTK引擎喂measurement；correction retrieval/backup/grid selection、ISB/BLQ/L2C资源装载、global/local correction consumption、mode9 dispatch仍未接通。`check_grid_status_time`对corrupt `satnum>32`采用安全上限而不是复制upstream潜在越界读。
+- 终验：workspace 225 suites/847 passed/0 failed/44 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
