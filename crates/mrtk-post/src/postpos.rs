@@ -417,12 +417,18 @@ pub struct Inputs {
     /// an input-path .bia/.BIA product was present. fidelity: setbiapath input
     /// precedence over file-biafile even when that product has no usable rows
     pub bia_input: bool,
-    /// first .l6e input — fidelity: qzssl6e_file (MADOCA-PPP L6E, first match
-    /// only; CLAS-mode CMA reservation and .l6/.l6d probing are later lanes)
+    /// first MADOCA-PPP L6E correction input — fidelity: qzssl6e_file. Legacy
+    /// .l6 also lands here outside CLAS mode; CLAS-mode .l6e/CMA is rejected.
     pub l6e_file: Option<String>,
     /// first .rtcm3 correction input — fidelity: rtcm_file. Time-keyword
     /// reopen/swap and local iono/trop correction transfer are still gaps.
     pub rtcm_file: Option<String>,
+    /// CLAS L6/L6D correction inputs in input order. fidelity: clas_in passed
+    /// to set_clas_files; scheduling/engine consumption is still open.
+    pub clas_files: Vec<String>,
+    /// MADOCA-PPP L6D ionospheric correction inputs in input order.
+    /// fidelity: qzssl6d_file slots; decoder consumption is still open.
+    pub l6d_files: Vec<String>,
     /// ERP table from file-eopfile — fidelity: navs.erp loaded before readobsnav
     pub erp: Option<mrtk_io::erp::Erp>,
     /// satellite antenna PCVs selected from file-satantfile at the processing epoch
@@ -610,6 +616,80 @@ fn prepare_inputs(
     inp
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum L6FileType {
+    None,
+    L6,
+    L6d,
+    L6e,
+}
+
+/// fidelity: l6_file_type — exact final-extension match, case-insensitive.
+fn l6_file_type(path: &str) -> L6FileType {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".l6") {
+        L6FileType::L6
+    } else if lower.ends_with(".l6d") {
+        L6FileType::L6d
+    } else if lower.ends_with(".l6e") {
+        L6FileType::L6e
+    } else {
+        L6FileType::None
+    }
+}
+
+/// fidelity: l6_file_service — scan 64KiB chunks while carrying 249 trailing
+/// bytes so a frame split across chunks is still classified. Null/reserved
+/// frames do not determine the service.
+fn l6_file_service(path: &Path) -> i32 {
+    use std::io::Read;
+    const SCAN_BYTES: usize = 65536;
+    const FRAME_LEN: usize = mrtk_rcv::l6route::L6_FRAME_LEN;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return mrtk_rcv::l6route::L6_SVC_UNKNOWN;
+    };
+    let mut carry = Vec::new();
+    let mut buf = vec![0u8; SCAN_BYTES];
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => return mrtk_rcv::l6route::L6_SVC_UNKNOWN,
+        };
+        let mut data = std::mem::take(&mut carry);
+        data.extend_from_slice(&buf[..n]);
+        let mut i = 0usize;
+        while i + FRAME_LEN <= data.len() {
+            let (ok, hdr) = mrtk_rcv::l6route::l6_parse_header(&data[i..i + FRAME_LEN]);
+            if ok {
+                if hdr.svc != mrtk_rcv::l6route::L6_SVC_NULL
+                    && hdr.svc != mrtk_rcv::l6route::L6_SVC_UNKNOWN
+                {
+                    return hdr.svc;
+                }
+                i += FRAME_LEN;
+                continue;
+            }
+            i += 1;
+        }
+        let keep = FRAME_LEN - 1;
+        carry = if data.len() > keep {
+            data[data.len() - keep..].to_vec()
+        } else {
+            data
+        };
+    }
+    mrtk_rcv::l6route::L6_SVC_UNKNOWN
+}
+
+fn l6_name_is_madoca_iono(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".200.l6")
+        || lower.ends_with(".201.l6")
+        || lower.ends_with(".200.l6d")
+        || lower.ends_with(".201.l6d")
+}
+
 fn read_inputs_span(
     infile: &[&str],
     ts: Gtime,
@@ -618,6 +698,7 @@ fn read_inputs_span(
     base: &str,
     rnxopt: &[String; 2],
     plan: &mrtk_io::sigplan::SigPlan,
+    clas_mode: bool,
 ) -> Option<Inputs> {
     let mut obs = Vec::new();
     let mut nav = mrtk_nav::eph::Nav::default();
@@ -630,6 +711,8 @@ fn read_inputs_span(
     let mut rcv = 1u8;
     let mut l6e_file: Option<String> = None;
     let mut rtcm_file: Option<String> = None;
+    let mut clas_files = Vec::new();
+    let mut l6d_files = Vec::new();
     let mut input_files = Vec::new();
     let mut rover_sta_antdes = None;
     let mut rover_sta_del = None;
@@ -665,7 +748,11 @@ fn read_inputs_span(
         precise-product rows. */
         for path in &paths {
             sp3.extend(mrtk_io::sp3::read_sp3_pattern(path, 0));
-            clk.extend(mrtk_io::clk::read_clk_pattern(path));
+            // fidelity: upstream readpreceph skips every QZSS L6 frame file in
+            // the readrnxc scan, independent of service classification.
+            if l6_file_type(path) == L6FileType::None {
+                clk.extend(mrtk_io::clk::read_clk_pattern(path));
+            }
         }
 
         /* fidelity: readrnxt expands each input wildcard and reads every concrete
@@ -691,10 +778,33 @@ fn read_inputs_span(
                 }
                 continue;
             }
-            /* fidelity: postpos input scan — .l6e files are correction streams,
-            never observation/nav inputs; the first match wins exactly as upstream */
-            if lower.ends_with(".l6e") {
-                if l6e_file.is_none() {
+            /* fidelity: postpos input scan — QZSS L6 frame files are correction
+            streams, never observation/nav inputs. Legacy .l6 is CLAS only in
+            CLAS mode and MADOCA L6E otherwise; .l6d service is probed when the
+            PRN-200/201 filename does not already identify MADOCA iono. */
+            let l6type = l6_file_type(&pstr);
+            if l6type != L6FileType::None {
+                let iono = l6type != L6FileType::L6e
+                    && (l6_name_is_madoca_iono(&pstr)
+                        || (l6type == L6FileType::L6d
+                            && l6_file_service(&p) == mrtk_rcv::l6route::L6_SVC_MADOCA_IONO));
+                if iono {
+                    // fidelity: qzssl6d_file has MIONO_MAX_PRN=3 slots; later
+                    // iono inputs are silently outside upstream's storage.
+                    if l6d_files.len() < 3 {
+                        l6d_files.push(pstr.clone());
+                    }
+                } else if l6type == L6FileType::L6e && clas_mode {
+                    eprintln!("warning: CLAS CMA input not supported yet, ignored: {pstr}");
+                } else if clas_mode && l6type != L6FileType::L6e {
+                    if clas_files.len() < 16 {
+                        clas_files.push(pstr.clone());
+                    } else {
+                        eprintln!("warning: CLAS L6 file not used (more than 16 files): {pstr}");
+                    }
+                } else if l6type == L6FileType::L6d {
+                    eprintln!("warning: L6D file ignored outside CLAS mode: {pstr}");
+                } else if l6e_file.is_none() {
                     l6e_file = Some(pstr.clone());
                 }
                 continue;
@@ -825,6 +935,8 @@ fn read_inputs_span(
         bia_input,
         l6e_file,
         rtcm_file,
+        clas_files,
+        l6d_files,
         erp,
         satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
         rcv_pcv: None,
@@ -851,6 +963,7 @@ fn read_inputs_at(
         base,
         rnxopt,
         &mrtk_io::sigplan::SigPlan::default_layout(),
+        false,
     )
 }
 
@@ -2817,6 +2930,9 @@ pub fn postpos_with_solopt(
                     base_key,
                     &popt.rnxopt,
                     &popt.sigplan,
+                    popt.mode == 9
+                        || (10..=11).contains(&popt.mode)
+                        || popt.pppopt.contains("-clas"),
                 )
                 .map(|inp| prepare_inputs(inp, input_time, rover_key, base_key, popt, fopt)) else {
                     any_err = true;
@@ -3073,6 +3189,109 @@ mod tests {
         .is_none());
     }
 
+    fn write_synthetic_l6(path: &Path, msgid: u8, frame_offset: usize) {
+        let mut data = vec![0u8; frame_offset + mrtk_rcv::l6route::L6_FRAME_LEN];
+        let frame = &mut data[frame_offset..frame_offset + mrtk_rcv::l6route::L6_FRAME_LEN];
+        frame[0..4].copy_from_slice(&mrtk_rcv::l6route::L6_PREAMBLE.to_be_bytes());
+        frame[4] = 193;
+        frame[5] = msgid;
+        std::fs::write(path, data).unwrap();
+    }
+
+    #[test]
+    fn l6_file_type_and_service_scan_match_upstream_boundaries() {
+        assert_eq!(l6_file_type("A.L6"), L6FileType::L6);
+        assert_eq!(l6_file_type("a.l6d"), L6FileType::L6d);
+        assert_eq!(l6_file_type("a.l6e"), L6FileType::L6e);
+        assert_eq!(l6_file_type("a.l6x"), L6FileType::None);
+
+        let dir = std::env::temp_dir().join(format!("mrtk_post_l6scan_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("split.l6d");
+        // CLAS vid=5. The frame starts six bytes before the first 64KiB chunk
+        // boundary, exercising the upstream 249-byte carry semantics.
+        write_synthetic_l6(&path, 5 << 5, 65536 - 6);
+        assert_eq!(l6_file_service(&path), mrtk_rcv::l6route::L6_SVC_CLAS);
+        let iono = dir.join("iono.l6d");
+        // MADOCA vid=2 plus csid=1 is the ionospheric service.
+        write_synthetic_l6(&iono, (2 << 5) | 4, 0);
+        assert_eq!(
+            l6_file_service(&iono),
+            mrtk_rcv::l6route::L6_SVC_MADOCA_IONO
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn l6_input_classification_follows_upstream_clas_mode_dispatch() {
+        let dir = std::env::temp_dir().join(format!("mrtk_post_l6inputs_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clas_l6 = dir.join("2025157U_ch1.l6");
+        let clas_l6d = dir.join("clas.l6d");
+        let iono_l6d = dir.join("iono.l6d");
+        let named_iono = dir.join("x.200.l6");
+        write_synthetic_l6(&clas_l6, 5 << 5, 0);
+        write_synthetic_l6(&clas_l6d, 5 << 5, 0);
+        write_synthetic_l6(&iono_l6d, (2 << 5) | 4, 0);
+        write_synthetic_l6(&named_iono, 5 << 5, 0);
+        let srcdir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data");
+        let obs = srcdir.join("07590920.05o");
+        let nav = srcdir.join("07590920.05n");
+        let files = [
+            obs.to_str().unwrap(),
+            nav.to_str().unwrap(),
+            clas_l6.to_str().unwrap(),
+            clas_l6d.to_str().unwrap(),
+            iono_l6d.to_str().unwrap(),
+            named_iono.to_str().unwrap(),
+        ];
+        let inputs = read_inputs_span(
+            &files,
+            Gtime::default(),
+            Gtime::default(),
+            "",
+            "",
+            &Default::default(),
+            &mrtk_io::sigplan::SigPlan::default_layout(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            inputs.clas_files,
+            vec![
+                clas_l6.to_string_lossy().into_owned(),
+                clas_l6d.to_string_lossy().into_owned()
+            ]
+        );
+        assert_eq!(
+            inputs.l6d_files,
+            vec![
+                iono_l6d.to_string_lossy().into_owned(),
+                named_iono.to_string_lossy().into_owned()
+            ]
+        );
+        assert!(inputs.l6e_file.is_none());
+
+        let inputs = read_inputs_span(
+            &files,
+            Gtime::default(),
+            Gtime::default(),
+            "",
+            "",
+            &Default::default(),
+            &mrtk_io::sigplan::SigPlan::default_layout(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            inputs.l6e_file,
+            Some(clas_l6.to_string_lossy().into_owned())
+        );
+        assert!(inputs.clas_files.is_empty());
+        assert_eq!(inputs.l6d_files.len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn screent_input_matches_upstream_independent_bounds_tolerance_and_interval() {
         let ts = Gtime::gpst(2000, 1000.0);
@@ -3276,6 +3495,8 @@ mod tests {
             bia_input: false,
             l6e_file: None,
             rtcm_file: None,
+            clas_files: Vec::new(),
+            l6d_files: Vec::new(),
             erp: None,
             satpcv: Vec::new(),
             rcv_pcv: None,
