@@ -14,6 +14,11 @@ upstream_ubx_x20_scan_types.obs.gz sha256=751a821eb7e6aed0b698b34d38409b5ef1bba1
   input: synthetic UBX RXM-RAWX variant whose carrier-phase measurements exist only in the middle epoch skipped by -ti 2
   command: mrtk convert -r ubx -v 3.04 -ti 2 -od -os -o out.obs synthetic.ubx
 
+upstream_sbf_fuet.obs.gz sha256=e9955163152a8c21cc17a63007b195f4ca0dcc79b4f748644751c2cb3c41447a
+upstream_sbf_fuet.nav.gz sha256=f409087b1c7910003fcc08d489b2daab614e496a6c874779175910d51d3c7e95
+  input: crates/mrtk-rtksvr/tests/data/rtksvr_empty/FUET284f_200s.sbf sha256=dcf846fc5071df1baf1feb8ed1932e79961222f42e8ef93a9b00a351b11c3223 copied as input.sbf
+  command: mrtk convert -r sbf -o out.obs -n out.nav input.sbf
+
 upstream_qgc_rtcm3.obs.gz sha256=1444882f553aeab15a7f672d336417ac1f279100f5f41d73ebffb64ba3e6ab80
 upstream_qgc_rtcm3.nav.gz sha256=17b896557d43f919cdf77592b24f8f85c6d44edc9f3cb398fc07ff8c8b803dfc
   input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3

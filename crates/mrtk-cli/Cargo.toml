@@ -18,6 +18,7 @@ mrtk-nav = { path = "../mrtk-nav" }
 mrtk-opt = { path = "../mrtk-opt" }
 mrtk-post = { path = "../mrtk-post" }
 mrtk-rcv = { path = "../mrtk-rcv" }
+mrtk-spp = { path = "../mrtk-spp" }
 mrtk-rtcm = { path = "../mrtk-rtcm" }
 
 [dev-dependencies]

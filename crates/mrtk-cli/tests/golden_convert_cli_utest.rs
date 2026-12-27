@@ -488,6 +488,52 @@ fn convert_ubx_x20_retains_scan_types_filtered_by_tint() {
 }
 
 #[test]
+fn convert_sbf_fuet_matches_upstream_obs_nav() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_sbf_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mrtk-rtksvr/tests/data/rtksvr_empty/FUET284f_200s.sbf");
+    std::fs::write(dir.join("input.sbf"), std::fs::read(input).unwrap()).unwrap();
+    let obs = dir.join("out.obs");
+    let nav = dir.join("out.nav");
+    let args = vec![
+        "-r".into(),
+        "sbf".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.sbf".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        header_lines_without_date(&obs),
+        oracle_header_lines_without_date("upstream_sbf_fuet.obs.gz"),
+        "SBF obs header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&obs),
+        oracle_body_bytes("upstream_sbf_fuet.obs.gz"),
+        "SBF obs body differs from upstream convert oracle"
+    );
+    assert_eq!(
+        header_lines_without_date(&nav),
+        oracle_header_lines_without_date("upstream_sbf_fuet.nav.gz"),
+        "SBF nav header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&nav),
+        oracle_body_bytes("upstream_sbf_fuet.nav.gz"),
+        "SBF nav body differs from upstream convert oracle"
+    );
+}
+
+#[test]
 fn convert_qgc_mixed_stream_matches_direct_rtcm3_bodies() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data");
     let rtcm = std::fs::read(base.join("GMSD7_20121014.rtcm3")).unwrap();

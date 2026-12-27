@@ -118,6 +118,7 @@ dependencies = [
  "mrtk-post",
  "mrtk-rcv",
  "mrtk-rtcm",
+ "mrtk-spp",
 ]
 
 [[package]]

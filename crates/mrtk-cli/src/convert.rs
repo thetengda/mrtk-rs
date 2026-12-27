@@ -2,7 +2,7 @@
 //! fidelity: apps/convbin/convbin.c + src/data/mrtk_convrnx.c in its scan and
 //! epoch-merge shape; this is not yet the complete upstream conversion matrix.
 //!
-//! Current documented boundary: only rtcm3/ubx/qgc inputs, one input file,
+//! Current documented boundary: only rtcm3/ubx/qgc/sbf inputs, one input file,
 //! combined 3.04 obs/nav output, and the small option subset used by the
 //! upstream qgc/x20 checkers plus RINEX header overrides. RINEX 2 output,
 //! separate system nav files, half-cycle resolution, exclusion/signal masks,
@@ -16,6 +16,7 @@ use mrtk_io::sigplan::{code2freq_idx, code2obs, getcodepri};
 use mrtk_io::NavSys;
 use mrtk_nav::eph::{Eph, Geph};
 use mrtk_rtcm::msm::{Obs, LLI_SLIP, NEXOBS, NFREQ, SNR_UNIT};
+use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ enum Format {
     Rtcm3,
     Ubx,
     Qgc,
+    Sbf,
 }
 
 #[derive(Default)]
@@ -120,6 +122,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     "rtcm3" => Format::Rtcm3,
                     "ubx" => Format::Ubx,
                     "qgc" => Format::Qgc,
+                    "sbf" => Format::Sbf,
                     other => return Err(format!("unsupported input format '{other}'")),
                 });
                 i += 1;
@@ -468,6 +471,74 @@ fn reset_eph_store(ephs: &mut [Eph], gephs: &mut [Geph]) {
     }
 }
 
+fn convert_spp_options() -> SppOptions {
+    // fidelity: setopt_apppos uses prcopt_default with only navsys replaced.
+    // prcopt_default has ionoopt/tropopt off (with their fixed a-priori
+    // variances), nf=2, 15 deg elevation and maxgdop=30.
+    SppOptions {
+        iono_brdc: false,
+        trop_saas: false,
+        use_iflc: false,
+        iono_off_error: true,
+        trop_off_error: true,
+        ..Default::default()
+    }
+}
+
+fn spp_observation_rows(epoch: &Obs) -> Vec<SppObs> {
+    epoch.data[..epoch.n]
+        .iter()
+        .filter(|row| row.p[0] != 0.0)
+        .filter_map(|row| {
+            let (sys, _) = satno2sysprn(row.sat)?;
+            Some(SppObs {
+                time: row.time,
+                sat: row.sat,
+                sys,
+                p: row.p[0],
+                snr: row.snr[0] as f64 * SNR_UNIT,
+                snr2: row.snr[1] as f64 * SNR_UNIT,
+                freq2_idx: 1,
+                code: row.code[0],
+                code2: row.code[1],
+                p2: row.p[1],
+                l: row.l[0],
+                d: row.d[0],
+                lli: row.lli[0],
+            })
+        })
+        .collect()
+}
+
+fn nav_from_ephemeris_store(
+    ephs: &[Eph],
+    gephs: &[Geph],
+    ion_gps: [f64; 8],
+    ion_gal: [f64; 4],
+    ion_qzs: [f64; 8],
+    ion_cmp: [f64; 8],
+    ion_irn: [f64; 8],
+) -> mrtk_nav::eph::Nav {
+    let mut nav = mrtk_nav::eph::Nav::default();
+    nav.ion_gps = ion_gps;
+    nav.ion_gal = ion_gal;
+    nav.ion_qzs = ion_qzs;
+    nav.ion_cmp = ion_cmp;
+    nav.ion_irn = ion_irn;
+    nav.eph = ephs.iter().copied().filter(|eph| eph.sat != 0).collect();
+    nav.geph = gephs.iter().copied().filter(|geph| geph.sat != 0).collect();
+    nav
+}
+
+fn auto_approx_position(epoch: &Obs, nav: &mrtk_nav::eph::Nav) -> Option<[f64; 3]> {
+    // fidelity: setopt_apppos — point positioning with the last observation
+    // data; only the ECEF position is transferred to the RINEX header.
+    let rows = spp_observation_rows(epoch);
+    let sol = pntpos(&rows, nav, &convert_spp_options(), &nav.ion_gps)?;
+    let rr = [sol.rr[0], sol.rr[1], sol.rr[2]];
+    valid_norm3(rr).then_some(rr)
+}
+
 fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     let mut rtcm = Box::new(mrtk_rtcm::rtcm::Rtcm::default());
     if let Some(time) = trtcm {
@@ -487,13 +558,31 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
     }
     let types = finish_type_scan(type_scan);
     harvest_geph_channels(&rtcm.nav_geph, &mut rtcm.glo_fcn);
-    let station = station_from_rtcm(&rtcm);
+    let mut station = station_from_rtcm(&rtcm);
     reset_eph_store(&mut rtcm.nav_eph, &mut rtcm.nav_geph);
     let mut epochs = Vec::new();
     let mut nav = Vec::new();
+    let mut auto_pos = None;
     for &byte in data {
         match mrtk_rtcm::rtcm::input_rtcm3(&mut rtcm, byte) {
-            1 => epochs.push(rtcm.obs.clone()),
+            1 => {
+                epochs.push(rtcm.obs.clone());
+                if auto_pos.is_none()
+                    && !valid_norm3(station.approx_pos)
+                    && scan_type_time_accept(rtcm.obs.data[0].time, ts, te)
+                {
+                    let nav_store = nav_from_ephemeris_store(
+                        &rtcm.nav_eph,
+                        &rtcm.nav_geph,
+                        [0.0; 8],
+                        [0.0; 4],
+                        [0.0; 8],
+                        [0.0; 8],
+                        [0.0; 8],
+                    );
+                    auto_pos = auto_approx_position(&rtcm.obs, &nav_store);
+                }
+            }
             2 => {
                 let sat = rtcm.ephsat;
                 if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
@@ -510,6 +599,9 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
             _ => {}
         }
     }
+    if let Some(pos) = auto_pos {
+        station.approx_pos = pos;
+    }
     Scan {
         epochs,
         nav,
@@ -522,6 +614,7 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
     let fmt = match format {
         Format::Ubx => mrtk_rcv::STRFMT_UBX,
         Format::Qgc => mrtk_rcv::STRFMT_QGC,
+        Format::Sbf => mrtk_rcv::STRFMT_SEPT,
         Format::Rtcm3 => unreachable!(),
     };
     let mut raw = mrtk_rcv::sbf::Raw::default();
@@ -537,14 +630,32 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
     let types = finish_type_scan(type_scan);
     harvest_geph_channels(&raw.nav_geph, &mut raw.glo_fcn);
     raw.rtcm.glo_fcn[..27].copy_from_slice(&raw.glo_fcn);
-    let station = station_from_raw(&raw);
+    let mut station = station_from_raw(&raw);
     reset_eph_store(&mut raw.nav_eph, &mut raw.nav_geph);
     reset_eph_store(&mut raw.rtcm.nav_eph, &mut raw.rtcm.nav_geph);
     let mut epochs = Vec::new();
     let mut nav = Vec::new();
+    let mut auto_pos = None;
     for &byte in data {
         match mrtk_rcv::input_raw(&mut raw, fmt, byte) {
-            1 => epochs.push(raw.obs.clone()),
+            1 => {
+                epochs.push(raw.obs.clone());
+                if auto_pos.is_none()
+                    && !valid_norm3(station.approx_pos)
+                    && scan_type_time_accept(raw.obs.data[0].time, ts, te)
+                {
+                    let nav_store = nav_from_ephemeris_store(
+                        &raw.nav_eph,
+                        &raw.nav_geph,
+                        raw.ion_gps,
+                        raw.ion_gal,
+                        raw.ion_qzs,
+                        raw.ion_cmp,
+                        raw.ion_irn,
+                    );
+                    auto_pos = auto_approx_position(&raw.obs, &nav_store);
+                }
+            }
             2 => {
                 let sat = raw.ephsat;
                 if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
@@ -560,6 +671,9 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
             }
             _ => {}
         }
+    }
+    if let Some(pos) = auto_pos {
+        station.approx_pos = pos;
     }
     Scan {
         epochs,
@@ -687,6 +801,8 @@ fn sat_id(sat: i32) -> Option<(NavSys, i32, String)> {
     let (sys, mut prn) = satno2sysprn(sat)?;
     if sys == NavSys::Qzs {
         prn -= 192;
+    } else if sys == NavSys::Sbs {
+        prn -= 100;
     }
     let letter = sys_letter(sys);
     if letter == ' ' {
@@ -755,6 +871,7 @@ fn format_name(format: Format) -> &'static str {
         Format::Rtcm3 => "RTCM 3",
         Format::Ubx => "u-blox UBX",
         Format::Qgc => "Quectel QGC",
+        Format::Sbf => "Septentrio SBF",
     }
 }
 
