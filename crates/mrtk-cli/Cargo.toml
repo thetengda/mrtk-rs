@@ -13,8 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 mrtk-core = { path = "../mrtk-core" }
+mrtk-nav = { path = "../mrtk-nav" }
 mrtk-opt = { path = "../mrtk-opt" }
 mrtk-post = { path = "../mrtk-post" }
+mrtk-rcv = { path = "../mrtk-rcv" }
 
 [dev-dependencies]
 flate2 = "1"

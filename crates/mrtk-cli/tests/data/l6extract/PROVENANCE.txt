@@ -1,0 +1,21 @@
+source: upstream MRTKLIB develop@b9bf8206bff38c7cc52441dac62c72f8b3357a35 diagnostic build /tmp/mrtklib-b9bf-clean-build/mrtk (diagnostics env-gated; extraction behavior unchanged)
+command shape: mrtk l6extract -in <input> -o out
+generated: 2026-12-27 on this Ubuntu x86_64 Devin VM
+members:
+- upstream_l6_outputs.tar.gz sha256=4b2018c3f7b178432595651e35434b86bc47aaaec1ccd7e2e9245610976e696c
+  per-PRN L6 oracle outputs for committed small SBF/UBX/DGS/QGC fixtures:
+  l6route_g5.sbf sha256=65615774729da1d21d58a9bfa6c8beb54a00f1f5e773a9fa8c1f4a847611f269
+  l6route_mcla.sbf sha256=bef99da1e0798ad2a875309df06df8f835bd775190d5e72d572864432d6032b3
+  l6route_d9c.ubx sha256=516f4020aed64d02543c030f93a115e3d862233de54b3bf04b50336e5142d8a0
+  l6route_ma10p.dgs sha256=8b36d5717d292dbaaaebe1436e5759f307f2516883234cf243adbc1552896c7f
+  qgc_l6_example.qgc sha256=5704e256695dc4ebd6347af30550661b2d7317166becddc1285aaaa228113b4d
+- upstream_G5P3296u_has.has.gz sha256=b59d64538dd69b23a1e7ff8891df37ea5976e9859f6b562d8feb13faee335a39
+  gzip -n of the .has output from rtksvr_has/G5P3296u_has.sbf (13838 records)
+  input sha256=78713e2e99d132cf7a50a1534e187fc411d16ea52361eb5e73cb04438b75523c
+- upstream_G5P3162a_15m.has.gz sha256=116875d99187c7e049a132b02d33e3a3a2a99725064e99a51a3f350a2a21de3c
+  gzip -n of the .has output from pinned external has-v2 member G5P3162a_15m.sbf (4834 records)
+  input sha256=fffbc772c377a7a8c6398acc1c4cf8a7f640f3044e62ff093824a14f31a67929
+  asset sha256=da75f5e8ab2cafe3c150d498b8dfa5a901fe32bebe5bfbc96e9cc3a0f2bf581b (has-v2.tar.gz)
+- upstream_G5P3296u.b2b.gz sha256=d66d4601d0bac2dd02a8521de403195fc2c07280ecceb30405b7601435bd8865
+  gzip -n of the .b2b output from rtksvr_b2b/G5P3296u.sbf (13996 records)
+  input sha256=ee5e7ecc7363a0c00f712c9221c580906aaf52c395741ae79cc3eab2b21b4f4f

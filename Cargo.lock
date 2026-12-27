@@ -112,8 +112,10 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "mrtk-core",
+ "mrtk-nav",
  "mrtk-opt",
  "mrtk-post",
+ "mrtk-rcv",
 ]
 
 [[package]]
