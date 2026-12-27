@@ -952,9 +952,15 @@ fn update_type_scan(systems: &mut TypeScan, epoch: &Obs, navsys: u32) {
             if code == 0 {
                 continue;
             }
+            // fidelity: scan_file caps the per-system distinct-code list at
+            // 32 entries; codes beyond the cap are never inserted and their
+            // measurement masks never accumulate.
             let pos = match entry.iter().position(|(existing, _)| *existing == code) {
                 Some(pos) => pos,
                 None => {
+                    if entry.len() >= 32 {
+                        continue;
+                    }
                     entry.push((code, 0));
                     entry.len() - 1
                 }

@@ -9371,3 +9371,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   blank field. Both UBX and GMSD7 `-v 2.12` lanes now byte-equal (artifacts
   upstream_rnx212_*.gz). reppath-fatal errors in separate-system nav paths
   now propagate as fatal like upstream.
+
+## 2026-12-27 convert scan 32-type cap
+
+- scan_file caps the per-system distinct-code list at 32 entries; codes
+  beyond the cap are never inserted and their measurement masks never
+  accumulate. Ported faithfully into update_type_scan. No dedicated oracle:
+  reaching >32 distinct codes in one system requires synthetic RINEX3 input
+  that upstream's own reader does not surface (probe with a 33-type
+  synthetic header produced zero output types upstream), so the cap is
+  source-level replication of an edge case unreachable through normal data.
