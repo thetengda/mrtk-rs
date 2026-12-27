@@ -1,10 +1,14 @@
 //! fidelity: mrtk_rtcm2.c + the input_rtcm2 frame machine of mrtk_rtcm.c —
 //! RTCM ver.2: 6-of-8 encoded bytes, 30-bit parity words, preamble 0x66
 
-use crate::msm::{code2freq_idx_plan, CODE_L1C, CODE_L1P, CODE_L2C, CODE_L2P, SYS_GLO, SYS_GPS};
+use crate::ephdec::{adjgpsweek, P2_19, P2_29, P2_31, P2_33, P2_43, P2_5, P2_55, SC2RAD};
+use crate::msm::{
+    code2freq_idx_plan, satno_of, CODE_L1C, CODE_L1P, CODE_L2C, CODE_L2P, SYS_GLO, SYS_GPS,
+};
 use crate::rtcm::Rtcm;
 use mrtk_core::bits::{decode_word, getbits, getbitu};
 use mrtk_core::time::{timeget, Gtime};
+use mrtk_nav::eph::Eph;
 
 pub const RTCM2PREAMB: u8 = 0x66;
 
@@ -116,6 +120,90 @@ fn decode_type22(rtcm: &mut Rtcm) -> i32 {
     }
     rtcm.sta_deltype = 1;
     5
+}
+
+/// fidelity: decode_type17 — GPS ephemeris. Upstream leaves `cus` and
+/// `toes` unscaled in this legacy message; those quirks are intentional.
+fn decode_type17(rtcm: &mut Rtcm) -> i32 {
+    let mut eph = Eph::default();
+    let mut i = 48usize;
+    if i + 480 > rtcm.len * 8 {
+        return -1;
+    }
+    let week = getbitu(&rtcm.buff, i, 10) as i32;
+    i += 10;
+    eph.idot = getbits(&rtcm.buff, i, 14) as f64 * P2_43 * SC2RAD;
+    i += 14;
+    eph.iode = getbitu(&rtcm.buff, i, 8) as i32;
+    i += 8;
+    let toc = getbitu(&rtcm.buff, i, 16) as f64 * 16.0;
+    i += 16;
+    eph.f1 = getbits(&rtcm.buff, i, 16) as f64 * P2_43;
+    i += 16;
+    eph.f2 = getbits(&rtcm.buff, i, 8) as f64 * P2_55;
+    i += 8;
+    eph.crs = getbits(&rtcm.buff, i, 16) as f64 * P2_5;
+    i += 16;
+    eph.deln = getbits(&rtcm.buff, i, 16) as f64 * P2_43 * SC2RAD;
+    i += 16;
+    eph.cuc = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.e = getbitu(&rtcm.buff, i, 32) as f64 * P2_33;
+    i += 32;
+    eph.cus = getbits(&rtcm.buff, i, 16) as f64;
+    i += 16;
+    let sqrt_a = getbitu(&rtcm.buff, i, 32) as f64 * P2_19;
+    i += 32;
+    eph.toes = getbitu(&rtcm.buff, i, 16) as f64;
+    i += 16;
+    eph.omg0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cic = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.i0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.cis = getbits(&rtcm.buff, i, 16) as f64 * P2_29;
+    i += 16;
+    eph.omg = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.crc = getbits(&rtcm.buff, i, 16) as f64 * P2_5;
+    i += 16;
+    eph.omgd = getbits(&rtcm.buff, i, 24) as f64 * P2_43 * SC2RAD;
+    i += 24;
+    eph.m0 = getbits(&rtcm.buff, i, 32) as f64 * P2_31 * SC2RAD;
+    i += 32;
+    eph.iodc = getbitu(&rtcm.buff, i, 10) as i32;
+    i += 10;
+    eph.f0 = getbits(&rtcm.buff, i, 22) as f64 * P2_31;
+    i += 22;
+    let mut prn = getbitu(&rtcm.buff, i, 5) as i32;
+    i += 5 + 3;
+    eph.tgd[0] = getbits(&rtcm.buff, i, 8) as f64 * P2_31;
+    i += 8;
+    eph.code = getbitu(&rtcm.buff, i, 2) as i32;
+    i += 2;
+    eph.sva = getbitu(&rtcm.buff, i, 4) as i32;
+    i += 4;
+    eph.svh = getbitu(&rtcm.buff, i, 6) as i32;
+    i += 6;
+    eph.flag = getbitu(&rtcm.buff, i, 1) as i32;
+    if prn == 0 {
+        prn = 32;
+    }
+    let sat = satno_of(SYS_GPS, prn);
+    if sat == 0 {
+        return -1;
+    }
+    eph.sat = sat;
+    eph.week = adjgpsweek(week, timeget());
+    eph.toe = Gtime::gpst(eph.week, eph.toes);
+    eph.toc = Gtime::gpst(eph.week, toc);
+    eph.ttr = rtcm.time;
+    eph.a = sqrt_a * sqrt_a;
+    rtcm.nav_eph[(sat - 1) as usize] = eph;
+    rtcm.ephset = 0;
+    rtcm.ephsat = sat;
+    2
 }
 
 /// fidelity: decode_type18 — rtk uncorrected carrier-phase
@@ -301,6 +389,7 @@ pub fn decode_rtcm2(rtcm: &mut Rtcm) -> i32 {
     let ret = match type_ {
         3 => decode_type3(rtcm),
         14 => decode_type14(rtcm),
+        17 => decode_type17(rtcm),
         18 => decode_type18(rtcm),
         19 => decode_type19(rtcm),
         22 => decode_type22(rtcm),
