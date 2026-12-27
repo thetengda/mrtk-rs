@@ -2252,6 +2252,7 @@ fn main() {
             // misc-floatcnt upstream; realtime TOML passes its parsed value
             // separately in mrtk-rtksvr.
             floatcnt: 0,
+            maxobsloss_s: 0.0,
             reassemble: if std::env::var("NO_SNDPASS").is_ok() {
                 None
             } else {
@@ -2358,6 +2359,7 @@ fn main() {
                         minamb: inp.minamb,
                         corrmat_t: inp.corrmat_t,
                         floatcnt: inp.floatcnt,
+                        maxobsloss_s: inp.maxobsloss_s,
                         reassemble: None,
                     };
                     ppp_rtk_epoch(&mut eng, &inp2);

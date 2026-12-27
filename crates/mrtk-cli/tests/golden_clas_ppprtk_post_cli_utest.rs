@@ -1,10 +1,13 @@
 //! upstream `claslib_ppp_rtk_2ch` post-processing oracle.
 //!
 //! The fixture is a self-contained first-minute reduction of the upstream
-//! 2025/157 dual-channel CLAS lane. Every file is below the repository 1 MiB
-//! test-data limit; the receiver ANTEX block keeps only the frequencies used
-//! by the configured signals, and both the fixture oracle and this test use
-//! that same reduced resource set.
+//! 2025/157 dual-channel CLAS lane at b9bf8206. The BINEX input is cut at a
+//! whole-frame boundary, each L6 file keeps its first 100 fixed-size frames,
+//! and the ERP file keeps the terminal row needed by upstream's beyond-table
+//! rate extrapolation for this date. The receiver ANTEX block keeps only the
+//! frequencies used by the configured signals; both the fixture oracle and
+//! this test use that same reduced resource set. Every file is below the
+//! repository 1 MiB test-data limit, and the complete fixture is below 1 MiB.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,7 +39,7 @@ fn parse_gga(path: &Path) -> BTreeMap<String, Gga> {
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let line = line.split('*').next().unwrap_or("");
         let f: Vec<&str> = line.split(',').collect();
-        if f.len() < 14 || (f[0] != "$GNGGA" && f[0] != "$GPGGA") {
+        if f.len() < 15 || (f[0] != "$GNGGA" && f[0] != "$GPGGA") {
             continue;
         }
         let q: i32 = f[6].parse().unwrap_or(0);
@@ -51,7 +54,7 @@ fn parse_gga(path: &Path) -> BTreeMap<String, Gga> {
                 h: f[9].parse().unwrap(),
                 q,
                 ns: f[7].parse().unwrap(),
-                refid: f[13].to_string(),
+                refid: f[14].to_string(),
             },
         );
     }
@@ -177,4 +180,157 @@ fn post_clas_ppprtk_2ch_first_epochs_match_upstream() {
 #[ignore = "13 s in a debug build; the 11-epoch default lane covers the same integration surface"]
 fn post_clas_ppprtk_2ch_first_minute_matches_upstream() {
     run_case("20:01:00", "ref_2ch_first61.nmea", 0.010, 0.040);
+}
+
+struct CompareMetrics {
+    missing: usize,
+    rms3d: f64,
+    ref_fix_rate: f64,
+    test_fix_rate: f64,
+}
+
+fn compare_nmea_metrics(
+    reference: &BTreeMap<String, Gga>,
+    test: &BTreeMap<String, Gga>,
+) -> CompareMetrics {
+    let mut missing = 0usize;
+    let mut sum2 = 0.0;
+    let mut common = 0usize;
+    let mut ref_fix = 0usize;
+    let mut test_fix = 0usize;
+    for (key, r) in reference {
+        if r.q == 1 || r.q == 4 {
+            ref_fix += 1;
+        }
+        let Some(t) = test.get(key) else {
+            missing += 1;
+            continue;
+        };
+        if t.q == 1 || t.q == 4 {
+            test_fix += 1;
+        }
+        let rx = blh2xyz(r.lat, r.lon, r.h);
+        let tx = blh2xyz(t.lat, t.lon, t.h);
+        let enu = xyz2enu([tx[0] - rx[0], tx[1] - rx[1], tx[2] - rx[2]], r.lat, r.lon);
+        sum2 += enu[0] * enu[0] + enu[1] * enu[1] + enu[2] * enu[2];
+        common += 1;
+    }
+    assert!(common > 0, "no common NMEA epochs");
+    CompareMetrics {
+        missing,
+        rms3d: (sum2 / common as f64).sqrt(),
+        ref_fix_rate: ref_fix as f64 / reference.len() as f64 * 100.0,
+        test_fix_rate: test_fix as f64 / reference.len() as f64 * 100.0,
+    }
+}
+
+fn run_post(conf: &Path, out: &Path, inputs: &[PathBuf]) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mrtk"));
+    cmd.arg("post")
+        .arg("-k")
+        .arg(conf)
+        .arg("-ts")
+        .arg("2025/06/06")
+        .arg("20:00:00")
+        .arg("-te")
+        .arg("2025/06/06")
+        .arg("20:59:59")
+        .arg("-ti")
+        .arg("1")
+        .arg("-l6msg")
+        .arg("1")
+        .arg("-o")
+        .arg(out);
+    for input in inputs {
+        cmd.arg(input);
+    }
+    let r = cmd.output().unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+}
+
+fn external_claslib_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("MRTK_CLASLIB_DIR") {
+        return PathBuf::from(dir);
+    }
+    Path::new(&std::env::var("HOME").unwrap()).join(".cache/mrtk-rs-data/claslib")
+}
+
+#[test]
+#[ignore = "full-hour external-data lane; run in release with MRTK_CLASLIB_DIR or ~/.cache/mrtk-rs-data/claslib"]
+fn post_clas_ppprtk_l6mrg_1file_matches_upstream() {
+    let data = external_claslib_dir();
+    for name in [
+        "0627157U.bnx",
+        "0627157U.nav",
+        "2025157U_ch1.l6",
+        "2025157U_ch2.l6",
+        "ref_L6_2CH.nmea",
+        "clas_grid.def",
+        "clas_grid.blq",
+        "igu00p01.erp",
+        "igs14_L5copy.atx",
+        "isb.tbl",
+        "l2csft.tbl",
+    ] {
+        assert!(data.join(name).is_file(), "missing external input {name}");
+    }
+    let dir = std::env::temp_dir().join(format!("mrtk_claspost_full_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let template = std::fs::read_to_string(fixture_dir().join("rnx2rtkp.toml.template")).unwrap();
+    let conf_text = template
+        .replace("@D@", data.to_string_lossy().as_ref())
+        .replace("igs14_mini.atx", "igs14_L5copy.atx");
+    let conf = dir.join("rnx2rtkp.toml");
+    std::fs::write(&conf, conf_text).unwrap();
+
+    let out1 = dir.join("l6mrg_1file.nmea");
+    run_post(
+        &conf,
+        &out1,
+        &[
+            data.join("0627157U.bnx"),
+            data.join("0627157U.nav"),
+            data.join("2025157U_ch1.l6"),
+        ],
+    );
+    let out2 = dir.join("merge2ch.nmea");
+    run_post(
+        &conf,
+        &out2,
+        &[
+            data.join("0627157U.bnx"),
+            data.join("0627157U.nav"),
+            data.join("2025157U_ch1.l6"),
+            data.join("2025157U_ch2.l6"),
+        ],
+    );
+
+    let reference = parse_gga(&data.join("ref_L6_2CH.nmea"));
+    let one = parse_gga(&out1);
+    let metrics = compare_nmea_metrics(&reference, &one);
+    assert_eq!(metrics.missing, 0, "l6mrg_1file missing epochs");
+    assert!(
+        metrics.rms3d < 0.10,
+        "l6mrg_1file 3D RMS {:.6}m exceeds upstream official gate",
+        metrics.rms3d
+    );
+    assert!(
+        metrics.test_fix_rate - metrics.ref_fix_rate >= -5.0,
+        "l6mrg_1file fix rate degraded: ref {:.2}% test {:.2}%",
+        metrics.ref_fix_rate,
+        metrics.test_fix_rate
+    );
+
+    let merged = parse_gga(&out2);
+    let diff = compare_nmea_metrics(&one, &merged);
+    assert_eq!(diff.missing, 0, "merge output missing epochs");
+    assert!(
+        diff.rms3d >= 0.002,
+        "merge sensitivity too small: {:.6}m",
+        diff.rms3d
+    );
 }

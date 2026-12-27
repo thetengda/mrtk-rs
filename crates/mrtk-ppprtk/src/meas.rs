@@ -254,6 +254,9 @@ pub struct MeasAssembler {
     /// adaptation: upstream passes opt through zdres; the stateful assembler
     /// owns this run-static configuration beside its correction continuity.
     pub snrmask: mrtk_core::misc::SnrMask,
+    /// receiver-dependent L2C quarter-cycle shift in cycles. This is the
+    /// run-static result of upstream phasshft=table plus nav->sfts lookup.
+    pub l2c_shift_cycles: f64,
     last_facility: [i32; 2],
     pbias_suppress: [bool; 2],
 }
@@ -274,6 +277,7 @@ impl Default for MeasAssembler {
             sis: std::array::from_fn(|_| std::array::from_fn(|_| SisState::default())),
             pbias_cont: std::array::from_fn(|_| Arc::new(Mutex::new(PbiasCont::default()))),
             snrmask: mrtk_core::misc::SnrMask::default(),
+            l2c_shift_cycles: 0.0,
             last_facility: [-1; 2],
             pbias_suppress: [false; 2],
         }
@@ -284,6 +288,16 @@ fn doy(time: Gtime) -> f64 {
     let ep = time2epoch(time);
     let jan1 = epoch2time(&[ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]);
     (time.sec - jan1.sec) as f64 / 86400.0 + 1.0
+}
+
+fn apply_l2c_shift(l3: &mut [f64; NF], codes: &[i32; NF], shift_cycles: f64) {
+    if NF > 1
+        && codes[1] >= 0
+        && codes[1] <= u8::MAX as i32
+        && mrtk_clas::isb::is_l2c(codes[1] as u8)
+    {
+        l3[1] += shift_cycles;
+    }
 }
 
 pub(crate) fn pairmask_from_slots(
@@ -989,6 +1003,7 @@ impl MeasAssembler {
                     p3[f] -= isb_bias(isb, sys_enum, fr, 'P');
                 }
             }
+            apply_l2c_shift(&mut l3, &codes_full, self.l2c_shift_cycles);
             let stec_data_time = series
                 .get(index[0])
                 .and_then(|s| s.data.iter().find(|d| d.sat == sat))
@@ -1401,7 +1416,8 @@ impl MeasAssembler {
 #[cfg(test)]
 mod tests {
     use super::{
-        pbias_slip_repair, tideopt_mask, CompReasmInput, MeasAssembler, PbiasCont, ReasmSat, NF,
+        apply_l2c_shift, pbias_slip_repair, tideopt_mask, CompReasmInput, MeasAssembler, PbiasCont,
+        ReasmSat, NF,
     };
 
     #[test]
@@ -2282,5 +2298,16 @@ mod tests {
         assert_eq!(tideopt_mask(3), 5, "solid+clas-grid otl+pole");
         assert_eq!(tideopt_mask(-1), 1, "upstream else arm is solid only");
         assert_eq!(tideopt_mask(4), 1, "upstream else arm is solid only");
+    }
+    #[test]
+    fn l2c_shift_applies_only_to_l2c_codes() {
+        let mut l3 = [10.0, 20.0, 30.0];
+        let mut codes = [0; NF];
+        codes[1] = mrtk_io::sigplan::obs2code("2X") as i32;
+        apply_l2c_shift(&mut l3, &codes, -0.25);
+        assert_eq!(l3[1], 19.75);
+        codes[1] = mrtk_io::sigplan::obs2code("2W") as i32;
+        apply_l2c_shift(&mut l3, &codes, -0.25);
+        assert_eq!(l3[1], 19.75);
     }
 }

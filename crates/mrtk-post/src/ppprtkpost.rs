@@ -487,6 +487,7 @@ fn load_resources(
     Option<mrtk_clas::griddef::GridPos>,
     Vec<mrtk_clas::oload::ClasOload>,
     Option<mrtk_clas::isb::IsbTable>,
+    Option<mrtk_clas::isb::L2cShiftTable>,
 ) {
     let grid = std::fs::read_to_string(&fopt.grid)
         .ok()
@@ -506,7 +507,14 @@ fn load_resources(
     } else {
         None
     };
-    (grid, oloads, isb)
+    let l2c = if pop.phasshft == 1 && !fopt.phacyc.is_empty() {
+        std::fs::read_to_string(&fopt.phacyc)
+            .ok()
+            .and_then(|text| mrtk_clas::isb::L2cShiftTable::parse(&text).ok())
+    } else {
+        None
+    };
+    (grid, oloads, isb, l2c)
 }
 
 /// Run the persistent post PPP-RTK filter over rover epochs. This is the first
@@ -527,10 +535,10 @@ pub fn procpos_ppprtk(
     };
     use std::collections::BTreeMap;
 
-    let Some(grid_pos) = load_resources(fopt, pop).0 else {
+    let (grid, oloads, isb, l2c) = load_resources(fopt, pop);
+    let Some(grid_pos) = grid else {
         return Vec::new();
     };
-    let (_, oloads, isb) = load_resources(fopt, pop);
     let mut runtime = PostClasRuntime::new(inputs.clas_plan.clone(), grid_pos);
     let mut engine = PppRtkEngine::new_dyn(
         pop.nf.max(1) as usize,
@@ -548,6 +556,11 @@ pub fn procpos_ppprtk(
     meas_asm.snrmask = mrtk_core::misc::SnrMask {
         ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
         mask: pop.snrmask.mask,
+    };
+    meas_asm.l2c_shift_cycles = if pop.phasshft == 1 {
+        l2c.as_ref().map(|t| t.bias(&pop.rectype[0])).unwrap_or(0.0)
+    } else {
+        0.0
     };
     let empty_erp = mrtk_io::erp::Erp::default();
     let erp = inputs.erp.as_ref().unwrap_or(&empty_erp);
@@ -707,6 +720,7 @@ pub fn procpos_ppprtk(
             minamb: pop.minamb.max(1) as usize,
             corrmat_t: 0.0,
             floatcnt: pop.floatcnt,
+            maxobsloss_s: pop.maxobsloss_s,
             reassemble: None,
         };
 

@@ -907,6 +907,14 @@ impl RtkSvr {
             ],
             mask: self.prcopt.snrmask.mask,
         };
+        self.meas_asm.l2c_shift_cycles = if self.prcopt.phasshft == 1 {
+            self.l2c
+                .as_ref()
+                .map(|table| table.bias(&self.prcopt.rectype[0]))
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
         let (raw_bias_obs, raw_slip_obs, raw_ud_sats) =
             mrtk_ppprtk::meas::MeasAssembler::udstate_obs(&meas_obs, &self.prcopt.sigplan);
         let elmin = self.prcopt.elmin;
@@ -1066,6 +1074,7 @@ impl RtkSvr {
             // lookahead-emulation gate.
             corrmat_t: 0.0,
             floatcnt: self.prcopt.floatcnt,
+            maxobsloss_s: self.prcopt.maxobsloss_s,
             reassemble: None,
         };
 

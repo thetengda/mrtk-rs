@@ -471,6 +471,15 @@ impl crate::svr::RtkSvr {
                     Err(_) => eprintln!("isb file open error {}", config.sys.filopt.isb),
                 }
             }
+            if config.sys.prcopt.phasshft == 1 && !config.sys.filopt.phacyc.is_empty() {
+                match std::fs::read_to_string(&config.sys.filopt.phacyc) {
+                    Ok(text) => match mrtk_clas::isb::L2cShiftTable::parse(&text) {
+                        Ok(table) => w.l2c = Some(table),
+                        Err(_) => eprintln!("l2c file format error {}", config.sys.filopt.phacyc),
+                    },
+                    Err(_) => eprintln!("l2c file open error {}", config.sys.filopt.phacyc),
+                }
+            }
         }
         Ok(())
     }

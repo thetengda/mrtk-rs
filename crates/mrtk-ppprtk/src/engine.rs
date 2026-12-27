@@ -252,6 +252,9 @@ pub struct EpochInput<'a> {
     /// upstream misc-floatcnt: maximum consecutive FLOAT epochs before the
     /// filter state vector is reset at the start of the next epoch (0=off)
     pub floatcnt: i32,
+    /// upstream misc-maxobsloss in seconds; zero selects the upstream 300 s
+    /// default rather than disabling the observation-gap reset.
+    pub maxobsloss_s: f64,
     /// upstream SND-pass reassembly: rebuild measurement residuals with the
     /// post-update receiver position (fidelity: zdres recompute on xp). The
     /// callback captures the harness correction context; geometric terms
@@ -685,6 +688,19 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
         inp.time_gps_s - eng.prev_time
     };
     eng.tt = tt;
+    // fidelity: ppp_rtk_pos resets every state when the observation gap exceeds
+    // misc-maxobsloss (or the upstream 300 s default when the option is zero).
+    // Covariance is intentionally left alone here, matching the other mass
+    // resets: the x==0 initialization paths rebuild it.
+    let maxobsloss = if inp.maxobsloss_s > 0.0 {
+        inp.maxobsloss_s
+    } else {
+        300.0
+    };
+    if tt > maxobsloss {
+        eng.x.fill(0.0);
+        eng.tupd_gps_s = 0.0;
+    }
     // fidelity: upstream resilience watchdog — a persistent FLOAT filter is
     // reset before udstate. Only x is zeroed; covariance is rebuilt through
     // the x==0 initialization paths. tupd is cleared so the correction-gap
@@ -2351,6 +2367,121 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
+    fn empty_epoch_input<'a>(
+        time: f64,
+        varerr: &'a dyn Fn(i32, f64, i32, i32) -> f64,
+    ) -> EpochInput<'a> {
+        EpochInput {
+            adaptive_iono: false,
+            forgetion: 0.0,
+            afgainion: 0.0,
+            elmaskhold: 0.0,
+            varholdamb: 0.0,
+            partial_ar: false,
+            dynamics: true,
+            time_gps_s: time,
+            sol_rr: [0.0; 6],
+            obs: vec![DdresObs {
+                sat: 1,
+                sys: 1,
+                y: vec![0.19, 1000.0],
+                e: [0.0, 0.0, 1.0],
+                azel: [0.0, 1.0],
+                lam: vec![0.19],
+                lock: vec![0],
+                slip: vec![0],
+                pbias_slip: vec![0.0],
+                corr_clock_age: 0.0,
+                code: Vec::new(),
+            }],
+            bias_obs: vec![vec![(1, 1.0, 1000.0, 0.19)]],
+            slip_obs: vec![],
+            tropmapf_base: vec![0.0],
+            posopt: [0; 13],
+            ddopt: DdresOpt {
+                nf: 1,
+                iono_est: false,
+                trop_est: false,
+                trop_estg: false,
+                glomodear: 1,
+                qzsmodear: 1,
+                lam_carr0: 0.19,
+                elmaskar: 0.0,
+            },
+            varerr,
+            udion_params: UdionParams {
+                std1: 0.0,
+                prn1: 0.0,
+                prnionomax: 0.0,
+                adaptive: false,
+                maxout: 5,
+            },
+            udbias_params: UdbiasParams {
+                maxout: 5,
+                minlock: 0,
+                prn0: 0.0,
+                std0: 1.0,
+                modear_inst: false,
+                ionoopt_iflc: false,
+            },
+            std2_trop: 0.0,
+            prn2_trop: 0.0,
+            trop_estg: false,
+            stats_tconstiono: 0.0,
+            thresslip: 0.05,
+            elmaskar: 0.0,
+            glomodear: 1,
+            qzsmodear: 1,
+            thresar: 3.0,
+            alphaar: 4,
+            thres_fix: 5.0,
+            posvar_ar_gate: 0.0,
+            maxinno: 1e9,
+            maxinno_ext: [1e9; 5],
+            minamb: 6,
+            corrmat_t: 0.0,
+            floatcnt: 0,
+            maxobsloss_s: 0.0,
+            reassemble: None,
+        }
+    }
+
+    #[test]
+    fn observation_gap_over_maxobsloss_resets_state_before_time_update() {
+        let varerr = |_sys: i32, _el: f64, _ty: i32, _f: i32| 1.0;
+        let mut inp = empty_epoch_input(401.0, &varerr);
+        inp.maxobsloss_s = 90.0;
+        inp.sol_rr = [100.0, 200.0, 300.0, 0.0, 0.0, 0.0];
+        let mut eng = PppRtkEngine::new_dyn(1, true, false, 0);
+        eng.prev_time = 100.0;
+        eng.tupd_gps_s = 100.0;
+        eng.x[0] = 1.0;
+        ppp_rtk_time_update(&mut eng, &inp);
+        assert_eq!(
+            &eng.x[..3],
+            &[100.0, 200.0, 300.0],
+            "upstream clears x on maxobsloss, then udpos immediately reseeds position"
+        );
+        assert_eq!(eng.tupd_gps_s, 0.0);
+    }
+
+    #[test]
+    fn maxobsloss_boundary_uses_upstream_strictly_greater_and_default() {
+        let varerr = |_sys: i32, _el: f64, _ty: i32, _f: i32| 1.0;
+        for (end, expect_reset) in [(400.0, false), (401.0, true)] {
+            let inp = empty_epoch_input(end, &varerr);
+            let mut eng = PppRtkEngine::new_dyn(1, true, false, 0);
+            eng.prev_time = 100.0;
+            eng.tupd_gps_s = 100.0;
+            ppp_rtk_time_update(&mut eng, &inp);
+            assert_eq!(
+                eng.tupd_gps_s == 0.0,
+                expect_reset,
+                "default 300 s maxobsloss boundary at {end}"
+            );
+        }
+    }
+
     #[test]
     fn pbias_retry_redetection_consumes_used_entries_and_accumulates_unused() {
         let mk = |slipcorr: f64| DdresObs {
@@ -2467,6 +2598,7 @@ mod tests {
             minamb: 6,
             corrmat_t: 0.0,
             floatcnt: 0,
+            maxobsloss_s: 0.0,
             reassemble: None,
         };
         let mut eng = PppRtkEngine::new_dyn(nf, true, false, 0);
@@ -2598,6 +2730,7 @@ mod tests {
             minamb: 6,
             corrmat_t: 0.0,
             floatcnt: 0,
+            maxobsloss_s: 0.0,
             reassemble: Some(&reasm),
         };
         let mut eng = PppRtkEngine::new(nf, false, 0);
@@ -2726,6 +2859,7 @@ mod tests {
                     minamb: 7,
                     corrmat_t: 0.0,
                     floatcnt: 0,
+                    maxobsloss_s: 0.0,
                     reassemble: None,
                 };
                 let merge = MergeEpochInput {
