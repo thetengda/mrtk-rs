@@ -149,6 +149,8 @@ pub struct RtkSvr {
     /// consumed at the next rover epoch before udstate, not in the epoch that
     /// detects the facility change.
     pub clas_filreset: bool,
+    /// upstream rtk.treset for the PPP-RTK regularly reset interval
+    pub treset: mrtk_core::time::Gtime,
     /// CLAS channel decode state. Upstream allocates clas_ctx only for
     /// PPP-RTK/L6 configurations; Rust keeps the same lazy Option rather than
     /// making every server carry the large atmospheric/bank state
@@ -272,6 +274,7 @@ impl RtkSvr {
             clas_facility: [0; 2],
             clas_lastfac: [-1; 2],
             clas_filreset: false,
+            treset: Gtime::default(),
             clas: None,
             clas_router: mrtk_clas::route::ClasRouter::new(),
             mdciono: None,

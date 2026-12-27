@@ -12,7 +12,7 @@
 - 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
 - ⚪：未系统审计。
 
-`cargo test --workspace` 的 855/0/46 ignored**不是** upstream matrix 通过率。46 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
+`cargo test --workspace` 的 856/0/47 ignored**不是** upstream matrix 通过率。47 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
 
 部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
 
@@ -21,7 +21,7 @@
 | upstream 类别 | 数量 | 当前状态 | 摘要 |
 |---|---:|---|---|
 | `utest_*` | 114 | 🟡 | 许多名称有 grouped/partial lane，但尚未做逐 `utestN`/逐断言一对一审计。`rcvcmd_events` 仅 base/reader-exclusion 切片；errbuf/holds/collector/edge cases 未对齐。`t_time` upstream utest1-11 assertions已闭合；`t_matrix` upstream numerical utest2-5/7-9 assertions已闭合（utest1/6为C allocation/copy plumbing）；core smoother primitive已有upstream oracle但post backward driver未接；`utest_gzip_zlib` upstream assertions已闭合（literal `.gz/.GZ` dispatch、plain/corrupt `.gz` rejection、extensionless gzip-magic non-decompression、vacuous body comparator与working-file preservation）；`t_misc` reppath/reppaths/bit get-set与expath 1024-byte output omission assertions已闭合（`utest1`其余expath调用为upstream print-only；core CRC/decode_word primitives另有upstream oracle，RTCM2已切到core word/bit primitives）；`t_freqidx`全部ordering/preservation/GLONASS no-G3与E5a+b roundtrip assertions已闭合；`t_ionex` interpolation/error-path/wildcard/DCB dense oracle已闭合；`seleph` system-specific MAXDTOE（GAL/BDS长窗口、GPS/QZS/IRN +1s）与broadcast `eph_for`→full `seleph`/Galileo I-F NAV selection已按upstream regression闭合。 |
-| `claslib_ppp_rtk*` | 44 | 🟡 | 主干与多变体已有证据：base、30s、alpha、qzs_ar_off、regularly、snrmask、st12、022Q/157U 有 PASS 记录；sf、f9p 垂直、l1cl5 稳态、bnx 双链互差、2023/ma10p仍未闭合；post 2ch correction scheduling/retrieval与mode9 engine dispatch已闭合，full-hour `claslib_ppp_rtk_2ch` 达到upstream官方判据，其余post变体oracle未闭合。 |
+| `claslib_ppp_rtk*` | 44 | 🟡 | 主干与多变体已有证据：base、30s、alpha、qzs_ar_off、regularly（production post oracle）、snrmask、st12、022Q/157U 有 PASS 记录；sf、f9p 垂直、l1cl5 稳态、bnx 双链互差、2023/ma10p仍未闭合；post 2ch correction scheduling/retrieval与mode9 engine dispatch已闭合，full-hour `claslib_ppp_rtk_2ch` 达到upstream官方判据，其余post变体oracle未闭合。 |
 | `claslib_vrs_rtk*` | 38 | 🟡 | 消费侧 baseline 强：skip-90 RMS 0.048、fixed 3575/3580、fix delta -0.11% 的记录在案；但变体矩阵、完整生成侧和 upstream 全矩阵未闭合。 |
 | `claslib_ssr2obs/ssr2osr*` | 11 | 🔴 | 生成侧主体未移植；当前消费侧使用 upstream artifact，不能 self-generate/self-verify。 |
 | 其他 `claslib_*` setup/null-drop/misc | 8 | ⚪/🟡 | fixture/null-drop 局部有 lane；未逐项映射。 |
@@ -105,14 +105,14 @@ CLI/output surface：rnx2rtkp `-sys` 已按 upstream 只接受G/R/E/J/C/I、使�
 | 30s | ✅ | 116/120 fixed，gate ≥100。 |
 | alpha | ✅ | nb/thres 序列逐字 PASS 记录。 |
 | qzs_ar_off | ✅ | freq3=0 等四项逐字 PASS 记录。 |
-| regularly | ✅ | 5 resets，3570 recovered，upstream script 判据 PASS。 |
+| regularly | ✅ | production post full-hour oracle：5 resets、5 Single、3575 recovered；q counts/reset-position/ns/refid/age均与upstream一致。 |
 | snrmask | ✅ | upstream script 判据 PASS。 |
 | vrs baseline | ✅ | skip-90 RMS 0.048、fixed 3575/3580、fix delta -0.11%。 |
 | l1cl5 | 🟡 | skip-90 一致性 PASS，残余稳态/收敛瞬态未闭合。 |
 | sf | 🔴 | 17.8 m 垂直系统差，独立机理未定。 |
 | f9p | 🟡 | 水平 cm 级，垂直约 +25 cm 深水。 |
 | bnx | 🟡 | 端到端可跑，binex/rinex 双链互差未闭合。 |
-| 2ch / l6mrg_1file post | ✅ | 2ch full-hour官方/absolute gates PASS；l6mrg_1file official compare PASS且merge-diff sensitivity PASS，均非byte-equal；`maxobsloss`已按upstream strict `>`/default300s接线，`regularly`仍只有harness证据。 |
+| 2ch / l6mrg_1file post | ✅ | 2ch full-hour官方/absolute gates PASS；l6mrg_1file official compare PASS且merge-diff sensitivity PASS，均非byte-equal；`maxobsloss`已按upstream strict `>`/default300s接线，`regularly` production reset已有full-hour post oracle。 |
 | 2023 / ma10p | 🔴 | 数据/采集或 harness 未完成。 |
 
 ## 当前主要测试语义缺口

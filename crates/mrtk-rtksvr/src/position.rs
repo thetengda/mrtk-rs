@@ -896,6 +896,36 @@ impl RtkSvr {
         let single_stat = if sppok { SOLQ_SINGLE } else { SOLQ_NONE };
         let sol_time = self.sol.time;
         let t = obs.data[0].time.sec as f64 + obs.data[0].time.frac;
+        if let Some(engine) = self.ppprtk_engine.as_mut() {
+            engine.tt = if engine.prev_time == 0.0 {
+                0.0
+            } else {
+                t - engine.prev_time
+            };
+            mrtk_ppprtk::engine::apply_maxobsloss_reset(engine, self.prcopt.maxobsloss_s);
+        }
+        if self.treset.sec == 0 {
+            self.treset = obs.data[0].time;
+        }
+        if self.prcopt.regularly != 0
+            && obs.data[0].time.timediff(&self.treset).abs() >= self.prcopt.regularly as f64
+        {
+            if let Some(engine) = self.ppprtk_engine.as_mut() {
+                engine.x.fill(0.0);
+                engine.float_count = 0;
+                engine.tupd_gps_s = 0.0;
+                // rtkpos recomputes tt from sol.time on the next epoch even
+                // though this early return skipped udstate.
+                engine.prev_time = t;
+            }
+            self.clas_filreset = false;
+            self.treset = obs.data[0].time;
+            // upstream rtkpos drops the Single fallback when this epoch's SPP
+            // seed itself failed (including TDCP jump rejection).
+            self.sol.stat = if sppok { SOLQ_SINGLE } else { SOLQ_NONE };
+            self.sol.refid = 0;
+            return true;
+        }
         let meas_obs = self.rover_meas_obs(obs);
         /* fidelity: upstream passes opt->snrmask into clas_osr_zdres. The
         stateful assembler owns this run-static rover mask; only rover rows are

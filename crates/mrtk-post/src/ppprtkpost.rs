@@ -5,7 +5,7 @@
 //! assembly and the persistent filter are shared with the realtime lane.
 
 use crate::claspost::PostClasRuntime;
-use crate::postpos::{rtk_spp_obs, screent_input, Inputs};
+use crate::postpos::{post_spp_second_slot, screent_input, unpack_obscode, Inputs};
 use crate::sol::Sol;
 use mrtk_core::coord::ecef2pos;
 use mrtk_core::time::Gtime;
@@ -14,11 +14,40 @@ use mrtk_spp::spp::{pntpos_with_init_tdcp, SppOptions, SppPrevSolution, SppTdcpS
 
 const CLIGHT: f64 = 299_792_458.0;
 const SOLQ_NONE: i32 = 0;
-const SOLQ_SINGLE: i32 = 1;
+const SOLQ_SINGLE: i32 = 5;
 const IONOOPT_IFLC: i32 = 3;
 
 fn unix_time(time: Gtime) -> f64 {
     time.sec as f64 + time.frac
+}
+
+fn ppprtk_spp_obs(
+    rows: &[&mrtk_io::rinex_obs::Obs],
+    nav: &mrtk_nav::eph::Nav,
+    pop: &PrcOpt,
+) -> Vec<mrtk_spp::spp::SppObs> {
+    rows.iter()
+        .filter_map(|o| {
+            mrtk_io::sig::satno2sysprn(o.sat).map(|(sys, _)| {
+                let second = post_spp_second_slot(o, sys, pop.nf > 1, pop.correction, nav);
+                mrtk_spp::spp::SppObs {
+                    time: o.time,
+                    sat: o.sat,
+                    sys,
+                    p: o.p[0],
+                    code: unpack_obscode(o.code[0]),
+                    code2: unpack_obscode(o.code[second]),
+                    p2: o.p[second],
+                    snr: o.snr[0],
+                    snr2: o.snr[second],
+                    freq2_idx: second,
+                    l: o.l[0],
+                    d: o.d[0],
+                    lli: o.lli[0],
+                }
+            })
+        })
+        .collect()
 }
 
 fn spp_options(pop: &PrcOpt) -> SppOptions {
@@ -98,7 +127,7 @@ fn spp_seed(
     nav: &mrtk_nav::eph::Nav,
     pop: &PrcOpt,
 ) -> (bool, Option<mrtk_spp::spp::SppSolution>) {
-    let spobs = rtk_spp_obs(epobs);
+    let spobs = ppprtk_spp_obs(epobs, nav, pop);
     if spobs.is_empty() {
         state.sol = Sol::default();
         return (false, None);
@@ -565,6 +594,7 @@ pub fn procpos_ppprtk(
     let empty_erp = mrtk_io::erp::Erp::default();
     let erp = inputs.erp.as_ref().unwrap_or(&empty_erp);
     let mut seed = SeedState::default();
+    let mut treset = Gtime::default();
     let mut clas_lastfac = [-1; 2];
     let mut clas_filreset = false;
 
@@ -614,7 +644,7 @@ pub fn procpos_ppprtk(
         let time = epobs[0].time;
         let t = unix_time(time);
         runtime.update(time);
-        let spobs = rtk_spp_obs(&epobs);
+        let spobs = ppprtk_spp_obs(&epobs, &inputs.nav, pop);
         let (sppok, spp_solution) = spp_seed(&mut seed, &epobs, &inputs.nav, pop);
         if let Some(solution) = spp_solution.as_ref() {
             propagate_spp_ssat(&mut engine, &spobs, solution);
@@ -624,6 +654,31 @@ pub fn procpos_ppprtk(
         }
         let single_stat = if sppok { SOLQ_SINGLE } else { SOLQ_NONE };
         let sol_time = seed.sol.time;
+        engine.tt = if engine.prev_time == 0.0 {
+            0.0
+        } else {
+            t - engine.prev_time
+        };
+        mrtk_ppprtk::engine::apply_maxobsloss_reset(&mut engine, pop.maxobsloss_s);
+        if treset.sec == 0 {
+            treset = time;
+        }
+        if pop.regularly != 0 && time.timediff(&treset).abs() >= pop.regularly as f64 {
+            engine.x.fill(0.0);
+            engine.float_count = 0;
+            engine.tupd_gps_s = 0.0;
+            // rtkpos recomputes tt from sol.time on the next epoch even though
+            // this early return skipped udstate; advance the epoch clock here.
+            engine.prev_time = t;
+            clas_filreset = false;
+            treset = time;
+            // upstream rtkpos drops the Single fallback when this epoch's SPP
+            // seed itself failed (including TDCP jump rejection).
+            seed.sol.stat = if sppok { SOLQ_SINGLE } else { SOLQ_NONE };
+            seed.sol.refid = 0;
+            out.push(seed.sol);
+            continue;
+        }
         let meas_obs: Vec<_> = epobs
             .iter()
             .map(|o| mrtk_ppprtk::meas::meas_obs_from_rinex(o))
@@ -960,4 +1015,34 @@ pub fn procpos_ppprtk(
         out.push(seed.sol);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ppprtk_spp_obs;
+    use mrtk_io::sig::satno;
+    use mrtk_io::NavSys;
+    use mrtk_opt::types::PrcOpt;
+
+    #[test]
+    fn clas_seed_uses_upstream_galileo_slot2_frequency() {
+        let mut obs = mrtk_io::rinex_obs::Obs::default();
+        obs.sat = satno(NavSys::Gal, 1);
+        obs.p[0] = 20_000_000.0;
+        obs.p[1] = 0.0;
+        obs.p[2] = 21_000_000.0;
+        obs.snr[2] = 45.0;
+        let rows = [&obs];
+        let nav = mrtk_nav::eph::Nav::default();
+        let pop = PrcOpt {
+            nf: 2,
+            correction: 6,
+            ..PrcOpt::default()
+        };
+        let out = ppprtk_spp_obs(&rows, &nav, &pop);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].freq2_idx, 2);
+        assert_eq!(out[0].p2, 21_000_000.0);
+        assert_eq!(out[0].snr2, 45.0);
+    }
 }

@@ -9028,3 +9028,18 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - upstream evidence：b9bf harness在同一synthetic表上输出4行：`JAVAD TRE_G3T DELTA=0.25`、`Trimble NetR9=-0.00`、short `ShortType=-0.25`、numeric-prefix `TrailType=0.25`；Rust parser逐断言一致。长度oracle确认22/23/44/45/46边界及CRLF行为：45+ bytes malformed，short CRLF key保留`\r`；Rust edge tests复现。
 - boundary：consumer integration目前只有纯helper direct test与编译/默认fixture回归；未构造非零L2C receiver的full positioning oracle，因此数值应用链路不是端到端byte evidence。upstream `ISBOPT_TABLE`以外的相位shift模式不存在；missing receiver仍按upstream为0而不是默认-0.25。
 - validation：`mrtk-clas` 2/2 parser tests、`mrtk-ppprtk` L2C helper test PASS；`post_clas_ppprtk_2ch_first_epochs_match_upstream` PASS；完整workspace 226 suites/855 passed/0 failed/46 ignored、all-target clippy `-D warnings`、fmt/diff check均PASS。
+
+### 2026-12-27 CLAS PPP-RTK post seed frequency-slot fidelity closure
+
+- defect：post mode9 的 SPP seed 转换固定读取 RINEX observation slot1 作为第二频率；upstream `iflc_freq2_idx` 在 CLAS correction 下对 Galileo/SBAS 固定使用 slot2（E5a/L5），而 IGS correction 下才扫描 conventional slot1 缺失后的高 slot fallback。realtime 已有等价逻辑，post PPP-RTK lane漏接，导致2019 regularly oracle的reset历元 initially 只有 ns10/11，而upstream为ns13/16。
+- implementation：post mode9新增`ppprtk_spp_obs`，复用已有`post_spp_second_slot`；conversion携带实际`freq2_idx/code2/p2/snr2`，SPP seed与`ssat` propagation使用同一组rows。新增无外部数据unit regression确认CLAS Galileo slot2被消费。
+- red/green：regularly严格oracle最初红在reset历元satellite/position；修正后release full-hour lane PASS。该slice同时证明先前“独立SPP-seed numeric residual”不是不可解释残差，而是本缺口。
+- boundary：仅闭合post mode9 seed conversion。conventional RTK的`rtk_spp_obs`仍按BRDC/单频用途保留slot1；PPP-RTK engine内部filter-state numerics与byte-level parity另行列案。
+
+### 2026-12-27 CLAS PPP-RTK regularly production-reset closure
+
+- defect：upstream `ppp_rtk_pos`头部的`regularly`周期reset在post/realtime production path均缺失，外部matrix此前只有harness-level证据。红测实现前reset epoch `161002.00`输出q4而不是upstream q1。
+- implementation：按b9bf实现production控制流：`treset`首个观测历元初始化；`abs(dt)>=reset_interval`时清零`x/float_count/tupd`、清除pending facility reset、本历元跳过measurement update并输出Single fallback；upstream `drop_unseeded_single`语义下SPP seed失败则输出`SOLQ_NONE`而不是伪造Single。修正post内部常量`SOLQ_SINGLE=5`（此前误为1）；maxobsloss reset按upstream顺序在regularly之前执行。reset early-return虽未跑`udstate`，仍推进engine epoch clock，因为upstream下一历元从solution time重新计算`tt`；realtime rtksvr使用同一语义。
+- oracle：fresh b9bf 2019/239 full-hour `reset_interval=600` oracle与Rust release lane对比：双方均3580 GGA epochs（160002–165941），quality counts逐一同为`q1=5,q4=3545,q5=30`；upstream script语义为5 resets、5 Single、3575 recovered Float/Fixed（此前文档写3570系计数错误）。5个reset历元`161002/162002/163002/164002/165002`的q/ns/refid/age/position全部按显示精度一致（ns `13/16/17/17/17`，refid`0000`，age0.0）；全小时GGA 3531/3580 rows byte-equal，残余49行仅最终显示位差异，3D RMS0.0067cm、max0.100cm、quality/ns/refid mismatch均为0。
+- boundary：该oracle不是full-file byte equality；49行末位差异仍属于mode9深水数值残余。post PPP-RTK `.nmea.stat`仍未接线，mode12 VRS dispatch未实现。upstream allocation-free/reset trace行不属于Rust无trace架构的可比输出。
+- validation：release ignored `post_clas_ppprtk_regularly_matches_upstream` PASS（78.79s）；既有`post_clas_ppprtk_2ch_first_epochs_match_upstream` PASS；完整workspace 226 suites/856 passed/0 failed/47 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。

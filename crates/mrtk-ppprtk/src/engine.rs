@@ -680,6 +680,21 @@ fn exact_postfix_chi_multi(
     })
 }
 
+/// fidelity: the observation-gap reset at the head of ppp_rtk_pos. `eng.tt`
+/// must already hold the current epoch gap. This helper is separate so callers
+/// can apply it before the upstream `regularly` early-return branch.
+pub fn apply_maxobsloss_reset(eng: &mut PppRtkEngine, maxobsloss_s: f64) {
+    let maxobsloss = if maxobsloss_s > 0.0 {
+        maxobsloss_s
+    } else {
+        300.0
+    };
+    if eng.tt > maxobsloss {
+        eng.x.fill(0.0);
+        eng.tupd_gps_s = 0.0;
+    }
+}
+
 pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
     let nx = eng.layout.nx();
     let tt = if eng.prev_time == 0.0 {
@@ -692,15 +707,7 @@ pub fn ppp_rtk_time_update(eng: &mut PppRtkEngine, inp: &EpochInput) -> bool {
     // misc-maxobsloss (or the upstream 300 s default when the option is zero).
     // Covariance is intentionally left alone here, matching the other mass
     // resets: the x==0 initialization paths rebuild it.
-    let maxobsloss = if inp.maxobsloss_s > 0.0 {
-        inp.maxobsloss_s
-    } else {
-        300.0
-    };
-    if tt > maxobsloss {
-        eng.x.fill(0.0);
-        eng.tupd_gps_s = 0.0;
-    }
+    apply_maxobsloss_reset(eng, inp.maxobsloss_s);
     // fidelity: upstream resilience watchdog — a persistent FLOAT filter is
     // reset before udstate. Only x is zeroed; covariance is rebuilt through
     // the x==0 initialization paths. tupd is cleared so the correction-gap

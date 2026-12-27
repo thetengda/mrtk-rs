@@ -24,7 +24,7 @@ use std::path::Path;
 const MAXPRCDAYS: f64 = 30.0;
 const INPUT_DTTOL: f64 = 0.025; // default non-OBS_100HZ DTTOL
 
-fn unpack_obscode(packed: u16) -> u8 {
+pub(crate) fn unpack_obscode(packed: u16) -> u8 {
     if packed == 0 {
         return 0;
     }
@@ -55,7 +55,7 @@ fn navsys_bits(sys: NavSys, sat: i32) -> u32 {
 /// products fall back to the first computable higher-frequency pseudorange
 /// when conventional slot 1 is absent. Rust postprocessing observations carry
 /// semantic slots, so the upstream sigplan resolution is already applied.
-fn post_spp_second_slot(
+pub(crate) fn post_spp_second_slot(
     o: &mrtk_io::rinex_obs::Obs,
     sys: NavSys,
     use_iflc: bool,

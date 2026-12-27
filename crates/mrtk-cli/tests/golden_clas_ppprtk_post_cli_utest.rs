@@ -20,6 +20,7 @@ struct Gga {
     h: f64,
     q: i32,
     ns: i32,
+    age: f64,
     refid: String,
 }
 
@@ -54,6 +55,7 @@ fn parse_gga(path: &Path) -> BTreeMap<String, Gga> {
                 h: f[9].parse().unwrap(),
                 q,
                 ns: f[7].parse().unwrap(),
+                age: f[13].parse().unwrap_or(0.0),
                 refid: f[14].to_string(),
             },
         );
@@ -225,16 +227,36 @@ fn compare_nmea_metrics(
 }
 
 fn run_post(conf: &Path, out: &Path, inputs: &[PathBuf]) {
+    run_post_window(
+        conf,
+        out,
+        inputs,
+        "2025/06/06",
+        "20:00:00",
+        "2025/06/06",
+        "20:59:59",
+    );
+}
+
+fn run_post_window(
+    conf: &Path,
+    out: &Path,
+    inputs: &[PathBuf],
+    ts_date: &str,
+    ts_time: &str,
+    te_date: &str,
+    te_time: &str,
+) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mrtk"));
     cmd.arg("post")
         .arg("-k")
         .arg(conf)
         .arg("-ts")
-        .arg("2025/06/06")
-        .arg("20:00:00")
+        .arg(ts_date)
+        .arg(ts_time)
         .arg("-te")
-        .arg("2025/06/06")
-        .arg("20:59:59")
+        .arg(te_date)
+        .arg(te_time)
         .arg("-ti")
         .arg("1")
         .arg("-l6msg")
@@ -332,5 +354,106 @@ fn post_clas_ppprtk_l6mrg_1file_matches_upstream() {
         diff.rms3d >= 0.002,
         "merge sensitivity too small: {:.6}m",
         diff.rms3d
+    );
+}
+
+#[test]
+#[ignore = "full-hour external-data lane; run in release with MRTK_CLASLIB_DIR or ~/.cache/mrtk-rs-data/claslib"]
+fn post_clas_ppprtk_regularly_matches_upstream() {
+    let data = external_claslib_dir();
+    for name in [
+        "0627239Q.obs",
+        "sept_2019239.nav",
+        "2019239Q.l6",
+        "clas_grid.def",
+        "clas_grid.blq",
+        "igu00p01.erp",
+        "igs14_L5copy.atx",
+        "isb.tbl",
+        "l2csft.tbl",
+    ] {
+        assert!(data.join(name).is_file(), "missing external input {name}");
+    }
+    let dir = std::env::temp_dir().join(format!("mrtk_claspost_regularly_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let template = std::fs::read_to_string(fixture_dir().join("rnx2rtkp.toml.template")).unwrap();
+    let conf_text = template
+        .replace("@D@", data.to_string_lossy().as_ref())
+        .replace("igs14_mini.atx", "igs14_L5copy.atx")
+        .replace(
+            "float_count = 15    # (epoch)",
+            "float_count = 15    # (epoch)\nreset_interval = 600",
+        );
+    let conf = dir.join("rnx2rtkp.toml");
+    std::fs::write(&conf, conf_text).unwrap();
+    let out = dir.join("regularly.nmea");
+    run_post_window(
+        &conf,
+        &out,
+        &[
+            data.join("0627239Q.obs"),
+            data.join("sept_2019239.nav"),
+            data.join("2019239Q.l6"),
+        ],
+        "2019/08/27",
+        "16:00:00",
+        "2019/08/27",
+        "16:59:59",
+    );
+
+    let rows = parse_gga(&out);
+    let expected = [
+        ("161002.00", 36.10363838333333, 140.086321225, 30.126, 13),
+        ("162002.00", 36.10363322166667, 140.0863201, 33.408, 16),
+        ("163002.00", 36.10362985, 140.086321575, 34.352, 17),
+        (
+            "164002.00",
+            36.103634848333336,
+            140.08632241333333,
+            33.736,
+            17,
+        ),
+        (
+            "165002.00",
+            36.103633398333336,
+            140.08632347666668,
+            33.944,
+            17,
+        ),
+    ];
+    for (time, lat, lon, h, ns) in expected {
+        let row = rows
+            .get(time)
+            .unwrap_or_else(|| panic!("missing reset epoch {time}"));
+        assert_eq!(row.q, 1, "reset epoch {time} must be upstream SOLQ_SINGLE");
+        assert_eq!(row.ns, ns, "reset epoch {time} satellite count");
+        assert_eq!(
+            row.refid, "0000",
+            "reset epoch {time} must not keep CLAS refid"
+        );
+        assert_eq!(row.age, 0.0, "reset epoch {time} age");
+        assert!(
+            (row.lat - lat).abs() < 1e-10
+                && (row.lon - lon).abs() < 1e-10
+                && (row.h - h).abs() < 0.001,
+            "reset epoch {time} SPP position {:?}",
+            row
+        );
+    }
+    let singles = rows.values().filter(|r| r.q == 1).count();
+    assert_eq!(
+        singles,
+        expected.len(),
+        "only periodic-reset epochs may be single"
+    );
+    assert_eq!(
+        rows.len(),
+        3580,
+        "full-hour oracle must retain the upstream output epoch count"
+    );
+    assert_eq!(
+        rows.values().filter(|r| r.q == 4 || r.q == 5).count(),
+        3575,
+        "upstream regularly_check recovered-epoch count"
     );
 }
