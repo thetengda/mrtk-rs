@@ -192,3 +192,10 @@ upstream_rtcm3_autoname_convert.nav.gz sha256=44c8aaff91c76d79f6aa8a7150a650be4e
   input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 copied as GMSD7_20121014.rtcm3
   command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 GMSD7_20121014.rtcm3 (no -o/-n)
   note: default output naming lane: upstream derives GMSD7_20121014.obs/.nav from the input basename. The same conversion with -c 0627 produces 06272870.12O/06272870.12P through reppath keyword expansion (%r=station id, %n=doy 287 because the stream scan start is 2012/10/13 23:59:58, %y=12, literal session digit 0) with byte-identical content; -d DIR prepends the output directory, creates it when missing, and strips any directory part of the configured output path. Obs uncompressed total 355664 bytes, nav 14739 bytes.
+
+upstream_ubx_default_convert.obs.gz sha256=62399f8407f8c7971a8db5ad3d8ffb5974b55135bfe1154bac65deacf9aa5876
+upstream_ubx_default_convert.nav.gz sha256=1b06490f265941303f37d76515336b63f94ceb944c55325b64e80dd0491f344e
+upstream_ubx_default_convert.sbs.gz sha256=f31fde029cb2de491410250def1039acffc5bffdb7cc4fd57d2b7274086c329c
+  input: crates/mrtk-rcv/tests/data/ubx_20080526.ubx sha256=8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870 copied as in.ubx
+  command: mrtk convert -r ubx in.ubx (no output options at all)
+  note: SBAS message log lane: when no output files are specified upstream writes the default in.obs/in.nav plus the in.sbs SBAS message log. The .sbs carries 474 lines "%4d %6d %3d %2d : " + 29 uppercase hex bytes (uncompressed total 37920 bytes, obs 192486, nav 12681). The message week/tow come from the decoder field set at message arrival; upstream open_strfile() seeds raw->time with str->time (= scan tstart) at each file open, without which pre-first-obs SBAS messages decode against stale end-of-stream time. Log output is not gated by navsys, only by exsats; prn 120-158 log as SYS_SBS and 183-191 as SYS_QZS with prn+=10 (ENAQZS).

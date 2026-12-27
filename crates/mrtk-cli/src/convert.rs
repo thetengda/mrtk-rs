@@ -68,6 +68,7 @@ struct Options {
     input: String,
     obs_path: PathBuf,
     nav_path: PathBuf,
+    sbs_path: Option<PathBuf>,
     trtcm: Option<Gtime>,
     ts: Option<Gtime>,
     te: Option<Gtime>,
@@ -85,6 +86,14 @@ struct Options {
     doppler: bool,
     snr: bool,
     header: HeaderOptions,
+}
+
+#[derive(Clone, Copy)]
+struct SbsEvent {
+    week: i32,
+    tow: i32,
+    prn: i32,
+    msg: [u8; 29],
 }
 
 #[derive(Clone, Copy)]
@@ -127,6 +136,7 @@ struct Scan {
     halfc: HalfcTable,
     navh: mrtk_nav::Nav,
     tstart: Option<Gtime>,
+    sbs: Vec<SbsEvent>,
 }
 
 fn parse_time(date: &str, time: &str) -> Option<Gtime> {
@@ -280,6 +290,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut input = String::new();
     let mut obs_path = None;
     let mut nav_path = None;
+    let mut sbs_path = None;
     let mut trtcm = None;
     let mut ts = None;
     let mut te = None;
@@ -329,6 +340,10 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             "-n" => {
                 nav_path = Some(PathBuf::from(args.get(i + 1).ok_or("missing -n value")?));
+                i += 1;
+            }
+            "-s" => {
+                sbs_path = Some(PathBuf::from(args.get(i + 1).ok_or("missing -s value")?));
                 i += 1;
             }
             "-v" | "-ti" => {
@@ -506,6 +521,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 .ok_or_else(|| "input format can not be recognized (use -r)".to_string())?,
         ),
     };
+    let obs_specified = obs_path.is_some();
+    let nav_specified = nav_path.is_some();
     // fidelity: convbin replaces '*' by '0' in the input name before deriving
     // default output names; with a station id the outputs are reppath keyword
     // templates (%r%n0.%yO/.%yN-or-P), otherwise input-name-derived .obs/.nav.
@@ -528,6 +545,19 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             PathBuf::from(format!("%r%n0.%y{nav_ext}"))
         }
     });
+    // fidelity: convbin derives the .sbs log path from -s, then the staid
+    // template, then—only when no output file was specified at all—the
+    // input-name-derived default.
+    let no_user_outputs = sbs_path.is_none() && !obs_specified && !nav_specified;
+    let sbs_path = sbs_path.or_else(|| {
+        if !staid.is_empty() {
+            Some(PathBuf::from("%r%n0_%y.sbs"))
+        } else if no_user_outputs {
+            Some(artifact_default(&input0, "sbs"))
+        } else {
+            None
+        }
+    });
     // fidelity: convbin -d prepends the output directory to every output file,
     // keeping only the file name part of the original path.
     let apply_outdir = |path: PathBuf| -> PathBuf {
@@ -540,6 +570,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             .unwrap_or_default();
         Path::new(&outdir).join(name)
     };
+    let sbs_path = sbs_path.map(apply_outdir);
     let obs_path = apply_outdir(obs_path);
     let nav_path = apply_outdir(nav_path);
     Ok(Options {
@@ -547,6 +578,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         input,
         obs_path,
         nav_path,
+        sbs_path,
         trtcm,
         ts,
         te,
@@ -1145,6 +1177,7 @@ fn scan_rtcm_file(
         halfc,
         navh,
         tstart,
+        sbs: Vec::new(),
     }
 }
 
@@ -1446,6 +1479,7 @@ fn scan_rinex(datas: &[Vec<u8>], opt: &Options) -> Scan {
         halfc,
         navh,
         tstart,
+        sbs: Vec::new(),
     }
 }
 
@@ -1483,12 +1517,24 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
     let mut halfc = new_halfc_table();
     let mut tstart = None;
     let mut file_mask = vec![false; datas.len()];
+    // fidelity: convrnx.c seeds str->time with opt->ts-1s for receiver formats
+    // and open_strfile() copies it into raw->time at each file open; without
+    // it the persistent decoder would carry stale end-of-stream time into the
+    // conversion pass and pre-obs messages (e.g. SBAS) decode wrong.
+    let mut strtime = match ts {
+        Some(start) => start.timeadd(-1.0),
+        None => Gtime::default(),
+    };
     for (file_index, data) in datas.iter().enumerate() {
         let mut cursor = std::io::Cursor::new(data.as_slice());
+        raw.time = strtime;
         loop {
             let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
             if ret < -1 {
                 break;
+            }
+            if ret >= 1 {
+                strtime = raw.time;
             }
             if tstart.is_none() && ret >= 1 && raw.time.sec != 0 {
                 tstart = Some(raw.time);
@@ -1519,16 +1565,22 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
     }
     let mut epochs = Vec::new();
     let mut nav = Vec::new();
+    let mut sbs = Vec::new();
     let mut auto_pos = None;
+    strtime = tstart.unwrap_or_default();
     for (file_index, data) in datas.iter().enumerate() {
         if !file_mask[file_index] {
             continue;
         }
         let mut cursor = std::io::Cursor::new(data.as_slice());
+        raw.time = strtime;
         loop {
             let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
             if ret < -1 {
                 break;
+            }
+            if ret >= 1 {
+                strtime = raw.time;
             }
             if ts.is_some_and(|start| raw.time.timediff(&start) < -ttol) {
                 continue;
@@ -1576,6 +1628,12 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
                     }
                 }
                 3 => {
+                    sbs.push(SbsEvent {
+                        week: raw.sbs_week,
+                        tow: raw.sbs_tow,
+                        prn: raw.sbs_prn,
+                        msg: raw.sbs_msg,
+                    });
                     if let Some(seph) = update_sbas_ephemeris(&mut raw) {
                         nav.push(NavRecord::Seph(seph));
                     }
@@ -1609,6 +1667,7 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
         halfc,
         navh,
         tstart,
+        sbs,
     }
 }
 
@@ -2534,6 +2593,62 @@ fn out_leaps(file: &mut std::fs::File, opt: &Options, navh: &mrtk_nav::Nav) -> s
     Ok(())
 }
 
+// fidelity: convsbs + sbsoutmsg — SBAS message log with ts/te screening,
+// positive-ttol handover duplicate suppression and satellite exclusion.
+fn write_sbs(path: &Path, events: &[SbsEvent], opt: &Options) -> std::io::Result<usize> {
+    let mut file = std::fs::File::create(path)?;
+    let mut written = 0usize;
+    let mut tend: Option<Gtime> = None;
+    for event in events {
+        let time = Gtime::gpst(event.week, event.tow as f64);
+        if opt.ts.is_some_and(|ts| time.timediff(&ts) < 0.0) {
+            continue;
+        }
+        if opt.te.is_some_and(|te| time.timediff(&te) >= 0.0) {
+            continue;
+        }
+        if tend.is_some_and(|end| time.timediff(&end) < opt.ttol) {
+            continue;
+        }
+        tend = Some(time);
+        let mut prn = event.prn;
+        let sys = if (120..=158).contains(&prn) {
+            mrtk_io::NavSys::Sbs
+        } else if (183..=191).contains(&prn) {
+            prn += 10;
+            mrtk_io::NavSys::Qzs
+        } else {
+            continue;
+        };
+        let sat = satno(sys, prn);
+        if sat <= 0 || opt.exsats.contains(&sat) {
+            continue;
+        }
+        let msgtype = mrtk_nav::sbas::sbsmsgtype(&mrtk_nav::sbas::SbsMsg {
+            week: event.week,
+            tow: event.tow,
+            prn: event.prn,
+            band: 0,
+            msg: event.msg,
+        });
+        write!(
+            file,
+            "{:4} {:6} {:3} {:2} : ",
+            event.week, event.tow, event.prn, msgtype
+        )?;
+        for byte in event.msg {
+            write!(file, "{:02X}", byte)?;
+        }
+        writeln!(file)?;
+        written += 1;
+    }
+    drop(file);
+    if written == 0 {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(written)
+}
+
 fn write_nav(
     path: &Path,
     records_in: &[NavRecord],
@@ -2716,6 +2831,26 @@ pub fn run(args: &[String]) -> i32 {
     // fidelity: convrnx_s removes output files whose record counters stayed zero.
     if obs_count == 0 {
         let _ = std::fs::remove_file(&obs_out);
+    }
+    if let Some(sbs_template) = &opt.sbs_path {
+        match expand_output(sbs_template) {
+            Some(sbs_out) => {
+                let sbs_out = overwrite_guard(sbs_out);
+                if let Some(parent) = sbs_out.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                }
+                if write_sbs(&sbs_out, &scan.sbs, &opt).is_err() {
+                    eprintln!("Error: cannot open '{}'", sbs_out.display());
+                    return 1;
+                }
+            }
+            None => {
+                eprintln!("Error: no time for output path: {}", sbs_template.display());
+                return 1;
+            }
+        }
     }
     if nav_count == 0 {
         let _ = std::fs::remove_file(&nav_out);

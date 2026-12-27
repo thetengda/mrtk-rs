@@ -1705,6 +1705,51 @@ fn convert_rtcm3_output_directory_matches_upstream() {
 }
 
 #[test]
+fn convert_ubx_default_outputs_include_sbas_log_matching_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_ubx_sbs_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/ubx_20080526.ubx");
+    std::fs::write(dir.join("in.ubx"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec!["-r".into(), "ubx".into(), "in.ubx".into()];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (output, oracle) in [
+        ("in.obs", "upstream_ubx_default_convert.obs.gz"),
+        ("in.nav", "upstream_ubx_default_convert.nav.gz"),
+    ] {
+        let output = dir.join(output);
+        assert!(output.exists(), "missing output {}", output.display());
+        assert_eq!(
+            header_lines_without_date(&output),
+            oracle_header_lines_without_date(oracle),
+            "{oracle} header differs from upstream convert oracle"
+        );
+        assert_eq!(
+            body_bytes(&output),
+            oracle_body_bytes(oracle),
+            "{oracle} body differs from upstream convert oracle"
+        );
+    }
+    let sbs = dir.join("in.sbs");
+    assert!(
+        sbs.exists(),
+        "upstream writes the default .sbs SBAS message log"
+    );
+    let oracle = gz_bytes("upstream_ubx_default_convert.sbs.gz");
+    assert_eq!(
+        std::fs::read(&sbs).unwrap(),
+        oracle,
+        ".sbs SBAS message log differs from upstream convert oracle"
+    );
+}
+
+#[test]
 fn convert_ubx_half_cycle_resolution_matches_upstream() {
     let dir = std::env::temp_dir().join(format!("mrtk_convert_ubx_halfc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
