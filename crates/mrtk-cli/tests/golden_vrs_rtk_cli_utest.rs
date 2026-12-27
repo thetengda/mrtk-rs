@@ -111,6 +111,116 @@ fn vrs_rtk_post_matches_upstream_mode12_oracle() {
     assert!(max_dist < 0.005, "max residual {max_dist} m");
 }
 
+fn write_refsat_retry_rover(data: &Path, dir: &Path) -> PathBuf {
+    // Same mutation as upstream scripts/tests/check_vrs_refsat_retry.py:
+    // add 0.6 m to every G14 phase observation at minute boundaries.
+    let mut types: Vec<String> = Vec::new();
+    let mut second = -1.0f64;
+    let mut out = Vec::new();
+    for original in std::fs::read_to_string(data.join("0627239Q_120epoch.obs"))
+        .unwrap()
+        .lines()
+    {
+        let mut line = original.to_string();
+        if line.len() >= 79 && &line[60..79] == "SYS / # / OBS TYPES" && line.starts_with('G') {
+            types = line[6..60].split_whitespace().map(str::to_string).collect();
+        } else if line.starts_with('>') {
+            second = line.split_whitespace().nth(6).unwrap().parse().unwrap();
+        } else if line.starts_with("G14") && second.round() as i64 % 60 == 0 {
+            let needed = 3 + 16 * types.len();
+            while line.len() < needed {
+                line.push(' ');
+            }
+            let mut bytes = line.into_bytes();
+            for (k, code) in types.iter().enumerate() {
+                if !code.starts_with('L') || code.len() < 2 {
+                    continue;
+                }
+                let freq = match code.as_bytes()[1] {
+                    b'1' => 1_575.42e6,
+                    b'2' => 1_227.60e6,
+                    b'5' => 1_176.45e6,
+                    _ => continue,
+                };
+                let a = 3 + 16 * k;
+                let field = std::str::from_utf8(&bytes[a..a + 14]).unwrap();
+                if field.trim().is_empty() {
+                    continue;
+                }
+                let phase: f64 = field.trim().parse().unwrap();
+                let shifted = phase + 0.6 * freq / 299_792_458.0;
+                let replacement = format!("{shifted:14.3}");
+                bytes[a..a + 14].copy_from_slice(replacement.as_bytes());
+            }
+            line = String::from_utf8(bytes).unwrap();
+        }
+        out.push(line);
+    }
+    let path = dir.join("rover_refsat_retry.obs");
+    std::fs::write(&path, out.join("\n") + "\n").unwrap();
+    path
+}
+
+/// upstream reproduction: claslib_vrs_rtk_refsat_retry. A one-epoch phase
+/// outlier on the highest-elevation GPS reference satellite must not lose the
+/// epoch or its fix: the second reference choice excludes the outlier as a
+/// non-reference row and keeps the remaining satellites fixed.
+#[test]
+fn vrs_rtk_reference_satellite_retry_recovers_outlier_epoch() {
+    let data = data_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_vrs_refsat_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rover = write_refsat_retry_rover(&data, &dir);
+    let out = dir.join("refsat.nmea");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(data.join("vrs.toml"))
+        .arg("-ts")
+        .arg("2019/08/27")
+        .arg("16:00:20")
+        .arg("-te")
+        .arg("2019/08/27")
+        .arg("16:02:20")
+        .arg("-ti")
+        .arg("1")
+        .arg("-o")
+        .arg(&out)
+        .arg(rover)
+        .arg(data.join("sept_2019239.nav"))
+        .arg(data.join("vrs2019239Q_120epoch.obs"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let rust_text = std::fs::read_to_string(&out).unwrap();
+    let row = rust_text
+        .lines()
+        .find(|line| line.starts_with("$GNGGA,160042.00,"))
+        .expect("outlier epoch must produce a solution");
+    let rf: Vec<&str> = row.split(',').collect();
+    assert_eq!(rf[6], "4", "outlier epoch must remain fixed");
+    assert_eq!(
+        rf[7], "10",
+        "only the injected reference satellite is excluded"
+    );
+
+    let oracle_text = std::fs::read_to_string(data.join("upstream_oracle.gga")).unwrap();
+    let oracle = oracle_text
+        .lines()
+        .find(|line| line.starts_with("$GNGGA,160042.00,"))
+        .unwrap();
+    let uf: Vec<&str> = oracle.split(',').collect();
+    assert!(
+        horizontal_distance_m(&uf, &rf) < 0.01,
+        "retry position moved by {:.6} m",
+        horizontal_distance_m(&uf, &rf)
+    );
+}
+
 fn write_frequency_config(
     data: &Path,
     dir: &Path,

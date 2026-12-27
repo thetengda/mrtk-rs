@@ -3,10 +3,9 @@
 //! zdres/selsat/udpos/udbias/ddres/filter/restamb/resamb_LAMBDA.
 //! current scope: the kinematic non-IFLC chain with continuous AR, optional
 //! dynamics states, per-satellite ionosphere states, and partial multi-GNSS
-//! selection logic. Hard limits remain: BDS is outside MAXSAT, upstream
-//! posopt-configured frequency-pair variants and reference-satellite retry are
-//! incomplete, and tropospheric-gradient/complete validation coverage is not
-//! claimed.
+//! selection logic. Hard limits remain: BDS is outside MAXSAT, multi-channel
+//! VRS reference/facility handling is incomplete, and tropospheric-gradient/
+//! complete validation coverage is not claimed.
 //! Column-major covariance matrices matching upstream layout.
 
 use crate::lambda::lambda;
@@ -1846,6 +1845,9 @@ fn test_sysbit(sys: u8, group: usize) -> bool {
     }
 }
 
+type DdresRows = (Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>, Vec<u32>);
+type RefSatMap = Vec<(usize, usize, i32)>;
+
 /// fidelity: ddres — DD measurement rows, noise covariance, outlier rejection
 /// for the currently indexed GPS/QZSS lane
 #[allow(clippy::too_many_arguments)]
@@ -1864,7 +1866,45 @@ pub fn ddres_x(
     iu: &[usize],
     ir: &[usize],
     ns: usize,
-) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>, Vec<u32>) {
+) -> DdresRows {
+    ddres_x_impl(
+        rtk,
+        rover,
+        base,
+        dt,
+        xin,
+        pmat,
+        y,
+        e,
+        azel,
+        freq,
+        sat,
+        iu,
+        ir,
+        ns,
+        &[],
+    )
+    .0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ddres_x_impl(
+    rtk: &mut Rtk,
+    rover: &[&Obs],
+    base: &[&Obs],
+    dt: f64,
+    xin: &[f64],
+    pmat: Option<&[f64]>,
+    y: &[f64],
+    e: &[f64],
+    azel: &[f64],
+    freq: &[f64],
+    sat: &[i32],
+    iu: &[usize],
+    ir: &[usize],
+    ns: usize,
+    excluded_refs: &[(usize, usize, i32)],
+) -> (DdresRows, RefSatMap) {
     let nf = active_nf(&rtk.opt);
     let x = xin.to_vec();
     let bl = ((x[0] - rtk.rb[0]).powi(2) + (x[1] - rtk.rb[1]).powi(2) + (x[2] - rtk.rb[2]).powi(2))
@@ -1876,6 +1916,7 @@ pub fn ddres_x(
     let mut nb = vec![0usize; nf * 2];
     let mut vflg = Vec::new();
     let mut block_counts = Vec::new();
+    let mut chosen_refs = Vec::new();
 
     // fidelity: upstream ddres discards residuals from the previous call even
     // when the satellite has no row in the current measurement set.
@@ -1909,6 +1950,15 @@ pub fn ddres_x(
                 if !validobs_pair(y, iu[j], ir[j], rover.len(), f, nf) {
                     continue;
                 }
+                // fidelity: upstream reference retry — candidates used as the
+                // reference in an earlier failed iteration are not selected again
+                // for the same constellation/frequency/type row block.
+                if excluded_refs
+                    .iter()
+                    .any(|&(eg, ef, esat)| eg == group && ef == f && esat == sat[j])
+                {
+                    continue;
+                }
                 if iref < 0 || azel[1 + iu[j] * 2] >= azel[1 + iu[iref as usize] * 2] {
                     iref = j as i32;
                 }
@@ -1917,6 +1967,7 @@ pub fn ddres_x(
                 continue;
             }
             let i = iref as usize;
+            chosen_refs.push((group, f, sat[i]));
             for j in 0..ns {
                 if i == j {
                     continue;
@@ -1973,15 +2024,19 @@ pub fn ddres_x(
                     row[ib(sat[j], f)] = -CLIGHT / freqj;
                 }
                 // fidelity: upstream stores the non-reference satellite residual
-                // before the innovation gate, so rejected rows remain visible in
-                // ssat_t and solution-status output.
+                // before any rejection, so rejected rows remain visible in ssat_t
+                // and solution-status output.
                 if f < nf {
                     rtk.ssat[sat[j] as usize - 1].resc[f] = vv;
                 } else {
                     rtk.ssat[sat[j] as usize - 1].resp[f - nf] = vv;
                 }
-                // fidelity: upstream innovation gate — threshold per type with
-                // 10x relaxation when either phase bias is freshly initialized
+                // fidelity: conventional ddres innovation gate — threshold per type
+                // with 10x relaxation when either phase bias is freshly initialized.
+                // mrtk_vrs.c intentionally has no pre-filter maxinno rejection: its
+                // residual_test/filter2 pipeline must see the corrupted rows so a
+                // reference-satellite retry can identify the actual outlier instead
+                // of incrementing rejc for every non-reference satellite.
                 let thresh0 = if f < nf {
                     rtk.opt.maxinno
                 } else if rtk.opt.maxinno_code >= 0.0 {
@@ -1989,7 +2044,7 @@ pub fn ddres_x(
                 } else {
                     rtk.opt.maxinno
                 };
-                if thresh0 > 0.0 {
+                if rtk.opt.mode != 12 && thresh0 > 0.0 {
                     let mut threshadj = 1.0;
                     if f < nf {
                         if let Some(pmat) = pmat {
@@ -2112,7 +2167,7 @@ pub fn ddres_x(
             sat.iter().take(ns).collect::<Vec<_>>()
         );
     }
-    (v, h, r, nv, nb, vflg)
+    ((v, h, r, nv, nb, vflg), chosen_refs)
 }
 
 fn validobs_pair(y: &[f64], i: usize, jbase: usize, nu: usize, f: usize, nf: usize) -> bool {
@@ -2498,6 +2553,7 @@ fn fixed_postfit_ddres(
     iu: &[usize],
     ir: &[usize],
     ns: usize,
+    excluded_refs: &[(usize, usize, i32)],
 ) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>, Vec<u32>)> {
     let nu = rover.len();
     let nf = active_nf(&rtk.opt);
@@ -2542,8 +2598,22 @@ fn fixed_postfit_ddres(
     }
     let dte = rover[0].time.timediff(&base[0].time);
     let xa = rtk.xa.clone();
-    let (v, h, r, nv, nb, vflg) = ddres_x(
-        rtk, rover, base, dte, &xa, None, &y2, &e2, &az2, &fq2, sat, iu, ir, ns,
+    let ((v, h, r, nv, nb, vflg), _refs) = ddres_x_impl(
+        rtk,
+        rover,
+        base,
+        dte,
+        &xa,
+        None,
+        &y2,
+        &e2,
+        &az2,
+        &fq2,
+        sat,
+        iu,
+        ir,
+        ns,
+        excluded_refs,
     );
     Some((v, h, r, nv, nb, vflg))
 }
@@ -2826,9 +2896,23 @@ pub fn process_epoch(
     let mut pp = rtk.p.clone();
     let mut qproc = vec![0.0; NX * NX];
     let mut ok = false;
-    for _iter in 0..1 {
+    #[allow(unused_assignments)]
+    let mut v = Vec::new();
+    #[allow(unused_assignments)]
+    let mut h = Vec::new();
+    #[allow(unused_assignments)]
+    let mut r = Vec::new();
+    #[allow(unused_assignments)]
+    let mut nv = 0usize;
+    #[allow(unused_assignments)]
+    let mut vflg = Vec::new();
+    let maxref = if rtk.opt.mode == 12 { 2 } else { 1 };
+    let mut excluded_refs: Vec<(usize, usize, i32)> = Vec::new();
+    'reference_retry: for refiter in 0..maxref {
         // fidelity: upstream matcpy(Pp, rtk->P) before each filter() — covariance
-        // relinearizes but never accumulates multiple measurement updates per epoch
+        // relinearizes but never accumulates multiple measurement updates per epoch.
+        // A failed VRS reference attempt is restarted from the original float state.
+        xp.copy_from_slice(&rtk.x);
         pp.copy_from_slice(&rtk.p);
         let ru2 = [xp[0], xp[1], xp[2]];
         let mut yr = vec![0.0; nu * nf * 2];
@@ -2869,7 +2953,7 @@ pub fn process_epoch(
         }
         // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
         let dte = rover[0].time.timediff(&base[0].time);
-        let (v, h, r, nv, _nb, vflg) = ddres_x(
+        let ((v0, h0, r0, nv0, _nb0, vflg0), refs0) = ddres_x_impl(
             rtk,
             rover,
             base,
@@ -2884,21 +2968,23 @@ pub fn process_epoch(
             &iu,
             &ir,
             ns,
+            &excluded_refs,
         );
         if std::env::var("NV_DEBUG").is_ok() {
             eprintln!(
                 "NVDBG t={:.1} nv={} posvar_pre={:.4}",
                 time.sec as f64 + time.frac,
-                nv,
+                nv0,
                 (pp[0] + pp[1 + NX] + pp[2 + 2 * NX]) / 3.0
             );
         }
-        if nv < 4 {
+        if nv0 < 4 {
+            // fidelity: upstream does not reference-retry an epoch with no DD system.
             break;
         }
         let updated = if rtk.opt.mode == 12 {
             if let Some((_chi, qp)) =
-                filter2_update(rtk, &mut xp, &mut pp, &h, &v, &r, NX, nv, &vflg)
+                filter2_update(rtk, &mut xp, &mut pp, &h0, &v0, &r0, NX, nv0, &vflg0)
             {
                 qproc = qp;
                 true
@@ -2906,88 +2992,98 @@ pub fn process_epoch(
                 false
             }
         } else {
-            filter_joseph(&mut xp, &mut pp, &h, &v, &r, NX, nv)
+            filter_joseph(&mut xp, &mut pp, &h0, &v0, &r0, NX, nv0)
         };
         if !updated {
+            if refiter + 1 < maxref {
+                excluded_refs.extend(refs0);
+                continue;
+            }
             break;
         }
+
+        // postfit validation residuals at final xp, using the same reference-satellite
+        // retry candidates as the measurement update (upstream order=FST/SND pair).
+        let ru2 = [xp[0], xp[1], xp[2]];
+        let mut yr = vec![0.0; nu * nf * 2];
+        let mut er = vec![0.0; nu * 3];
+        let mut ar = vec![0.0; nu * 2];
+        let mut fr = vec![0.0; nu * nf];
+        let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
+        let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
+        if !zdres(
+            time,
+            &rover_slice,
+            &rsr,
+            &dtr,
+            &ru2,
+            &mut yr,
+            &mut er,
+            &mut ar,
+            &mut fr,
+            0,
+            &rtk.opt,
+            rtk.pcv_rover.as_ref(),
+        ) {
+            rtk.nfix = 0;
+            relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
+            return None;
+        }
+        for i in 0..nu * nf * 2 {
+            y[i] = yr[i];
+        }
+        for i in 0..nu * 3 {
+            e[i] = er[i];
+        }
+        for i in 0..nu * 2 {
+            azel[i] = ar[i];
+        }
+        for i in 0..nu * nf {
+            freq[i] = fr[i];
+        }
+        let dte2 = rover[0].time.timediff(&base[0].time);
+        let ((v1, h1, r1, nv1, _nb1, vflg1), _refs1) = ddres_x_impl(
+            rtk,
+            rover,
+            base,
+            dte2,
+            &xp,
+            Some(&pp),
+            &y,
+            &e,
+            &azel,
+            &freq,
+            &sat,
+            &iu,
+            &ir,
+            ns,
+            &excluded_refs,
+        );
+        v = v1;
+        h = h1;
+        r = r1;
+        nv = nv1;
+        vflg = vflg1;
+        let float_rejected = if rtk.opt.mode == 12 {
+            let chi1 = filter2_validate(rtk, &xp, &pp, &h, &v, &r, NX, nv, &vflg);
+            nv >= 1 && chi1.is_some_and(|chi| chi >= 100.0)
+        } else {
+            nv >= 1 && !valpos(&v, &r, nv, 4.0)
+        };
+        if float_rejected {
+            if refiter + 1 < maxref {
+                excluded_refs.extend(refs0);
+                continue;
+            }
+            break 'reference_retry;
+        }
         ok = true;
+        break;
     }
     if rtk.opt.mode == 12 {
         update_adaptive_process_noise(rtk, input_rover, &qproc);
     }
     if !ok {
-        rtk.nfix = 0;
-        relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
-        return None;
-    }
-    // postfit validation residuals at final xp
-    let ru2 = [xp[0], xp[1], xp[2]];
-    let mut yr = vec![0.0; nu * nf * 2];
-    let mut er = vec![0.0; nu * 3];
-    let mut ar = vec![0.0; nu * 2];
-    let mut fr = vec![0.0; nu * nf];
-    let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
-    let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
-    if !zdres(
-        time,
-        &rover_slice,
-        &rsr,
-        &dtr,
-        &ru2,
-        &mut yr,
-        &mut er,
-        &mut ar,
-        &mut fr,
-        0,
-        &rtk.opt,
-        rtk.pcv_rover.as_ref(),
-    ) {
-        rtk.nfix = 0;
-        relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
-        return None;
-    }
-    for i in 0..nu * nf * 2 {
-        y[i] = yr[i];
-    }
-    for i in 0..nu * 3 {
-        e[i] = er[i];
-    }
-    for i in 0..nu * 2 {
-        azel[i] = ar[i];
-    }
-    for i in 0..nu * nf {
-        freq[i] = fr[i];
-    }
-    let dte2 = rover[0].time.timediff(&base[0].time);
-    let (v, h, r, nv, _nb, vflg) = ddres_x(
-        rtk,
-        rover,
-        base,
-        dte2,
-        &xp,
-        Some(&pp),
-        &y,
-        &e,
-        &azel,
-        &freq,
-        &sat,
-        &iu,
-        &ir,
-        ns,
-    );
-    let float_rejected = if rtk.opt.mode == 12 {
-        /* fidelity: upstream retries with another reference satellite when the
-         * postfit chi statistic reaches 100. Reference retry is still open, so
-         * this lane conservatively rejects the epoch instead of accepting a
-         * measurement update residual_test has invalidated. */
-        nv >= 1
-            && filter2_validate(rtk, &xp, &pp, &h, &v, &r, NX, nv, &vflg)
-                .is_some_and(|chi| chi >= 100.0)
-    } else {
-        nv >= 1 && !valpos(&v, &r, nv, 4.0)
-    };
-    if float_rejected {
         rtk.nfix = 0;
         relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
         return None;
@@ -3115,7 +3211,21 @@ pub fn process_epoch(
     let mut vrs_fixed_chi: Option<f64> = None;
     if fixed {
         if let Some((v2, h2, r2, nv2, _nb2, vflg2)) = fixed_postfit_ddres(
-            rtk, time, rover, base, &rs, &dts, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
+            rtk,
+            time,
+            rover,
+            base,
+            &rs,
+            &dts,
+            &y,
+            &e,
+            &azel,
+            &freq,
+            &sat,
+            &iu,
+            &ir,
+            ns,
+            &excluded_refs,
         ) {
             if rtk.opt.mode == 12 {
                 /* fidelity: upstream VRS validates the fixed solution through
@@ -3474,6 +3584,25 @@ mod tests {
             0,
             "L2 is not part of this detector"
         );
+    }
+
+    #[test]
+    fn vrs_gf_threshold_zero_disables_detector_before_memory_seed() {
+        let mut opt = RtkOptions::default();
+        opt.thresslip = 0.0;
+        opt.nf = 3;
+        let mut rtk = Rtk::new([0.0; 3], opt);
+        let mut obs = one_obs();
+        obs.l[0] = 100_000.0;
+        obs.l[1] = 80_000.0;
+        obs.l[2] = 120_000.0;
+        let rover = [&obs];
+        detslp_gf_vrs(&mut rtk, &rover);
+        assert_eq!(
+            rtk.ssat[0].gf, [0.0; 2],
+            "upstream returns before seeding GF memory"
+        );
+        assert_eq!(rtk.ssat[0].slip, [0; NFREQ]);
     }
 
     #[test]
