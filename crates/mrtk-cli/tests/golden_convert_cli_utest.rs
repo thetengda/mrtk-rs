@@ -612,6 +612,52 @@ fn convert_rinex_mixed_nav_input_matches_upstream_order_oracle() {
 }
 
 #[test]
+fn convert_rinex_nav_input_applies_upstream_time_window() {
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_convert_rinex_nav_window_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav");
+    std::fs::write(dir.join("input.nav"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "rinex".into(),
+        "-ts".into(),
+        "2024/08/22".into(),
+        "12:00:00".into(),
+        "-te".into(),
+        "2024/08/22".into(),
+        "13:00:00".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.nav".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!dir.join("out.obs").exists());
+    assert!(dir.join("out.nav").exists());
+    assert_eq!(
+        header_lines_without_date(&dir.join("out.nav")),
+        oracle_header_lines_without_date("upstream_rinex_nav_window_convert.nav.gz"),
+        "time-windowed RINEX nav header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&dir.join("out.nav")),
+        oracle_body_bytes("upstream_rinex_nav_window_convert.nav.gz"),
+        "time-windowed RINEX nav records differ from upstream convert oracle"
+    );
+}
+
+#[test]
 fn convert_rinex_input_blank_slip_matches_upstream_stream_semantics() {
     let dir = std::env::temp_dir().join(format!(
         "mrtk_convert_rinex_blank_slip_{}",
@@ -724,6 +770,45 @@ fn convert_rinex2_nav_input_matches_upstream_empty_output() {
     assert!(
         !dir.join("out.obs").exists() && !dir.join("out.nav").exists(),
         "upstream RINEX2 nav conversion produces no valid records and removes both empty outputs"
+    );
+}
+
+#[test]
+fn convert_rinex2_glonass_nav_input_matches_upstream_positive_oracle() {
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_convert_rinex2_glonass_nav_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-io/tests/data/brdc0910.09g");
+    std::fs::write(dir.join("input.09g"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "rinex".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.09g".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!dir.join("out.obs").exists());
+    assert!(dir.join("out.nav").exists());
+    assert_eq!(
+        header_lines_without_date(&dir.join("out.nav")),
+        oracle_header_lines_without_date("upstream_rinex2_glonass_nav_input_convert.nav.gz"),
+        "RINEX2 GLONASS nav input header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&dir.join("out.nav")),
+        oracle_body_bytes("upstream_rinex2_glonass_nav_input_convert.nav.gz"),
+        "RINEX2 GLONASS nav input record content differs from upstream convert oracle"
     );
 }
 

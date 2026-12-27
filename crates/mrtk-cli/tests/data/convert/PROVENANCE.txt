@@ -88,3 +88,13 @@ upstream_rinex_mixed_nav_input_convert.nav.gz sha256=8c972e10d24c494d3c50cc047c9
   input: crates/mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav sha256=b593884ae2678b9cfc576381d7182e04a8d8aa2da1660228f8c1b2ca31290ad5 copied as input.nav
   command: mrtk convert -r rinex -o out.obs -n out.nav input.nav
   note: mixed interleaved RINEX3 nav input with 437 records (E85/S196/R73/C48/G23/J12) and 74 system transitions; upstream removes the empty .obs output.
+
+upstream_rinex2_glonass_nav_input_convert.nav.gz sha256=348a01545c46a91f277845e5e674b3115fc331d738ac546bfc9b1ef3eb8a2cba
+  input: crates/mrtk-io/tests/data/brdc0910.09g sha256=8b2dda66745730d3d632ec276bced539430178223173d0589c1617a4d820e48a copied as input.09g
+  command: mrtk convert -r rinex -o out.obs -n out.nav input.09g
+  note: positive typed RINEX2 GLONASS nav input lane with 912 records; upstream removes the empty .obs output. Unlike type-N RINEX2 GPS nav, upstream passes SYS_GLO into readrnxnavb so these records survive the system mask.
+
+upstream_rinex_nav_window_convert.nav.gz sha256=5d4d178b9b197011e66a69b8f16e6e1f7cf69f810a83c796805b3167653771ec
+  input: crates/mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav sha256=b593884ae2678b9cfc576381d7182e04a8d8aa2da1660228f8c1b2ca31290ad5 copied as input.nav
+  command: mrtk convert -r rinex -ts 2024/08/22 12:00:00 -te 2024/08/22 13:00:00 -o out.obs -n out.nav input.nav
+  note: locks upstream two-level RINEX nav time-window behavior: 29 of 437 records survive after the unshifted event-time prefilter, first-post-te input termination, and the subsequent convnav/screent screen.

@@ -834,17 +834,78 @@ fn rinex_nav_input_records(text: &str, input_nav: mrtk_nav::Nav) -> Vec<NavRecor
     records
 }
 
+fn convnav_event_time(record: &NavRecord) -> Gtime {
+    match record {
+        NavRecord::Eph(eph) => eph.ttr,
+        NavRecord::Geph(geph) => geph.tof,
+        NavRecord::Seph(seph) => seph.tof,
+    }
+}
+
+fn convnav_time_accept(record: &NavRecord, ts: Option<Gtime>, te: Option<Gtime>) -> bool {
+    const DTTOL: f64 = 0.025;
+    const MAXDTOE_SBS: f64 = 360.0;
+    if ts.is_none() && te.is_none() {
+        return true;
+    }
+    let (time, sat) = match record {
+        NavRecord::Eph(eph) => (eph.ttr, eph.sat),
+        NavRecord::Geph(geph) => (geph.tof, geph.sat),
+        NavRecord::Seph(seph) => (seph.tof, seph.sat),
+    };
+    let dtoe = match satno2sysprn(sat).map(|(sys, _)| sys) {
+        Some(mrtk_io::NavSys::Glo) => mrtk_nav::MAXDTOE_GLO,
+        Some(mrtk_io::NavSys::Gal) => mrtk_nav::MAXDTOE_GAL,
+        Some(mrtk_io::NavSys::Qzs) => mrtk_nav::MAXDTOE_QZS,
+        Some(mrtk_io::NavSys::Cmp) => mrtk_nav::MAXDTOE_CMP,
+        Some(mrtk_io::NavSys::Sbs) => MAXDTOE_SBS,
+        _ => mrtk_nav::MAXDTOE,
+    };
+    // fidelity: convnav shifts only the start bound back by the per-system
+    // MAXDTOE before applying the ordinary screent DTTOL inequalities.
+    let ts = ts.map(|time| time.timeadd(-dtoe));
+    ts.is_none_or(|start| time.timediff(&start) >= -DTTOL)
+        && te.is_none_or(|end| time.timediff(&end) < DTTOL)
+}
+
 fn scan_rinex(data: &[u8], ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     let text = String::from_utf8_lossy(data);
-    let rinex_type = text.lines().next().and_then(|line| line.chars().nth(20));
+    let first = text.lines().next().unwrap_or("");
+    let rinex_type = first.chars().nth(20);
+    let version = first[..9.min(first.len())]
+        .trim()
+        .parse::<f64>()
+        .unwrap_or(0.0);
     if rinex_type != Some('O') {
         let mut records = Vec::new();
-        if let Ok(input_nav) = mrtk_io::rinex_nav::read_rinex_nav_str(&text) {
-            records = rinex_nav_input_records(&text, input_nav);
+        if version < 3.0 && rinex_type == Some('G') {
+            if let Ok(input_nav) = mrtk_io::rinex2_nav::read_rinex2_nav_str(&text) {
+                records.extend(input_nav.geph.into_iter().map(NavRecord::Geph));
+            }
+        } else if version >= 3.0 {
+            if let Ok(input_nav) = mrtk_io::rinex_nav::read_rinex_nav_str(&text) {
+                records = rinex_nav_input_records(&text, input_nav);
+            }
+        }
+        let mut screened = Vec::new();
+        for record in records {
+            let time = convnav_event_time(&record);
+            // fidelity: the conversion input loop first applies the unshifted
+            // event-time prefilter and terminates at the first post-te event;
+            // convnav's own MAXDTOE-backshifted screen runs only after that.
+            if ts.is_some_and(|start| time.timediff(&start) < 0.0) {
+                continue;
+            }
+            if te.is_some_and(|end| time.timediff(&end) > 0.0) {
+                break;
+            }
+            if convnav_time_accept(&record, ts, te) {
+                screened.push(record);
+            }
         }
         return Scan {
             epochs: Vec::new(),
-            nav: records,
+            nav: screened,
             station: station_from_parts(
                 "", "", "", "", "", "", 0, [0.0; 3], 0, [0.0; 3], 0.0, &[0; 27], [0.0; 4],
             ),

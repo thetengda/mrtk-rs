@@ -205,7 +205,12 @@ fn decode_geph2(head: &str, rows: &mut dyn Iterator<Item = String>) -> Option<mr
 
 pub fn read_rinex2_nav(path: &Path) -> Result<Nav, MrtkError> {
     let bytes = crate::read_file_maybe_gz(path)?;
-    let text = String::from_utf8_lossy(&bytes);
+    read_rinex2_nav_str(&String::from_utf8_lossy(&bytes))
+}
+
+/// Read RINEX 2.x navigation text. fidelity: the same record parser as
+/// read_rinex2_nav, exposed for stream-like consumers that already hold bytes.
+pub fn read_rinex2_nav_str(text: &str) -> Result<Nav, MrtkError> {
     let mut nav = Nav::default();
     let mut is_glo = false;
     let mut lines = text.lines().peekable();
