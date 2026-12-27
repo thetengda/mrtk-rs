@@ -1749,6 +1749,104 @@ fn convert_ubx_default_outputs_include_sbas_log_matching_upstream() {
     );
 }
 
+// PGM / RUN BY / DATE records embed the runtime clock; normalize the
+// `YYYYMMDD HHMMSS` digits so outputs compare across runs.
+fn normalize_convert_date(bytes: &[u8]) -> Vec<u8> {
+    let digit = |b: u8| b.is_ascii_digit();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 15 <= bytes.len()
+            && bytes[i..i + 8].iter().all(|&b| digit(b))
+            && bytes[i + 8] == b' '
+            && bytes[i + 9..i + 15].iter().all(|&b| digit(b))
+        {
+            out.extend_from_slice(b"00000000 000000");
+            i += 15;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn convert_ubx_rinex2_writer_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_ubx_rnx2_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/ubx_20080526.ubx");
+    std::fs::write(dir.join("in.ubx"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "ubx".into(),
+        "-v".into(),
+        "2.11".into(),
+        "in.ubx".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (output, oracle) in [
+        ("in.obs", "upstream_rnx2_ubx_obs.gz"),
+        ("in.nav", "upstream_rnx2_ubx_nav.gz"),
+        ("in.hnav", "upstream_rnx2_ubx_hnav.gz"),
+        ("in.sbs", "upstream_rnx2_ubx_sbs.gz"),
+    ] {
+        let output = dir.join(output);
+        assert!(output.exists(), "missing output {}", output.display());
+        assert_eq!(
+            normalize_convert_date(&std::fs::read(&output).unwrap()),
+            normalize_convert_date(&gz_bytes(oracle)),
+            "{oracle} differs from upstream RINEX2 convert oracle"
+        );
+    }
+}
+
+#[test]
+fn convert_rtcm3_rinex2_writer_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_rtcm3_rnx2_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/GMSD7_20121014.rtcm3");
+    std::fs::write(dir.join("in.rtcm3"), std::fs::read(&input).unwrap()).unwrap();
+    let args = vec![
+        "-v".into(),
+        "2.11".into(),
+        "-r".into(),
+        "rtcm3".into(),
+        "-tr".into(),
+        "2012/10/14".into(),
+        "00:00:00".into(),
+        "in.rtcm3".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (output, oracle) in [
+        ("in.obs", "upstream_rnx2_rtcm3_obs.gz"),
+        ("in.nav", "upstream_rnx2_rtcm3_nav.gz"),
+        ("in.gnav", "upstream_rnx2_rtcm3_gnav.gz"),
+    ] {
+        let output = dir.join(output);
+        assert!(output.exists(), "missing output {}", output.display());
+        assert_eq!(
+            normalize_convert_date(&std::fs::read(&output).unwrap()),
+            normalize_convert_date(&gz_bytes(oracle)),
+            "{oracle} differs from upstream RINEX2 convert oracle"
+        );
+    }
+}
+
 #[test]
 fn convert_ubx_half_cycle_resolution_matches_upstream() {
     let dir = std::env::temp_dir().join(format!("mrtk_convert_ubx_halfc_{}", std::process::id()));

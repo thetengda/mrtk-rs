@@ -9344,3 +9344,27 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - persistent oracle evidence：UBX default conversion lane 474条SBAS消息log（uncompressed `.sbs` total 37920 bytes）与obs 192486/nav 12681 bytes byte-equal；artifacts/hash/command记录于`PROVENANCE.txt`，compressed sizes均<1MB。
 - documented boundary：`.sbs`仅覆盖receiver raw inputs（UBX等）；RTCM input不产SBAS message log（upstream同样——RTCM无raw SBAS message lane）；QZS L1S SFRBX lane的prn 183-191映射已实现但该dataset无corpus oracle；separate-nav `.sbs`命名模板（staid路径）已实现但无oracle；`-ro`仍未接线。
 - validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 912 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。
+
+## 2026-12-27 convert RINEX2 writer (`-v`) closure
+
+- Implemented the upstream RINEX2 obs/nav writer surface: ver2 header (no
+  MARKER TYPE, WAVELENGTH FACT L1/2, `%6d`/`%6s` type table), epoch/field
+  emission, convcode ver3→ver2 type conversion, obsindex ver2 label
+  matching, GPS/GLO/SBAS ver2 nav records, separate-system nav file outputs
+  (`-g/-h/-q/-l/-b/-i`) with ver3-form labels in ver2 files.
+- **Root-caused the upstream version system-mask mechanism** (`convrnx` in
+  mrtk_convrnx.c): `opt.navsys` is masked by rnxver — ≤2.10 keeps only
+  GPS/GLO/SBS, ≤2.11 adds Galileo, ≤2.12 adds BeiDou, 3.00 drops BeiDou,
+  3.01 re-adds it, 3.02 adds QZSS — and freqtype caps at L1+L2 for ≤2.10.
+  This explains why BDS-only GMSD7 produces a header-only obs file in
+  `-v 2.11` but full output in `-v 2.12`; gdb-confirmed convcode is never
+  reached for BDS in 2.11.
+- convobs counter semantics: the output counter increments per epoch event
+  reaching the writer even when the version mask filters every satellite
+  row, so an all-filtered epoch still keeps the (header-only) file alive.
+- Oracles: UBX `-v 2.11` obs/nav/hnav/sbs and GMSD7 `-v 2.11` obs/nav/gnav
+  all byte-equal modulo runtime DATE (artifacts in
+  crates/mrtk-cli/tests/data/convert/upstream_rnx2_*.gz, provenance pinned).
+- Boundary: `-v 2.12` A/B/C/D convcode lane has no dedicated oracle yet;
+  reppath-fatal errors in separate-system nav paths are currently swallowed
+  as None (minor deviation, recorded).

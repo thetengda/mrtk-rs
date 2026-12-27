@@ -66,9 +66,11 @@ struct HeaderOptions {
 struct Options {
     format: Option<Format>,
     input: String,
-    obs_path: PathBuf,
-    nav_path: PathBuf,
+    obs_path: Option<PathBuf>,
+    nav_path: Option<PathBuf>,
     sbs_path: Option<PathBuf>,
+    sep_paths: [Option<PathBuf>; 6],
+    rnxver: i32,
     trtcm: Option<Gtime>,
     ts: Option<Gtime>,
     te: Option<Gtime>,
@@ -291,6 +293,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut obs_path = None;
     let mut nav_path = None;
     let mut sbs_path = None;
+    let mut sep_paths: [Option<PathBuf>; 6] = [None, None, None, None, None, None];
+    let mut rnxver = 304i32;
     let mut trtcm = None;
     let mut ts = None;
     let mut te = None;
@@ -346,13 +350,45 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 sbs_path = Some(PathBuf::from(args.get(i + 1).ok_or("missing -s value")?));
                 i += 1;
             }
-            "-v" | "-ti" => {
+            "-v" => {
+                let ver: f64 = args
+                    .get(i + 1)
+                    .ok_or("missing -v value")?
+                    .parse()
+                    .map_err(|_| "invalid -v value".to_string())?;
+                // fidelity: convbin truncates atof(ver)*100 to an integer scale.
+                rnxver = (ver * 100.0) as i32;
+                i += 1;
+            }
+            "-g" => {
+                sep_paths[0] = Some(PathBuf::from(args.get(i + 1).ok_or("missing -g value")?));
+                i += 1;
+            }
+            "-h" => {
+                sep_paths[1] = Some(PathBuf::from(args.get(i + 1).ok_or("missing -h value")?));
+                i += 1;
+            }
+            "-q" => {
+                sep_paths[2] = Some(PathBuf::from(args.get(i + 1).ok_or("missing -q value")?));
+                i += 1;
+            }
+            "-l" => {
+                sep_paths[3] = Some(PathBuf::from(args.get(i + 1).ok_or("missing -l value")?));
+                i += 1;
+            }
+            "-b" => {
+                sep_paths[4] = Some(PathBuf::from(args.get(i + 1).ok_or("missing -b value")?));
+                i += 1;
+            }
+            "-i" => {
+                sep_paths[5] = Some(PathBuf::from(args.get(i + 1).ok_or("missing -i value")?));
+                i += 1;
+            }
+            "-ti" => {
                 if i + 1 >= args.len() {
-                    return Err(format!("missing {} value", args[i]));
+                    return Err("missing -ti value".to_string());
                 }
-                if args[i] == "-ti" {
-                    tint = args[i + 1].parse().unwrap_or(0.0);
-                }
+                tint = args[i + 1].parse().unwrap_or(0.0);
                 i += 1;
             }
             "-tr" | "-ts" | "-te" => {
@@ -521,38 +557,72 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 .ok_or_else(|| "input format can not be recognized (use -r)".to_string())?,
         ),
     };
-    let obs_specified = obs_path.is_some();
-    let nav_specified = nav_path.is_some();
     // fidelity: convbin replaces '*' by '0' in the input name before deriving
-    // default output names; with a station id the outputs are reppath keyword
-    // templates (%r%n0.%yO/.%yN-or-P), otherwise input-name-derived .obs/.nav.
+    // default output names. `def` is true only when no output file was
+    // specified at all; with a station id the outputs are reppath keyword
+    // templates, otherwise input-name-derived names. When the user specifies
+    // any output file, the unspecified ones are not generated at all.
     let input0: String = input
         .chars()
         .map(|c| if c == '*' { '0' } else { c })
         .collect();
-    let obs_path = obs_path.unwrap_or_else(|| {
-        if staid.is_empty() {
-            artifact_default(&input0, "obs")
+    let def = obs_path.is_none()
+        && nav_path.is_none()
+        && sbs_path.is_none()
+        && sep_paths.iter().all(|p| p.is_none());
+    let nav_ext = if rnxver <= 299 || navsys == SYS_GPS {
+        "N"
+    } else {
+        "P"
+    };
+    let obs_path = obs_path.or_else(|| {
+        if !staid.is_empty() {
+            Some(PathBuf::from("%r%n0.%yO"))
+        } else if def {
+            Some(artifact_default(&input0, "obs"))
         } else {
-            PathBuf::from("%r%n0.%yO")
+            None
         }
     });
-    let nav_ext = if navsys == SYS_GPS { "N" } else { "P" };
-    let nav_path = nav_path.unwrap_or_else(|| {
-        if staid.is_empty() {
-            artifact_default(&input0, "nav")
+    let nav_path = nav_path.or_else(|| {
+        if !staid.is_empty() {
+            Some(PathBuf::from(format!("%r%n0.%y{nav_ext}")))
+        } else if def {
+            Some(artifact_default(&input0, "nav"))
         } else {
-            PathBuf::from(format!("%r%n0.%y{nav_ext}"))
+            None
         }
     });
+    // fidelity: convbin derives the separate-system nav paths only for
+    // rnxver <= 2.99 (ver.2 output forces separate navigation files).
+    let sep_names = ["gnav", "hnav", "qnav", "lnav", "cnav", "inav"];
+    let sep_templates = [
+        "%r%n0.%yG",
+        "%r%n0.%yH",
+        "%r%n0.%yQ",
+        "%r%n0.%yL",
+        "%r%n0.%yC",
+        "%r%n0.%yI",
+    ];
+    for (index, path) in sep_paths.iter_mut().enumerate() {
+        if path.is_some() {
+            continue;
+        }
+        *path = if rnxver <= 299 && !staid.is_empty() {
+            Some(PathBuf::from(sep_templates[index]))
+        } else if rnxver <= 299 && def {
+            Some(artifact_default(&input0, sep_names[index]))
+        } else {
+            None
+        };
+    }
     // fidelity: convbin derives the .sbs log path from -s, then the staid
     // template, then—only when no output file was specified at all—the
     // input-name-derived default.
-    let no_user_outputs = sbs_path.is_none() && !obs_specified && !nav_specified;
     let sbs_path = sbs_path.or_else(|| {
         if !staid.is_empty() {
             Some(PathBuf::from("%r%n0_%y.sbs"))
-        } else if no_user_outputs {
+        } else if def {
             Some(artifact_default(&input0, "sbs"))
         } else {
             None
@@ -571,14 +641,17 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         Path::new(&outdir).join(name)
     };
     let sbs_path = sbs_path.map(apply_outdir);
-    let obs_path = apply_outdir(obs_path);
-    let nav_path = apply_outdir(nav_path);
+    let obs_path = obs_path.map(apply_outdir);
+    let nav_path = nav_path.map(apply_outdir);
+    let sep_paths: [Option<PathBuf>; 6] = sep_paths.map(|p| p.map(apply_outdir));
     Ok(Options {
         format,
         input,
         obs_path,
         nav_path,
         sbs_path,
+        sep_paths,
+        rnxver,
         trtcm,
         ts,
         te,
@@ -1992,6 +2065,344 @@ fn measurement_slot(row: &mrtk_rtcm::msm::Obsd, code: u8) -> Option<usize> {
     row.code.iter().position(|existing| *existing == code)
 }
 
+/// fidelity: convrnx.c convcode — converts a RINEX3 observation type label
+/// (kind letter + 2-char obs code) into the RINEX2 form in place.
+fn convcode_ver2(rnxver: i32, sysbits: u32, type3: &str) -> String {
+    let mut ty = type3.to_string();
+    let suffix = &type3[1..];
+    let is = |bits: u32| sysbits & bits != 0;
+    if rnxver >= 212 && (is(SYS_GPS) || is(SYS_QZS) || is(SYS_SBS)) && suffix == "1C" {
+        ty = format!("{}A", &type3[..1]);
+    } else if rnxver >= 212
+        && (is(SYS_GPS) || is(SYS_QZS))
+        && (suffix == "1S" || suffix == "1L" || suffix == "1X")
+    {
+        ty = format!("{}B", &type3[..1]);
+    } else if rnxver >= 212
+        && (is(SYS_GPS) || is(SYS_QZS))
+        && (suffix == "2S" || suffix == "2L" || suffix == "2X")
+    {
+        ty = format!("{}C", &type3[..1]);
+    } else if rnxver >= 212 && is(SYS_GLO) && suffix == "1C" {
+        ty = format!("{}A", &type3[..1]);
+    } else if rnxver >= 212 && is(SYS_GLO) && suffix == "2C" {
+        ty = format!("{}D", &type3[..1]);
+    } else if is(SYS_CMP) && (suffix == "2I" || suffix == "2Q" || suffix == "2X") {
+        ty = format!("{}2", &type3[..1]);
+    } else if type3 == "C1P" || type3 == "C1W" || type3 == "C1Y" || type3 == "C1N" {
+        ty = "P1".to_string();
+    } else if type3 == "C2P" || type3 == "C2W" || type3 == "C2Y" || type3 == "C2N" || type3 == "C2D"
+    {
+        ty = "P2".to_string();
+    } else {
+        ty.truncate(2);
+    }
+    ty
+}
+
+/// fidelity: setopt_obstype for rnxver <= 2.99 — builds the single combined
+/// observation-type table across all systems with convcode deduplication.
+fn ver2_combined_types(types: &ObsTypeMap, opt: &Options) -> Vec<String> {
+    let mut table: Vec<String> = Vec::new();
+    for (sys, list) in types.values() {
+        let bits = sys_bits(*sys);
+        for ty in list {
+            if ty.kind == 'D' && !opt.doppler {
+                continue;
+            }
+            if ty.kind == 'S' && !opt.snr {
+                continue;
+            }
+            let type3 = format!("{}{}", ty.kind, code2obs(ty.code));
+            if type3.starts_with('C') && type3.ends_with('N') {
+                continue;
+            }
+            let converted = convcode_ver2(opt.rnxver, bits, &type3);
+            if !table.contains(&converted) {
+                table.push(converted);
+            }
+        }
+    }
+    table
+}
+
+/// fidelity: obsindex for rnxver <= 2.99 — locates the measurement slot whose
+/// code matches a converted RINEX2 type for the satellite system.
+fn obsindex_ver2(
+    row: &mrtk_rtcm::msm::Obsd,
+    sysbits: u32,
+    tobs: &str,
+    mask: &[u8; 71],
+) -> Option<usize> {
+    for slot in 0..SLOTS {
+        let code = row.code[slot];
+        if code == 0 {
+            continue;
+        }
+        if mask[(code - 1) as usize] == b'0' {
+            continue;
+        }
+        let id = code2obs(code);
+        if id.is_empty() {
+            continue;
+        }
+        let digit = tobs.as_bytes().get(1).copied().unwrap_or(0) as char;
+        let matched =
+            if tobs == "C1" && (sysbits & (SYS_GPS | SYS_GLO | SYS_QZS | SYS_SBS | SYS_CMP)) != 0 {
+                id == "1C"
+            } else if tobs == "P1" {
+                id == "1P" || id == "1W" || id == "1Y" || id == "1N"
+            } else if tobs == "C2" && (sysbits & (SYS_GPS | SYS_QZS)) != 0 {
+                id == "2S" || id == "2L" || id == "2X"
+            } else if tobs == "C2" && sysbits & SYS_GLO != 0 {
+                id == "2C"
+            } else if tobs == "P2" {
+                id == "2P" || id == "2W" || id == "2Y" || id == "2N" || id == "2D"
+            } else {
+                id.as_bytes()[0] as char == digit
+            };
+        if matched {
+            return Some(slot);
+        }
+    }
+    None
+}
+
+fn write_obs_ver2(
+    path: &Path,
+    epochs: &[Obs],
+    opt: &Options,
+    station: &StationInfo,
+    types: &ObsTypeMap,
+    input_logs: &[String],
+) -> std::io::Result<usize> {
+    let table = ver2_combined_types(types, opt);
+    let mut file = std::fs::File::create(path)?;
+    let ver = opt.rnxver as f64 / 100.0;
+    let syslabel = "M: Mixed";
+    writeln!(
+        file,
+        "{}{}",
+        fit_width(
+            &format!(
+                "{:9.2}           {:<20}{:<20}",
+                ver, "OBSERVATION DATA", syslabel
+            ),
+            60
+        ),
+        field20("RINEX VERSION / TYPE")
+    )?;
+    writeln!(file, "{}", program_line())?;
+    write_file_comments(&mut file, opt.format.unwrap(), input_logs)?;
+    for comment in &opt.header.comments {
+        writeln!(file, "{}", comment_line(comment))?;
+    }
+    let marker = if opt.header.marker.is_empty() {
+        station.marker_name.clone()
+    } else {
+        opt.header.marker.clone()
+    };
+    let rec = if opt.header.rec.iter().any(|x| !x.is_empty()) {
+        opt.header.rec.clone()
+    } else {
+        station.rec.clone()
+    };
+    let ant = if opt.header.ant.iter().any(|x| !x.is_empty()) {
+        opt.header.ant.clone()
+    } else {
+        station.ant.clone()
+    };
+    let approx_pos = if valid_norm3(opt.header.approx_pos) {
+        opt.header.approx_pos
+    } else {
+        station.approx_pos
+    };
+    let ant_delta = if valid_norm3(opt.header.ant_delta) {
+        opt.header.ant_delta
+    } else {
+        station.ant_delta
+    };
+    writeln!(file, "{}{}", fit_width(&marker, 60), field20("MARKER NAME"))?;
+    writeln!(
+        file,
+        "{}{}{}",
+        field20(&opt.header.marker_number),
+        fit_width("", 40),
+        field20("MARKER NUMBER")
+    )?;
+    // fidelity: outrnxobsh omits MARKER TYPE entirely for rnxver <= 2.99.
+    writeln!(
+        file,
+        "{}{}{}",
+        field20(&opt.header.observer_agency[0]),
+        fit_width(&opt.header.observer_agency[1], 40),
+        field20("OBSERVER / AGENCY")
+    )?;
+    writeln!(
+        file,
+        "{}{}{}{}",
+        field20(&rec[0]),
+        field20(&rec[1]),
+        field20(&rec[2]),
+        field20("REC # / TYPE / VERS")
+    )?;
+    writeln!(
+        file,
+        "{}{}{}{}",
+        field20(&ant[0]),
+        field20(&ant[1]),
+        field20(""),
+        field20("ANT # / TYPE")
+    )?;
+    writeln!(
+        file,
+        "{:14.4}{:14.4}{:14.4}{:18}{}",
+        rinex_coord_value(approx_pos[0]),
+        rinex_coord_value(approx_pos[1]),
+        rinex_coord_value(approx_pos[2]),
+        "",
+        field20("APPROX POSITION XYZ")
+    )?;
+    writeln!(
+        file,
+        "{:14.4}{:14.4}{:14.4}{:18}{}",
+        rinex_coord_value(ant_delta[0]),
+        rinex_coord_value(ant_delta[1]),
+        rinex_coord_value(ant_delta[2]),
+        "",
+        field20("ANTENNA: DELTA H/E/N")
+    )?;
+    writeln!(
+        file,
+        "{:6}{:6}{}{}",
+        1,
+        1,
+        fit_width("", 48),
+        field20("WAVELENGTH FACT L1/2")
+    )?;
+    // fidelity: outobstype_ver2 — count then 9 types per line, each %6s.
+    let n = table.len();
+    write!(file, "{:6}", n)?;
+    for (i, ty) in table.iter().enumerate() {
+        if i > 0 && i % 9 == 0 {
+            write!(file, "      ")?;
+        }
+        write!(file, "{:>6}", ty)?;
+        if i % 9 == 8 {
+            writeln!(file, "{}", field20("# / TYPES OF OBSERV"))?;
+        }
+    }
+    if n == 0 || n % 9 > 0 {
+        let pad = (9 - n % 9) * 6;
+        writeln!(
+            file,
+            "{:pad$}{}",
+            "",
+            field20("# / TYPES OF OBSERV"),
+            pad = pad
+        )?;
+    }
+    if opt.tint > 0.0 {
+        writeln!(file, "{:10.3}{:50}{}", opt.tint, "", field20("INTERVAL"))?;
+    }
+    let time_first = epochs
+        .first()
+        .and_then(|obs| obs.data.first().map(|row| row.time))
+        .unwrap_or_default();
+    let time_last = epochs
+        .last()
+        .and_then(|obs| obs.data.first().map(|row| row.time))
+        .unwrap_or_default();
+    write_time_header(&mut file, "TIME OF FIRST OBS", time_first)?;
+    write_time_header(&mut file, "TIME OF LAST OBS", time_last)?;
+    // fidelity: phase shift / GLONASS fcn / bias headers are rnxver >= 3.01
+    // only, and the ver.2 converted one-character code suffixes never resolve
+    // to a signal-plan code, so the ver.2 phase shift applied to L values is
+    // always zero upstream.
+    writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"))?;
+    let mut written = 0usize;
+    for epoch in epochs {
+        let ep = epoch.data[0].time.epoch();
+        let sec = ep[5];
+        let rows: Vec<_> = epoch.data[..epoch.n]
+            .iter()
+            .filter_map(|row| sat_id(row.sat).map(|id| (id, row)))
+            .filter(|((sys, _, _), row)| {
+                sys_bits(*sys) & opt.navsys != 0 && !opt.exsats.contains(&row.sat)
+            })
+            .collect();
+        // fidelity: convobs increments the output counter for every epoch
+        // event reaching the writer even when no satellite row survives the
+        // version-dependent system mask, so an all-filtered epoch still keeps
+        // the (header-only) file alive.
+        written += 1;
+        if rows.is_empty() {
+            continue;
+        }
+        write!(
+            file,
+            " {:02} {:02.0} {:02.0} {:02.0} {:02.0} {:010.7}  0{:3}",
+            (ep[0] as i32) % 100,
+            ep[1],
+            ep[2],
+            ep[3],
+            ep[4],
+            sec,
+            rows.len()
+        )?;
+        for (i, ((_, _, id), _)) in rows.iter().enumerate() {
+            if i > 0 && i % 12 == 0 {
+                write!(file, "\n{:32}", "")?;
+            }
+            write!(file, "{:<3}", id)?;
+        }
+        let mut out = String::new();
+        for ((sys, _, _), row) in &rows {
+            let sysindex = sys_order(*sys);
+            let bits = sys_bits(*sys);
+            for (j, ty) in table.iter().enumerate() {
+                if j % 5 == 0 {
+                    out.push('\n');
+                }
+                let Some(slot) = obsindex_ver2(row, bits, ty, &opt.signal_mask[sysindex]) else {
+                    out.push_str("                ");
+                    continue;
+                };
+                let value = match ty.as_bytes()[0] as char {
+                    'C' | 'P' => row.p[slot],
+                    'L' => row.l[slot],
+                    'D' => row.d[slot],
+                    _ => row.snr[slot] as f64 * SNR_UNIT,
+                };
+                if value == 0.0 || value <= -1e9 || value >= 1e9 {
+                    out.push_str("              ");
+                } else {
+                    out.push_str(&format!("{value:14.3}"));
+                }
+                if ty.starts_with('L') {
+                    let mut lli = row.lli[slot];
+                    // fidelity: the initial station-id transition in convobs
+                    // marks every valid carrier-phase measurement with LLI_SLIP.
+                    if written == 1 && row.l[slot] != 0.0 {
+                        lli |= LLI_SLIP;
+                    }
+                    if lli & 0x07 != 0 {
+                        out.push_str(&format!("{} ", lli & 0x07));
+                    } else {
+                        out.push_str("  ");
+                    }
+                } else {
+                    out.push_str("  ");
+                }
+            }
+        }
+        // fidelity: outrnxobsf writes blank 14+2 fields even when the slot is
+        // missing only via obsindex miss; the final newline closes the epoch.
+        writeln!(file, "{out}")?;
+    }
+    Ok(written)
+}
+
 fn write_obs(
     path: &Path,
     epochs: &[Obs],
@@ -2649,6 +3060,324 @@ fn write_sbs(path: &Path, events: &[SbsEvent], opt: &Options) -> std::io::Result
     Ok(written)
 }
 
+/// fidelity: outrnxnavb for rnxver <= 2.99 — GPS-only two-digit-year record
+/// header with a three-space continuation separator. Other systems return
+/// without output upstream, so callers never invoke this for them.
+fn write_eph_record_ver2(file: &mut impl Write, eph: &Eph, prn: i32) -> std::io::Result<()> {
+    let ep = eph.toc.epoch();
+    write!(
+        file,
+        "{:2} {:02} {:02.0} {:02.0} {:02.0} {:02.0} {:04.1}{}{}{}",
+        prn,
+        (ep[0] as i32) % 100,
+        ep[1],
+        ep[2],
+        ep[3],
+        ep[4],
+        ep[5],
+        navf(eph.f0),
+        navf(eph.f1),
+        navf(eph.f2)
+    )?;
+    let (week, ttr0) = eph.ttr.time2gpst();
+    let ttr = ttr0 + (week - eph.week) as f64 * 604800.0;
+    let rows: [[f64; 4]; 6] = [
+        [eph.iode as f64, eph.crs, eph.deln, eph.m0],
+        [eph.cuc, eph.e, eph.cus, eph.a.sqrt()],
+        [eph.toes, eph.cic, eph.omg0, eph.cis],
+        [eph.i0, eph.crc, eph.omg, eph.omgd],
+        [eph.idot, eph.code as f64, eph.week as f64, eph.flag as f64],
+        [
+            uravalue(eph.sva),
+            eph.svh as f64,
+            eph.tgd[0],
+            eph.iodc as f64,
+        ],
+    ];
+    for row in rows {
+        write!(file, "\n   ")?;
+        for value in row {
+            write!(file, "{}", navf(value))?;
+        }
+    }
+    write!(file, "\n   {}{}", navf(ttr), navf(eph.fit))?;
+    writeln!(file)?;
+    Ok(())
+}
+
+/// fidelity: outrnxgnavb for rnxver <= 2.99 — GLONASS record with toe/tof in
+/// UTC, tof truncated to time-of-day.
+fn write_geph_record_ver2(file: &mut impl Write, geph: &Geph, prn: i32) -> std::io::Result<()> {
+    let (_, tof0) = geph.tof.gpst2utc().time2gpst();
+    let tof = tof0 % 86400.0;
+    let ep = geph.toe.gpst2utc().epoch();
+    write!(
+        file,
+        "{:2} {:02} {:02.0} {:02.0} {:02.0} {:02.0} {:04.1}{}{}{}",
+        prn,
+        (ep[0] as i32) % 100,
+        ep[1],
+        ep[2],
+        ep[3],
+        ep[4],
+        ep[5],
+        navf(-geph.taun),
+        navf(geph.gamn),
+        navf(tof)
+    )?;
+    let rows = [
+        [
+            geph.pos[0] / 1e3,
+            geph.vel[0] / 1e3,
+            geph.acc[0] / 1e3,
+            (geph.svh & 1) as f64,
+        ],
+        [
+            geph.pos[1] / 1e3,
+            geph.vel[1] / 1e3,
+            geph.acc[1] / 1e3,
+            geph.frq as f64,
+        ],
+        [
+            geph.pos[2] / 1e3,
+            geph.vel[2] / 1e3,
+            geph.acc[2] / 1e3,
+            geph.age as f64,
+        ],
+    ];
+    for row in rows {
+        write!(file, "\n   ")?;
+        for value in row {
+            write!(file, "{}", navf(value))?;
+        }
+    }
+    writeln!(file)?;
+    Ok(())
+}
+
+/// fidelity: outrnxhnavb for rnxver <= 2.99 — SBAS GEO record with prn-100
+/// upstream, which matches this project's internal SBAS numbering directly
+/// (internal prn already carries the actual-PRN-minus-100 convention), and
+/// space-padded single-digit date fields.
+fn write_seph_record_ver2(file: &mut impl Write, seph: &Seph, prn: i32) -> std::io::Result<()> {
+    let ep = seph.t0.epoch();
+    let (_, tof) = seph.tof.time2gpst();
+    write!(
+        file,
+        "{:2} {:02} {:2.0} {:2.0} {:2.0} {:2.0} {:4.1}{}{}{}",
+        prn,
+        (ep[0] as i32) % 100,
+        ep[1],
+        ep[2],
+        ep[3],
+        ep[4],
+        ep[5],
+        navf(seph.af0),
+        navf(seph.af1),
+        navf(tof)
+    )?;
+    let rows = [
+        [
+            seph.pos[0] / 1e3,
+            seph.vel[0] / 1e3,
+            seph.acc[0] / 1e3,
+            seph.svh as f64,
+        ],
+        [
+            seph.pos[1] / 1e3,
+            seph.vel[1] / 1e3,
+            seph.acc[1] / 1e3,
+            uravalue(seph.sva),
+        ],
+        [seph.pos[2] / 1e3, seph.vel[2] / 1e3, seph.acc[2] / 1e3, 0.0],
+    ];
+    for row in rows {
+        write!(file, "\n   ")?;
+        for value in row {
+            write!(file, "{}", navf(value))?;
+        }
+    }
+    writeln!(file)?;
+    Ok(())
+}
+
+fn write_nav_comments(
+    file: &mut impl Write,
+    opt: &Options,
+    input_logs: &[String],
+) -> std::io::Result<()> {
+    writeln!(file, "{}", program_line())?;
+    write_file_comments(file, opt.format.unwrap(), input_logs)?;
+    for comment in &opt.header.comments {
+        writeln!(file, "{}", comment_line(comment))?;
+    }
+    Ok(())
+}
+
+/// fidelity: convnav dispatch + outrnx*navb/h for rnxver <= 2.99 — writes the
+/// separate navigation files. GPS ephemeris land in the nav file, GLONASS in
+/// gnav, SBAS in hnav; QZSS/Galileo/BeiDou/IRNSS records are counted by the
+/// upstream dispatch but suppressed inside the ver.2 writers, so their files
+/// carry headers only.
+fn write_navs_ver2(
+    paths: &[Option<PathBuf>],
+    records: &[NavRecord],
+    opt: &Options,
+    input_logs: &[String],
+) -> Vec<(PathBuf, usize)> {
+    // returns per-file (path, count) for empty-output deletion; index 0 is the
+    // GPS nav file, 1..=6 the separate gnav/hnav/qnav/lnav/cnav/inav files.
+    let mut out = Vec::new();
+    let ver = opt.rnxver as f64 / 100.0;
+    // GPS nav (ofp[1])
+    if let Some(path) = &paths[0] {
+        if let Ok(mut file) = std::fs::File::create(path) {
+            let _ = writeln!(
+                file,
+                "{}{}",
+                fit_width(
+                    &format!("{:9.2}           {:<20}{:<20}", ver, "N: GPS NAV DATA", ""),
+                    60
+                ),
+                field20("RINEX VERSION / TYPE")
+            );
+            let _ = write_nav_comments(&mut file, opt, input_logs);
+            // fidelity: out_iono/out_time/out_leaps emit nothing for zero
+            // navigation-header arrays, the only forms these oracle lanes use;
+            // the ver.2 ION ALPHA/BETA/DELTA-UTC forms are not implemented.
+            let _ = writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"));
+            let mut count = 0usize;
+            for record in records {
+                if let NavRecord::Eph(eph) = record {
+                    if eph.sat <= 0 || eph.iode < 0 || eph.a <= 0.0 || opt.exsats.contains(&eph.sat)
+                    {
+                        continue;
+                    }
+                    let Some((sys, prn, _)) = sat_id(eph.sat) else {
+                        continue;
+                    };
+                    if sys != NavSys::Gps || sys_bits(sys) & opt.navsys == 0 {
+                        continue;
+                    }
+                    let _ = write_eph_record_ver2(&mut file, eph, prn);
+                    count += 1;
+                }
+            }
+            out.push((path.clone(), count));
+        }
+    }
+    // gnav (ofp[2])
+    if let Some(path) = &paths[1] {
+        if let Ok(mut file) = std::fs::File::create(path) {
+            let _ = writeln!(
+                file,
+                "{}{}",
+                fit_width(
+                    &format!("{:9.2}           {:<20}{:<20}", ver, "GLONASS NAV DATA", ""),
+                    60
+                ),
+                field20("RINEX VERSION / TYPE")
+            );
+            let _ = write_nav_comments(&mut file, opt, input_logs);
+            let _ = writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"));
+            let mut count = 0usize;
+            for record in records {
+                if let NavRecord::Geph(geph) = record {
+                    if geph.sat <= 0 || geph.iode < 0 || opt.exsats.contains(&geph.sat) {
+                        continue;
+                    }
+                    let Some((sys, prn, _)) = sat_id(geph.sat) else {
+                        continue;
+                    };
+                    if sys != NavSys::Glo || sys_bits(sys) & opt.navsys == 0 {
+                        continue;
+                    }
+                    let _ = write_geph_record_ver2(&mut file, geph, prn);
+                    count += 1;
+                }
+            }
+            out.push((path.clone(), count));
+        }
+    }
+    // hnav (ofp[3])
+    if let Some(path) = &paths[2] {
+        if let Ok(mut file) = std::fs::File::create(path) {
+            let _ = writeln!(
+                file,
+                "{}{}",
+                fit_width(
+                    &format!(
+                        "{:9.2}           {:<20}{:<20}",
+                        ver, "H: GEO NAV MSG DATA", ""
+                    ),
+                    60
+                ),
+                field20("RINEX VERSION / TYPE")
+            );
+            let _ = write_nav_comments(&mut file, opt, input_logs);
+            let _ = writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"));
+            let mut count = 0usize;
+            for record in records {
+                if let NavRecord::Seph(seph) = record {
+                    if seph.sat <= 0 || opt.exsats.contains(&seph.sat) {
+                        continue;
+                    }
+                    let Some((sys, prn, _)) = sat_id(seph.sat) else {
+                        continue;
+                    };
+                    if sys != NavSys::Sbs || sys_bits(sys) & opt.navsys == 0 {
+                        continue;
+                    }
+                    let _ = write_seph_record_ver2(&mut file, seph, prn);
+                    count += 1;
+                }
+            }
+            out.push((path.clone(), count));
+        }
+    }
+    // qnav/lnav/cnav/inav (ofp[4..7]): headers carry the ver.3-type label even
+    // in ver.2 output upstream, and ver.2 records are suppressed inside the
+    // writers while the dispatch counter still increments.
+    let sep_labels = ["J: QZSS", "E: Galileo", "C: BeiDou", "I: IRNSS"];
+    let sep_systems = [NavSys::Qzs, NavSys::Gal, NavSys::Cmp, NavSys::Irn];
+    for (index, path) in paths[3..].iter().enumerate() {
+        let Some(path) = path else { continue };
+        if let Ok(mut file) = std::fs::File::create(path) {
+            let _ = writeln!(
+                file,
+                "{}{}",
+                fit_width(
+                    &format!(
+                        "{:9.2}           {:<20}{:<20}",
+                        ver, "N: GNSS NAV DATA", sep_labels[index]
+                    ),
+                    60
+                ),
+                field20("RINEX VERSION / TYPE")
+            );
+            let _ = write_nav_comments(&mut file, opt, input_logs);
+            let _ = writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"));
+            let mut count = 0usize;
+            for record in records {
+                if let NavRecord::Eph(eph) = record {
+                    if eph.sat <= 0 || eph.iode < 0 || eph.a <= 0.0 || opt.exsats.contains(&eph.sat)
+                    {
+                        continue;
+                    }
+                    let Some((sys, _, _)) = sat_id(eph.sat) else {
+                        continue;
+                    };
+                    if sys == sep_systems[index] && sys_bits(sys) & opt.navsys != 0 {
+                        count += 1;
+                    }
+                }
+            }
+            out.push((path.clone(), count));
+        }
+    }
+    out
+}
+
 fn write_nav(
     path: &Path,
     records_in: &[NavRecord],
@@ -2720,17 +3449,41 @@ fn write_nav(
 }
 
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    // fidelity: -h is the HNAV output flag upstream, not a help flag.
+    if args.iter().any(|a| a == "--help") {
         eprintln!("usage: mrtk convert [-r format] [options] input");
         return 0;
     }
-    let opt = match parse_args(args) {
+    let mut opt = match parse_args(args) {
         Ok(opt) => opt,
         Err(err) => {
             eprintln!("Error: {err}");
             return 1;
         }
     };
+    // fidelity: convrnx disables navigation systems according to the RINEX
+    // version — 2.10 keeps only GPS/GLO/SBS, 2.11 adds Galileo, 2.12 adds
+    // BeiDou, 3.00 drops BeiDou again, 3.01 re-adds it, 3.02 adds QZSS — and
+    // caps the frequency type to L1+L2 for ver <= 2.10.
+    let sys_grs = SYS_GPS | SYS_GLO | SYS_SBS;
+    opt.navsys &= if opt.rnxver <= 210 {
+        sys_grs
+    } else if opt.rnxver <= 211 {
+        sys_grs | SYS_GAL
+    } else if opt.rnxver <= 212 {
+        sys_grs | SYS_GAL | SYS_CMP
+    } else if opt.rnxver <= 300 {
+        sys_grs | SYS_GAL
+    } else if opt.rnxver <= 301 {
+        sys_grs | SYS_GAL | SYS_CMP
+    } else if opt.rnxver <= 302 {
+        sys_grs | SYS_GAL | SYS_CMP | SYS_QZS
+    } else {
+        opt.navsys
+    };
+    if opt.rnxver <= 210 {
+        opt.freq_count = opt.freq_count.min(2);
+    }
     let staname = if opt.staid.is_empty() {
         "0000"
     } else {
@@ -2781,16 +3534,9 @@ pub fn run(args: &[String]) -> i32 {
     let expand_output = |path: &Path| -> Option<PathBuf> {
         reppath(&path.to_string_lossy(), rep_time, staname).map(PathBuf::from)
     };
-    let Some(nav_out) = expand_output(&opt.nav_path) else {
-        eprintln!("Error: no time for output path: {}", opt.nav_path.display());
-        return 1;
-    };
-    let Some(obs_out) = expand_output(&opt.obs_path) else {
-        eprintln!("Error: no time for output path: {}", opt.obs_path.display());
-        return 1;
-    };
     // fidelity: openfile appends '_' when an output would overwrite the input
-    // and creates missing parent directories before fopen.
+    // and creates missing parent directories before fopen. Unspecified output
+    // files are not generated at all.
     let overwrite_guard = |path: PathBuf| -> PathBuf {
         if path.to_string_lossy() == input_pattern {
             PathBuf::from(format!("{}_", path.to_string_lossy()))
@@ -2798,39 +3544,98 @@ pub fn run(args: &[String]) -> i32 {
             path
         }
     };
-    let nav_out = overwrite_guard(nav_out);
-    let obs_out = overwrite_guard(obs_out);
-    for path in [&nav_out, &obs_out] {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = std::fs::create_dir_all(parent);
+    let resolve = |path: &Option<PathBuf>| -> Result<Option<PathBuf>, i32> {
+        let Some(template) = path else {
+            return Ok(None);
+        };
+        match expand_output(template) {
+            Some(expanded) => {
+                let expanded = overwrite_guard(expanded);
+                if let Some(parent) = expanded.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                }
+                Ok(Some(expanded))
+            }
+            None => {
+                eprintln!("Error: no time for output path: {}", template.display());
+                Err(1)
             }
         }
-    }
-    let nav_count = match write_nav(&nav_out, &nav_records, &opt, &input_logs, &scan.navh) {
-        Ok(n) => n,
-        Err(_) => {
-            eprintln!("Error: cannot open '{}'", nav_out.display());
-            return 1;
-        }
     };
-    let obs_count = match write_obs(
-        &obs_out,
-        &epochs,
-        &opt,
-        &scan.station,
-        &output_types,
-        &input_logs,
-    ) {
-        Ok(n) => n,
-        Err(_) => {
-            eprintln!("Error: cannot open '{}'", obs_out.display());
-            return 1;
+    let obs_out = match resolve(&opt.obs_path) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    let nav_out = match resolve(&opt.nav_path) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    // fidelity: reppath-fatal errors in separate-system nav paths are fatal
+    // upstream too (openfile/path resolution failures abort the conversion).
+    let mut sep_outs: Vec<Option<PathBuf>> = Vec::new();
+    for path in &opt.sep_paths {
+        match resolve(path) {
+            Ok(path) => sep_outs.push(path),
+            Err(code) => return code,
         }
+    }
+    let obs_count = if let Some(obs_out) = &obs_out {
+        let result = if opt.rnxver <= 299 {
+            write_obs_ver2(
+                obs_out,
+                &epochs,
+                &opt,
+                &scan.station,
+                &output_types,
+                &input_logs,
+            )
+        } else {
+            write_obs(
+                obs_out,
+                &epochs,
+                &opt,
+                &scan.station,
+                &output_types,
+                &input_logs,
+            )
+        };
+        match result {
+            Ok(n) => n,
+            Err(_) => {
+                eprintln!("Error: cannot open '{}'", obs_out.display());
+                return 1;
+            }
+        }
+    } else {
+        0
     };
     // fidelity: convrnx_s removes output files whose record counters stayed zero.
     if obs_count == 0 {
-        let _ = std::fs::remove_file(&obs_out);
+        if let Some(obs_out) = &obs_out {
+            let _ = std::fs::remove_file(obs_out);
+        }
+    }
+    let mut nav_paths: Vec<Option<PathBuf>> = vec![nav_out];
+    nav_paths.extend(sep_outs);
+    if opt.rnxver <= 299 {
+        for (path, count) in write_navs_ver2(&nav_paths, &nav_records, &opt, &input_logs) {
+            if count == 0 {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    } else if let Some(nav_out) = &nav_paths[0] {
+        let nav_count = match write_nav(nav_out, &nav_records, &opt, &input_logs, &scan.navh) {
+            Ok(n) => n,
+            Err(_) => {
+                eprintln!("Error: cannot open '{}'", nav_out.display());
+                return 1;
+            }
+        };
+        if nav_count == 0 {
+            let _ = std::fs::remove_file(nav_out);
+        }
     }
     if let Some(sbs_template) = &opt.sbs_path {
         match expand_output(sbs_template) {
@@ -2851,9 +3656,6 @@ pub fn run(args: &[String]) -> i32 {
                 return 1;
             }
         }
-    }
-    if nav_count == 0 {
-        let _ = std::fs::remove_file(&nav_out);
     }
     eprintln!("mrtk convert: {} obs epochs written", obs_count);
     0
