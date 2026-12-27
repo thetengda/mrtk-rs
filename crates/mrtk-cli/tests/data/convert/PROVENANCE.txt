@@ -58,3 +58,8 @@ upstream_javad_full_convert.obs.gz sha256=b843bb2b8323903e5a7044e096d1cb2360e178
 upstream_javad_full_convert.nav.gz sha256=582b5c1eaea7fbdb1904a91d24f1dd5ebb1c62b57ccc2246afe6a2149e942db1
   input: crates/mrtk-rcv/tests/data/javad_20110115.jps sha256=2a500c9bab93f506e4f90fac3dcc4e9ca309e57b54f12f6ee494e0929ddbee26 copied as input.jps
   command: mrtk convert -r javad -o out.obs -n out.nav input.jps
+
+upstream_rtcm2_convert.obs.gz sha256=ed67c81531b792db59d6f0135d77ce47e3ff737c7ea23a66d0739c3097a1539f
+  input: crates/mrtk-rcv/tests/data/testglo.rtcm2 sha256=da0f11b847a26b035762d425f469e71f77c4af23538c606d3c3318d735957a54 copied as input.rtcm2
+  command: mrtk convert -tr 2020/01/01 00:00:00 -o out.obs -n out.nav input.rtcm2
+  note: no -r is passed so the committed lane also covers .rtcm2 extension inference; upstream removes the empty .nav output because the fixture contains no navigation records.

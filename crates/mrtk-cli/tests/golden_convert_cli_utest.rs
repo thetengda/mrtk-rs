@@ -536,17 +536,47 @@ fn convert_sbf_fuet_matches_upstream_obs_nav() {
 #[test]
 fn convert_receiver_fileinput_formats_match_upstream_oracles() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data");
-    for (tag, source, input, format, has_obs) in [
-        ("hemis", "cres_head19932.bin", "input.bin", "hemis", true),
-        ("stq", "stq_positive.bin", "input.stq", "stq", true),
-        ("rt17", "rt17_positive.bin", "input.rt17", "rt17", true),
-        ("nvs", "nvs_positive.bin", "input.nvs", "nvs", false),
-        ("ubx_full", "ubx_20080526.ubx", "input.ubx", "ubx", true),
+    for (tag, source, input, format, has_obs, has_nav) in [
+        (
+            "hemis",
+            "cres_head19932.bin",
+            "input.bin",
+            "hemis",
+            true,
+            true,
+        ),
+        ("stq", "stq_positive.bin", "input.stq", "stq", true, true),
+        (
+            "rt17",
+            "rt17_positive.bin",
+            "input.rt17",
+            "rt17",
+            true,
+            true,
+        ),
+        ("nvs", "nvs_positive.bin", "input.nvs", "nvs", false, true),
+        (
+            "rtcm2",
+            "testglo.rtcm2",
+            "input.rtcm2",
+            "rtcm2",
+            true,
+            false,
+        ),
+        (
+            "ubx_full",
+            "ubx_20080526.ubx",
+            "input.ubx",
+            "ubx",
+            true,
+            true,
+        ),
         (
             "javad_full",
             "javad_20110115.jps",
             "input.jps",
             "javad",
+            true,
             true,
         ),
     ] {
@@ -555,8 +585,11 @@ fn convert_receiver_fileinput_formats_match_upstream_oracles() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(input), std::fs::read(base.join(source)).unwrap()).unwrap();
         let mut args = Vec::new();
-        if tag != "hemis" {
+        if tag != "hemis" && tag != "rtcm2" {
             args.extend(["-r".into(), format.into()]);
+        }
+        if tag == "rtcm2" {
+            args.extend(["-tr".into(), "2020/01/01".into(), "00:00:00".into()]);
         }
         args.extend([
             "-o".into(),
@@ -586,16 +619,19 @@ fn convert_receiver_fileinput_formats_match_upstream_oracles() {
                 "{tag}: obs body differs from upstream convert oracle"
             );
         }
-        assert_eq!(
-            header_lines_without_date(&nav),
-            oracle_header_lines_without_date(&format!("upstream_{tag}_convert.nav.gz")),
-            "{tag}: nav header differs from upstream convert oracle"
-        );
-        assert_eq!(
-            body_bytes(&nav),
-            oracle_body_bytes(&format!("upstream_{tag}_convert.nav.gz")),
-            "{tag}: nav body differs from upstream convert oracle"
-        );
+        assert_eq!(nav.exists(), has_nav, "{tag}: nav existence");
+        if has_nav {
+            assert_eq!(
+                header_lines_without_date(&nav),
+                oracle_header_lines_without_date(&format!("upstream_{tag}_convert.nav.gz")),
+                "{tag}: nav header differs from upstream convert oracle"
+            );
+            assert_eq!(
+                body_bytes(&nav),
+                oracle_body_bytes(&format!("upstream_{tag}_convert.nav.gz")),
+                "{tag}: nav body differs from upstream convert oracle"
+            );
+        }
     }
 }
 

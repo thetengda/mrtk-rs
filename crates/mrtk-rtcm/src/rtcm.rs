@@ -61,6 +61,8 @@ pub struct Rtcm {
     /// fidelity: rtcm->sta GLONASS code-phase alignment/bias fields of type1230
     pub sta_glo_cp_align: i32,
     pub sta_glo_cp_bias: [f64; 4],
+    /// GPS UTC parameters decoded by RTCM2 type14.
+    pub utc_gps: [f64; 8],
     /// fidelity: rtcm->sta position/delta fields of type 1005/1006
     pub sta_itrf: i32,
     pub sta_deltype: i32,
@@ -108,6 +110,7 @@ impl Default for Rtcm {
             sta_recsno: String::new(),
             sta_glo_cp_align: 0,
             sta_glo_cp_bias: [0.0; 4],
+            utc_gps: [0.0; 8],
             sta_itrf: 0,
             sta_deltype: 0,
             sta_pos: [0.0; 3],

@@ -3,8 +3,8 @@
 //! file-input, filtering, and event-output shape; this is not yet the complete
 //! upstream conversion matrix.
 //!
-//! Current documented boundary: rtcm3 and receiver-native raw inputs except
-//! RTCM2/RINEX, one input file,
+//! Current documented boundary: rtcm2/rtcm3 and receiver-native raw inputs
+//! except RINEX, one input file,
 //! combined 3.04 obs/nav output, and the small option subset used by the
 //! upstream qgc/x20 checkers plus RINEX header overrides. RINEX 2 output,
 //! separate system nav files, half-cycle resolution, exclusion/signal masks,
@@ -28,6 +28,7 @@ const TTOL: f64 = 0.005;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Format {
+    Rtcm2,
     Rtcm3,
     Oem4,
     Oem3,
@@ -117,6 +118,7 @@ fn infer_format(input: &str) -> Option<Format> {
     let path = Path::new(input);
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     match ext.as_str() {
+        "rtcm2" => Some(Format::Rtcm2),
         "rtcm3" => Some(Format::Rtcm3),
         "gps" => Some(Format::Oem4),
         "ubx" => Some(Format::Ubx),
@@ -150,6 +152,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "-r" => {
                 let val = args.get(i + 1).ok_or("missing -r value")?;
                 format = Some(match val.as_str() {
+                    "rtcm2" => Format::Rtcm2,
                     "rtcm3" => Format::Rtcm3,
                     "nov" => Format::Oem4,
                     "oem3" => Format::Oem3,
@@ -604,7 +607,13 @@ fn update_sbas_ephemeris(raw: &mut mrtk_rcv::sbf::Raw) -> Option<Seph> {
     raw.nav_seph.get(idx).copied()
 }
 
-fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
+fn scan_rtcm_file(
+    data: &[u8],
+    trtcm: Option<Gtime>,
+    ts: Option<Gtime>,
+    te: Option<Gtime>,
+    input: fn(&mut mrtk_rtcm::rtcm::Rtcm, &mut std::io::Cursor<&[u8]>) -> i32,
+) -> Scan {
     let mut rtcm = Box::new(mrtk_rtcm::rtcm::Rtcm::default());
     if let Some(time) = trtcm {
         rtcm.time = time;
@@ -615,7 +624,7 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
     let mut type_scan = TypeScan::new();
     let mut cursor = std::io::Cursor::new(data);
     loop {
-        let ret = mrtk_rtcm::rtcm::input_rtcm3f(&mut rtcm, &mut cursor);
+        let ret = input(&mut rtcm, &mut cursor);
         if ret < -1 {
             break;
         }
@@ -632,7 +641,7 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
     let mut auto_pos = None;
     let mut cursor = std::io::Cursor::new(data);
     loop {
-        let ret = mrtk_rtcm::rtcm::input_rtcm3f(&mut rtcm, &mut cursor);
+        let ret = input(&mut rtcm, &mut cursor);
         if ret < -1 {
             break;
         }
@@ -683,6 +692,18 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
     }
 }
 
+fn scan_rtcm2(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
+    scan_rtcm_file(data, trtcm, ts, te, |rtcm, cursor| {
+        mrtk_rtcm::rtcm2::input_rtcm2f(rtcm, cursor)
+    })
+}
+
+fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
+    scan_rtcm_file(data, trtcm, ts, te, |rtcm, cursor| {
+        mrtk_rtcm::rtcm::input_rtcm3f(rtcm, cursor)
+    })
+}
+
 fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     let fmt = match format {
         Format::Oem4 => mrtk_rcv::STRFMT_OEM4,
@@ -697,7 +718,7 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
         Format::Rt17 => mrtk_rcv::STRFMT_RT17,
         Format::Sbf => mrtk_rcv::STRFMT_SEPT,
         Format::Qgc => mrtk_rcv::STRFMT_QGC,
-        Format::Rtcm3 => unreachable!(),
+        Format::Rtcm2 | Format::Rtcm3 => unreachable!(),
     };
     let mut raw = mrtk_rcv::sbf::Raw::default();
     let mut type_scan = TypeScan::new();
@@ -946,6 +967,7 @@ fn program_line() -> String {
 
 fn format_name(format: Format) -> &'static str {
     match format {
+        Format::Rtcm2 => "RTCM 2",
         Format::Rtcm3 => "RTCM 3",
         Format::Oem4 => "NovAtel OEM7",
         Format::Oem3 => "NovAtel OEM3",
@@ -1597,6 +1619,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let scan = match opt.format.unwrap() {
+        Format::Rtcm2 => scan_rtcm2(&data, opt.trtcm, opt.ts, opt.te),
         Format::Rtcm3 => scan_rtcm3(&data, opt.trtcm, opt.ts, opt.te),
         format => scan_raw(&data, format, opt.ts, opt.te),
     };

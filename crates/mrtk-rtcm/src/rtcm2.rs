@@ -1,16 +1,17 @@
 //! fidelity: mrtk_rtcm2.c + the input_rtcm2 frame machine of mrtk_rtcm.c —
 //! RTCM ver.2: 6-of-8 encoded bytes, 30-bit parity words, preamble 0x66
 
+use crate::msm::{code2freq_idx_plan, CODE_L1C, CODE_L1P, CODE_L2C, CODE_L2P, SYS_GLO, SYS_GPS};
 use crate::rtcm::Rtcm;
 use mrtk_core::bits::{decode_word, getbits, getbitu};
-use mrtk_core::time::Gtime;
+use mrtk_core::time::{timeget, Gtime};
 
 pub const RTCM2PREAMB: u8 = 0x66;
 
 /// fidelity: adjhour — zcnt within the hour against the current time
 fn adjhour(rtcm: &mut Rtcm, zcnt: f64) {
     if rtcm.time.sec == 0 {
-        rtcm.time = Gtime::gpst(rtcm.time.gpst_week(), 0.0);
+        rtcm.time = timeget().utc2gpst();
     }
     let (week, tow) = rtcm.time.time2gpst();
     let hour = (tow / 3600.0).floor();
@@ -44,10 +45,77 @@ fn obsindex(rtcm: &mut Rtcm, time: Gtime, sat: i32) -> i32 {
     if i >= rtcm.obs.data.len() {
         return -1;
     }
+    // fidelity: obsindex zeroes every measurement slot when reusing a row
+    // after obs.n is reset; stale measurements must not leak into the epoch.
+    rtcm.obs.data[i] = crate::msm::Obsd::default();
     rtcm.obs.data[i].time = time;
     rtcm.obs.data[i].sat = sat;
     rtcm.obs.n += 1;
     i as i32
+}
+
+/// fidelity: decode_type3 — reference station position in centimeters
+fn decode_type3(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 48usize;
+    if i + 96 > rtcm.len * 8 {
+        return -1;
+    }
+    rtcm.sta_pos[0] = getbits(&rtcm.buff, i, 32) as f64 * 0.01;
+    i += 32;
+    rtcm.sta_pos[1] = getbits(&rtcm.buff, i, 32) as f64 * 0.01;
+    i += 32;
+    rtcm.sta_pos[2] = getbits(&rtcm.buff, i, 32) as f64 * 0.01;
+    5
+}
+
+/// fidelity: decode_type14 — GPS time of week and leap-second count
+fn decode_type14(rtcm: &mut Rtcm) -> i32 {
+    let zcnt = getbitu(&rtcm.buff, 24, 13) as f64;
+    let mut i = 48usize;
+    if i + 24 > rtcm.len * 8 {
+        return -1;
+    }
+    let week = getbitu(&rtcm.buff, i, 10) as i32;
+    i += 10;
+    let hour = getbitu(&rtcm.buff, i, 8) as f64;
+    i += 8;
+    let leaps = getbitu(&rtcm.buff, i, 6) as f64;
+    let week = crate::ephdec::adjgpsweek(week, timeget());
+    rtcm.time = Gtime::gpst(week, hour * 3600.0 + zcnt * 0.6);
+    rtcm.utc_gps[4] = leaps;
+    6
+}
+
+/// fidelity: decode_type22 — extended reference-station antenna delta.
+/// Upstream parses the second fine delta but writes the first XYZ delta.
+fn decode_type22(rtcm: &mut Rtcm) -> i32 {
+    let mut i = 48usize;
+    if i + 24 > rtcm.len * 8 {
+        return -1;
+    }
+    for j in 0..3 {
+        rtcm.sta_del[j] = getbits(&rtcm.buff, i, 8) as f64 / 25600.0;
+        i += 8;
+    }
+    if i + 24 <= rtcm.len * 8 {
+        i += 5;
+        let noh = getbitu(&rtcm.buff, i, 1);
+        i += 1;
+        rtcm.sta_hgt = if noh != 0 {
+            0.0
+        } else {
+            getbitu(&rtcm.buff, i, 18) as f64 / 25600.0
+        };
+        i += 18;
+    }
+    if i + 24 <= rtcm.len * 8 {
+        for _ in 0..3 {
+            let _fine_delta = getbits(&rtcm.buff, i, 8) as f64 / 1600.0;
+            i += 8;
+        }
+    }
+    rtcm.sta_deltype = 1;
+    5
 }
 
 /// fidelity: decode_type18 — rtk uncorrected carrier-phase
@@ -85,7 +153,10 @@ fn decode_type18(rtcm: &mut Rtcm) -> i32 {
         if sat == 0 {
             continue;
         }
-        let time = rtcm.time.timeadd(usec * 1e-6);
+        let mut time = rtcm.time.timeadd(usec * 1e-6);
+        if sys != 0 {
+            time = time.utc2gpst();
+        }
         let tt = if rtcm.obs.data[0].time.sec == 0 {
             1.0
         } else {
@@ -95,24 +166,32 @@ fn decode_type18(rtcm: &mut Rtcm) -> i32 {
             rtcm.obs.n = 0;
             rtcm.obsflag = 0;
         }
-        let f = freq;
+        let base_code = if freq == 0 { CODE_L1C } else { CODE_L2C };
+        let f = code2freq_idx_plan(
+            if sys != 0 { SYS_GLO } else { SYS_GPS },
+            base_code,
+            &rtcm.sigplan,
+        );
         let index = obsindex(rtcm, time, sat);
         if index >= 0 {
             let idx = index as usize;
-            rtcm.obs.data[idx].l[f] = -cp / 256.0;
-            rtcm.obs.data[idx].lli[f] =
-                (rtcm.loss[(sat - 1) as usize * 10 + freq] as i32 != loss) as u8;
-            rtcm.obs.data[idx].code[f] = if freq == 0 {
-                if code != 0 {
-                    2
+            if f >= 0 {
+                let f = f as usize;
+                rtcm.obs.data[idx].l[f] = -cp / 256.0;
+                rtcm.obs.data[idx].lli[f] =
+                    (rtcm.loss[(sat - 1) as usize * 10 + freq] as i32 != loss) as u8;
+                rtcm.obs.data[idx].code[f] = if freq == 0 {
+                    if code != 0 {
+                        CODE_L1P
+                    } else {
+                        CODE_L1C
+                    }
+                } else if code != 0 {
+                    CODE_L2P
                 } else {
-                    1
-                }
-            } else if code != 0 {
-                20
-            } else {
-                14
-            };
+                    CODE_L2C
+                };
+            }
             rtcm.loss[(sat - 1) as usize * 10 + freq] = loss as u16;
         }
     }
@@ -157,7 +236,10 @@ fn decode_type19(rtcm: &mut Rtcm) -> i32 {
         if sat == 0 {
             continue;
         }
-        let time = rtcm.time.timeadd(usec * 1e-6);
+        let mut time = rtcm.time.timeadd(usec * 1e-6);
+        if sys != 0 {
+            time = time.utc2gpst();
+        }
         let tt = if rtcm.obs.data[0].time.sec == 0 {
             1.0
         } else {
@@ -167,21 +249,27 @@ fn decode_type19(rtcm: &mut Rtcm) -> i32 {
             rtcm.obs.n = 0;
             rtcm.obsflag = 0;
         }
-        let f = freq;
+        let base_code = if freq == 0 { CODE_L1C } else { CODE_L2C };
+        let f = code2freq_idx_plan(
+            if sys != 0 { SYS_GLO } else { SYS_GPS },
+            base_code,
+            &rtcm.sigplan,
+        );
         let index = obsindex(rtcm, time, sat);
-        if index >= 0 {
+        if index >= 0 && f >= 0 {
             let idx = index as usize;
+            let f = f as usize;
             rtcm.obs.data[idx].p[f] = pr * 0.02;
             rtcm.obs.data[idx].code[f] = if freq == 0 {
                 if code != 0 {
-                    2
+                    CODE_L1P
                 } else {
-                    1
+                    CODE_L1C
                 }
             } else if code != 0 {
-                20
+                CODE_L2P
             } else {
-                14
+                CODE_L2C
             };
         }
     }
@@ -211,8 +299,11 @@ pub fn decode_rtcm2(rtcm: &mut Rtcm) -> i32 {
         return -1;
     }
     let ret = match type_ {
+        3 => decode_type3(rtcm),
+        14 => decode_type14(rtcm),
         18 => decode_type18(rtcm),
         19 => decode_type19(rtcm),
+        22 => decode_type22(rtcm),
         /* types without decode lanes upstream return 0 through their stubs */
         _ => 0,
     };
@@ -282,6 +373,7 @@ pub fn input_rtcm2(rtcm: &mut Rtcm, data: u8) -> i32 {
             continue;
         }
         rtcm.nbyte = 0;
+        rtcm.word &= 0x3;
         return decode_rtcm2(rtcm);
     }
     0
