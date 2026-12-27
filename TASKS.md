@@ -39,7 +39,7 @@
 
 1. **realtime correction-input scheduling boundary**：rt_clas/rtcm3/sf1gap 有方向不一致的 one-epoch arrival-phase 证据；不能声称 scheduler parity。wall-clock race 与 systematic offset 尚未完全分离。
 2. **HAS/PVS position-parity 残余**：keys/sat_usage 已有 PASS 车道，但 tail300 mean3d 约 0.137 m 的记录仍不是显示级/逐位 parity；wall-clock correction-vintage 是主嫌疑。
-3. **legacy PPP-RTK 深水**：sf 单频已从旧17.8m记录翻转为official+absolute gates PASS（full-hour 3D RMS1.571cm、fix99.86%=upstream，59历元self-contained oracle在案）；剩余是f9p 垂直约 +25 cm、l1cl5 稳态约 0.108、binex/rinex 双链互差。彼此独立，不要用“收敛深度已决胜”笼统覆盖。
+3. **legacy PPP-RTK 深水**：sf 单频与f9p均已翻转闭合（sf full-hour official/absolute PASS且有59历元oracle；f9p full-15min official/absolute PASS且有100历元startup byte-equal oracle）；剩余是l1cl5 稳态约 0.108、binex/rinex 双链互差。彼此独立，不要用“收敛深度已决胜”笼统覆盖。
 4. **`.stat`/output management 精确面**：postpos/CLI `-y` PPP `.pos.stat` state output已接入并有IGS IFLC gal/glo level1/level2 upstream oracle；SPP/conventional RTK `.pos.stat`均已接入；RINEX3 SPP level2 oracle 1110/1110行byte-equal，RTK level2 oracle 1860行中1859行strict byte-equal（唯一残余为00:39:30 float-state z坐标0.1mm末位差）；rnx2rtkp output-format flags已有XYZ/DMS/UTC/NMEA/ENU oracle（RTK ENU regression gate只normalize decimal末位，solver numerics不由该lane背书）；geoid-height与outvel formatting已闭合，SPP Doppler velocity values已在开发主机通过upstream float `obsd_t::D` quantization闭合到byte-equal（CI velocity suffix有记录的跨glibc平台容差）。`post_sys_override`的repeated`-sys` union已修，MALIB `$SAT` systems surface已复现upstream要求的`GJ`。PPP dynamics `$VELACC`、MALIB SPP `.pos` NMEA 21个历元longitude末位/校验和残余与单行`$SAT` 0.1mm末位、RTK/PPP velocity covariance、`outopt`/SOLF_STAT/GSIF、extended NMEA、conventional-RTK optional `$ION/$TROP/$HWBIAS` state rows、低高度backward `slipc`计数偏差与残余末位差仍未闭合。upstream datum仅为header label，不存在缺失的datum conversion。
 
 ## 队列（价值序）

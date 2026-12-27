@@ -115,7 +115,7 @@ CLI/output surface：rnx2rtkp `-sys` 已按 upstream 只接受G/R/E/J/C/I、使�
 | vrs baseline | ✅ | skip-90 RMS 0.048、fixed 3575/3580、fix delta -0.11%。 |
 | l1cl5 | 🟡 | skip-90 一致性 PASS，残余稳态/收敛瞬态未闭合。 |
 | sf | ✅ | full-hour official compare PASS（3580/3580、3D RMS 1.571cm、fix 99.86%=upstream）与absolute gate PASS（水平1σ2.953cm/95%4.542cm、TTFF5s）；committed 59历元reduced oracle中Q/ns/refid全一致，post-convergence RMS1.281cm/max2.286cm；仍非byte-equal。 |
-| f9p | 🟡 | 水平 cm 级，垂直约 +25 cm 深水。 |
+| f9p | ✅ | full-15min official compare PASS（900/900、3D RMS 0.004cm、fix 92.33%=upstream）与absolute gate PASS（3D 1σ18.490cm/95%20.607cm、TTFF129s）；committed 100历元startup oracle完整byte-equal（前60 q1/refid0000、后40 q5/refid0302）；fresh upstream full lane 1794/1800行byte-equal，残余仅3历元纬度0.0000001分。 |
 | bnx | 🟡 | 端到端可跑，binex/rinex 双链互差未闭合。 |
 | 2ch / l6mrg_1file post | ✅ | 2ch full-hour官方/absolute gates PASS；l6mrg_1file official compare PASS且merge-diff sensitivity PASS，均非byte-equal；`maxobsloss`已按upstream strict `>`/default300s接线，`regularly` production reset已有full-hour post oracle。 |
 | 2023 / ma10p | 🔴 | 数据/采集或 harness 未完成。 |

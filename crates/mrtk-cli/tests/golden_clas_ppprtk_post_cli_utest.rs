@@ -367,6 +367,66 @@ fn post_clas_ppprtk_sf_first_minute_matches_upstream() {
     );
 }
 
+fn fixture_f9p_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/claspostf9p")
+}
+
+#[test]
+fn post_clas_ppprtk_f9p_startup_single_epochs_match_upstream() {
+    let root = fixture_f9p_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_claspost_f9p_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conf_template = std::fs::read_to_string(root.join("rnx2rtkp_f9p.toml.template")).unwrap();
+    let conf = dir.join("rnx2rtkp_f9p.toml");
+    std::fs::write(
+        &conf,
+        conf_template.replace("@D@", root.to_string_lossy().as_ref()),
+    )
+    .unwrap();
+    let out = dir.join("out_f9p.nmea");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-o")
+        .arg(&out)
+        .arg(root.join("F9P0121a_100epoch.obs"))
+        .arg(root.join("F9P0121a.nav"))
+        .arg(root.join("2026121A_120s.l6"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+
+    let reference = std::fs::read_to_string(root.join("ref_f9p_first100.nmea")).unwrap();
+    let actual = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(
+        actual, reference,
+        "upstream startup single/float transition output differs"
+    );
+    let rows = parse_gga(&out);
+    assert_eq!(rows.len(), 100, "upstream epoch count");
+    assert_eq!(
+        rows.values().filter(|row| row.q == 1).count(),
+        60,
+        "correction-startup minute must be SOLQ_SINGLE"
+    );
+    assert!(
+        rows.values()
+            .filter(|row| row.q == 1)
+            .all(|row| row.refid == "0000"),
+        "pre-correction epochs must not carry the CLAS refid"
+    );
+    assert_eq!(
+        rows.values().filter(|row| row.q == 5).count(),
+        40,
+        "post-startup reduced lane must reach SOLQ_FLOAT"
+    );
+}
+
 #[test]
 fn post_clas_ppprtk_2ch_first_epochs_match_upstream() {
     run_case(

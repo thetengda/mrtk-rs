@@ -1,0 +1,71 @@
+CLAS F9P PPP-RTK startup oracle fixture
+=======================================
+
+Upstream baseline: MRTKLIB b9bf8206 (`/tmp/mrtklib-b9bf-clean` in the
+generation environment), test lane `claslib_ppp_rtk_f9p`.
+
+Source inputs from `tests/data/claslib/claslib_f9p_testdata.tar.gz`:
+
+- `F9P0121a.obs` sha256 d7fbccada42291c4767673adaaa1261ba554153cc3f2ae70852879e5e3fe02ec
+- `F9P0121a.nav` sha256 fc3db1bd5babdfd10651107eec82de357eb9d3663da1b7af7110ea7fe234c7c1
+- `2026121A.l6` sha256 58ae488e789e4fd165382b6618530cac931d0a0d42011164f5ac4cb59676b830
+
+Reductions:
+
+- `F9P0121a_100epoch.obs`: original RINEX header plus the first 100 complete
+  epoch blocks (input-scale 2026/05/01 00:00:00.043 through 00:01:39.043).
+  sha256 14986d0280ca7246bc881ab33fb9b88fbcb38412959d333a4243b99aff001492
+- `2026121A_120s.l6`: first 120 fixed-width 250-byte L6 frames.
+  sha256 0c80115a1babb69c416f2ed8b76e953143581fb372993f4e69ad9306ff6d9772
+- `F9P0121a.nav` is unmodified.
+- `igu00p01.erp` is the terminal-row extrapolation fixture also used by the
+  2025 CLAS oracle; the 2026/05/01 lane is beyond the upstream ERP table.
+- `igs14_mini.atx` is the existing reduced ANTEX fixture. It contains the
+  `TRM55971.00     NONE` receiver antenna block and the frequencies consumed
+  by this lane.
+- `clas_grid.blq`, `clas_grid.def`, `isb.tbl`, and `l2csft.tbl` are unmodified
+  upstream support files.
+
+Oracle generation command:
+
+```
+mrtk post -k conf/claslib/rnx2rtkp_f9p.toml \
+  -o ref_f9p_first100.nmea \
+  F9P0121a_100epoch.obs F9P0121a.nav 2026121A_120s.l6
+```
+
+`ref_f9p_first100.nmea` is the unmodified upstream output, sha256
+960dfa48495e82d05c2b4d4329b3843a9c9c2ba25eccc5f76b5984136466fad1.
+It covers 100 NMEA epochs. The first 60 epochs are SOLQ_SINGLE (`q=1`,
+refid `0000`) while the correction bank is still starting; the final 40 are
+SOLQ_FLOAT (`q=5`, refid `0302`). Before the production fix recorded in the
+ledger, mrtk-rs emitted only the final 40 epochs even though all 40 were
+already byte-equal to upstream.
+
+Full 15-minute upstream-lane probe on 2026-12-27 (not committed because the
+RINEX observation input exceeds the repository test-data size limit):
+
+- upstream command: same lane with unreduced inputs and no `-ts/-te`.
+- after the SOLQ_SINGLE startup fix, mrtk-rs emits 1800 lines / 900 epochs,
+  matching upstream exactly in epoch count.
+- mrtk-rs vs upstream committed `ref_F9P0121a.nmea` /
+  `compare_nmea.py --tolerance 0.10`: 900/900 common epochs, 0 missing, ENU
+  RMS East 0.000 cm, North 0.001 cm, Up 0.003 cm, 3D 0.004 cm, max 0.100 cm,
+  fix rate 92.33% vs 92.33%, PASS.
+- mrtk-rs vs fresh upstream b9bf output: 900/900 common, 0 missing, 3D RMS
+  0.001 cm, max 0.018 cm, fix rate 92.33% vs 92.33%; 1794/1800 NMEA lines are
+  byte-equal. The only residuals are three epochs whose latitude differs by
+  0.0000001 minute in both RMC and GGA (six lines total).
+- `compare_nmea_abs.py --llh 35.666334193,139.792201653,59.8539 --use-3d
+  --skip-epochs 150 --tolerance 0.30`: 3D 1-sigma 18.490 cm, 95% 20.607 cm,
+  RMS 17.606 cm, TTFF 129.0 s, PASS.
+
+Fixture hashes:
+
+- `clas_grid.blq` sha256 17e7295452eb4a823b069088b445763f2f5471ce9ee08e388fabb2827d94a6f4
+- `clas_grid.def` sha256 01a95238f97a77b316dfb2b6e0d02ed1514ed16f2acb2adfd5a4790bd5731a94
+- `igs14_mini.atx` sha256 6c850c9ef91bb671378a63ec2e0bad5de992227dd10e54c33d8345a3525559f2
+- `igu00p01.erp` sha256 d25160eb3d0190593ae6e5c5cce1ea99e8a0cf97fee0b8ed092c156b1e9d9e82
+- `isb.tbl` sha256 c137397aebc1b3a12a6d3f2435c8895592ae3bd992480a69d4e958bd2b694f66
+- `l2csft.tbl` sha256 b5cd4c9bc045d5734fc06f7e62a63ca39135e7762659c6e47ded6ff2a4ecf0ee
+- `rnx2rtkp_f9p.toml.template` sha256 d0a41d3b3040c9f00c3cdd3205a907645df6bd3a0c35ad28c042fdebc4a59f56

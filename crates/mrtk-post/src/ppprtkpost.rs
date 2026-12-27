@@ -875,6 +875,13 @@ pub(crate) fn procpos_ppprtk(
             if let Some(st) = statout.as_mut() {
                 st.write_ppprtk(&engine, sol_time, seed.sol.stat, seed.sol.rr, nf);
             }
+            // fidelity: upstream ppp_rtk_pos reports SOLQ_SINGLE when no
+            // correction/grid is available; rtkpos still emits this epoch's
+            // SPP seed. drop_unseeded_single suppresses only epochs whose SPP
+            // seed itself failed.
+            if seed.sol.stat != SOLQ_NONE {
+                out.push(seed.sol);
+            }
             continue;
         }
         let mut ch_epochs: Vec<Option<mrtk_ppprtk::meas::MeasEpoch>> =
@@ -978,6 +985,11 @@ pub(crate) fn procpos_ppprtk(
             seed.sol.stat = single_stat;
             if let Some(st) = statout.as_mut() {
                 st.write_ppprtk(&engine, sol_time, seed.sol.stat, seed.sol.rr, nf);
+            }
+            // fidelity: upstream maps a failed PPP-RTK epoch back to
+            // SOLQ_SINGLE rather than suppressing the seeded SPP solution.
+            if seed.sol.stat != SOLQ_NONE {
+                out.push(seed.sol);
             }
             continue;
         }

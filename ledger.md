@@ -9468,3 +9468,35 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   byte-equal solver oracle. The initial-convergence transient accounts for
   most of the position delta; the deeper single-frequency numeric residual is
   still not convicted to a specific upstream code path.
+
+## 2026-12-27 CLAS F9P PPP-RTK startup SINGLE semantics closure
+
+- Upstream evidence (`src/pos/mrtk_rtkpos.c` `drop_unseeded_single` and
+  `src/pos/mrtk_ppp_rtk.c` fallback paths): CLAS PPP-RTK reports
+  `SOLQ_SINGLE` whenever no correction/grid/fix/float is available, while
+  retaining that epoch's SPP seed in `sol.rr`; the epoch is suppressed only
+  when the SPP seed itself failed. mrtk-rs previously dropped those epochs in
+  the post driver, so the F9P lane missed the first minute.
+- Production fix: post PPP-RTK now emits the seeded SPP solution for the
+  correction-startup/failed-engine fallback paths when the seed is valid.
+- Red/green oracle: new self-contained reduced fixture
+  `tests/data/claspostf9p` (100 RINEX epochs, first 120 L6 frames, every file
+  below 1 MiB). Before the fix mrtk-rs emitted only the final 40 SOLQ_FLOAT
+  epochs; those 40 were already byte-equal to upstream, proving the defect was
+  epoch suppression rather than solver accuracy. After the fix the complete
+  200-line upstream NMEA oracle is byte-equal: first 60 epochs are q=1/refid
+  0000, final 40 are q=5/refid 0302.
+- Full 15-minute lane: mrtk-rs now emits 1800 lines/900 epochs exactly like
+  upstream. Against committed upstream `ref_F9P0121a.nmea`, official
+  `compare_nmea.py --tolerance 0.10` passes with 900/900 common epochs, zero
+  missing, ENU RMS East 0.000 cm/North 0.001 cm/Up 0.003 cm/3D 0.004 cm,
+  max 0.100 cm, fix rate 92.33% vs 92.33%. Against fresh upstream b9bf output:
+  3D RMS 0.001 cm/max 0.018 cm; 1794/1800 NMEA lines byte-equal. The only
+  residuals are three epochs whose latitude differs by 0.0000001 minute in
+  both RMC and GGA (six lines total). The upstream absolute gate also passes:
+  3D 1-sigma 18.490 cm/95% 20.607 cm/RMS 17.606 cm, TTFF 129.0 s.
+- The old matrix statement “horizontal cm-level but vertical about +25 cm”
+  was therefore a stale artifact of the missing startup epochs/incorrect lane
+  evidence, not the current numerical state. Remaining boundary: full-hour
+  output is not yet strictly byte-equal because of the six-line 0.0000001
+  minute latitude residual; the committed reduced oracle is byte-equal.
