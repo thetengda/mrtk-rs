@@ -9381,3 +9381,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   that upstream's own reader does not surface (probe with a 33-type
   synthetic header produced zero output types upstream), so the cap is
   source-level replication of an edge case unreachable through normal data.
+
+## 2026-12-27 convert `-ro` receiver options
+
+- convbin `-ro` copies the receiver option string into raw->opt / rtcm->opt
+  (and the embedded QGC RTCM3 decoder) at every file open; the frame
+  decoders consume `-EPHALL` (keep duplicate ephemerides), `-STA=id`, and
+  receiver-specific signal overrides. Plumbed through scan_raw and
+  scan_rtcm_file. Oracle: UBX `-ro -EPHALL` nav output 45621 bytes / 72
+  ephemeris records (vs 18 without) byte-equal to upstream modulo runtime
+  DATE (artifact upstream_ephall_ubx_nav.gz).

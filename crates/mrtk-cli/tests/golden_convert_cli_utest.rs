@@ -1772,6 +1772,40 @@ fn normalize_convert_date(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn convert_ubx_ephall_receiver_option_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_ubx_ephall_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/ubx_20080526.ubx");
+    std::fs::write(dir.join("in.ubx"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "ubx".into(),
+        "-ro".into(),
+        "-EPHALL".into(),
+        "in.ubx".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let nav = dir.join("out.nav");
+    assert!(nav.exists(), "missing output {}", nav.display());
+    assert_eq!(
+        normalize_convert_date(&std::fs::read(&nav).unwrap()),
+        normalize_convert_date(&gz_bytes("upstream_ephall_ubx_nav.gz")),
+        "-ro -EPHALL nav output differs from upstream convert oracle"
+    );
+}
+
+#[test]
 fn convert_ubx_rinex2_writer_matches_upstream() {
     for (ver, prefix) in [
         ("2.11", "upstream_rnx2_ubx"),

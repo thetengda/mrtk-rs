@@ -71,6 +71,7 @@ struct Options {
     sbs_path: Option<PathBuf>,
     sep_paths: [Option<PathBuf>; 6],
     rnxver: i32,
+    rcvopt: String,
     trtcm: Option<Gtime>,
     ts: Option<Gtime>,
     te: Option<Gtime>,
@@ -295,6 +296,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut sbs_path = None;
     let mut sep_paths: [Option<PathBuf>; 6] = [None, None, None, None, None, None];
     let mut rnxver = 304i32;
+    let mut rcvopt = String::new();
     let mut trtcm = None;
     let mut ts = None;
     let mut te = None;
@@ -382,6 +384,10 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             "-i" => {
                 sep_paths[5] = Some(PathBuf::from(args.get(i + 1).ok_or("missing -i value")?));
+                i += 1;
+            }
+            "-ro" => {
+                rcvopt = args.get(i + 1).ok_or("missing -ro value")?.clone();
                 i += 1;
             }
             "-ti" => {
@@ -652,6 +658,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         sbs_path,
         sep_paths,
         rnxver,
+        rcvopt,
         trtcm,
         ts,
         te,
@@ -1143,6 +1150,7 @@ fn scan_rtcm_file(
 ) -> Scan {
     let (ts, te, ttol, navsys) = (opt.ts, opt.te, opt.ttol, opt.navsys);
     let mut rtcm = Box::new(mrtk_rtcm::rtcm::Rtcm::default());
+    rtcm.opt = opt.rcvopt.clone();
     if let Some(time) = trtcm {
         rtcm.time = time;
     }
@@ -1592,6 +1600,10 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
         Format::Rtcm2 | Format::Rtcm3 | Format::Rinex => unreachable!(),
     };
     let mut raw = mrtk_rcv::sbf::Raw::default();
+    // fidelity: convrnx copies opt->rcvopt into raw->opt (and the embedded
+    // QGC RTCM3 decoder) at every file open, so receiver options like
+    // -EPHALL/-STA= reach the frame decoders.
+    raw.opt = opt.rcvopt.clone();
     let mut type_scan = TypeScan::new();
     let mut halfc = new_halfc_table();
     let mut tstart = None;
