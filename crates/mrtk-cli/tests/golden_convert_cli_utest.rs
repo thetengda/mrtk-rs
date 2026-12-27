@@ -51,6 +51,41 @@ fn oracle_body_bytes(name: &str) -> Vec<u8> {
     data[data[pos..].iter().position(|&b| b == b'\n').unwrap() + pos + 1..].to_vec()
 }
 
+fn header_lines_without_date(path: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(path).unwrap();
+    let end = text.find("END OF HEADER").unwrap();
+    let line_end = text[end..].find('\n').unwrap() + end;
+    text[..=line_end]
+        .lines()
+        .enumerate()
+        .map(|(i, line)| {
+            if i == 1 {
+                format!("{}{}", &line[..40], &line[60..])
+            } else {
+                line.to_string()
+            }
+        })
+        .collect()
+}
+
+fn oracle_header_lines_without_date(name: &str) -> Vec<String> {
+    let data = gz_bytes(name);
+    let text = String::from_utf8(data).unwrap();
+    let end = text.find("END OF HEADER").unwrap();
+    let line_end = text[end..].find('\n').unwrap() + end;
+    text[..=line_end]
+        .lines()
+        .enumerate()
+        .map(|(i, line)| {
+            if i == 1 {
+                format!("{}{}", &line[..40], &line[60..])
+            } else {
+                line.to_string()
+            }
+        })
+        .collect()
+}
+
 fn checksum_ubx(message: &[u8]) -> (u8, u8) {
     let mut a = 0u8;
     let mut b = 0u8;
@@ -160,7 +195,7 @@ fn convert_ubx_x20_rawx_matches_upstream_signal_mapping_check() {
         "-os".into(),
         "-o".into(),
         obs.to_string_lossy().into_owned(),
-        raw.to_string_lossy().into_owned(),
+        "synthetic.ubx".into(),
     ];
     let out = run_convert(&args, &dir);
     assert!(
@@ -169,9 +204,60 @@ fn convert_ubx_x20_rawx_matches_upstream_signal_mapping_check() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
+        header_lines_without_date(&obs),
+        oracle_header_lines_without_date("upstream_ubx_x20.obs.gz"),
+        "X20 observation header differs from upstream convert oracle"
+    );
+    assert_eq!(
         body_bytes(&obs),
         oracle_body_bytes("upstream_ubx_x20.obs.gz"),
         "X20 observation body differs from upstream convert oracle"
+    );
+    let override_obs = dir.join("override.obs");
+    let override_args = vec![
+        "-r".into(),
+        "ubx".into(),
+        "-v".into(),
+        "3.04".into(),
+        "-od".into(),
+        "-os".into(),
+        "-hc".into(),
+        "test comment".into(),
+        "-hm".into(),
+        "MARK".into(),
+        "-hn".into(),
+        "1234".into(),
+        "-ht".into(),
+        "GEODETIC".into(),
+        "-ho".into(),
+        "OBSERVER/AGENCY".into(),
+        "-hr".into(),
+        "RNO/RTYPE/RVER".into(),
+        "-ha".into(),
+        "ANO/ATYPE/ASET".into(),
+        "-hp".into(),
+        "1/2/3".into(),
+        "-hd".into(),
+        "4/5/6".into(),
+        "-o".into(),
+        override_obs.to_string_lossy().into_owned(),
+        "synthetic.ubx".into(),
+    ];
+    let override_out = run_convert(&override_args, &dir);
+    assert!(
+        override_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&override_out.stderr)
+    );
+    assert_eq!(
+        header_lines_without_date(&override_obs),
+        oracle_header_lines_without_date("upstream_ubx_x20_headers.obs.gz"),
+        "X20 header overrides differ from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&override_obs),
+        oracle_body_bytes("upstream_ubx_x20_headers.obs.gz"),
+        "X20 override observation body differs from upstream convert oracle"
     );
     let (types, rows) = obs_types(&obs);
     assert_eq!(rows.len(), 3, "epoch count");
@@ -364,6 +450,16 @@ fn convert_qgc_mixed_stream_matches_direct_rtcm3_bodies() {
         assert_eq!(a, b, "{name} body differs");
     }
     assert_eq!(
+        header_lines_without_date(&reference.join("x.obs")),
+        oracle_header_lines_without_date("upstream_qgc_rtcm3.obs.gz"),
+        "QGC/RTCM3 observation header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        header_lines_without_date(&reference.join("x.nav")),
+        oracle_header_lines_without_date("upstream_qgc_rtcm3.nav.gz"),
+        "QGC/RTCM3 navigation header differs from upstream convert oracle"
+    );
+    assert_eq!(
         body_bytes(&reference.join("x.obs")),
         oracle_body_bytes("upstream_qgc_rtcm3.obs.gz"),
         "QGC/RTCM3 observation body differs from upstream convert oracle"
@@ -372,6 +468,26 @@ fn convert_qgc_mixed_stream_matches_direct_rtcm3_bodies() {
         body_bytes(&reference.join("x.nav")),
         oracle_body_bytes("upstream_qgc_rtcm3.nav.gz"),
         "QGC/RTCM3 navigation body differs from upstream convert oracle"
+    );
+    assert_eq!(
+        header_lines_without_date(&embedded.join("x.obs")),
+        oracle_header_lines_without_date("upstream_qgc_mixed.obs.gz"),
+        "embedded QGC observation header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        header_lines_without_date(&embedded.join("x.nav")),
+        oracle_header_lines_without_date("upstream_qgc_mixed.nav.gz"),
+        "embedded QGC navigation header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&embedded.join("x.obs")),
+        oracle_body_bytes("upstream_qgc_mixed.obs.gz"),
+        "embedded QGC observation body differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&embedded.join("x.nav")),
+        oracle_body_bytes("upstream_qgc_mixed.nav.gz"),
+        "embedded QGC navigation body differs from upstream convert oracle"
     );
     let late_args = vec![
         "-r".into(),

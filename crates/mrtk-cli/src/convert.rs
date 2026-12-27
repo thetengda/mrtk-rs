@@ -4,13 +4,14 @@
 //!
 //! Current documented boundary: only rtcm3/ubx/qgc inputs, one input file,
 //! combined 3.04 obs/nav output, and the small option subset used by the
-//! upstream qgc/x20 checkers. Station metadata, first/last-observation time,
-//! phase-shift/GLONASS header records, RINEX 2 output, separate system nav
-//! files, half-cycle resolution, exclusion/signal masks, multiple-input
-//! handover, time-tag/file-time inference and the rest of convbin's option
-//! matrix are not implemented here.
+//! upstream qgc/x20 checkers plus RINEX header overrides. RINEX 2 output,
+//! separate system nav files, half-cycle resolution, exclusion/signal masks,
+//! multiple-input handover, station-list transitions/events, time-tag/file-time
+//! inference, true first-pass observation-type retention and the rest of
+//! convbin's option matrix are not implemented here.
 
-use mrtk_core::time::{epoch2time, Gtime};
+use mrtk_core::coord::{ecef2enu, ecef2pos};
+use mrtk_core::time::{epoch2time, timeget, Gtime};
 use mrtk_io::sig::satno2sysprn;
 use mrtk_io::sigplan::{code2freq_idx, code2obs, getcodepri};
 use mrtk_io::NavSys;
@@ -30,6 +31,19 @@ enum Format {
     Qgc,
 }
 
+#[derive(Default)]
+struct HeaderOptions {
+    comments: Vec<String>,
+    marker: String,
+    marker_number: String,
+    marker_type: String,
+    observer_agency: [String; 2],
+    rec: [String; 3],
+    ant: [String; 3],
+    approx_pos: [f64; 3],
+    ant_delta: [f64; 3],
+}
+
 struct Options {
     format: Option<Format>,
     input: String,
@@ -41,6 +55,7 @@ struct Options {
     tint: f64,
     doppler: bool,
     snr: bool,
+    header: HeaderOptions,
 }
 
 #[derive(Clone)]
@@ -49,9 +64,21 @@ enum NavRecord {
     Geph(Geph),
 }
 
+#[derive(Clone, Default)]
+struct StationInfo {
+    marker_name: String,
+    rec: [String; 3],
+    ant: [String; 3],
+    approx_pos: [f64; 3],
+    ant_delta: [f64; 3],
+    glo_fcn: [u8; 27],
+    glo_cp_bias: [f64; 4],
+}
+
 struct Scan {
     epochs: Vec<Obs>,
     nav: Vec<NavRecord>,
+    station: StationInfo,
 }
 
 fn parse_time(date: &str, time: &str) -> Option<Gtime> {
@@ -83,6 +110,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut tint = 0.0;
     let mut doppler = true;
     let mut snr = true;
+    let mut header = HeaderOptions::default();
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -128,9 +156,65 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             "-od" => doppler = true,
             "-os" => snr = true,
-            "-hc" | "-hm" | "-hn" | "-hd" => {
+            "-hc" | "-hm" | "-hn" | "-ht" | "-ho" | "-hr" | "-ha" | "-hp" | "-hd" => {
                 if i + 1 >= args.len() {
                     return Err(format!("missing {} value", args[i]));
+                }
+                let value = args[i + 1].clone();
+                match args[i].as_str() {
+                    "-hc" => {
+                        if header.comments.len() < 98 {
+                            header.comments.push(value);
+                        }
+                    }
+                    "-hm" => header.marker = value,
+                    "-hn" => header.marker_number = value,
+                    "-ht" => header.marker_type = value,
+                    "-ho" => {
+                        for (slot, part) in header
+                            .observer_agency
+                            .iter_mut()
+                            .zip(value.split('/').filter(|x| !x.is_empty()))
+                        {
+                            *slot = part.to_string();
+                        }
+                    }
+                    "-hr" => {
+                        for (slot, part) in header
+                            .rec
+                            .iter_mut()
+                            .zip(value.split('/').filter(|x| !x.is_empty()))
+                        {
+                            *slot = part.to_string();
+                        }
+                    }
+                    "-ha" => {
+                        for (slot, part) in header
+                            .ant
+                            .iter_mut()
+                            .zip(value.split('/').filter(|x| !x.is_empty()))
+                        {
+                            *slot = part.to_string();
+                        }
+                    }
+                    "-hp" => {
+                        for (slot, part) in header
+                            .approx_pos
+                            .iter_mut()
+                            .zip(value.split('/').filter(|x| !x.is_empty()))
+                        {
+                            *slot = part.parse().unwrap_or(0.0);
+                        }
+                    }
+                    _ => {
+                        for (slot, part) in header
+                            .ant_delta
+                            .iter_mut()
+                            .zip(value.split('/').filter(|x| !x.is_empty()))
+                        {
+                            *slot = part.parse().unwrap_or(0.0);
+                        }
+                    }
                 }
                 i += 1;
             }
@@ -166,7 +250,116 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         tint,
         doppler,
         snr,
+        header,
     })
+}
+
+fn valid_norm3(v: [f64; 3]) -> bool {
+    v.iter().any(|x| x.abs() > 0.0)
+}
+
+fn antenna_delta(sta_pos: [f64; 3], deltype: i32, del: [f64; 3], hgt: f64) -> [f64; 3] {
+    // fidelity: setopt_sta — ENU station deltas are stored as h/e/n; XYZ
+    // conversion is only needed for receiver formats that provide it, while
+    // the height-only fallback is h/0/0.
+    if valid_norm3(del) {
+        if deltype == 0 {
+            [del[2], del[0], del[1]]
+        } else if valid_norm3(sta_pos) {
+            let llh = ecef2pos(&sta_pos);
+            let enu = ecef2enu(&llh, &del);
+            [enu[2], enu[0], enu[1]]
+        } else {
+            [0.0, 0.0, 0.0]
+        }
+    } else {
+        [hgt, 0.0, 0.0]
+    }
+}
+
+fn harvest_geph_channels(gephs: &[Geph], glo_fcn: &mut [u8]) {
+    // fidelity: scan_file harvests GLONASS frequency channels from the scan
+    // pass ephemerides before clearing navigation for the conversion pass.
+    for geph in gephs {
+        let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(geph.sat) else {
+            continue;
+        };
+        if (1..=27).contains(&prn) {
+            glo_fcn[(prn - 1) as usize] = (geph.frq + 8) as u8;
+        }
+    }
+}
+
+fn station_from_parts(
+    name: &str,
+    recsno: &str,
+    rectype: &str,
+    recver: &str,
+    antsno: &str,
+    antdes: &str,
+    antsetup: i32,
+    pos: [f64; 3],
+    deltype: i32,
+    del: [f64; 3],
+    hgt: f64,
+    glo_fcn: &[u8],
+    glo_cp_bias: [f64; 4],
+) -> StationInfo {
+    let mut channels = [0u8; 27];
+    channels.copy_from_slice(&glo_fcn[..27]);
+    StationInfo {
+        marker_name: name.to_string(),
+        rec: [recsno.to_string(), rectype.to_string(), recver.to_string()],
+        ant: [
+            antsno.to_string(),
+            antdes.to_string(),
+            if antsetup != 0 {
+                antsetup.to_string()
+            } else {
+                String::new()
+            },
+        ],
+        approx_pos: if valid_norm3(pos) { pos } else { [0.0; 3] },
+        ant_delta: antenna_delta(pos, deltype, del, hgt),
+        glo_fcn: channels,
+        glo_cp_bias,
+    }
+}
+
+fn station_from_rtcm(rtcm: &mrtk_rtcm::rtcm::Rtcm) -> StationInfo {
+    station_from_parts(
+        &rtcm.sta_name,
+        &rtcm.sta_recsno,
+        &rtcm.sta_rectype,
+        &rtcm.sta_recver,
+        &rtcm.sta_antsno,
+        &rtcm.sta_antdes,
+        rtcm.sta_antsetup,
+        rtcm.sta_pos,
+        rtcm.sta_deltype,
+        rtcm.sta_del,
+        rtcm.sta_hgt,
+        &rtcm.glo_fcn,
+        rtcm.sta_glo_cp_bias,
+    )
+}
+
+fn station_from_raw(raw: &mrtk_rcv::sbf::Raw) -> StationInfo {
+    station_from_parts(
+        &raw.sta_name,
+        &raw.sta_recsno,
+        &raw.sta_rectype,
+        &raw.sta_recver,
+        &raw.sta_antsno,
+        &raw.sta_antdes,
+        raw.sta_antsetup,
+        raw.sta_pos,
+        raw.sta_deltype,
+        raw.sta_del,
+        raw.sta_hgt,
+        &raw.glo_fcn,
+        raw.sta_glo_cp_bias,
+    )
 }
 
 fn reset_eph_store(ephs: &mut [Eph], gephs: &mut [Geph]) {
@@ -198,6 +391,8 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>) -> Scan {
     for &byte in data {
         let _ = mrtk_rtcm::rtcm::input_rtcm3(&mut rtcm, byte);
     }
+    harvest_geph_channels(&rtcm.nav_geph, &mut rtcm.glo_fcn);
+    let station = station_from_rtcm(&rtcm);
     reset_eph_store(&mut rtcm.nav_eph, &mut rtcm.nav_geph);
     let mut epochs = Vec::new();
     let mut nav = Vec::new();
@@ -220,7 +415,11 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>) -> Scan {
             _ => {}
         }
     }
-    Scan { epochs, nav }
+    Scan {
+        epochs,
+        nav,
+        station,
+    }
 }
 
 fn scan_raw(data: &[u8], format: Format) -> Scan {
@@ -233,6 +432,9 @@ fn scan_raw(data: &[u8], format: Format) -> Scan {
     for &byte in data {
         let _ = mrtk_rcv::input_raw(&mut raw, fmt, byte);
     }
+    harvest_geph_channels(&raw.nav_geph, &mut raw.glo_fcn);
+    raw.rtcm.glo_fcn[..27].copy_from_slice(&raw.glo_fcn);
+    let station = station_from_raw(&raw);
     reset_eph_store(&mut raw.nav_eph, &mut raw.nav_geph);
     reset_eph_store(&mut raw.rtcm.nav_eph, &mut raw.rtcm.nav_geph);
     let mut epochs = Vec::new();
@@ -256,7 +458,11 @@ fn scan_raw(data: &[u8], format: Format) -> Scan {
             _ => {}
         }
     }
-    Scan { epochs, nav }
+    Scan {
+        epochs,
+        nav,
+        station,
+    }
 }
 
 fn merge_measurement(dst: &mut mrtk_rtcm::msm::Obsd, src: &mrtk_rtcm::msm::Obsd) {
@@ -367,9 +573,9 @@ fn sys_order(sys: NavSys) -> usize {
         NavSys::Glo => 1,
         NavSys::Gal => 2,
         NavSys::Qzs => 3,
-        NavSys::Cmp => 4,
-        NavSys::Irn => 5,
-        NavSys::Sbs => 6,
+        NavSys::Sbs => 4,
+        NavSys::Cmp => 5,
+        NavSys::Irn => 6,
     }
 }
 
@@ -466,7 +672,179 @@ fn padded80(s: String) -> String {
     }
 }
 
-fn write_obs(path: &Path, epochs: &[Obs], opt: &Options) -> std::io::Result<usize> {
+fn rinex_coord_value(value: f64) -> f64 {
+    // fidelity: outrnxobsh clamps oversized approximate-position and antenna
+    // delta components back to zero before formatting.
+    if value.abs() < 1e8 {
+        value
+    } else {
+        0.0
+    }
+}
+
+fn fit_width(text: &str, width: usize) -> String {
+    let truncated: String = text.chars().take(width).collect();
+    format!("{truncated:<width$}")
+}
+
+fn field20(text: &str) -> String {
+    fit_width(text, 20)
+}
+
+fn comment_line(text: &str) -> String {
+    format!("{}{}", fit_width(text, 60), field20("COMMENT"))
+}
+
+fn rinex_date() -> String {
+    let ep = timeget().epoch();
+    format!(
+        "{:04.0}{:02.0}{:02.0} {:02.0}{:02.0}{:02.0} UTC",
+        ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]
+    )
+}
+
+fn program_line() -> String {
+    format!(
+        "{}{}{}{}",
+        field20("CONVBIN 0.7.20"),
+        field20(""),
+        field20(&rinex_date()),
+        field20("PGM / RUN BY / DATE")
+    )
+}
+
+fn format_name(format: Format) -> &'static str {
+    match format {
+        Format::Rtcm3 => "RTCM 3",
+        Format::Ubx => "u-blox UBX",
+        Format::Qgc => "Quectel QGC",
+    }
+}
+
+fn write_file_comments(file: &mut impl Write, format: Format, input: &str) -> std::io::Result<()> {
+    writeln!(
+        file,
+        "{}",
+        comment_line(&format!("format: {}", format_name(format)))
+    )?;
+    writeln!(file, "{}", comment_line(&format!("log: {input}")))?;
+    Ok(())
+}
+
+fn write_time_header(file: &mut impl Write, label: &str, time: Gtime) -> std::io::Result<()> {
+    let ep = time.epoch();
+    writeln!(
+        file,
+        "  {:04.0}    {:02.0}    {:02.0}    {:02.0}    {:02.0}   {:010.7}     {:<12}{}",
+        ep[0],
+        ep[1],
+        ep[2],
+        ep[3],
+        ep[4],
+        ep[5],
+        "GPS",
+        field20(label)
+    )
+}
+
+fn phase_reference(sys: NavSys, obs: &str) -> bool {
+    match sys {
+        NavSys::Gps => matches!(obs, "1C" | "2P" | "5I"),
+        NavSys::Glo => matches!(obs, "1C" | "4A" | "2C" | "6A" | "3I"),
+        NavSys::Gal => matches!(obs, "1B" | "5I" | "7I" | "8I" | "6B"),
+        NavSys::Qzs => matches!(obs, "1C" | "2S" | "5I" | "5D" | "6S"),
+        NavSys::Sbs => matches!(obs, "1C" | "5I"),
+        NavSys::Cmp => matches!(obs, "2I" | "1D" | "5D" | "7I" | "7D" | "8D" | "6I"),
+        NavSys::Irn => matches!(obs, "5A" | "9A"),
+    }
+}
+
+fn write_phase_shift_header(
+    file: &mut impl Write,
+    types: &BTreeMap<usize, (NavSys, Vec<ObsType>)>,
+) -> std::io::Result<()> {
+    for (sys, list) in types.values() {
+        for ty in list {
+            if ty.kind != 'L' {
+                continue;
+            }
+            let code = code2obs(ty.code);
+            let obs = format!("L{code}");
+            if phase_reference(*sys, code) {
+                writeln!(
+                    file,
+                    "{} {:>3} {:54}{}",
+                    sys_letter(*sys),
+                    obs,
+                    "",
+                    field20("SYS / PHASE SHIFT")
+                )?;
+            } else {
+                // fidelity: convbin phase-shift correction is disabled unless
+                // the unimplemented half-cycle lane enables it; with the
+                // implemented options the shift column is zero.
+                writeln!(
+                    file,
+                    "{} {:>3} {:8.5}{:46}{}",
+                    sys_letter(*sys),
+                    obs,
+                    0.0,
+                    "",
+                    field20("SYS / PHASE SHIFT")
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_glo_channel_header(file: &mut impl Write, station: &StationInfo) -> std::io::Result<()> {
+    let mut entries = Vec::new();
+    for (i, stored) in station.glo_fcn.iter().enumerate() {
+        if *stored > 0 {
+            entries.push((i + 1, *stored as i32 - 8));
+        }
+    }
+    let chunks = if entries.is_empty() {
+        1
+    } else {
+        entries.len().div_ceil(8)
+    };
+    for chunk_ix in 0..chunks {
+        let mut line = if chunk_ix == 0 {
+            format!("{:3}", entries.len())
+        } else {
+            "   ".to_string()
+        };
+        let start = chunk_ix * 8;
+        let mut used = 0usize;
+        for (prn, fcn) in entries.iter().skip(start).take(8) {
+            line.push_str(&format!(" R{prn:02} {fcn:2}"));
+            used += 1;
+        }
+        line.push_str(&" ".repeat((8 - used) * 7));
+        line.push(' ');
+        line.push_str(&field20("GLONASS SLOT / FRQ #"));
+        writeln!(file, "{line}")?;
+    }
+    writeln!(
+        file,
+        " C1C {:8.3} C1P {:8.3} C2C {:8.3} C2P {:8.3}{:8}{}",
+        station.glo_cp_bias[0],
+        station.glo_cp_bias[1],
+        station.glo_cp_bias[2],
+        station.glo_cp_bias[3],
+        "",
+        field20("GLONASS COD/PHS/BIS")
+    )
+}
+
+fn write_obs(
+    path: &Path,
+    epochs: &[Obs],
+    opt: &Options,
+    station: &StationInfo,
+) -> std::io::Result<usize> {
     let mut file = std::fs::File::create(path)?;
     writeln!(
         file,
@@ -476,13 +854,91 @@ fn write_obs(path: &Path, epochs: &[Obs], opt: &Options) -> std::io::Result<usiz
                 .to_string()
         )
     )?;
+    writeln!(file, "{}", program_line())?;
+    write_file_comments(&mut file, opt.format.unwrap(), &opt.input)?;
+    for comment in &opt.header.comments {
+        writeln!(file, "{}", comment_line(comment))?;
+    }
+    let marker = if opt.header.marker.is_empty() {
+        station.marker_name.clone()
+    } else {
+        opt.header.marker.clone()
+    };
+    let rec = if opt.header.rec.iter().any(|x| !x.is_empty()) {
+        opt.header.rec.clone()
+    } else {
+        station.rec.clone()
+    };
+    let ant = if opt.header.ant.iter().any(|x| !x.is_empty()) {
+        opt.header.ant.clone()
+    } else {
+        station.ant.clone()
+    };
+    let approx_pos = if valid_norm3(opt.header.approx_pos) {
+        opt.header.approx_pos
+    } else {
+        station.approx_pos
+    };
+    let ant_delta = if valid_norm3(opt.header.ant_delta) {
+        opt.header.ant_delta
+    } else {
+        station.ant_delta
+    };
+    writeln!(file, "{}{}", fit_width(&marker, 60), field20("MARKER NAME"))?;
     writeln!(
         file,
-        "{}",
-        padded80(
-            "mrtk-rs convert                                           PGM / RUN BY / DATE"
-                .to_string()
-        )
+        "{}{}{}",
+        field20(&opt.header.marker_number),
+        fit_width("", 40),
+        field20("MARKER NUMBER")
+    )?;
+    writeln!(
+        file,
+        "{}{}{}",
+        field20(&opt.header.marker_type),
+        fit_width("", 40),
+        field20("MARKER TYPE")
+    )?;
+    writeln!(
+        file,
+        "{}{}{}",
+        field20(&opt.header.observer_agency[0]),
+        fit_width(&opt.header.observer_agency[1], 40),
+        field20("OBSERVER / AGENCY")
+    )?;
+    writeln!(
+        file,
+        "{}{}{}{}",
+        field20(&rec[0]),
+        field20(&rec[1]),
+        field20(&rec[2]),
+        field20("REC # / TYPE / VERS")
+    )?;
+    writeln!(
+        file,
+        "{}{}{}{}",
+        field20(&ant[0]),
+        field20(&ant[1]),
+        field20(""),
+        field20("ANT # / TYPE")
+    )?;
+    writeln!(
+        file,
+        "{:14.4}{:14.4}{:14.4}{:18}{}",
+        rinex_coord_value(approx_pos[0]),
+        rinex_coord_value(approx_pos[1]),
+        rinex_coord_value(approx_pos[2]),
+        "",
+        field20("APPROX POSITION XYZ")
+    )?;
+    writeln!(
+        file,
+        "{:14.4}{:14.4}{:14.4}{:18}{}",
+        rinex_coord_value(ant_delta[0]),
+        rinex_coord_value(ant_delta[1]),
+        rinex_coord_value(ant_delta[2]),
+        "",
+        field20("ANTENNA: DELTA H/E/N")
     )?;
     let types = collect_types(epochs);
     for (sys, list) in types.values() {
@@ -510,13 +966,22 @@ fn write_obs(path: &Path, epochs: &[Obs], opt: &Options) -> std::io::Result<usiz
             writeln!(file, "{line}")?;
         }
     }
-    writeln!(
-        file,
-        "{}",
-        padded80(
-            "                                                            END OF HEADER".to_string()
-        )
-    )?;
+    if opt.tint > 0.0 {
+        writeln!(file, "{:10.3}{:50}{}", opt.tint, "", field20("INTERVAL"))?;
+    }
+    let time_first = epochs
+        .first()
+        .and_then(|obs| obs.data.first().map(|row| row.time))
+        .unwrap_or_default();
+    let time_last = epochs
+        .last()
+        .and_then(|obs| obs.data.first().map(|row| row.time))
+        .unwrap_or_default();
+    write_time_header(&mut file, "TIME OF FIRST OBS", time_first)?;
+    write_time_header(&mut file, "TIME OF LAST OBS", time_last)?;
+    write_phase_shift_header(&mut file, &types)?;
+    write_glo_channel_header(&mut file, station)?;
+    writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"))?;
     let mut written = 0usize;
     for epoch in epochs {
         let ep = epoch.data[0].time.epoch();
@@ -759,7 +1224,7 @@ fn write_geph_record(file: &mut impl Write, geph: &Geph, id: &str) -> std::io::R
     Ok(())
 }
 
-fn write_nav(path: &Path, records_in: &[NavRecord]) -> std::io::Result<usize> {
+fn write_nav(path: &Path, records_in: &[NavRecord], opt: &Options) -> std::io::Result<usize> {
     let mut file = std::fs::File::create(path)?;
     writeln!(
         file,
@@ -769,21 +1234,12 @@ fn write_nav(path: &Path, records_in: &[NavRecord]) -> std::io::Result<usize> {
                 .to_string()
         )
     )?;
-    writeln!(
-        file,
-        "{}",
-        padded80(
-            "mrtk-rs convert                                           PGM / RUN BY / DATE"
-                .to_string()
-        )
-    )?;
-    writeln!(
-        file,
-        "{}",
-        padded80(
-            "                                                            END OF HEADER".to_string()
-        )
-    )?;
+    writeln!(file, "{}", program_line())?;
+    write_file_comments(&mut file, opt.format.unwrap(), &opt.input)?;
+    for comment in &opt.header.comments {
+        writeln!(file, "{}", comment_line(comment))?;
+    }
+    writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"))?;
     let mut written = 0usize;
     for record in records_in {
         match record {
@@ -836,14 +1292,14 @@ pub fn run(args: &[String]) -> i32 {
     };
     let nav_records = scan.nav.clone();
     let epochs = filtered_epochs(scan.epochs, &opt);
-    let nav_count = match write_nav(&opt.nav_path, &nav_records) {
+    let nav_count = match write_nav(&opt.nav_path, &nav_records, &opt) {
         Ok(n) => n,
         Err(_) => {
             eprintln!("Error: cannot open '{}'", opt.nav_path.display());
             return 1;
         }
     };
-    let obs_count = match write_obs(&opt.obs_path, &epochs, &opt) {
+    let obs_count = match write_obs(&opt.obs_path, &epochs, &opt, &scan.station) {
         Ok(n) => n,
         Err(_) => {
             eprintln!("Error: cannot open '{}'", opt.obs_path.display());
