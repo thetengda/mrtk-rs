@@ -9429,3 +9429,15 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   synthesizes the injection in code from sept_2019239.nav).
 - Note upstream scales nothing here — the apparent digit shift in the
   oracle is just D-exponent formatting of the same values.
+
+## 2026-12-27 typed RINEX2 H/L/J nav input assessment
+
+- Probed upstream with a genuine ver2 hnav file (the `-v 2.11` writer's own
+  in.hnav output, 1685 bytes of SBAS records) renamed to a recognized
+  extension: upstream conversion produces NO output (zero valid records,
+  empty outputs deleted), and the Rust conversion produces identically no
+  output. Typed ver2 H/L/J positive conversion lanes are unreachable
+  upstream — the same SYS_NONE-family input quirk as the ver2 type-N GPS
+  lane — so the item is closed as behavioral parity rather than missing
+  functionality. Ver2 typed G (GLONASS) remains the only positive ver2 nav
+  input lane (912-record oracle, previously closed).
