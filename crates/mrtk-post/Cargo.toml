@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 mrtk-core = { path = "../mrtk-core" }
+mrtk-clas = { path = "../mrtk-clas" }
 mrtk-io = { path = "../mrtk-io" }
 mrtk-nav = { path = "../mrtk-nav" }
 mrtk-rcv = { path = "../mrtk-rcv" }

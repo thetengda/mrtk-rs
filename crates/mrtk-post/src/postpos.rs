@@ -400,6 +400,28 @@ fn detect_rinex(path: &Path) -> RnxKind {
     RnxKind::Unknown
 }
 
+/// upstream set_clas_files result. In sequence mode `files[ch]` is only the
+/// nonempty channel marker upstream keeps in clas_file[ch]; bytes are owned by
+/// the per-channel L6Seq. In legacy mode files are reppath-opened directly.
+pub struct ClasInputPlan {
+    pub seq_on: bool,
+    pub files: [String; 2],
+    pub seqs: Vec<mrtk_clas::l6seq::L6Seq>,
+}
+
+impl Default for ClasInputPlan {
+    fn default() -> Self {
+        Self {
+            seq_on: false,
+            files: [String::new(), String::new()],
+            seqs: vec![
+                mrtk_clas::l6seq::L6Seq::default(),
+                mrtk_clas::l6seq::L6Seq::default(),
+            ],
+        }
+    }
+}
+
 /// read all input files, splitting obs/nav — fidelity: readobsnav input dispatch
 /// input bundle — fidelity: readobsnav outputs (obs+nav) plus precise products
 pub struct Inputs {
@@ -429,6 +451,8 @@ pub struct Inputs {
     /// MADOCA-PPP L6D ionospheric correction inputs in input order.
     /// fidelity: qzssl6d_file slots; decoder consumption is still open.
     pub l6d_files: Vec<String>,
+    /// upstream set_clas_files channel assignment for clas_files.
+    pub clas_plan: ClasInputPlan,
     /// ERP table from file-eopfile — fidelity: navs.erp loaded before readobsnav
     pub erp: Option<mrtk_io::erp::Erp>,
     /// satellite antenna PCVs selected from file-satantfile at the processing epoch
@@ -578,6 +602,73 @@ fn resolve_receiver_antenna(
     }
 }
 
+/// fidelity: set_clas_files — legacy file-per-channel assignment unless the
+/// multi-file conditions require content-scanned channel sequences. Keyword
+/// paths never enter the content-scan lane.
+fn set_clas_files(paths: &[String], l6mrg: bool) -> ClasInputPlan {
+    let mut plan = ClasInputPlan::default();
+    let n = paths.len().min(mrtk_clas::l6seq::CLAS_L6SEQ_MAXFILE);
+    if n == 0 {
+        return plan;
+    }
+    let templated = paths.iter().take(n).any(|p| p.contains('%'));
+    let mut group = false;
+    let mut scanned: Vec<mrtk_clas::l6seq::L6File> = Vec::new();
+    if n > 1 && !templated {
+        scanned = paths[..n]
+            .iter()
+            .map(|p| {
+                mrtk_clas::l6seq::clas_l6_scan_file(p).unwrap_or_else(|| mrtk_clas::l6seq::L6File {
+                    path: p.clone(),
+                    prn: -1,
+                    ptn: -1,
+                    ..Default::default()
+                })
+            })
+            .collect();
+        group = n > 2 || !l6mrg;
+        if scanned.len() == n {
+            for i in 0..n {
+                for j in i + 1..n {
+                    if scanned[i].ptn >= 0 && scanned[i].ptn == scanned[j].ptn {
+                        group = true;
+                    }
+                }
+            }
+        }
+    }
+    if group && scanned.len() == n {
+        plan.seq_on = true;
+        let mut chof = vec![-1; n];
+        let _nch =
+            mrtk_clas::l6seq::clas_l6seq_build(&scanned, l6mrg, &mut plan.seqs, Some(&mut chof));
+        for (i, path) in paths.iter().enumerate().take(n) {
+            let ch = chof[i];
+            if ch < 0 {
+                let reason = if scanned[i].ptn < 0 {
+                    "no CLAS frame"
+                } else if scanned[i].blk.is_empty() {
+                    "no ST1 mask"
+                } else {
+                    "third pattern"
+                };
+                eprintln!("warning: CLAS L6 file not used ({reason}): {path}");
+            } else if plan.files[ch as usize].is_empty() {
+                plan.files[ch as usize] = path.clone();
+            }
+        }
+        return plan;
+    }
+    for (i, path) in paths.iter().enumerate() {
+        if i < 2 {
+            plan.files[i] = path.clone();
+        } else {
+            eprintln!("warning: CLAS L6 file not used (more than 2 keyword paths): {path}");
+        }
+    }
+    plan
+}
+
 fn prepare_inputs(
     mut inp: Inputs,
     time: Gtime,
@@ -613,6 +704,7 @@ fn prepare_inputs(
     } else {
         inp.rcv_antdel = popt.antdel[0];
     }
+    inp.clas_plan = set_clas_files(&inp.clas_files, popt.l6mrg != 0);
     inp
 }
 
@@ -937,6 +1029,7 @@ fn read_inputs_span(
         rtcm_file,
         clas_files,
         l6d_files,
+        clas_plan: ClasInputPlan::default(),
         erp,
         satpcv: vec![None; mrtk_io::bias_sinex::MAXSAT],
         rcv_pcv: None,
@@ -3292,6 +3385,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    fn write_l6seq_frame_file(path: &Path, ptn: u8, tows: &[u64]) {
+        fn setbitu(buff: &mut [u8], pos: usize, len: usize, data: u64) {
+            for i in pos..pos + len {
+                let bit = (data >> (pos + len - 1 - i)) & 1;
+                let byte = i / 8;
+                let bpos = 7 - (i % 8);
+                buff[byte] = (buff[byte] & !(1u8 << bpos)) | ((bit as u8) << bpos);
+            }
+        }
+        let mut out = Vec::new();
+        for &tow in tows {
+            for k in 0..5 {
+                let mut f = [0u8; mrtk_rcv::l6route::L6_FRAME_LEN];
+                f[0..4].copy_from_slice(&mrtk_rcv::l6route::L6_PREAMBLE.to_be_bytes());
+                f[4] = 199;
+                f[5] = (5 << 5) | ((ptn + 2) << 3) | (ptn << 1) | u8::from(k == 0);
+                if k == 0 {
+                    setbitu(&mut f, 49, 12, 4073);
+                    setbitu(&mut f, 61, 4, 1);
+                    setbitu(&mut f, 65, 20, tow);
+                }
+                out.extend_from_slice(&f);
+            }
+        }
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn clas_file_assignment_follows_upstream_legacy_and_sequence_rules() {
+        let dir = std::env::temp_dir().join(format!("mrtk_post_l6seqplan_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.l6");
+        let b = dir.join("b.l6");
+        let c = dir.join("c.l6");
+        write_l6seq_frame_file(&a, 0, &[0, 30]);
+        write_l6seq_frame_file(&b, 0, &[60, 90]);
+        write_l6seq_frame_file(&c, 1, &[0, 30]);
+        let a = a.to_string_lossy().into_owned();
+        let b = b.to_string_lossy().into_owned();
+        let c = c.to_string_lossy().into_owned();
+
+        // Same transmit pattern forces sequence mode even with l6mrg on.
+        let plan = set_clas_files(&[a.clone(), b.clone()], true);
+        assert!(plan.seq_on);
+        assert_eq!(plan.files[0], a);
+        assert!(plan.files[1].is_empty());
+        assert_eq!(plan.seqs[0].seg.len(), 2);
+        assert!(plan.seqs[1].seg.is_empty());
+
+        // Two distinct patterns with l6mrg on remain upstream's legacy
+        // file-per-channel lane.
+        let plan = set_clas_files(&[a.clone(), c.clone()], true);
+        assert!(!plan.seq_on);
+        assert_eq!(plan.files, [a.clone(), c.clone()]);
+
+        // l6mrg off groups every file into one sequence channel.
+        let plan = set_clas_files(&[a.clone(), c], false);
+        assert!(plan.seq_on);
+        assert!(!plan.files[0].is_empty());
+        assert!(plan.files[1].is_empty());
+
+        // Any time-keyword path disables content scanning upstream.
+        let plan = set_clas_files(&[a, "%hha.l6".to_string()], false);
+        assert!(!plan.seq_on);
+        assert_eq!(plan.files[1], "%hha.l6");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn screent_input_matches_upstream_independent_bounds_tolerance_and_interval() {
         let ts = Gtime::gpst(2000, 1000.0);
@@ -3497,6 +3658,7 @@ mod tests {
             rtcm_file: None,
             clas_files: Vec::new(),
             l6d_files: Vec::new(),
+            clas_plan: ClasInputPlan::default(),
             erp: None,
             satpcv: Vec::new(),
             rcv_pcv: None,

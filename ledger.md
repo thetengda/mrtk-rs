@@ -8976,3 +8976,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - evidence：新增synthetic unit oracle覆盖uppercase extension、`.l6x` rejection、跨64KiB chunk边界frame service classification、CLAS/MADOCA-iono service bits，以及clas_mode true/false下完整input classification vector。真实`2025157U_ch1/ch2.l6`首帧确认为CLAS vid5。external 2ch probe仍rc0但output 0 bytes/0 rows：input scan已闭合，mode9 correction scheduling与PPP-RTK dispatch仍是下一层红证据。
 - boundary：本slice只闭合input recognition/storage，不声称`set_clas_files`多文件channel sequence、L6 byte scheduling、correction bank retrieval或mode9 positioning已接通；`l6d_files/clas_files`目前尚未被post engine消费。`.l6` legacy MADOCA lane的非CLAS mode input surface已对齐，但完整转换/decoder wiring仍未审计。
 - 终验：workspace 225 suites/843 passed/0 failed/44 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 post CLAS L6 file-to-channel assignment closure
+
+- defect：前一slice只把`.l6/.l6d`收入`clas_files`；upstream `set_clas_files`的legacy file-per-channel与#373 multi-file sequence assignment仍未实现。没有该层，post无法知道两个transmit-pattern文件应直接映射ch0/ch1，还是多个同pattern/handover文件应组装成一个时间连续channel。
+- implementation：按b9bf移植`set_clas_files`控制流：任何time-keyword path禁用content scan；n>1且非keyword时扫描全部L6文件（missing file保持`ptn=-1/no ST1`对象语义）；n>2、`l6mrg=0`或同transmit-pattern重复时使用`clas_l6seq_build`并进入sequence mode，否则退回最多两个legacy channel paths；unused file warning原因按`no CLAS frame/no ST1 mask/third pattern`分类。`Inputs.clas_plan`现在持有legacy markers与per-channel `L6Seq`。
+- evidence：新增synthetic ST1 frame-file unit oracle：same-pattern+l6mrg on强制sequence并合并为ch0两段；distinct-pattern+l6mrg on保持legacy file-per-channel；l6mrg off聚合单channel；任何`%`keyword path禁用scan并保持legacy。既有`mrtk-clas` `utest_clas_l6seq` golden已覆盖sequence内容构造，本slice闭合postpos wrapper dispatch。
+- boundary：仍只闭合文件分配层，不消费L6 bytes；`update_clas` correction scheduling、grid-status-time、bootstrap network scan、global SSR copy和mode9 positioning均未接通。真实2ch文件因ptn0/ptn1不同且`l6mrg=1`，按upstream应走legacy file-per-channel而不是sequence mode。
+- 终验：workspace 225 suites/844 passed/0 failed/44 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
