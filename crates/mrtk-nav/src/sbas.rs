@@ -106,6 +106,53 @@ pub fn sbsmsgtype(msg: &SbsMsg) -> i32 {
     }
 }
 
+const P2_31: f64 = 4.656612873077393e-10;
+const P2_39: f64 = 1.818989403545856e-12;
+
+/// fidelity: decode_sbstype9 — SBAS GEO navigation message into the paired
+/// current/previous seph slots. Returns 1 only when the current record changes.
+pub fn decode_sbstype9(msg: &SbsMsg, sephs: &mut [crate::eph::Seph]) -> i32 {
+    if !(120..=158).contains(&msg.prn) {
+        return 0;
+    }
+    let sat = 182 + msg.prn - 119;
+    let mut t = getbitu(&msg.msg, 22, 13) as i32 * 16 - msg.tow % 86400;
+    if t <= -43200 {
+        t += 86400;
+    } else if t > 43200 {
+        t -= 86400;
+    }
+    let mut seph = crate::eph::Seph {
+        sat,
+        t0: Gtime::gpst(msg.week, (msg.tow + t) as f64),
+        tof: Gtime::gpst(msg.week, msg.tow as f64),
+        sva: getbitu(&msg.msg, 35, 4) as i32,
+        ..Default::default()
+    };
+    seph.svh = if seph.sva == 15 { 1 } else { 0 };
+    seph.pos[0] = getbits(&msg.msg, 39, 30) as f64 * 0.08;
+    seph.pos[1] = getbits(&msg.msg, 69, 30) as f64 * 0.08;
+    seph.pos[2] = getbits(&msg.msg, 99, 25) as f64 * 0.4;
+    seph.vel[0] = getbits(&msg.msg, 124, 17) as f64 * 0.000625;
+    seph.vel[1] = getbits(&msg.msg, 141, 17) as f64 * 0.000625;
+    seph.vel[2] = getbits(&msg.msg, 158, 18) as f64 * 0.004;
+    seph.acc[0] = getbits(&msg.msg, 176, 10) as f64 * 0.0000125;
+    seph.acc[1] = getbits(&msg.msg, 186, 10) as f64 * 0.0000125;
+    seph.acc[2] = getbits(&msg.msg, 196, 10) as f64 * 0.0000625;
+    seph.af0 = getbits(&msg.msg, 206, 12) as f64 * P2_31;
+    seph.af1 = getbits(&msg.msg, 218, 8) as f64 * P2_39 / 2.0;
+    let i = (msg.prn - 120) as usize;
+    if i >= sephs.len() || sephs.len() < 39 + i + 1 {
+        return 0;
+    }
+    if sephs[i].t0.timediff(&seph.t0).abs() < 1e-3 {
+        return 0;
+    }
+    sephs[39 + i] = sephs[i];
+    sephs[i] = seph;
+    1
+}
+
 /// fidelity: sbsupdatecorr — L1 correction family dispatch; L5 DFMC frames
 /// never enter the L1 decoders. The L1 decode family itself is deferred
 /// (ledger); the dispatch shell and the L5 gate are upstream-exact

@@ -112,6 +112,8 @@ pub struct Nav {
     pub rbias: [[[f64; 3]; 2]; MAXRCV],
     pub eph: Vec<Eph>,
     pub geph: Vec<Geph>,
+    /// SBAS ephemerides in upstream paired current/previous slots.
+    pub seph: Vec<Seph>,
     /// ephemeris selection mode per system — fidelity: nav->eph_sel (getseleph/setseleph);
     /// for BDS sel==1 selects the PPP-B2b B-CNAV records in seleph
     pub eph_sel: [i32; 6],
@@ -142,6 +144,7 @@ impl Default for Nav {
             rbias: [[[0.0; 3]; 2]; MAXRCV],
             eph: Vec::new(),
             geph: Vec::new(),
+            seph: Vec::new(),
             eph_sel: [0; 6],
             eph_prev: Vec::new(),
             pppiono: None,
@@ -334,6 +337,25 @@ impl Nav {
             return None;
         }
         best
+    }
+
+    /// SBAS ephemeris selection. fidelity: selseph — closest toe within 360 s,
+    /// scanning the upstream paired current/previous table in slot order.
+    pub fn seph_for(&self, sat: i32, time: Gtime) -> Option<&Seph> {
+        let mut best: Option<(usize, f64)> = None;
+        for (i, seph) in self.seph.iter().enumerate() {
+            if seph.sat != sat {
+                continue;
+            }
+            let t = seph.t0.timediff(&time).abs();
+            if t > 360.0 {
+                continue;
+            }
+            if best.is_none_or(|(_, min)| t <= min) {
+                best = Some((i, t));
+            }
+        }
+        best.map(|(i, _)| &self.seph[i])
     }
 
     pub fn geph_for(&self, sat: i32, time: Gtime) -> Option<&Geph> {

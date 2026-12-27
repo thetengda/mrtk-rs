@@ -1,8 +1,10 @@
-//! first `mrtk convert` slice — raw observation streams to RINEX 3.04 obs/nav.
-//! fidelity: apps/convbin/convbin.c + src/data/mrtk_convrnx.c in its scan and
-//! epoch-merge shape; this is not yet the complete upstream conversion matrix.
+//! `mrtk convert` — raw observation streams to RINEX 3.04 obs/nav.
+//! fidelity: apps/convbin/convbin.c + src/data/mrtk_convrnx.c scan,
+//! file-input, filtering, and event-output shape; this is not yet the complete
+//! upstream conversion matrix.
 //!
-//! Current documented boundary: only rtcm3/ubx/qgc/sbf inputs, one input file,
+//! Current documented boundary: rtcm3 and receiver-native raw inputs except
+//! RTCM2/RINEX, one input file,
 //! combined 3.04 obs/nav output, and the small option subset used by the
 //! upstream qgc/x20 checkers plus RINEX header overrides. RINEX 2 output,
 //! separate system nav files, half-cycle resolution, exclusion/signal masks,
@@ -14,7 +16,7 @@ use mrtk_core::time::{epoch2time, timeget, Gtime};
 use mrtk_io::sig::satno2sysprn;
 use mrtk_io::sigplan::{code2freq_idx, code2obs, getcodepri};
 use mrtk_io::NavSys;
-use mrtk_nav::eph::{Eph, Geph};
+use mrtk_nav::eph::{Eph, Geph, Seph};
 use mrtk_rtcm::msm::{Obs, LLI_SLIP, NEXOBS, NFREQ, SNR_UNIT};
 use mrtk_spp::{pntpos, SppObs, SppOptions};
 use std::collections::BTreeMap;
@@ -27,9 +29,18 @@ const TTOL: f64 = 0.005;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Format {
     Rtcm3,
+    Oem4,
+    Oem3,
     Ubx,
-    Qgc,
+    Ss2,
+    Cres,
+    Stq,
+    Javad,
+    Nvs,
+    Binex,
+    Rt17,
     Sbf,
+    Qgc,
 }
 
 #[derive(Default)]
@@ -63,6 +74,7 @@ struct Options {
 enum NavRecord {
     Eph(Eph),
     Geph(Geph),
+    Seph(Seph),
 }
 
 #[derive(Clone, Default)]
@@ -101,6 +113,25 @@ fn artifact_default(input: &str, ext: &str) -> PathBuf {
     Path::new(input).with_file_name(format!("{stem}.{ext}"))
 }
 
+fn infer_format(input: &str) -> Option<Format> {
+    let path = Path::new(input);
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    match ext.as_str() {
+        "rtcm3" => Some(Format::Rtcm3),
+        "gps" => Some(Format::Oem4),
+        "ubx" => Some(Format::Ubx),
+        "log" => Some(Format::Ss2),
+        "bin" => Some(Format::Cres),
+        "stq" => Some(Format::Stq),
+        "jps" => Some(Format::Javad),
+        "bnx" | "binex" => Some(Format::Binex),
+        "rt17" => Some(Format::Rt17),
+        "sbf" => Some(Format::Sbf),
+        "qgc" => Some(Format::Qgc),
+        _ => None,
+    }
+}
+
 fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut format = None;
     let mut input = String::new();
@@ -120,9 +151,18 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 let val = args.get(i + 1).ok_or("missing -r value")?;
                 format = Some(match val.as_str() {
                     "rtcm3" => Format::Rtcm3,
+                    "nov" => Format::Oem4,
+                    "oem3" => Format::Oem3,
                     "ubx" => Format::Ubx,
-                    "qgc" => Format::Qgc,
+                    "ss2" => Format::Ss2,
+                    "hemis" => Format::Cres,
+                    "stq" => Format::Stq,
+                    "javad" => Format::Javad,
+                    "nvs" => Format::Nvs,
+                    "binex" => Format::Binex,
+                    "rt17" => Format::Rt17,
                     "sbf" => Format::Sbf,
+                    "qgc" => Format::Qgc,
                     other => return Err(format!("unsupported input format '{other}'")),
                 });
                 i += 1;
@@ -237,9 +277,13 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     if input.is_empty() {
         return Err("missing input file".to_string());
     }
-    if format.is_none() {
-        return Err("missing input format (-r)".to_string());
-    }
+    let format = match format {
+        Some(format) => Some(format),
+        None => Some(
+            infer_format(&input)
+                .ok_or_else(|| "input format can not be recognized (use -r)".to_string())?,
+        ),
+    };
     let obs_path = obs_path.unwrap_or_else(|| artifact_default(&input, "obs"));
     let nav_path = nav_path.unwrap_or_else(|| artifact_default(&input, "nav"));
     Ok(Options {
@@ -513,6 +557,7 @@ fn spp_observation_rows(epoch: &Obs) -> Vec<SppObs> {
 fn nav_from_ephemeris_store(
     ephs: &[Eph],
     gephs: &[Geph],
+    sephs: &[Seph],
     ion_gps: [f64; 8],
     ion_gal: [f64; 4],
     ion_qzs: [f64; 8],
@@ -527,6 +572,7 @@ fn nav_from_ephemeris_store(
     nav.ion_irn = ion_irn;
     nav.eph = ephs.iter().copied().filter(|eph| eph.sat != 0).collect();
     nav.geph = gephs.iter().copied().filter(|geph| geph.sat != 0).collect();
+    nav.seph = sephs.iter().copied().filter(|seph| seph.sat != 0).collect();
     nav
 }
 
@@ -539,6 +585,25 @@ fn auto_approx_position(epoch: &Obs, nav: &mrtk_nav::eph::Nav) -> Option<[f64; 3
     valid_norm3(rr).then_some(rr)
 }
 
+fn update_sbas_ephemeris(raw: &mut mrtk_rcv::sbf::Raw) -> Option<Seph> {
+    // fidelity: convsbs feeds raw->sbsmsg through sbsupdatecorr; only the
+    // type-9 GEO navigation decoder is needed for combined-nav output here.
+    let msg = mrtk_nav::sbas::SbsMsg {
+        week: raw.sbs_week,
+        tow: raw.sbs_tow,
+        prn: raw.sbs_prn,
+        band: raw.sbs_band as u8,
+        msg: raw.sbs_msg,
+    };
+    if mrtk_nav::sbas::sbsmsgtype(&msg) != 9
+        || mrtk_nav::sbas::decode_sbstype9(&msg, &mut raw.nav_seph) != 1
+    {
+        return None;
+    }
+    let idx = (raw.sbs_prn - 120) as usize;
+    raw.nav_seph.get(idx).copied()
+}
+
 fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     let mut rtcm = Box::new(mrtk_rtcm::rtcm::Rtcm::default());
     if let Some(time) = trtcm {
@@ -548,11 +613,13 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
     // observability/state discovery; its lock and loss histories intentionally
     // carry into the output pass.
     let mut type_scan = TypeScan::new();
-    for &byte in data {
-        if mrtk_rtcm::rtcm::input_rtcm3(&mut rtcm, byte) == 1
-            && rtcm.obs.n > 0
-            && scan_type_time_accept(rtcm.obs.data[0].time, ts, te)
-        {
+    let mut cursor = std::io::Cursor::new(data);
+    loop {
+        let ret = mrtk_rtcm::rtcm::input_rtcm3f(&mut rtcm, &mut cursor);
+        if ret < -1 {
+            break;
+        }
+        if ret == 1 && rtcm.obs.n > 0 && scan_type_time_accept(rtcm.obs.data[0].time, ts, te) {
             update_type_scan(&mut type_scan, &rtcm.obs);
         }
     }
@@ -563,8 +630,13 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
     let mut epochs = Vec::new();
     let mut nav = Vec::new();
     let mut auto_pos = None;
-    for &byte in data {
-        match mrtk_rtcm::rtcm::input_rtcm3(&mut rtcm, byte) {
+    let mut cursor = std::io::Cursor::new(data);
+    loop {
+        let ret = mrtk_rtcm::rtcm::input_rtcm3f(&mut rtcm, &mut cursor);
+        if ret < -1 {
+            break;
+        }
+        match ret {
             1 => {
                 epochs.push(rtcm.obs.clone());
                 if auto_pos.is_none()
@@ -574,6 +646,7 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
                     let nav_store = nav_from_ephemeris_store(
                         &rtcm.nav_eph,
                         &rtcm.nav_geph,
+                        &[],
                         [0.0; 8],
                         [0.0; 4],
                         [0.0; 8],
@@ -612,18 +685,29 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<G
 
 fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     let fmt = match format {
+        Format::Oem4 => mrtk_rcv::STRFMT_OEM4,
+        Format::Oem3 => mrtk_rcv::STRFMT_OEM3,
         Format::Ubx => mrtk_rcv::STRFMT_UBX,
-        Format::Qgc => mrtk_rcv::STRFMT_QGC,
+        Format::Ss2 => mrtk_rcv::STRFMT_SS2,
+        Format::Cres => mrtk_rcv::STRFMT_CRES,
+        Format::Stq => mrtk_rcv::STRFMT_STQ,
+        Format::Javad => mrtk_rcv::STRFMT_JAVAD,
+        Format::Nvs => mrtk_rcv::STRFMT_NVS,
+        Format::Binex => mrtk_rcv::STRFMT_BINEX,
+        Format::Rt17 => mrtk_rcv::STRFMT_RT17,
         Format::Sbf => mrtk_rcv::STRFMT_SEPT,
+        Format::Qgc => mrtk_rcv::STRFMT_QGC,
         Format::Rtcm3 => unreachable!(),
     };
     let mut raw = mrtk_rcv::sbf::Raw::default();
     let mut type_scan = TypeScan::new();
-    for &byte in data {
-        if mrtk_rcv::input_raw(&mut raw, fmt, byte) == 1
-            && raw.obs.n > 0
-            && scan_type_time_accept(raw.obs.data[0].time, ts, te)
-        {
+    let mut cursor = std::io::Cursor::new(data);
+    loop {
+        let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
+        if ret < -1 {
+            break;
+        }
+        if ret == 1 && raw.obs.n > 0 && scan_type_time_accept(raw.obs.data[0].time, ts, te) {
             update_type_scan(&mut type_scan, &raw.obs);
         }
     }
@@ -633,11 +717,19 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
     let mut station = station_from_raw(&raw);
     reset_eph_store(&mut raw.nav_eph, &mut raw.nav_geph);
     reset_eph_store(&mut raw.rtcm.nav_eph, &mut raw.rtcm.nav_geph);
+    for seph in &mut raw.nav_seph {
+        *seph = Seph::default();
+    }
     let mut epochs = Vec::new();
     let mut nav = Vec::new();
     let mut auto_pos = None;
-    for &byte in data {
-        match mrtk_rcv::input_raw(&mut raw, fmt, byte) {
+    let mut cursor = std::io::Cursor::new(data);
+    loop {
+        let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
+        if ret < -1 {
+            break;
+        }
+        match ret {
             1 => {
                 epochs.push(raw.obs.clone());
                 if auto_pos.is_none()
@@ -647,6 +739,7 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
                     let nav_store = nav_from_ephemeris_store(
                         &raw.nav_eph,
                         &raw.nav_geph,
+                        &raw.nav_seph,
                         raw.ion_gps,
                         raw.ion_gal,
                         raw.ion_qzs,
@@ -658,7 +751,11 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
             }
             2 => {
                 let sat = raw.ephsat;
-                if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
+                if let Some((mrtk_io::NavSys::Sbs, prn)) = satno2sysprn(sat) {
+                    if let Some(seph) = raw.nav_seph.get((prn - 120) as usize) {
+                        nav.push(NavRecord::Seph(*seph));
+                    }
+                } else if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
                     if let Some(geph) = raw.nav_geph.get((prn - 1) as usize) {
                         nav.push(NavRecord::Geph(*geph));
                     }
@@ -667,6 +764,11 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
                     if let Some(eph) = raw.nav_eph.get(idx) {
                         nav.push(NavRecord::Eph(*eph));
                     }
+                }
+            }
+            3 => {
+                if let Some(seph) = update_sbas_ephemeris(&mut raw) {
+                    nav.push(NavRecord::Seph(seph));
                 }
             }
             _ => {}
@@ -683,53 +785,24 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
     }
 }
 
-fn merge_measurement(dst: &mut mrtk_rtcm::msm::Obsd, src: &mrtk_rtcm::msm::Obsd) {
-    for k in 0..SLOTS {
-        if src.p[k] != 0.0 {
-            dst.p[k] = src.p[k];
-        }
-        if src.l[k] != 0.0 {
-            dst.l[k] = src.l[k];
-        }
-        if src.d[k] != 0.0 {
-            dst.d[k] = src.d[k];
-        }
-        if src.snr[k] != 0 {
-            dst.snr[k] = src.snr[k];
-        }
-        if src.lli[k] != 0 {
-            dst.lli[k] = src.lli[k];
-        }
-        if src.code[k] != 0 {
-            dst.code[k] = src.code[k];
-        }
-    }
-}
-
-fn merge_epoch(dst: &mut Obs, src: &Obs) {
-    for si in 0..src.n {
-        let row = src.data[si];
-        let mut found = None;
-        for di in 0..dst.n {
-            if dst.data[di].sat == row.sat {
-                found = Some(di);
-                break;
-            }
-        }
-        if let Some(di) = found {
-            merge_measurement(&mut dst.data[di], &row);
-        } else if dst.n < dst.data.len() {
-            dst.data[dst.n] = row;
-            dst.n += 1;
-        }
-    }
-}
-
 fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options) -> Vec<Obs> {
     let mut merged: Vec<Obs> = Vec::new();
-    for epoch in epochs_in {
+    // fidelity: convobs save_slips/rest_slips. Slip bits are remembered before
+    // time/interval filtering and re-applied to the next epoch whose carrier is valid.
+    let mut slips = [[false; SLOTS]; 256];
+    for mut epoch in epochs_in {
         if epoch.n == 0 {
             continue;
+        }
+        for row in &epoch.data[..epoch.n] {
+            if row.sat <= 0 {
+                continue;
+            }
+            for (slot, bits) in row.lli.iter().enumerate().take(SLOTS) {
+                if bits & LLI_SLIP != 0 {
+                    slips[(row.sat - 1) as usize][slot] = true;
+                }
+            }
         }
         let time = epoch.data[0].time;
         if let Some(ts) = opt.ts {
@@ -742,18 +815,23 @@ fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options) -> Vec<Obs> {
                 continue;
             }
         }
-        if let Some(last) = merged.last_mut() {
-            let lt = last.data[0].time;
-            if time.timediff(&lt).abs() <= TTOL {
-                merge_epoch(last, &epoch);
-                continue;
-            }
-        }
         // fidelity: convobs writes receiver order rather than sorting by satellite.
         if opt.tint > 0.0 {
             let (_, tow) = time.time2gpst();
             if (tow + TTOL).rem_euclid(opt.tint) > TTOL * 2.0 {
                 continue;
+            }
+        }
+        for row in &mut epoch.data[..epoch.n] {
+            if row.sat <= 0 {
+                continue;
+            }
+            for slot in 0..SLOTS {
+                let remembered = &mut slips[(row.sat - 1) as usize][slot];
+                if row.l[slot] != 0.0 && *remembered {
+                    row.lli[slot] |= LLI_SLIP;
+                    *remembered = false;
+                }
             }
         }
         merged.push(epoch);
@@ -869,9 +947,18 @@ fn program_line() -> String {
 fn format_name(format: Format) -> &'static str {
     match format {
         Format::Rtcm3 => "RTCM 3",
+        Format::Oem4 => "NovAtel OEM7",
+        Format::Oem3 => "NovAtel OEM3",
         Format::Ubx => "u-blox UBX",
-        Format::Qgc => "Quectel QGC",
+        Format::Ss2 => "Superstar II",
+        Format::Cres => "Hemisphere",
+        Format::Stq => "SkyTraq",
+        Format::Javad => "Javad GREIS",
+        Format::Nvs => "NVS BINR",
+        Format::Binex => "BINEX",
+        Format::Rt17 => "Trimble RT17",
         Format::Sbf => "Septentrio SBF",
+        Format::Qgc => "Quectel QGC",
     }
 }
 
@@ -1149,6 +1236,11 @@ fn write_obs(
         let rows: Vec<_> = epoch.data[..epoch.n]
             .iter()
             .filter_map(|row| sat_id(row.sat).map(|id| (id, row)))
+            .filter(|((sys, _, _), _)| {
+                types
+                    .get(&sys_order(*sys))
+                    .is_some_and(|(_, list)| !list.is_empty())
+            })
             .collect();
         writeln!(
             file,
@@ -1182,25 +1274,25 @@ fn write_obs(
                         _ => row.snr[slot] as f64 * SNR_UNIT,
                     })
                     .unwrap_or(0.0);
-                if value == 0.0 {
-                    line.push_str("                ");
+                if value == 0.0 || value <= -1e9 || value >= 1e9 {
+                    line.push_str("              ");
                 } else {
                     line.push_str(&format!("{value:14.3}"));
-                    if ty.kind == 'L' {
-                        let mut lli = slot.map(|slot| row.lli[slot]).unwrap_or(0);
-                        // fidelity: the initial station-id transition in convobs
-                        // marks every valid carrier-phase measurement with LLI_SLIP.
-                        if written == 0 {
-                            lli |= LLI_SLIP;
-                        }
-                        if lli & 0x07 != 0 {
-                            line.push_str(&format!("{} ", lli & 0x07));
-                        } else {
-                            line.push_str("  ");
-                        }
+                }
+                if ty.kind == 'L' {
+                    let mut lli = slot.map(|slot| row.lli[slot]);
+                    // fidelity: the initial station-id transition in convobs
+                    // marks every valid carrier-phase measurement with LLI_SLIP.
+                    if written == 0 && value != 0.0 && slot.is_some() {
+                        lli = lli.map(|bits| bits | LLI_SLIP);
+                    }
+                    if lli.is_some_and(|bits| bits & 0x07 != 0) {
+                        line.push_str(&format!("{} ", lli.unwrap() & 0x07));
                     } else {
                         line.push_str("  ");
                     }
+                } else {
+                    line.push_str("  ");
                 }
             }
             writeln!(file, "{line}")?;
@@ -1387,6 +1479,52 @@ fn write_geph_record(file: &mut impl Write, geph: &Geph, id: &str) -> std::io::R
     Ok(())
 }
 
+fn write_seph_record(file: &mut impl Write, seph: &Seph, id: &str) -> std::io::Result<()> {
+    let ep = seph.t0.epoch();
+    let (_, tof) = seph.tof.time2gpst();
+    write!(
+        file,
+        "{:<3} {:04.0} {:2.0} {:2.0} {:2.0} {:2.0} {:2.0}{}{}{}",
+        id,
+        ep[0],
+        ep[1],
+        ep[2],
+        ep[3],
+        ep[4],
+        ep[5],
+        navf(seph.af0),
+        navf(seph.af1),
+        navf(tof)
+    )?;
+    let rows = [
+        [
+            seph.pos[0] / 1e3,
+            seph.vel[0] / 1e3,
+            seph.acc[0] / 1e3,
+            seph.svh as f64,
+        ],
+        [
+            seph.pos[1] / 1e3,
+            seph.vel[1] / 1e3,
+            seph.acc[1] / 1e3,
+            uravalue(seph.sva),
+        ],
+        [seph.pos[2] / 1e3, seph.vel[2] / 1e3, seph.acc[2] / 1e3, 0.0],
+    ];
+    for row in rows {
+        write!(
+            file,
+            "
+    "
+        )?;
+        for value in row {
+            write!(file, "{}", navf(value))?;
+        }
+    }
+    writeln!(file)?;
+    Ok(())
+}
+
 fn write_nav(path: &Path, records_in: &[NavRecord], opt: &Options) -> std::io::Result<usize> {
     let mut file = std::fs::File::create(path)?;
     writeln!(
@@ -1424,6 +1562,15 @@ fn write_nav(path: &Path, records_in: &[NavRecord], opt: &Options) -> std::io::R
                 };
                 write_geph_record(&mut file, geph, &id)?;
             }
+            NavRecord::Seph(seph) => {
+                if seph.sat <= 0 {
+                    continue;
+                }
+                let Some((_sys, _prn, id)) = sat_id(seph.sat) else {
+                    continue;
+                };
+                write_seph_record(&mut file, seph, &id)?;
+            }
         }
         written += 1;
     }
@@ -1432,7 +1579,7 @@ fn write_nav(path: &Path, records_in: &[NavRecord], opt: &Options) -> std::io::R
 
 pub fn run(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        eprintln!("usage: mrtk convert -r rtcm3|ubx|qgc [options] input");
+        eprintln!("usage: mrtk convert [-r format] [options] input");
         return 0;
     }
     let opt = match parse_args(args) {
@@ -1469,7 +1616,13 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let _ = nav_count;
+    // fidelity: convrnx_s removes output files whose record counters stayed zero.
+    if obs_count == 0 {
+        let _ = std::fs::remove_file(&opt.obs_path);
+    }
+    if nav_count == 0 {
+        let _ = std::fs::remove_file(&opt.nav_path);
+    }
     eprintln!("mrtk convert: {} obs epochs written", obs_count);
     0
 }

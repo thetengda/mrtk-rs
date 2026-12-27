@@ -267,6 +267,23 @@ fn satposs(obs: &[SppObs], nav: &Nav) -> Vec<SatData> {
             }
             // fidelity: satposs — ephemeris selection at the EPOCH time (teph),
             // shared by clock iteration and position evaluation
+            if o.sys == NavSys::Sbs {
+                let Some(seph) = nav.seph_for(o.sat, o.time) else {
+                    return out;
+                };
+                let mut t = o.time.timeadd(-pr / CLIGHT);
+                let dt = mrtk_nav::satpos::seph2clk(t, seph);
+                t = t.timeadd(-dt);
+                let (rs, rsv, dts, ddts, var) =
+                    finite_diff_pos6(t, |tx| mrtk_nav::satpos::seph2pos(tx, seph));
+                out.rs = rs;
+                out.rsv = rsv;
+                out.dts = dts;
+                out.ddts = ddts;
+                out.var = var;
+                out.ok = true;
+                return out;
+            }
             if o.sys == NavSys::Glo {
                 // fidelity: satposs — selgeph at teph, corrupted-clock rejection
                 // (|taun|>1), then the same broadcast-clock transmission-time

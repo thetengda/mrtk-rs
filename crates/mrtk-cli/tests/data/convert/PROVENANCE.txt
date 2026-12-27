@@ -28,3 +28,33 @@ upstream_qgc_mixed.obs.gz sha256=ce3a854af21816d95499b52bb3904940a09953a17971365
 upstream_qgc_mixed.nav.gz sha256=c8d2de1b6ad6850f5c69d7761db5b7f7c51ec29b3f881e1fb9e37979c55624ad
   input: deterministic mixed NMEA/RTCM3/QGC stream built by scripts/tests/check_qgc_tools.py semantics from GMSD7_20121014.rtcm3 and qgc_lg290p.bin
   command: mrtk convert -r qgc -o x.obs -n x.nav mixed.qgc
+
+upstream_hemis_convert.obs.gz sha256=bdb1bbf3fdf5fb87aa4ef811136360527d95fa42fcca36ab664d5f69fd867b00
+upstream_hemis_convert.nav.gz sha256=256997c63eb56cd6b6c1489e0500f0dcdebcf888cae0cd375eae98e5aee79c95
+  input: crates/mrtk-rcv/tests/data/cres_head19932.bin sha256=7eed01f9a8f2f56aeafa137f924992ace90a7f87f1335d3f0c314684fa08c1ec copied as input.bin
+  command: mrtk convert -r hemis -o out.obs -n out.nav input.bin
+
+upstream_stq_convert.obs.gz sha256=c9b2b799fda29abeac48b6eb0919bfc6589e7c4d5e3efbb65fe3a5f2c9458991
+upstream_stq_convert.nav.gz sha256=234dacdd1b8de54b7fc9b4b178110b61faa1f317bf81f5ea8983f080d04f614f
+  input: crates/mrtk-rcv/tests/data/stq_positive.bin sha256=212ff3f0199ef9c4a352b230d9b4a4daf752534ed30bcdf713bd8509e8e74f68 copied as input.stq
+  command: mrtk convert -r stq -o out.obs -n out.nav input.stq
+
+upstream_rt17_convert.obs.gz sha256=3139f8655aeeb9213b3bb6363691cce0b83d8c579c9b775298df470ed38447ee
+upstream_rt17_convert.nav.gz sha256=3509ca3f402ede7285f645cb090baa264390cec5367defb31d0f0774bd394e8b
+  input: crates/mrtk-rcv/tests/data/rt17_positive.bin sha256=fd8ff47629d59e6dc276576d43e12e98526fd1145be06ddf4d492a5065570327 copied as input.rt17
+  command: mrtk convert -r rt17 -o out.obs -n out.nav input.rt17
+
+upstream_nvs_convert.nav.gz sha256=a227bc00061ccd67ef36e254f0f4b598a1a789c55e7eca5f20a37e99f436c517
+  input: crates/mrtk-rcv/tests/data/nvs_positive.bin sha256=81aae62cbcfb638c6d19b38fdc830d22e6be882266bb49f6ff32063a644c9102 copied as input.nvs
+  command: mrtk convert -r nvs -o out.obs -n out.nav input.nvs
+  note: upstream creates the .obs output during conversion but removes it because its observation-record count is zero; no .obs artifact is committed.
+
+upstream_ubx_full_convert.obs.gz sha256=cb9d44df0465a14999bcd5de7c9039b0e36e3e310435edea240b9d235c7d8347
+upstream_ubx_full_convert.nav.gz sha256=c6c61673c5b4c84935d69763d3331b5d52cd68c637e4770438ffed8152c11abd
+  input: crates/mrtk-rcv/tests/data/ubx_20080526.ubx sha256=8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870 copied as input.ubx
+  command: mrtk convert -r ubx -o out.obs -n out.nav input.ubx
+
+upstream_javad_full_convert.obs.gz sha256=b843bb2b8323903e5a7044e096d1cb2360e178e883d8aa9fa85a60159f4490ba
+upstream_javad_full_convert.nav.gz sha256=582b5c1eaea7fbdb1904a91d24f1dd5ebb1c62b57ccc2246afe6a2149e942db1
+  input: crates/mrtk-rcv/tests/data/javad_20110115.jps sha256=2a500c9bab93f506e4f90fac3dcc4e9ca309e57b54f12f6ee494e0929ddbee26 copied as input.jps
+  command: mrtk convert -r javad -o out.obs -n out.nav input.jps

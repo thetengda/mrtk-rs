@@ -22,7 +22,7 @@
 
 ### 2026-12-27 application-surface状态
 
-- `mrtk l6extract`已不再是空白：SBF/UBX/DGS/QGC L6 extraction、SBF HAS、SBF/QGC PPP-B2b、filters/GEO list与QGC mixed-stream NAV-TIME tagging均有b9bf oracle或upstream checker证据。`mrtk convert`第一slice也已落地：upstream `check_ubx_x20.py`与`check_qgc_tools.py`均对Rust binary直接PASS，X20/GMSD7 obs/nav bodies均和b9bf oracle byte-equal，RINEX3 header/station metadata与header overrides也只差runtime DATE字段；详指标在`ledger.md`最新条目与外部448-test matrix。完整`mrtk convert`/RINEX writer矩阵仍是应用面主缺口，并继续阻塞HAS/B2B convert lanes与handover/MA-10P完整自建链。
+- `mrtk l6extract`已不再是空白：SBF/UBX/DGS/QGC L6 extraction、SBF HAS、SBF/QGC PPP-B2b、filters/GEO list与QGC mixed-stream NAV-TIME tagging均有b9bf oracle或upstream checker证据。`mrtk convert` receiver-native input面已大幅落地：upstream `check_ubx_x20.py`与`check_qgc_tools.py`均对Rust binary直接PASS；X20/GMSD7/QGC/SBF lanes byte-equal，full-corpus UBX 237 epochs obs/nav bodies 190785/12276 bytes exact、Javad 130 epochs obs/nav bodies 604370/24914 bytes exact，Hemis/STQ/RT17 small lanes与NVS nav-only lane exact；fresh upstream corpus对照另显示OEM3/OEM4/SS2/Hemis-full全文件exact（仅DATE归一化）。仍未闭合RTCM2/RINEX input、多输入、RINEX2/separate nav、half-cycle、masks/exclusion、station events与完整convbin option matrix；详指标在`ledger.md`最新条目与外部448-test matrix。
 
 ### 12-25 已结案或降级的深水项
 

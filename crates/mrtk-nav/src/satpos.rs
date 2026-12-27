@@ -1,7 +1,7 @@
 //! Broadcast ephemeris satellite position/clock computation.
 //! fidelity: src/data/mrtk_eph.c eph2pos/geph2pos (MRTKLIB develop @ b9bf8206)
 
-use crate::eph::{Eph, Geph};
+use crate::eph::{Eph, Geph, Seph};
 use mrtk_core::time::Gtime;
 
 pub const CLIGHT: f64 = 299792458.0;
@@ -248,6 +248,31 @@ pub fn geph2pos(time: Gtime, geph: &Geph) -> SatPos {
         rs: [x[0], x[1], x[2]],
         dts,
         var: sqr(ERREPH_GLO),
+    }
+}
+
+/// SBAS ephemeris clock bias. fidelity: seph2clk — two iterations of the
+/// clock-bias corrected transmit time.
+pub fn seph2clk(time: Gtime, seph: &Seph) -> f64 {
+    let ts = time.timediff(&seph.t0);
+    let mut t = ts;
+    for _ in 0..2 {
+        t = ts - (seph.af0 + seph.af1 * t);
+    }
+    seph.af0 + seph.af1 * t
+}
+
+/// SBAS ephemeris position/clock. fidelity: seph2pos.
+pub fn seph2pos(time: Gtime, seph: &Seph) -> SatPos {
+    let t = time.timediff(&seph.t0);
+    let mut rs = [0.0; 3];
+    for i in 0..3 {
+        rs[i] = seph.pos[i] + seph.vel[i] * t + seph.acc[i] * t * t / 2.0;
+    }
+    SatPos {
+        rs,
+        dts: seph.af0 + seph.af1 * t,
+        var: var_uraeph(NavSys::Sbs, seph.sva),
     }
 }
 

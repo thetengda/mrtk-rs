@@ -1,6 +1,6 @@
-//! upstream semantic lanes for the first `mrtk convert` application slice:
-//! qgc_tools embedded-RTCM equivalence and the synthetic UBX X20 RAWX signal
-//! mapping checker. These are intentionally application-level regressions.
+//! upstream oracle lanes for the current partial `mrtk convert` application
+//! surface: qgc_tools embedded-RTCM equivalence, synthetic UBX X20 RAWX signal
+//! mapping, and receiver-native raw input conversion oracles.
 
 use flate2::read::GzDecoder;
 use std::io::Read;
@@ -531,6 +531,72 @@ fn convert_sbf_fuet_matches_upstream_obs_nav() {
         oracle_body_bytes("upstream_sbf_fuet.nav.gz"),
         "SBF nav body differs from upstream convert oracle"
     );
+}
+
+#[test]
+fn convert_receiver_fileinput_formats_match_upstream_oracles() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data");
+    for (tag, source, input, format, has_obs) in [
+        ("hemis", "cres_head19932.bin", "input.bin", "hemis", true),
+        ("stq", "stq_positive.bin", "input.stq", "stq", true),
+        ("rt17", "rt17_positive.bin", "input.rt17", "rt17", true),
+        ("nvs", "nvs_positive.bin", "input.nvs", "nvs", false),
+        ("ubx_full", "ubx_20080526.ubx", "input.ubx", "ubx", true),
+        (
+            "javad_full",
+            "javad_20110115.jps",
+            "input.jps",
+            "javad",
+            true,
+        ),
+    ] {
+        let dir = std::env::temp_dir().join(format!("mrtk_convert_{}_{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(input), std::fs::read(base.join(source)).unwrap()).unwrap();
+        let mut args = Vec::new();
+        if tag != "hemis" {
+            args.extend(["-r".into(), format.into()]);
+        }
+        args.extend([
+            "-o".into(),
+            "out.obs".into(),
+            "-n".into(),
+            "out.nav".into(),
+            input.into(),
+        ]);
+        let out = run_convert(&args, &dir);
+        assert!(
+            out.status.success(),
+            "{tag}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let obs = dir.join("out.obs");
+        let nav = dir.join("out.nav");
+        assert_eq!(obs.exists(), has_obs, "{tag}: obs existence");
+        if has_obs {
+            assert_eq!(
+                header_lines_without_date(&obs),
+                oracle_header_lines_without_date(&format!("upstream_{tag}_convert.obs.gz")),
+                "{tag}: obs header differs from upstream convert oracle"
+            );
+            assert_eq!(
+                body_bytes(&obs),
+                oracle_body_bytes(&format!("upstream_{tag}_convert.obs.gz")),
+                "{tag}: obs body differs from upstream convert oracle"
+            );
+        }
+        assert_eq!(
+            header_lines_without_date(&nav),
+            oracle_header_lines_without_date(&format!("upstream_{tag}_convert.nav.gz")),
+            "{tag}: nav header differs from upstream convert oracle"
+        );
+        assert_eq!(
+            body_bytes(&nav),
+            oracle_body_bytes(&format!("upstream_{tag}_convert.nav.gz")),
+            "{tag}: nav body differs from upstream convert oracle"
+        );
+    }
 }
 
 #[test]
