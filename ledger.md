@@ -9404,3 +9404,16 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - Probe also confirmed RTCM3 `-ts/-te` without `-tr` yields empty output
   upstream because obs epochs decode at wrong absolute times — consistent
   with the trtcm absolute-time seeding already replicated.
+
+## 2026-12-27 convert time-tag/file-mtime inference
+
+- convbin get_filetime: when `-tr` is absent the RTCM absolute reference
+  time comes from a `<first-expanded-input>.tag` TIMETAG binary sidecar
+  (7-byte magic at offset 0 of a 64-byte header read, then host-endian
+  4-byte time_t at offset 64 and optional 8-byte double fractional part)
+  or, failing that, the input file's mtime converted with gmtime +
+  epoch2time + utc2gpst. Ported both lanes.
+- Oracles: GMSD7 no-`-tr` conversion with a synthetic TIMETAG sidecar
+  byte-equal modulo runtime DATE (committed); file-mtime fallback verified
+  byte-equal ad hoc with `touch -d` (not a committed artifact because the
+  output depends on the test copy's mtime).

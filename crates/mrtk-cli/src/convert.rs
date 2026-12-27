@@ -3500,6 +3500,58 @@ fn write_nav(
     Ok(written)
 }
 
+// fidelity: convbin get_filetime — when -tr is not given, the RTCM absolute
+// reference time comes from a `<file>.tag` TIMETAG binary file (7-byte magic,
+// then host-endian time_t seconds and a double fractional part) or, failing
+// that, the input log's last-modified time converted UTC->GPST.
+fn get_filetime(file: &str) -> Option<Gtime> {
+    let tag_path = format!("{file}.tag");
+    if let Ok(data) = std::fs::read(&tag_path) {
+        if data.len() >= 64 + 4 && &data[..7] == b"TIMETAG" {
+            let secs = u32::from_le_bytes([data[64], data[65], data[66], data[67]]) as i64;
+            let frac = if data.len() >= 64 + 12 {
+                f64::from_le_bytes([
+                    data[68], data[69], data[70], data[71], data[72], data[73], data[74], data[75],
+                ])
+            } else {
+                0.0
+            };
+            return Some(Gtime { sec: secs, frac });
+        }
+    }
+    let meta = std::fs::metadata(file).ok()?;
+    let mtime = meta.modified().ok()?;
+    let unix = mtime
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs_f64();
+    // convert unix epoch (UTC) to broken-down UTC then epoch2time+utc2gpst,
+    // matching gmtime+epoch2time upstream.
+    let days = (unix / 86400.0).floor() as i64;
+    let secs_of_day = unix - days as f64 * 86400.0;
+    let (year, month, day) = civil_from_days(days);
+    let hour = (secs_of_day / 3600.0).floor();
+    let minute = ((secs_of_day - hour * 3600.0) / 60.0).floor();
+    let second = secs_of_day - hour * 3600.0 - minute * 60.0;
+    let utc =
+        mrtk_core::time::epoch2time(&[year as f64, month as f64, day as f64, hour, minute, second]);
+    Some(utc.utc2gpst())
+}
+
+// howard hinnant's civil-from-days algorithm for the gmtime fallback.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
 pub fn run(args: &[String]) -> i32 {
     // fidelity: -h is the HNAV output flag upstream, not a help flag.
     if args.iter().any(|a| a == "--help") {
@@ -3564,6 +3616,11 @@ pub fn run(args: &[String]) -> i32 {
                 return 1;
             }
         }
+    }
+    // fidelity: convbin falls back to the time-tag file or the input file's
+    // mtime for the RTCM absolute reference time when -tr is not given.
+    if opt.trtcm.is_none() {
+        opt.trtcm = get_filetime(&input_files[0]);
     }
     let scan = match opt.format.unwrap() {
         Format::Rtcm2 => scan_rtcm2(&datas, opt.trtcm, &opt),
