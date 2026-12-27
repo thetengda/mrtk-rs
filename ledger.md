@@ -9079,6 +9079,16 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - boundary/deviations：upstream `intpref` reference-observation interpolation仍缺，当前只复刻epoch selection；full `filter2/residual_test`、adaptive ionosphere process noise、sigma-scaled individual/dispersive/non-dispersive rejection、multi-base/receiver3、reference-satellite retry、NFREQ3/CLAS slot layout和mode12完整`relposvrs`仍未闭合。post-fix chi只实现filter2近似统计，不能把continuous诊断误称为目标fix-and-hold oracle。fix-and-hold按group顺序多次Joseph update而非upstream一次合并H/R update；独立measurement的数学等价性未作为byte-faithfulness证明。VRS lane尚无committed regression test/oracle fixture。
 - validation：complete workspace 856 passed/0 failed/49 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
 
+### 2026-12-27 VRS NFREQ3/udion/PAR numeric-parity slice
+
+- lane：同一upstream `claslib_vrs_rtk/check` 10-minute mode12 probe；upstream b9bf oracle仍为580 epochs、`q4=575/q5=5`。
+- defects fixed：Rust此前只按slot猜频率、缺少VRS rover-only `udbias_ppp`/`com_bias`/phase-bias reset语义、使用conventional RTK measurement variance、solver仅双频、缺少mode12 ionosphere temporal process noise，并只实现单层partial-AR trial。诊断证明首个fixed epoch upstream/Rust整数向量已一致，真正残余是covariance/float-state evolution与multi-level PAR。
+- implementation：观测频率改为按实际code解析（含CLAS/VRS重排后的QZSS L2/Galileo E5a）；新增VRS `varerr`、rover-only `udbias_vrs`（`com_bias`、`pbreset`、`lock=-minlock`）、solver `NFREQ=3`与默认frequency-pair mask、VRS `udion`（1e-6初始化、elevation-scaled adaptive `rtk.Q` clamp/process noise）、mode12 unconditional acceleration coupling，以及upstream式multi-level PAR（失败trial恢复`vsat`、最佳ratio satellite逐轮永久排除）。
+- metrics：full 10-minute probe达到quality sequence 580/580 exact、ns 580/580 exact、age 580/580 exact、reference-id digits 580/580 exact；GGA byte-line equality 575/580，唯一差异为前5个float epochs。相对upstream 3D差异mean 0.0013cm/max 0.4038cm；fixed epochs本身已byte-equal。
+- regression oracle：新增self-contained `golden_vrs_rtk_cli_utest` fixture（前120 epochs，覆盖initial fix与16:02 slip/PAR窗口）；upstream oracle对比为epoch/q/ns/age/refid 120/120 exact、GGA byte-line至少114/120，许可的数值残余仅限160002–160006与160025且小于5mm。
+- boundary/deviations：前5个float epoch仍是mm级transient residual；`NFREQ=3`是全局solver宽度的近似，不是upstream dynamic `opt.nf`/完整`NFREQ=5`架构，posopt配置的L1+L2+L5/L1+L5 frequency-pair variants仍未完整实现。reference-satellite retry/`set_init_pb`、`intpres` interpolation、multi-base/receiver3、完整`relposvrs` correction semantics、`.stat` byte parity仍开；VRS `detslp_gf`目前只覆盖L1-L2，upstream L1-L5分支与backward LLI bit-copy quirk仍待补齐。committed fixture为控制体积把外部ATX/ERP/grid/ISB/L2C resource paths置空，upstream oracle也用同一配置生成；这不声称覆盖resource-dependent correction behavior。
+- validation：`golden_vrs_rtk_cli_utest` targeted PASS（120/120 epochs，19s debug lane）；complete workspace 227 suites/857 passed/0 failed/49 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
 ### 2026-12-27 VRS filter2/adaptive-noise/fix-and-hold closure slice
 
 - lane：同一upstream `claslib_vrs_rtk/check` 10-minute mode12 probe；target仍是upstream b9bf `q4=575/q5=5`。

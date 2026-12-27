@@ -3,9 +3,10 @@
 //! zdres/selsat/udpos/udbias/ddres/filter/restamb/resamb_LAMBDA.
 //! current scope: the kinematic non-IFLC chain with continuous AR, optional
 //! dynamics states, per-satellite ionosphere states, and partial multi-GNSS
-//! selection logic. Hard limits remain: NFREQ=2 while upstream builds NFREQ=3,
-//! BDS is outside MAXSAT, non-GPS/QZSS frequency-slot semantics are incomplete,
-//! and tropospheric-gradient/complete validation coverage is not claimed.
+//! selection logic. Hard limits remain: BDS is outside MAXSAT, upstream
+//! posopt-configured frequency-pair variants and reference-satellite retry are
+//! incomplete, and tropospheric-gradient/complete validation coverage is not
+//! claimed.
 //! Column-major covariance matrices matching upstream layout.
 
 use crate::lambda::lambda;
@@ -16,7 +17,11 @@ use mrtk_models::atmos::{tropmapf, tropmodel};
 use mrtk_nav::satpos::satpos_eph;
 use mrtk_nav::Nav;
 
-pub const NFREQ: usize = 2;
+/// solver storage width for the currently ported lane. upstream b9bf builds
+/// NFREQ=5 and derives the active width dynamically in prcopt.nf; using three
+/// here covers the CLAS/VRS L1/L2/L5 lane but is not the complete upstream
+/// frequency architecture.
+pub const NFREQ: usize = 3;
 
 fn sysbit_for_sat(sat: i32) -> u8 {
     match satno2sysprn(sat).map(|(sys, _)| sys) {
@@ -279,6 +284,9 @@ pub struct Ssat {
     /// epilogue whenever the low slip bit is set.
     pub slipc: [u32; NFREQ],
     pub rejc: [u8; NFREQ],
+    /// phase-bias reset marker written when VRS udbias_ppp initializes a new
+    /// ambiguity state. fidelity: ssat_t.pbreset.
+    pub pbreset: [u8; NFREQ],
     pub fix: [u8; NFREQ],
     pub vsat: [u8; NFREQ],
     /// rover signal strength in upstream uint16 0.001 dBHz storage units.
@@ -363,6 +371,9 @@ pub struct Rtk {
     pub tt: f64,
     pub ssat: Vec<Ssat>,
     pub ratio: f64,
+    /// latest phase-code common offset in meters. fidelity: rtk_t.com_bias
+    /// consumed by VRS set_init_pb/reference retry (retry itself remains open).
+    pub com_bias: f64,
     pub nfix: usize,
     /// fidelity: rtk_t.nb_ar — DD pair count of the last search (0 when aborted)
     pub nb_ar: usize,
@@ -403,6 +414,7 @@ impl Rtk {
             tt: 0.0,
             ssat: vec![Ssat::default(); MAXSAT],
             ratio: 0.0,
+            com_bias: 0.0,
             nfix: 0,
             nb_ar: 0,
             sol_ns: 0,
@@ -483,6 +495,32 @@ pub fn varerr_full(
     var
 }
 
+/// fidelity: VRS varerr normal measurement model. The virtual-reference
+/// engine does not use the conventional single-difference factor 2, baseline,
+/// receiver-clock, or SNR terms; phase eratio is not scaled relative to L1.
+fn varerr_vrs(sys: u8, el: f64, f: usize, opt: &RtkOptions, nf: usize) -> f64 {
+    let mut fact = 1.0;
+    if f >= nf {
+        fact = opt.eratio[f - nf];
+        if fact <= 0.0 {
+            fact = opt.eratio[0];
+        }
+    }
+    fact *= match sys {
+        0x04 => 1.5, // SYS_GLO
+        0x02 => 3.0, // SYS_SBS
+        _ => EFACT_GPS,
+    };
+    let a = fact * opt.err[1];
+    let b = fact * opt.err[2];
+    let sinel = el.sin();
+    let mut var = a * a + b * b / sinel / sinel;
+    if opt.ionoopt == 3 {
+        var *= 3.0;
+    }
+    var
+}
+
 fn slot_frequency(sat: i32, slot: usize) -> f64 {
     let sys = sysbit_for_sat(sat) as u32;
     let fnum = mrtk_io::sigplan::freq_idx2freq_num(sys, slot, None);
@@ -495,6 +533,22 @@ fn slot_frequency(sat: i32, slot: usize) -> f64 {
             _ => 1.2276e9,
         }
     }
+}
+
+/// frequency of the actual observation code stored in a slot. fidelity:
+/// upstream sat2freq(sat,obscode(obs,e),nav); the slot layout alone is not
+/// sufficient because CLAS/VRS rearranges QZSS L2 and Galileo E5a.
+fn obs_frequency(obs: &Obs, slot: usize) -> f64 {
+    let sys = sysbit_for_sat(obs.sat) as u32;
+    let code = mrtk_io::sigplan::canonical_obs_code(obs.code[slot]);
+    if code != 0 {
+        let fnum = mrtk_io::sigplan::code2freq_num(code);
+        let f = mrtk_io::sigplan::freq_num2freq(sys, fnum, 0, None);
+        if f > 0.0 {
+            return f;
+        }
+    }
+    slot_frequency(obs.sat, slot)
 }
 
 /// UD residuals per satellite per frequency. fidelity: zdres_sat (non-IFLC path)
@@ -514,9 +568,16 @@ fn zdres_sat(
     // whose default band order is L1/L5/L2/L6 (upstream obsdef_t): the L5 phase
     // was scaled at the L2 wavelength, a ~1.55e6 m residual per epoch that
     // poisoned every QZSS double difference (12-23)
+    // fidelity: clas_osr_selfreqpair default lane — GPS/QZSS use L1+L2,
+    // Galileo uses E1+E5a in the CLAS slot layout. Secondary slot bits are
+    // 1=slot1, 2=slot2; L1 is always eligible.
+    let freq_pair = vrs_freq_pair_mask(obs);
     for i in 0..NFREQ {
-        let f = slot_frequency(obs.sat, i);
+        let f = obs_frequency(obs, i);
         freq[i] = f;
+        if i > 0 && (i & freq_pair) == 0 {
+            continue;
+        }
         /* fidelity: zdres_sat #479 — relative positioning masks each receiver
         side independently and uses the actual frequency index. */
         if mrtk_core::misc::testsnr(base, i, el, obs.snr[i], snrmask) {
@@ -908,7 +969,7 @@ fn residual_test(rtk: &mut Rtk, vflg: &[u32], v: &[f64], q: &[f64], m: usize) ->
             if resp[sat * nf + qi] == 0.0 || resp[sat * nf + qj] == 0.0 {
                 continue;
             }
-            let lam = [LAM_CARR_L1, LAM_CARR_L2];
+            let lam = [LAM_CARR_L1, LAM_CARR_L2, CLIGHT / 1.17645e9];
             let gamma = (lam[qj] / lam[qi]).powi(2);
             let vvf = FREQ1 / FREQ2 * (resc[sat * nf + qi] - resc[sat * nf + qj]) / (1.0 - gamma);
             let vv0 = (gamma * resc[sat * nf + qi] - resc[sat * nf + qj]) / (gamma - 1.0);
@@ -1100,6 +1161,194 @@ fn sdobs(rover: &Obs, base: &Obs, k: usize) -> f64 {
     }
 }
 
+/// current CLAS/VRS frequency-pair mask. fidelity: default upstream
+/// clas_osr_selfreqpair lane — GPS/QZSS use L1+L2 and Galileo prefers E1+E5a.
+/// Configured L1+L2+L5 / L1+L5 posopt variants remain an explicit simplification.
+fn vrs_freq_pair_mask(obs: &Obs) -> usize {
+    if sysbit_for_sat(obs.sat) == 0x08 {
+        if obs.l[2] != 0.0 || obs.p[2] != 0.0 {
+            2
+        } else if obs.l[1] != 0.0 || obs.p[1] != 0.0 {
+            1
+        } else {
+            0
+        }
+    } else {
+        1
+    }
+}
+
+/// temporal update of ionospheric parameters. fidelity: VRS udion — live
+/// states are outage-reset only for pair-eligible frequencies of satellites
+/// observed this epoch, new states initialize at 1e-6/std[1]^2, and adaptive
+/// process noise is elevation-scaled then clamped in rtk.Q.
+fn udion_vrs(rtk: &mut Rtk, tt: f64, rover: &[&Obs]) {
+    for sat in 1..=MAXSAT as i32 {
+        let j = ii(sat);
+        if rtk.x[j] == 0.0 {
+            continue;
+        }
+        let Some(obs) = rover.iter().copied().find(|obs| obs.sat == sat) else {
+            continue;
+        };
+        let pair = vrs_freq_pair_mask(obs);
+        for f in 0..NFREQ {
+            if f > 0 && (f & pair) == 0 {
+                continue;
+            }
+            if rtk.ssat[sat as usize - 1].outc[f] > rtk.opt.maxout {
+                rtk.x[j] = 0.0;
+                break;
+            }
+        }
+    }
+    for obs in rover {
+        let j = ii(obs.sat);
+        if rtk.x[j] == 0.0 {
+            initx(
+                &mut rtk.x,
+                &mut rtk.p,
+                1e-6,
+                rtk.opt.std[1] * rtk.opt.std[1],
+                j,
+            );
+            rtk.q[j + j * NX] = 0.0;
+            continue;
+        }
+        let el = rtk.ssat[obs.sat as usize - 1].azel[1];
+        let fact = el.cos();
+        let nominal = rtk.opt.prn[1] * fact;
+        let nominal = nominal * nominal;
+        let qi = if rtk.opt.iono_adaptive {
+            let qj = j + j * NX;
+            if rtk.q[qj] == 0.0 {
+                rtk.q[qj] = nominal;
+            } else {
+                let qmax = rtk.opt.prnionomax * rtk.opt.prnionomax;
+                let qmin = rtk.opt.prn[1] * rtk.opt.prn[1];
+                rtk.q[qj] = rtk.q[qj].clamp(qmin, qmax);
+            }
+            rtk.q[qj]
+        } else {
+            rtk.q[j + j * NX] = nominal;
+            nominal
+        };
+        rtk.p[j + j * NX] += qi * tt.abs();
+    }
+}
+
+/// rover-only geometry-free L1-L2 phase. fidelity: VRS gfmeasL1L2.
+fn gfmeas_l1l2_rover(obs: &Obs) -> f64 {
+    let f1 = obs_frequency(obs, 0);
+    let f2 = obs_frequency(obs, 1);
+    if f1 <= 0.0 || f2 <= 0.0 || obs.l[0] == 0.0 || obs.l[1] == 0.0 {
+        return 0.0;
+    }
+    obs.l[0] * CLIGHT / f1 - obs.l[1] * CLIGHT / f2
+}
+
+/// fidelity: VRS udbias_ppp. Unlike conventional RTK this consumes rover-only
+/// undifferenced phase/code, preserves no receiver-side base bias, does not
+/// adjust existing states by the phase-code offset, and initializes new states
+/// after subtracting com_bias. These differences are intentional upstream
+/// virtual-reference semantics, not a simplification.
+fn udbias_vrs(rtk: &mut Rtk, tt: f64, rover: &[&Obs]) {
+    for ssat in rtk.ssat.iter_mut() {
+        for k in 0..NFREQ {
+            ssat.slip[k] &= 0xFC;
+            ssat.pbreset[k] = 0;
+        }
+    }
+    // LLI slip detection: forward lane stores the current two low bits and
+    // treats any nonzero LLI/HALFC combination as a slip trigger.
+    for obs in rover {
+        let si = obs.sat as usize - 1;
+        for k in 0..NFREQ {
+            if obs.l[k] == 0.0 {
+                continue;
+            }
+            let lli = obs.lli[k] & 3;
+            rtk.ssat[si].slip[k] = (rtk.ssat[si].slip[k] & !3) | lli;
+            if lli != 0 {
+                rtk.ssat[si].slip[k] |= 1;
+            }
+        }
+    }
+    if rtk.opt.thresslip != 0.0 {
+        for obs in rover {
+            let g1 = gfmeas_l1l2_rover(obs);
+            if g1 == 0.0 {
+                continue;
+            }
+            let si = obs.sat as usize - 1;
+            let g0 = rtk.ssat[si].gf[0];
+            rtk.ssat[si].gf[0] = g1;
+            if g0 != 0.0 && (g1 - g0).abs() > rtk.opt.thresslip {
+                rtk.ssat[si].slip[0] |= 1;
+                rtk.ssat[si].slip[1] |= 1;
+            }
+        }
+    }
+    for k in 0..NFREQ {
+        for i in 1..=MAXSAT {
+            rtk.ssat[i - 1].outc[k] += 1;
+            let reset = rtk.ssat[i - 1].outc[k] > rtk.opt.maxout;
+            let j = ib(i as i32, k);
+            if (rtk.opt.modear == 2 || reset) && rtk.x[j] != 0.0 {
+                initx(&mut rtk.x, &mut rtk.p, 0.0, 0.0, j);
+            }
+            if rtk.opt.modear != 2 && reset {
+                rtk.ssat[i - 1].lock[k] = -rtk.opt.minlock;
+            }
+        }
+        for obs in rover {
+            let si = obs.sat as usize - 1;
+            let j = ib(obs.sat, k);
+            rtk.p[j + j * NX] += rtk.opt.prn[0] * rtk.opt.prn[0] * tt.abs();
+            let slip = rtk.ssat[si].slip[k];
+            if rtk.opt.modear == 2 || (slip & 1) == 0 {
+                continue;
+            }
+            rtk.x[j] = 0.0;
+            rtk.ssat[si].lock[k] = -rtk.opt.minlock;
+        }
+        let mut biasm = vec![0.0; rover.len()];
+        let mut offset = 0.0;
+        let mut n = 0usize;
+        for (i, obs) in rover.iter().enumerate() {
+            let freq = obs_frequency(obs, k);
+            if freq <= 0.0 || obs.l[k] == 0.0 || obs.p[k] == 0.0 {
+                continue;
+            }
+            let lam = CLIGHT / freq;
+            biasm[i] = obs.l[k] * lam - obs.p[k];
+            let j = ib(obs.sat, k);
+            if rtk.x[j] != 0.0 {
+                offset += biasm[i] - rtk.x[j] * lam;
+                n += 1;
+            }
+        }
+        rtk.com_bias = if n > 0 { offset / n as f64 } else { 0.0 };
+        for (i, obs) in rover.iter().enumerate() {
+            let j = ib(obs.sat, k);
+            if biasm[i] == 0.0 || rtk.x[j] != 0.0 {
+                continue;
+            }
+            let lam = CLIGHT / obs_frequency(obs, k);
+            initx(
+                &mut rtk.x,
+                &mut rtk.p,
+                (biasm[i] - rtk.com_bias) / lam,
+                rtk.opt.std[0] * rtk.opt.std[0],
+                j,
+            );
+            let si = obs.sat as usize - 1;
+            rtk.ssat[si].lock[k] = -rtk.opt.minlock;
+            rtk.ssat[si].pbreset[k] = 1;
+        }
+    }
+}
+
 /// fidelity: udbias (non-IFLC, GPS-only subset) — slip detection, bias init/reset
 fn udbias(
     rtk: &mut Rtk,
@@ -1273,7 +1522,7 @@ fn udbias(
         for i in 0..ns {
             let cp = sdobs(rover[iu[i]], base[ir[i]], k);
             let pr = sdobs(rover[iu[i]], base[ir[i]], k + NFREQ);
-            let freqi = slot_frequency(sat[i], k);
+            let freqi = obs_frequency(rover[iu[i]], k);
             if cp != 0.0 && pr != 0.0 {
                 bias[i] = cp - pr * freqi / CLIGHT;
             }
@@ -1642,29 +1891,45 @@ pub fn ddres_x(
                 let eli = azel[1 + iu[i] * 2];
                 let elj = azel[1 + iu[j] * 2];
                 let frq = f % nf;
-                let mut vari = varerr_full(
-                    sys_of(rtk, sat[i]),
-                    eli,
-                    rover[iu[i]].snr[frq],
-                    base[ir[i]].snr[frq],
-                    bl,
-                    dt,
-                    f,
-                    &rtk.opt,
-                    nf,
-                );
-                let mut varj = varerr_full(
-                    sys_of(rtk, sat[j]),
-                    elj,
-                    rover[iu[j]].snr[frq],
-                    base[ir[j]].snr[frq],
-                    bl,
-                    dt,
-                    f,
-                    &rtk.opt,
-                    nf,
-                );
-                if f < nf {
+                let (mut vari, mut varj) = if rtk.opt.mode == 12 {
+                    (
+                        varerr_vrs(sys_of(rtk, sat[i]), eli, f, &rtk.opt, nf),
+                        varerr_vrs(sys_of(rtk, sat[j]), elj, f, &rtk.opt, nf),
+                    )
+                } else {
+                    (
+                        varerr_full(
+                            sys_of(rtk, sat[i]),
+                            eli,
+                            rover[iu[i]].snr[frq],
+                            base[ir[i]].snr[frq],
+                            bl,
+                            dt,
+                            f,
+                            &rtk.opt,
+                            nf,
+                        ),
+                        varerr_full(
+                            sys_of(rtk, sat[j]),
+                            elj,
+                            rover[iu[j]].snr[frq],
+                            base[ir[j]].snr[frq],
+                            bl,
+                            dt,
+                            f,
+                            &rtk.opt,
+                            nf,
+                        ),
+                    )
+                };
+                if rtk.opt.mode == 12 && f == 1 {
+                    // fidelity: mrtk_vrs.c inflates only the phase-L2 rows by
+                    // (2.55/1.55)^2; code L2 rows are not scaled.
+                    let scale = (2.55f64 / 1.55f64).powi(2);
+                    vari *= scale;
+                    varj *= scale;
+                }
+                if rtk.opt.mode != 12 && f < nf {
                     if rover[iu[i]].lli[frq] & 0x02 != 0 {
                         vari += 0.01;
                     }
@@ -2408,11 +2673,28 @@ pub fn process_epoch(
                 tt,
                 rtk.opt.prn[3],
                 rtk.opt.prn[4],
-                rtk.opt.thresar1,
+                if rtk.opt.mode == 12 {
+                    // fidelity: VRS udpos always applies the acceleration
+                    // coupling; the conventional converged-position gate is
+                    // not present in mrtk_vrs.c.
+                    f64::INFINITY
+                } else {
+                    rtk.opt.thresar1
+                },
             );
         }
     }
-    udbias(rtk, tt, rover, base, &sat, &iu, &ir, ns);
+    if rtk.opt.mode == 12 {
+        udbias_vrs(rtk, tt, rover);
+        if rtk.opt.iono_est {
+            // fidelity: upstream udstate order — udbias_ppp then udion. The
+            // rover-wide input set is intentional: ionosphere states are not
+            // limited to satellites sharing a base observation.
+            udion_vrs(rtk, tt, input_rover);
+        }
+    } else {
+        udbias(rtk, tt, rover, base, &sat, &iu, &ir, ns);
+    }
     // measurement update on local copies, iterating zdres+ddres+filter (fidelity: relpos)
     let mut xp = rtk.x.clone();
     let mut pp = rtk.p.clone();
@@ -2641,27 +2923,36 @@ pub fn process_epoch(
         if nb0 > 1 || rtk.opt.armaxdelsat == 0 {
             nb0
         } else {
-            // fidelity: upstream PAR — exclude satellites one at a time (lowest
-            // elevation first) and retry; the vsat flags are restored after each
-            // failed trial (mrtk_vrs.c:2430 #413 restore semantics). calpdop
-            // gating is not ported (simplification on record)
-            let mut cands: Vec<usize> = (0..MAXSAT)
-                .filter(|&si| {
-                    rtk.ssat[si].vsat.iter().any(|&v| v != 0)
-                        && rtk.ssat[si].azel[1] >= rtk.opt.elmaskar.max(rtk.opt.elmin)
+            // fidelity: upstream PAR — after each round with no passing trial,
+            // permanently exclude the trial satellite that produced the best
+            // ratio and retry with one additional exclusion. Failed individual
+            // trials restore their own pre-trial vsat flags (#413). calpdop
+            // gating is not ported (simplification on record).
+            let mut cands: Vec<(usize, f64)> = input_rover
+                .iter()
+                .map(|obs| {
+                    let si = obs.sat as usize - 1;
+                    (si, rtk.ssat[si].azel[1])
                 })
                 .collect();
-            cands.sort_by(|&a, &b| {
-                rtk.ssat[a].azel[1]
-                    .partial_cmp(&rtk.ssat[b].azel[1])
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            cands.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
             let mut result = nb0;
-            // single-level PAR trials only — the loop shape mirrors upstream's
-            // multi-level retry for future extension (simplification on record)
-            #[allow(clippy::never_loop)]
+            let mut exsat: Option<usize> = None;
+            let mut best_ratio = 0.0f64;
             'outer: for _l in 0..rtk.opt.armaxdelsat {
-                for &si in &cands {
+                for &(si, el) in &cands {
+                    if el <= rtk.opt.elmaskar {
+                        continue;
+                    }
+                    let invalid = rtk.ssat[si]
+                        .vsat
+                        .iter()
+                        .zip(rtk.ssat[si].lock.iter())
+                        .filter(|(&vs, &lock)| vs == 0 || lock <= 0)
+                        .count();
+                    if invalid > 1 {
+                        continue;
+                    }
                     let saved: Vec<u8> = rtk.ssat[si].vsat.to_vec();
                     for v in rtk.ssat[si].vsat.iter_mut() {
                         *v = 0;
@@ -2674,8 +2965,17 @@ pub fn process_epoch(
                     for (v, s0) in rtk.ssat[si].vsat.iter_mut().zip(saved.iter()) {
                         *v = *s0;
                     }
+                    if best_ratio < rtk.ratio {
+                        exsat = Some(si);
+                        best_ratio = rtk.ratio;
+                    }
                 }
-                break;
+                let Some(si) = exsat else {
+                    break;
+                };
+                for v in rtk.ssat[si].vsat.iter_mut() {
+                    *v = 0;
+                }
             }
             result
         }
@@ -2697,7 +2997,9 @@ pub fn process_epoch(
                 /* fidelity: upstream VRS validates the fixed solution through
                  * filter2/residual_test with the float covariance. maxinno_ext[3]
                  * gates fix-and-hold and maxinno_ext[4] gates SOLQ_FIX. */
-                vrs_fixed_chi = filter2_validate(rtk, &xp, &pp, &h2, &v2, &r2, NX, nv2, &vflg2);
+                // fidelity: upstream calls the fixed-solution ddres with
+                // H=NULL and reuses the postfit-float design matrix in filter2.
+                vrs_fixed_chi = filter2_validate(rtk, &xp, &pp, &h, &v2, &r2, NX, nv2, &vflg2);
                 fixed = vrs_fixed_chi.is_some_and(|chi| chi < rtk.opt.maxinno_ext[4]);
                 if !fixed {
                     rtk.ratio = 0.0;
@@ -3180,11 +3482,11 @@ mod tests {
         rtk.ssat[0].slip[1] = 2;
         rtk.ssat[1].slip[0] = 3;
         count_cycle_slips(&mut rtk);
-        assert_eq!(rtk.ssat[0].slipc, [1, 0]);
-        assert_eq!(rtk.ssat[1].slipc, [1, 0]);
+        assert_eq!(rtk.ssat[0].slipc, [1, 0, 0]);
+        assert_eq!(rtk.ssat[1].slipc, [1, 0, 0]);
         count_cycle_slips(&mut rtk);
-        assert_eq!(rtk.ssat[0].slipc, [2, 0]);
-        assert_eq!(rtk.ssat[1].slipc, [2, 0]);
+        assert_eq!(rtk.ssat[0].slipc, [2, 0, 0]);
+        assert_eq!(rtk.ssat[1].slipc, [2, 0, 0]);
     }
 
     #[test]

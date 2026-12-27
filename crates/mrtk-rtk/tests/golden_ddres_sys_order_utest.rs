@@ -28,6 +28,10 @@ fn ddres_orders_rows_by_upstream_constellation_group_then_frequency() {
             for k in 0..nf * 2 {
                 y[k + o * nf * 2] = 1.0;
             }
+            // this ordering oracle exercises the legacy dual-frequency rows;
+            // keep the widened third frequency absent like an empty obs slot.
+            y[2 + o * nf * 2] = 0.0;
+            y[5 + o * nf * 2] = 0.0;
             azel[1 + o * 2] = elevations[i].to_radians();
             e[2 + o * 3] = 1.0;
         }
@@ -36,7 +40,8 @@ fn ddres_orders_rows_by_upstream_constellation_group_then_frequency() {
         (1usize, [0.125, 0.25, 0.5, 1.0]),
         (3usize, [2.0, 4.0, 8.0, 16.0]),
     ] {
-        for (k, offset) in offsets.iter().enumerate() {
+        // phase L1/L2 then code L1/L2 in the widened nf=3 layout.
+        for (k, offset) in [0usize, 1, nf, nf + 1].into_iter().zip(offsets) {
             y[k + iu[i] * nf * 2] += offset;
         }
     }
@@ -82,14 +87,14 @@ fn ddres_orders_rows_by_upstream_constellation_group_then_frequency() {
 
     assert_eq!(rtk.ssat[0].resp, [0.0; NFREQ]);
     assert_eq!(rtk.ssat[0].resc, [0.0; NFREQ]);
-    assert_eq!(rtk.ssat[1].resc, [-0.125, -0.25]);
-    assert_eq!(rtk.ssat[1].resp, [-0.5, -1.0]);
-    assert_eq!(rtk.ssat[96].resc, [-2.0, -4.0]);
-    assert_eq!(rtk.ssat[96].resp, [-8.0, -16.0]);
+    assert_eq!(rtk.ssat[1].resc, [-0.125, -0.25, 0.0]);
+    assert_eq!(rtk.ssat[1].resp, [-0.5, -1.0, 0.0]);
+    assert_eq!(rtk.ssat[96].resc, [-2.0, -4.0, 0.0]);
+    assert_eq!(rtk.ssat[96].resp, [-8.0, -16.0, 0.0]);
     assert_eq!(rtk.ssat[2].resp[0], 0.0, "ddres clears stale residuals");
     assert_eq!(rtk.ssat[2].resc[0], 0.0, "ddres clears stale residuals");
     assert_eq!(nv, 8);
-    assert_eq!(nb, [2, 2, 2, 2]);
+    assert_eq!(nb, [2, 2, 0, 2, 2, 0]);
     assert_eq!(
         &v[..8],
         &[-0.125, -0.25, -0.5, -1.0, -2.0, -4.0, -8.0, -16.0],

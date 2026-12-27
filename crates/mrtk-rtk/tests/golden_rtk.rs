@@ -132,7 +132,7 @@ fn golden_rtk_series() {
             checked_fixhold_counter = true;
         }
         if !checked_snr_reset_quirk {
-            rtk.ssat[32].snr = [123, 123];
+            rtk.ssat[32].snr = [123, 123, 123];
         }
         if let Some((rr, fixed)) = process_epoch(&mut rtk, robs[0].time, &rv, &bv, &nav, &seed) {
             for row in &seed.sats {
