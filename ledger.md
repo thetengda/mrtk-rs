@@ -9137,3 +9137,8 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green oracle：fresh b9bf upstream oracle下，forward shifted lane 118/118 rows、q/ns均118/118 exact、115/118 rows byte-equal；残余为既有00:40:30 north 0.1mm末位和2个ratio末位。backward shifted lane 118/118 rows、q/ns均118/118 exact、117/118 rows byte-equal；唯一残余为1个ratio末位。两个oracle均作为self-contained committed regression，运行时构造shifted input，不新增大文件。
 - unit regression：直接验证30s间隔中点的interpolation formula、missing-row zeroing、strict tie时返回`tt`而非`ttb`，以及成功插值不刷新previous-reference memory。
 - validation boundary：single-channel intpres已闭合；multi-channel VRS每个SSR channel独立static memory、`l6mrg`双reference input与完整NFREQ5 state layout仍未闭合。该slice不改变`.stat` byte-parity状态。
+
+### 2026-12-27 RTK zdres trop epochs correction
+
+- source-level fidelity：`zdres`不再把solver epoch传入NMF troposphere mapping；按upstream `tropmapf(obs[i].time,...)`使用每个observation自己的时刻。standard-atmosphere `tropmodel`本身upstream虽接收time但不消费，Rust签名本就不含time，因此此处无额外差异。
+- regression evidence：shifted-input intpres forward/backward upstream oracles与unit interpolation regression仍全部通过；该修正主要影响non-exact reference epochs的seasonal NMF输入，当前120-epoch oracle的显示精度未出现新增数值残余。

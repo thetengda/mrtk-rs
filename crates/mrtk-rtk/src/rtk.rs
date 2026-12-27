@@ -675,7 +675,6 @@ pub fn zdres_sat_iflc(
 /// UD residuals for one receiver. fidelity: zdres — geodist + clock + tropmapf always applied
 #[allow(clippy::too_many_arguments)]
 fn zdres(
-    time: mrtk_core::time::Gtime,
     obs: &[&Obs],
     rs: &[f64],
     dts: &[f64],
@@ -715,7 +714,7 @@ fn zdres(
         let zazel = [0.0, 90.0f64.to_radians()];
         let zhd = tropmodel(&pos, &zazel, REL_HUMI);
         let mapel = [azel[i * 2], azel[i * 2 + 1]];
-        r += tropmapf(time, &pos, &mapel) * zhd;
+        r += tropmapf(obs[i].time, &pos, &mapel) * zhd;
         // fidelity: upstream receiver antenna phase center correction (antmodel)
         let mut dant = [0.0f64; NFREQ];
         if let Some(pc) = pcv {
@@ -806,7 +805,6 @@ fn intpres(
     let mut ab = vec![0.0; n * 2];
     let mut fb = vec![0.0; n * nf];
     if !zdres(
-        time,
         &obsb_refs,
         &rs,
         &dts,
@@ -2640,7 +2638,6 @@ fn relpos_ssat_epilogue(
 #[allow(clippy::too_many_arguments)]
 fn fixed_postfit_ddres(
     rtk: &mut Rtk,
-    time: mrtk_core::time::Gtime,
     rover: &[&Obs],
     base: &[&Obs],
     rs: &[f64],
@@ -2670,7 +2667,6 @@ fn fixed_postfit_ddres(
     let mut ar = vec![0.0; nu * 2];
     let mut fr = vec![0.0; nu * nf];
     if !zdres(
-        time,
         rover,
         &rs[0..nu * 6],
         &dts[0..nu * 2],
@@ -2821,7 +2817,6 @@ pub fn process_epoch(
         let rsb: Vec<f64> = rs[nu * 6..(nu + nr) * 6].to_vec();
         let dtb: Vec<f64> = dts[nu * 2..(nu + nr) * 2].to_vec();
         if !zdres(
-            time,
             &base_slice,
             &rsb,
             &dtb,
@@ -3028,7 +3023,6 @@ pub fn process_epoch(
         let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
         let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
         if !zdres(
-            time,
             &rover_slice,
             &rsr,
             &dtr,
@@ -3116,7 +3110,6 @@ pub fn process_epoch(
         let rsr: Vec<f64> = rs[0..nu * 6].to_vec();
         let dtr: Vec<f64> = dts[0..nu * 2].to_vec();
         if !zdres(
-            time,
             &rover_slice,
             &rsr,
             &dtr,
@@ -3316,7 +3309,6 @@ pub fn process_epoch(
     if fixed {
         if let Some((v2, h2, r2, nv2, _nb2, vflg2)) = fixed_postfit_ddres(
             rtk,
-            time,
             rover,
             base,
             &rs,
@@ -3975,8 +3967,7 @@ mod tests {
             let mut azel = vec![0.0; obs.len() * 2];
             let mut freq = vec![0.0; obs.len() * nf];
             assert!(zdres(
-                time, obs, &rs, &dts, &rtk.rb, &mut y, &mut e, &mut azel, &mut freq, 1, &rtk.opt,
-                None,
+                obs, &rs, &dts, &rtk.rb, &mut y, &mut e, &mut azel, &mut freq, 1, &rtk.opt, None,
             ));
             (y, freq)
         };
