@@ -1,0 +1,5 @@
+source: upstream MRTKLIB develop@b9bf8206 diagnostic build /tmp/mrtklib-b9bf-clean-build/mrtk (diagnostics env-gated; solver behavior unchanged)
+command: mrtk post -k crates/mrtk-cli/tests/data/vrs/vrs.toml -te 2019/08/27 16:10:00 -ti 1 -y 2 -o upfresh.nmea 0627239Q.obs sept_2019239.nav vrs2019239Q.obs
+inputs: full external ~/.cache/mrtk-rs-data/claslib/0627239Q.obs and vrs2019239Q.obs; committed nav/config
+generated: 2026-12-27
+notes: upstream_full_oracle.gga is the GGA subset of upfresh.nmea; upstream_full_oracle.stat.gz is gzip -n of the complete upfresh.nmea.stat twin.
