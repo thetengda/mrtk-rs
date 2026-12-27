@@ -378,6 +378,29 @@ pub fn read_rinex_nav_str(text: &str) -> Result<Nav, MrtkError> {
         if line.contains("RINEX VERSION / TYPE") {
             ver = str2num(&line[0..9.min(line.len())]);
         }
+        if line.contains("ION ALPHA") || line.contains("ION BETA") {
+            // fidelity: decode_navh opt ver.2 — four 12-char fields from col 2
+            let padded = format!("{:<60}", line);
+            let upper = line.contains("ION BETA");
+            for i in 0..4 {
+                let j = 2 + i * 12;
+                let v = str2num(&padded[j..(j + 12).min(padded.len())]);
+                let idx = if upper { i + 4 } else { i };
+                nav.ion_gps[idx] = v;
+            }
+            continue;
+        }
+        if line.contains("DELTA-UTC: A0,A1,T,W") {
+            // fidelity: decode_navh opt ver.2 — A0/A1 19-char from col 3, then
+            // T/W 9-char fields
+            let padded = format!("{:<60}", line);
+            let at = |j: usize, w: usize| str2num(&padded[j..(j + w).min(padded.len())]);
+            nav.utc_gps[0] = at(3, 19);
+            nav.utc_gps[1] = at(22, 19);
+            nav.utc_gps[2] = at(41, 9);
+            nav.utc_gps[3] = at(50, 9);
+            continue;
+        }
         if line.contains("IONOSPHERIC CORR") {
             // fidelity: decode_navh opt ver.3 — fixed columns 5+12i, width 12
             let parse12 = |j: usize| -> f64 {

@@ -1771,6 +1771,81 @@ fn normalize_convert_date(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+fn inject_ver2_iono_lines(text: &str) -> String {
+    // ver2 ION ALPHA/BETA/DELTA-UTC header lines, fixed-width per upstream
+    // decode_navh str2num columns.
+    let fld = |v: f64| format!("{:>12}", format!("{:.4E}", v).replace('E', "D"));
+    let alpha = format!(
+        "  {}{}{}{}",
+        fld(1.0e-8),
+        fld(2.0e-8),
+        fld(-3.0e-8),
+        fld(-4.0e-8)
+    );
+    let beta = format!(
+        "  {}{}{}{}",
+        fld(1.0e5),
+        fld(2.0e5),
+        fld(-3.0e5),
+        fld(-4.0e5)
+    );
+    let delta = format!(
+        "   {:>19}{:>19}{:>9}{:>9}",
+        format!("{:.12E}", 1.5e-9).replace('E', "D"),
+        format!("{:.12E}", 2.5e-12).replace('E', "D"),
+        1024,
+        15
+    );
+    let mkline = |content: &str, label: &str| {
+        format!(
+            "{:<60}{}
+",
+            content, label
+        )
+    };
+    let mut out = String::new();
+    for line in text.lines() {
+        if line.contains("END OF HEADER") {
+            out.push_str(&mkline(&alpha, "ION ALPHA"));
+            out.push_str(&mkline(&beta, "ION BETA"));
+            out.push_str(&mkline(&delta, "DELTA-UTC: A0,A1,T,W"));
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn convert_rinex_ver2_iono_input_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_ver2iono_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/vrs/sept_2019239.nav");
+    let injected = inject_ver2_iono_lines(&std::fs::read_to_string(input).unwrap());
+    std::fs::write(dir.join("input.nav"), injected).unwrap();
+    let args = vec![
+        "input.nav".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "-oi".into(),
+        "-ot".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let nav = dir.join("out.nav");
+    assert!(nav.exists(), "missing output {}", nav.display());
+    assert_eq!(
+        normalize_convert_date(&std::fs::read(&nav).unwrap()),
+        normalize_convert_date(&gz_bytes("upstream_ver2iono_rinex_nav.gz")),
+        "ver2 ION ALPHA/BETA/DELTA-UTC input conversion differs from upstream oracle"
+    );
+}
+
 #[test]
 fn convert_rtcm3_timetag_inference_matches_upstream() {
     let dir = std::env::temp_dir().join(format!("mrtk_convert_timetag_{}", std::process::id()));

@@ -9417,3 +9417,15 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   byte-equal modulo runtime DATE (committed); file-mtime fallback verified
   byte-equal ad hoc with `touch -d` (not a committed artifact because the
   output depends on the test copy's mtime).
+
+## 2026-12-27 RINEX2 ION ALPHA/BETA/DELTA-UTC input parse
+
+- decode_navh opt ver.2 labels parse regardless of the host file version:
+  ION ALPHA/BETA fill ion_gps[0..4]/[4..8] from four 12-char fields at
+  column 2, DELTA-UTC: A0,A1,T,W fills utc_gps[0..4] with 19-char A0/A1 at
+  column 3 and 9-char T/W. Oracle: RINEX3 nav input with the three ver2
+  lines injected converts to GPSA/GPSB/GPUT output byte-equal modulo
+  runtime DATE (artifact upstream_ver2iono_rinex_nav.gz; the test
+  synthesizes the injection in code from sept_2019239.nav).
+- Note upstream scales nothing here — the apparent digit shift in the
+  oracle is just D-exponent formatting of the same values.
