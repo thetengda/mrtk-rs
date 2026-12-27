@@ -9079,6 +9079,12 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - boundary/deviations：upstream `intpref` reference-observation interpolation仍缺，当前只复刻epoch selection；full `filter2/residual_test`、adaptive ionosphere process noise、sigma-scaled individual/dispersive/non-dispersive rejection、multi-base/receiver3、reference-satellite retry、NFREQ3/CLAS slot layout和mode12完整`relposvrs`仍未闭合。post-fix chi只实现filter2近似统计，不能把continuous诊断误称为目标fix-and-hold oracle。fix-and-hold按group顺序多次Joseph update而非upstream一次合并H/R update；独立measurement的数学等价性未作为byte-faithfulness证明。VRS lane尚无committed regression test/oracle fixture。
 - validation：complete workspace 856 passed/0 failed/49 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
 
+### 2026-12-27 VRS L1-L5 GF-slip/LLI literal-semantics slice
+
+- implementation：VRS rover-only slip detection补上upstream `detslp_gf`第二个L1-L5 geometry-free分支（`ssat.gf[1]` memory，jump同时标记slot0/2），并把LLI检测拆成`detslp_ll_vrs`：forward使用当前低两位，backward分支按upstream字面逻辑组合previous low slip bit与current half-cycle bit。
+- validation：新增两个unit oracle（L1-L5 memory seed/jump只标记L1/L5；backward/forward分支语义）；`golden_vrs_rtk_cli_utest`仍PASS且120/120 q exact、114/120 GGA byte-equal，说明当前forward baseline无回归。
+- boundary/deviations：upstream `udbias_ppp`在调用LLI detector前先`slip&=0xFC`清低两位，这会使rover-only backward“读previous low bit”的集成效果存疑；当前按upstream字面顺序复现并把它作为upstream-quirk审计项，不声称`claslib_vrs_rtk_slip_backward` oracle已闭合。dynamic `opt.nf`仍未接入RTK solver，当前循环宽度仍是compile-time `NFREQ=3`。
+
 ### 2026-12-27 VRS NFREQ3/udion/PAR numeric-parity slice
 
 - lane：同一upstream `claslib_vrs_rtk/check` 10-minute mode12 probe；upstream b9bf oracle仍为580 epochs、`q4=575/q5=5`。

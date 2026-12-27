@@ -1247,6 +1247,73 @@ fn gfmeas_l1l2_rover(obs: &Obs) -> f64 {
     obs.l[0] * CLIGHT / f1 - obs.l[1] * CLIGHT / f2
 }
 
+/// rover-only geometry-free L1-L5 phase. fidelity: VRS gfmeasL1L5.
+fn gfmeas_l1l5_rover(obs: &Obs) -> f64 {
+    let f1 = obs_frequency(obs, 0);
+    let f5 = obs_frequency(obs, 2);
+    if f1 <= 0.0 || f5 <= 0.0 || obs.l[0] == 0.0 || obs.l[2] == 0.0 {
+        return 0.0;
+    }
+    obs.l[0] * CLIGHT / f1 - obs.l[2] * CLIGHT / f5
+}
+
+/// loss-of-lock slip detection for the rover-only VRS lane. fidelity:
+/// detslp_ll — forward runs use the current LLI_SLIP/LLI_HALFC bits, while a
+/// backward run crosses the jump one epoch later and therefore reuses the
+/// previous low-bit LLI slip bit with the current half-cycle bit.
+fn detslp_ll_vrs(rtk: &mut Rtk, rover: &[&Obs], signed_tt: f64) {
+    for obs in rover {
+        let si = obs.sat as usize - 1;
+        for k in 0..NFREQ {
+            if obs.l[k] == 0.0 {
+                continue;
+            }
+            let cur = obs.lli[k] & 3;
+            let mut trig = cur;
+            if signed_tt < 0.0 {
+                trig = (rtk.ssat[si].slip[k] & 1) | (cur & 2);
+            }
+            rtk.ssat[si].slip[k] = (rtk.ssat[si].slip[k] & !3) | cur;
+            if trig != 0 {
+                rtk.ssat[si].slip[k] |= 1;
+            }
+        }
+    }
+}
+
+/// geometry-free slip detection for the rover-only VRS lane. fidelity:
+/// detslp_gf — L1-L2 is always probed; L1-L5 is probed in the three-frequency
+/// lane and stores its memory in ssat.gf[1].
+fn detslp_gf_vrs(rtk: &mut Rtk, rover: &[&Obs]) {
+    if rtk.opt.thresslip == 0.0 {
+        return;
+    }
+    for obs in rover {
+        let g1 = gfmeas_l1l2_rover(obs);
+        if g1 != 0.0 {
+            let si = obs.sat as usize - 1;
+            let g0 = rtk.ssat[si].gf[0];
+            rtk.ssat[si].gf[0] = g1;
+            if g0 != 0.0 && (g1 - g0).abs() > rtk.opt.thresslip {
+                rtk.ssat[si].slip[0] |= 1;
+                rtk.ssat[si].slip[1] |= 1;
+            }
+        }
+    }
+    for obs in rover {
+        let g1 = gfmeas_l1l5_rover(obs);
+        if g1 != 0.0 {
+            let si = obs.sat as usize - 1;
+            let g0 = rtk.ssat[si].gf[1];
+            rtk.ssat[si].gf[1] = g1;
+            if g0 != 0.0 && (g1 - g0).abs() > rtk.opt.thresslip {
+                rtk.ssat[si].slip[0] |= 1;
+                rtk.ssat[si].slip[2] |= 1;
+            }
+        }
+    }
+}
+
 /// fidelity: VRS udbias_ppp. Unlike conventional RTK this consumes rover-only
 /// undifferenced phase/code, preserves no receiver-side base bias, does not
 /// adjust existing states by the phase-code offset, and initializes new states
@@ -1259,36 +1326,8 @@ fn udbias_vrs(rtk: &mut Rtk, tt: f64, rover: &[&Obs]) {
             ssat.pbreset[k] = 0;
         }
     }
-    // LLI slip detection: forward lane stores the current two low bits and
-    // treats any nonzero LLI/HALFC combination as a slip trigger.
-    for obs in rover {
-        let si = obs.sat as usize - 1;
-        for k in 0..NFREQ {
-            if obs.l[k] == 0.0 {
-                continue;
-            }
-            let lli = obs.lli[k] & 3;
-            rtk.ssat[si].slip[k] = (rtk.ssat[si].slip[k] & !3) | lli;
-            if lli != 0 {
-                rtk.ssat[si].slip[k] |= 1;
-            }
-        }
-    }
-    if rtk.opt.thresslip != 0.0 {
-        for obs in rover {
-            let g1 = gfmeas_l1l2_rover(obs);
-            if g1 == 0.0 {
-                continue;
-            }
-            let si = obs.sat as usize - 1;
-            let g0 = rtk.ssat[si].gf[0];
-            rtk.ssat[si].gf[0] = g1;
-            if g0 != 0.0 && (g1 - g0).abs() > rtk.opt.thresslip {
-                rtk.ssat[si].slip[0] |= 1;
-                rtk.ssat[si].slip[1] |= 1;
-            }
-        }
-    }
+    detslp_ll_vrs(rtk, rover, tt);
+    detslp_gf_vrs(rtk, rover);
     for k in 0..NFREQ {
         for i in 1..=MAXSAT {
             rtk.ssat[i - 1].outc[k] += 1;
@@ -3169,9 +3208,9 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        count_cycle_slips, detslp_code, detslp_dop, detslp_gf, ib, process_epoch,
-        save_phase_memory, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions, RtkSppSeed,
-        RtkSppSeedSat, NFREQ,
+        count_cycle_slips, detslp_code, detslp_dop, detslp_gf, detslp_gf_vrs, detslp_ll_vrs, ib,
+        process_epoch, save_phase_memory, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions,
+        RtkSppSeed, RtkSppSeedSat, NFREQ,
     };
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
@@ -3229,6 +3268,71 @@ mod tests {
     fn packed_code(s: &str) -> u16 {
         let b = s.as_bytes();
         (b[0] as u16) << 8 | b[1] as u16
+    }
+
+    #[test]
+    fn vrs_gf_l1l5_marks_l1_and_l5_only_after_memory_seed() {
+        let mut opt = RtkOptions::default();
+        opt.thresslip = 0.05;
+        let mut rtk = Rtk::new([0.0; 3], opt);
+        let mut obs = one_obs();
+        obs.code[0] = packed_code("1C");
+        obs.code[2] = packed_code("5X");
+        obs.l[0] = 100_000.0;
+        obs.l[2] = 120_000.0;
+        let rover = [&obs];
+        detslp_gf_vrs(&mut rtk, &rover);
+        assert_ne!(rtk.ssat[0].gf[1], 0.0, "first epoch seeds L1-L5 memory");
+        assert_eq!(rtk.ssat[0].slip[0] & 1, 0);
+        assert_eq!(rtk.ssat[0].slip[2] & 1, 0);
+
+        let mut jumped = obs;
+        jumped.l[2] += 1.0;
+        let rover = [&jumped];
+        detslp_gf_vrs(&mut rtk, &rover);
+        assert_eq!(rtk.ssat[0].slip[0] & 1, 1, "L1-L5 jump marks L1");
+        assert_eq!(rtk.ssat[0].slip[2] & 1, 1, "L1-L5 jump marks L5");
+        assert_eq!(
+            rtk.ssat[0].slip[1] & 1,
+            0,
+            "L2 is not part of this detector"
+        );
+    }
+
+    #[test]
+    fn vrs_backward_lli_uses_previous_low_bit_with_current_halfcycle() {
+        let mut rtk = Rtk::new([0.0; 3], RtkOptions::default());
+        let mut obs = one_obs();
+        obs.l[0] = 100_000.0;
+        obs.lli[0] = 0;
+        rtk.ssat[0].slip[0] = 1;
+        let rover = [&obs];
+        detslp_ll_vrs(&mut rtk, &rover, -1.0);
+        assert_eq!(
+            rtk.ssat[0].slip[0] & 1,
+            1,
+            "backward processing triggers on the previously stored LLI slip bit"
+        );
+
+        rtk.ssat[0].slip[0] = 0;
+        obs.lli[0] = 2;
+        let rover = [&obs];
+        detslp_ll_vrs(&mut rtk, &rover, -1.0);
+        assert_eq!(
+            rtk.ssat[0].slip[0] & 1,
+            1,
+            "the current half-cycle bit still triggers in backward processing"
+        );
+
+        rtk.ssat[0].slip[0] = 1;
+        obs.lli[0] = 0;
+        let rover = [&obs];
+        detslp_ll_vrs(&mut rtk, &rover, 1.0);
+        assert_eq!(
+            rtk.ssat[0].slip[0] & 3,
+            0,
+            "forward processing uses only the current LLI bits"
+        );
     }
 
     #[test]
