@@ -77,6 +77,7 @@ struct Options {
     exsats: Vec<i32>,
     signal_mask: [[u8; 71]; 7],
     freq_count: i32,
+    staid: String,
     halfcyc: bool,
     outiono: bool,
     outtime: bool,
@@ -125,6 +126,7 @@ struct Scan {
     file_mask: Vec<bool>,
     halfc: HalfcTable,
     navh: mrtk_nav::Nav,
+    tstart: Option<Gtime>,
 }
 
 fn parse_time(date: &str, time: &str) -> Option<Gtime> {
@@ -163,6 +165,58 @@ fn parse_satellite_id(id: &str) -> Option<i32> {
         _ => return None,
     };
     Some(satno(sys, stored_prn)).filter(|sat| *sat > 0)
+}
+
+// fidelity: reppath — replace % keywords in a file path with date/time and
+// rover/base station ids. Returns None when the path carries time keywords but
+// no valid time is available (upstream -1 "no time for output path").
+fn reppath(path: &str, time: Option<Gtime>, rov: &str) -> Option<String> {
+    let mut out = path.to_string();
+    if !out.contains('%') {
+        return Some(out);
+    }
+    if !rov.is_empty() {
+        out = out.replace("%r", rov);
+    }
+    if let Some(time) = time {
+        let ep = mrtk_core::time::time2epoch(time);
+        let (week, tow) = time.time2gpst();
+        let dow = (tow / 86400.0).floor() as i32;
+        let jan1 = mrtk_core::time::epoch2time(&[ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]);
+        let doy = (time.timediff(&jan1) / 86400.0).floor() as i32 + 1;
+        let reps: [(&str, String); 17] = [
+            ("%ha", format!("{:02}", (ep[3] as i32 / 3) * 3)),
+            ("%hb", format!("{:02}", (ep[3] as i32 / 6) * 6)),
+            ("%hc", format!("{:02}", (ep[3] as i32 / 12) * 12)),
+            ("%Y", format!("{:04}", ep[0] as i32)),
+            ("%y", format!("{:02}", (ep[0] as i32) % 100)),
+            ("%m", format!("{:02}", ep[1] as i32)),
+            ("%d", format!("{:02}", ep[2] as i32)),
+            ("%h", format!("{:02}", ep[3] as i32)),
+            ("%M", format!("{:02}", ep[4] as i32)),
+            ("%S", format!("{:02}", ep[5].floor() as i32)),
+            ("%n", format!("{:03}", doy)),
+            ("%W", format!("{:04}", week)),
+            ("%D", format!("{}", dow)),
+            ("%H", format!("{}", (b'a' + ep[3] as u8) as char)),
+            ("%t", format!("{:02}", (ep[4] as i32 / 15) * 15)),
+            ("%r", rov.to_string()),
+            ("%b", String::new()),
+        ];
+        for (key, rep) in reps {
+            out = out.replace(key, &rep);
+        }
+        Some(out)
+    } else {
+        const TIME_KEYS: [&str; 15] = [
+            "%ha", "%hb", "%hc", "%Y", "%y", "%m", "%d", "%h", "%M", "%S", "%n", "%W", "%D", "%H",
+            "%t",
+        ];
+        if TIME_KEYS.iter().any(|key| out.contains(key)) {
+            return None;
+        }
+        Some(out)
+    }
 }
 
 fn artifact_default(input: &str, ext: &str) -> PathBuf {
@@ -235,6 +289,8 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut exsats = Vec::new();
     let mut signal_mask = [[b'1'; 71]; 7];
     let mut freq_count = 5;
+    let mut staid = String::new();
+    let mut outdir = String::new();
     let mut halfcyc = false;
     let mut outiono = false;
     let mut outtime = false;
@@ -348,6 +404,20 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 i += 1;
             }
             "-halfc" => halfcyc = true,
+            "-c" => {
+                staid = args.get(i + 1).ok_or("missing -c value")?.to_string();
+                i += 1;
+            }
+            "-d" => {
+                outdir = args.get(i + 1).ok_or("missing -d value")?.to_string();
+                i += 1;
+            }
+            // fidelity: convbin parses -scan as an obsolete no-op and -trace
+            // only selects the debug trace level.
+            "-scan" => {}
+            "-trace" => {
+                i += 1;
+            }
             "-oi" => outiono = true,
             "-ot" => outtime = true,
             "-ol" => outleaps = true,
@@ -436,8 +506,42 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 .ok_or_else(|| "input format can not be recognized (use -r)".to_string())?,
         ),
     };
-    let obs_path = obs_path.unwrap_or_else(|| artifact_default(&input, "obs"));
-    let nav_path = nav_path.unwrap_or_else(|| artifact_default(&input, "nav"));
+    // fidelity: convbin replaces '*' by '0' in the input name before deriving
+    // default output names; with a station id the outputs are reppath keyword
+    // templates (%r%n0.%yO/.%yN-or-P), otherwise input-name-derived .obs/.nav.
+    let input0: String = input
+        .chars()
+        .map(|c| if c == '*' { '0' } else { c })
+        .collect();
+    let obs_path = obs_path.unwrap_or_else(|| {
+        if staid.is_empty() {
+            artifact_default(&input0, "obs")
+        } else {
+            PathBuf::from("%r%n0.%yO")
+        }
+    });
+    let nav_ext = if navsys == SYS_GPS { "N" } else { "P" };
+    let nav_path = nav_path.unwrap_or_else(|| {
+        if staid.is_empty() {
+            artifact_default(&input0, "nav")
+        } else {
+            PathBuf::from(format!("%r%n0.%y{nav_ext}"))
+        }
+    });
+    // fidelity: convbin -d prepends the output directory to every output file,
+    // keeping only the file name part of the original path.
+    let apply_outdir = |path: PathBuf| -> PathBuf {
+        if outdir.is_empty() {
+            return path;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Path::new(&outdir).join(name)
+    };
+    let obs_path = apply_outdir(obs_path);
+    let nav_path = apply_outdir(nav_path);
     Ok(Options {
         format,
         input,
@@ -452,6 +556,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         exsats,
         signal_mask,
         freq_count,
+        staid,
         halfcyc,
         outiono,
         outtime,
@@ -935,6 +1040,7 @@ fn scan_rtcm_file(
     // the current file's input loop, as in upstream convrnx_s.
     let mut type_scan = TypeScan::new();
     let mut halfc = new_halfc_table();
+    let mut tstart = None;
     let mut file_mask = vec![false; datas.len()];
     for (file_index, data) in datas.iter().enumerate() {
         let mut cursor = std::io::Cursor::new(data.as_slice());
@@ -942,6 +1048,11 @@ fn scan_rtcm_file(
             let ret = input(&mut rtcm, &mut cursor);
             if ret < -1 {
                 break;
+            }
+            // fidelity: input_strfile stamps tstart at the first event before
+            // the scan loop applies the ts/te prefilter.
+            if tstart.is_none() && ret >= 1 && rtcm.time.sec != 0 {
+                tstart = Some(rtcm.time);
             }
             if ts.is_some_and(|start| rtcm.time.timediff(&start) < -ttol) {
                 continue;
@@ -1033,6 +1144,7 @@ fn scan_rtcm_file(
         file_mask,
         halfc,
         navh,
+        tstart,
     }
 }
 
@@ -1255,6 +1367,7 @@ fn scan_rinex(datas: &[Vec<u8>], opt: &Options) -> Scan {
     let mut type_scan = TypeScan::new();
     let mut halfc = new_halfc_table();
     let mut navh = mrtk_nav::Nav::default();
+    let mut tstart = None;
     let mut file_mask = vec![false; datas.len()];
     for (file_index, data) in datas.iter().enumerate() {
         let text = String::from_utf8_lossy(data);
@@ -1274,6 +1387,11 @@ fn scan_rinex(datas: &[Vec<u8>], opt: &Options) -> Scan {
                 if let Ok(input_nav) = mrtk_io::rinex_nav::read_rinex_nav_str(&text) {
                     merge_navh(&mut navh, &input_nav);
                     records = rinex_nav_input_records(&text, input_nav);
+                }
+            }
+            if tstart.is_none() {
+                if let Some(first) = records.first() {
+                    tstart = Some(convnav_event_time(first));
                 }
             }
             for record in records {
@@ -1301,6 +1419,11 @@ fn scan_rinex(datas: &[Vec<u8>], opt: &Options) -> Scan {
             continue;
         }
         let file_epochs = rinex_input_epochs(data);
+        if tstart.is_none() {
+            if let Some(first) = file_epochs.iter().find(|epoch| epoch.n > 0) {
+                tstart = Some(first.data[0].time);
+            }
+        }
         for epoch in &file_epochs {
             if epoch.n > 0 && scan_type_time_accept(epoch.data[0].time, ts, te, ttol) {
                 file_mask[file_index] = true;
@@ -1322,6 +1445,7 @@ fn scan_rinex(datas: &[Vec<u8>], opt: &Options) -> Scan {
         file_mask,
         halfc,
         navh,
+        tstart,
     }
 }
 
@@ -1357,6 +1481,7 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
     let mut raw = mrtk_rcv::sbf::Raw::default();
     let mut type_scan = TypeScan::new();
     let mut halfc = new_halfc_table();
+    let mut tstart = None;
     let mut file_mask = vec![false; datas.len()];
     for (file_index, data) in datas.iter().enumerate() {
         let mut cursor = std::io::Cursor::new(data.as_slice());
@@ -1364,6 +1489,9 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
             let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
             if ret < -1 {
                 break;
+            }
+            if tstart.is_none() && ret >= 1 && raw.time.sec != 0 {
+                tstart = Some(raw.time);
             }
             if ts.is_some_and(|start| raw.time.timediff(&start) < -ttol) {
                 continue;
@@ -1480,6 +1608,7 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
         file_mask,
         halfc,
         navh,
+        tstart,
     }
 }
 
@@ -2487,7 +2616,21 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let input_files = expand_input_files(&opt.input);
+    let staname = if opt.staid.is_empty() {
+        "0000"
+    } else {
+        opt.staid.as_str()
+    };
+    // fidelity: convrnx_s reppath-expands the input file pattern itself with
+    // opt->ts before wildcard expansion; time keywords without -ts are fatal.
+    let input_pattern = match reppath(&opt.input, opt.ts, staname) {
+        Some(path) => path,
+        None => {
+            eprintln!("Error: no time for input file: {}", opt.input);
+            return 1;
+        }
+    };
+    let input_files = expand_input_files(&input_pattern);
     if input_files.is_empty() {
         eprintln!("Error: cannot open '{}'", opt.input);
         return 1;
@@ -2517,15 +2660,47 @@ pub fn run(args: &[String]) -> i32 {
     let nav_records = scan.nav.clone();
     let epochs = filtered_epochs(scan.epochs, &opt, &scan.halfc);
     let output_types = filter_type_map_signal_masks(scan.types.clone(), &opt);
-    let nav_count = match write_nav(&opt.nav_path, &nav_records, &opt, &input_logs, &scan.navh) {
+    // fidelity: convrnx_s expands output keywords with opt->ts when given,
+    // otherwise with the scan start time (first input event time).
+    let rep_time = opt.ts.or(scan.tstart);
+    let expand_output = |path: &Path| -> Option<PathBuf> {
+        reppath(&path.to_string_lossy(), rep_time, staname).map(PathBuf::from)
+    };
+    let Some(nav_out) = expand_output(&opt.nav_path) else {
+        eprintln!("Error: no time for output path: {}", opt.nav_path.display());
+        return 1;
+    };
+    let Some(obs_out) = expand_output(&opt.obs_path) else {
+        eprintln!("Error: no time for output path: {}", opt.obs_path.display());
+        return 1;
+    };
+    // fidelity: openfile appends '_' when an output would overwrite the input
+    // and creates missing parent directories before fopen.
+    let overwrite_guard = |path: PathBuf| -> PathBuf {
+        if path.to_string_lossy() == input_pattern {
+            PathBuf::from(format!("{}_", path.to_string_lossy()))
+        } else {
+            path
+        }
+    };
+    let nav_out = overwrite_guard(nav_out);
+    let obs_out = overwrite_guard(obs_out);
+    for path in [&nav_out, &obs_out] {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+    }
+    let nav_count = match write_nav(&nav_out, &nav_records, &opt, &input_logs, &scan.navh) {
         Ok(n) => n,
         Err(_) => {
-            eprintln!("Error: cannot open '{}'", opt.nav_path.display());
+            eprintln!("Error: cannot open '{}'", nav_out.display());
             return 1;
         }
     };
     let obs_count = match write_obs(
-        &opt.obs_path,
+        &obs_out,
         &epochs,
         &opt,
         &scan.station,
@@ -2534,16 +2709,16 @@ pub fn run(args: &[String]) -> i32 {
     ) {
         Ok(n) => n,
         Err(_) => {
-            eprintln!("Error: cannot open '{}'", opt.obs_path.display());
+            eprintln!("Error: cannot open '{}'", obs_out.display());
             return 1;
         }
     };
     // fidelity: convrnx_s removes output files whose record counters stayed zero.
     if obs_count == 0 {
-        let _ = std::fs::remove_file(&opt.obs_path);
+        let _ = std::fs::remove_file(&obs_out);
     }
     if nav_count == 0 {
-        let _ = std::fs::remove_file(&opt.nav_path);
+        let _ = std::fs::remove_file(&nav_out);
     }
     eprintln!("mrtk convert: {} obs epochs written", obs_count);
     0

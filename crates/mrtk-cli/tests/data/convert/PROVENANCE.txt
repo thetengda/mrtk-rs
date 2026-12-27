@@ -186,3 +186,9 @@ upstream_rinex_nav_handover_convert.nav.gz sha256=1376433e6f5d569a898e8d498245e6
   input: crates/mrtk-cli/tests/data/vrs/sept_2019239.nav split at the middle record boundary into input1.nav/input2.nav, each with the original header
   command: mrtk convert -o out.obs -n out.nav 'input*.nav'
   note: RINEX nav multi-input handover lane: output nav uncompressed total 590356 bytes; body byte-identical to the single-file conversion; empty obs output deleted upstream.
+
+upstream_rtcm3_autoname_convert.obs.gz sha256=731e8c031acecb4fbdbf963e016733e34cdded7a813734c40445c588ceb496e6
+upstream_rtcm3_autoname_convert.nav.gz sha256=44c8aaff91c76d79f6aa8a7150a650be4ec8158b21e6995c0f76191abcc4299e
+  input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 copied as GMSD7_20121014.rtcm3
+  command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 GMSD7_20121014.rtcm3 (no -o/-n)
+  note: default output naming lane: upstream derives GMSD7_20121014.obs/.nav from the input basename. The same conversion with -c 0627 produces 06272870.12O/06272870.12P through reppath keyword expansion (%r=station id, %n=doy 287 because the stream scan start is 2012/10/13 23:59:58, %y=12, literal session digit 0) with byte-identical content; -d DIR prepends the output directory, creates it when missing, and strips any directory part of the configured output path. Obs uncompressed total 355664 bytes, nav 14739 bytes.

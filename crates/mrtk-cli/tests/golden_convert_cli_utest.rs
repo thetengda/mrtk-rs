@@ -1592,6 +1592,119 @@ fn convert_rtcm3_frequency_count_matches_upstream() {
 }
 
 #[test]
+fn convert_rtcm3_default_output_naming_matches_upstream() {
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/GMSD7_20121014.rtcm3");
+    for (tag, extra, obs_name, nav_name) in [
+        (
+            "default",
+            vec![],
+            "GMSD7_20121014.obs",
+            "GMSD7_20121014.nav",
+        ),
+        ("staid", vec!["-c", "0627"], "06272870.12O", "06272870.12P"),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "mrtk_convert_autoname_{}_{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("GMSD7_20121014.rtcm3"),
+            std::fs::read(&input).unwrap(),
+        )
+        .unwrap();
+        let mut args: Vec<String> = vec![
+            "-r".into(),
+            "rtcm3".into(),
+            "-tr".into(),
+            "2012/10/14".into(),
+            "00:00:00".into(),
+        ];
+        args.extend(extra.iter().map(|v| v.to_string()));
+        args.push("GMSD7_20121014.rtcm3".into());
+        let out = run_convert(&args, &dir);
+        assert!(
+            out.status.success(),
+            "{tag}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for (output, oracle) in [
+            (obs_name, "upstream_rtcm3_autoname_convert.obs.gz"),
+            (nav_name, "upstream_rtcm3_autoname_convert.nav.gz"),
+        ] {
+            let output = dir.join(output);
+            assert!(
+                output.exists(),
+                "{tag}: missing output {}",
+                output.display()
+            );
+            assert_eq!(
+                header_lines_without_date(&output),
+                oracle_header_lines_without_date(oracle),
+                "{tag} {oracle} header differs from upstream convert oracle"
+            );
+            assert_eq!(
+                body_bytes(&output),
+                oracle_body_bytes(oracle),
+                "{tag} {oracle} body differs from upstream convert oracle"
+            );
+        }
+    }
+}
+
+#[test]
+fn convert_rtcm3_output_directory_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_outdir_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/GMSD7_20121014.rtcm3");
+    std::fs::write(
+        dir.join("GMSD7_20121014.rtcm3"),
+        std::fs::read(input).unwrap(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("out")).unwrap();
+    let args = vec![
+        "-r".into(),
+        "rtcm3".into(),
+        "-tr".into(),
+        "2012/10/14".into(),
+        "00:00:00".into(),
+        "-d".into(),
+        "out".into(),
+        "GMSD7_20121014.rtcm3".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (output, oracle) in [
+        (
+            "out/GMSD7_20121014.obs",
+            "upstream_rtcm3_autoname_convert.obs.gz",
+        ),
+        (
+            "out/GMSD7_20121014.nav",
+            "upstream_rtcm3_autoname_convert.nav.gz",
+        ),
+    ] {
+        let output = dir.join(output);
+        assert!(output.exists(), "missing output {}", output.display());
+        assert_eq!(
+            body_bytes(&output),
+            oracle_body_bytes(oracle),
+            "{oracle} body differs from upstream convert oracle"
+        );
+    }
+}
+
+#[test]
 fn convert_ubx_half_cycle_resolution_matches_upstream() {
     let dir = std::env::temp_dir().join(format!("mrtk_convert_ubx_halfc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
