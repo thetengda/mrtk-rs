@@ -379,20 +379,82 @@ pub fn read_rinex_nav_str(text: &str) -> Result<Nav, MrtkError> {
             ver = str2num(&line[0..9.min(line.len())]);
         }
         if line.contains("IONOSPHERIC CORR") {
+            // fidelity: decode_navh opt ver.3 — fixed columns 5+12i, width 12
             let parse12 = |j: usize| -> f64 {
-                let f = &line[j.min(line.len())..(j + 12).min(line.len())];
-                f.trim().replace(['D', 'd'], "E").parse().unwrap_or(0.0)
+                let padded = format!("{:<60}", line);
+                str2num(&padded[j..(j + 12).min(padded.len())])
             };
-            if line.starts_with("GPSA") {
-                for (i, slot) in nav.ion_gps.iter_mut().take(4).enumerate() {
-                    *slot = parse12(5 + i * 12);
-                }
+            let (target, upper): (&mut [f64], bool) = if line.starts_with("GPSA") {
+                (&mut nav.ion_gps, false)
             } else if line.starts_with("GPSB") {
-                for i in 0..4 {
-                    let v = parse12(5 + i * 12);
-                    nav.ion_gps[i + 4] = v;
+                (&mut nav.ion_gps, true)
+            } else if line.starts_with("GAL") {
+                (&mut nav.ion_gal, false)
+            } else if line.starts_with("QZSA") {
+                (&mut nav.ion_qzs, false)
+            } else if line.starts_with("QZSB") {
+                (&mut nav.ion_qzs, true)
+            } else if line.starts_with("BDSA") {
+                (&mut nav.ion_cmp, false)
+            } else if line.starts_with("BDSB") {
+                (&mut nav.ion_cmp, true)
+            } else if line.starts_with("IRNA") {
+                (&mut nav.ion_irn, false)
+            } else if line.starts_with("IRNB") {
+                (&mut nav.ion_irn, true)
+            } else {
+                continue;
+            };
+            for i in 0..4 {
+                let v = parse12(5 + i * 12);
+                let idx = if upper { i + 4 } else { i };
+                if idx < target.len() {
+                    target[idx] = v;
                 }
             }
+            continue;
+        }
+        if line.contains("TIME SYSTEM CORR") {
+            // fidelity: decode_navh TIME SYSTEM CORR — columns 5(17),22(16),38(7),45(5)
+            let padded = format!("{:<60}", line);
+            let at = |j: usize, w: usize| str2num(&padded[j..(j + w).min(padded.len())]);
+            let parse4 = |utc: &mut [f64]| {
+                utc[0] = at(5, 17);
+                utc[1] = at(22, 16);
+                utc[2] = at(38, 7);
+                utc[3] = at(45, 5);
+            };
+            if line.starts_with("GPUT") {
+                parse4(&mut nav.utc_gps);
+            } else if line.starts_with("GLUT") {
+                nav.utc_glo[0] = -at(5, 17); // tau_C negated on input
+            } else if line.starts_with("GLGP") {
+                nav.utc_glo[1] = at(5, 17);
+            } else if line.starts_with("GAUT") {
+                parse4(&mut nav.utc_gal);
+            } else if line.starts_with("QZUT") {
+                parse4(&mut nav.utc_qzs);
+            } else if line.starts_with("BDUT") {
+                parse4(&mut nav.utc_cmp);
+            } else if line.starts_with("SBUT") {
+                nav.utc_sbs[0] = at(5, 17);
+                nav.utc_sbs[1] = at(22, 16);
+                nav.utc_sbs[2] = at(38, 7);
+                nav.utc_sbs[3] = at(45, 5);
+            } else if line.starts_with("IRUT") {
+                parse4(&mut nav.utc_irn);
+                nav.utc_irn[8] = 0.0; // A2
+            }
+            continue;
+        }
+        if line.contains("LEAP SECONDS") {
+            // fidelity: decode_navh opt ver.3 LEAP SECONDS — columns 0/6/12/18 width 6
+            let padded = format!("{:<60}", line);
+            let at = |j: usize| str2num(&padded[j..(j + 6).min(padded.len())]);
+            nav.utc_gps[4] = at(0);
+            nav.utc_gps[7] = at(6);
+            nav.utc_gps[5] = at(12);
+            nav.utc_gps[6] = at(18);
             continue;
         }
         if line.contains("END OF HEADER") {

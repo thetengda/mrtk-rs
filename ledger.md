@@ -9312,3 +9312,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - persistent oracle evidence：UBX `-halfc` lane 237 epochs uncompressed obs total/body 192486/190785 bytes、22 nav records total/body 12681/12276 bytes byte-equal；artifacts/hash/command记录于`PROVENANCE.txt`，compressed sizes均<1MB。
 - documented boundary：`-halfc`统计解析已闭合；其余convbin option matrix（`-os/-oi/-ot/-ol/-scan/-x`外的版本/元数据/通道选项等）仍未闭合；stat2"add"语义照抄upstream不修正（fidelity quirk）。
 - validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 906 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。
+
+### 2026-12-27 convert iono/time/leap nav header closure
+
+- implementation：接入upstream `-oi/-ot/-ol` flags与`out_iono/out_time/out_leaps` header emission。RINEX3 nav input parser补齐`IONOSPHERIC CORR`全系统（GPSA/GPSB/GAL/QZSA/QZSB/BDSA/BDSB/IRNA/IRNB）、`TIME SYSTEM CORR`（GPUT/GLUT/GLGP/GAUT/QZUT/BDUT/SBUT/IRUT，含GLUT tau_C输入取负与IRUT A2清零quirk）与`LEAP SECONDS`固定列parse；scan将ion/utc arrays harvest进Scan.navh（raw/rtcm输入也按可用字段复制）。输出按upstream `outnavf_n`科学计数格式（D exponent、`%0*.0f` scaled mantissa）与系统version gates（rnxver 3.04全通过）emit。
+- red/green evidence：实现前`-oi`失败`unknown option '-oi'`。修复后oracle header/body均byte-equal。
+- persistent oracle evidence：synthetic RINEX3 nav input（sept_2019239.nav插入GPSA/GPSB/GPUT/LEAP lines）`-oi -ot -ol` lane 967 records nav uncompressed total 590599 bytes byte-equal；4 header lines（含LEAP SECONDS full form`18/18/377/5`）按upstream column layout emit。artifacts/hash/command记录于`PROVENANCE.txt`，compressed size 126479 bytes<1MB。
+- documented boundary：RINEX2 header`ION ALPHA/ION BETA/DELTA-UTC` input parse未闭合（RINEX2 typed-nav positive lanes本身未闭合）；raw stream iono/utc decode来源稀少（UBX corpus probe无iono输出），SBAS SBUT parse已实现但无oracle；separate-nav（sep_nav）模式header emission未闭合（`-g/-h/-q/-l/-b/-i`输出文件未实现）。
+- validation：fresh final workspace `cargo test --workspace --quiet` rc0，229 suites / 907 passed / 0 failed / 51 ignored；`cargo clippy --workspace --all-targets --quiet` rc0且无输出；`cargo fmt --all --check` rc0；`git diff --check` rc0；upstream `check_ubx_x20.py` rc0与`check_qgc_tools.py` rc0。

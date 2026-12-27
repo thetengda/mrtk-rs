@@ -970,6 +970,81 @@ fn convert_rinex_nav_input_matches_upstream_nav_oracle() {
     );
 }
 
+fn write_iono_nav_input(dir: &Path) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/vrs/sept_2019239.nav");
+    let text = std::fs::read_to_string(source).unwrap();
+    let line60 = |body: &str, label: &str| format!("{:<60}{:<20}\n", body, label);
+    let gpsa = format!(
+        "GPSA {}",
+        [1.30385e-8f64, 2.23517e-8, -5.96046e-8, 1.19209e-7]
+            .iter()
+            .map(|v| format!("{:12.5E}", v).replace('E', "D"))
+            .collect::<String>()
+    );
+    let gpsb = format!(
+        "GPSB {}",
+        [90112.0f64, 49152.0, -65536.0, -327680.0]
+            .iter()
+            .map(|v| format!("{:12.5E}", v).replace('E', "D"))
+            .collect::<String>()
+    );
+    let gput = format!(
+        "GPUT {}{}{:7}{:5}",
+        format!("{:17.10E}", -9.3132257e-10f64).replace('E', "D"),
+        format!("{:16.10E}", 1.7763568e-15f64).replace('E', "D"),
+        393216,
+        1673
+    );
+    let leap = format!("{:6}{:6}{:6}{:6}", 18, 18, 377, 5);
+    let mut out = String::new();
+    for line in text.lines() {
+        if line.contains("END OF HEADER") {
+            out.push_str(&line60(&gpsa, "IONOSPHERIC CORR"));
+            out.push_str(&line60(&gpsb, "IONOSPHERIC CORR"));
+            out.push_str(&line60(&gput, "TIME SYSTEM CORR"));
+            out.push_str(&line60(&leap, "LEAP SECONDS"));
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    std::fs::write(dir.join("input.nav"), out).unwrap();
+}
+
+#[test]
+fn convert_rinex_nav_input_iono_time_leap_options_match_upstream() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_nav_iono_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_iono_nav_input(&dir);
+    let args = vec![
+        "-oi".into(),
+        "-ot".into(),
+        "-ol".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input.nav".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let nav = dir.join("out.nav");
+    assert_eq!(
+        header_lines_without_date(&nav),
+        oracle_header_lines_without_date("upstream_rinex_nav_iono_convert.nav.gz"),
+        "iono/time/leap nav header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&nav),
+        oracle_body_bytes("upstream_rinex_nav_iono_convert.nav.gz"),
+        "iono/time/leap nav body differs from upstream convert oracle"
+    );
+}
+
 #[test]
 fn convert_receiver_fileinput_formats_match_upstream_oracles() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data");

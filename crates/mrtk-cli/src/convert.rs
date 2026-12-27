@@ -78,6 +78,9 @@ struct Options {
     signal_mask: [[u8; 71]; 7],
     freq_count: i32,
     halfcyc: bool,
+    outiono: bool,
+    outtime: bool,
+    outleaps: bool,
     doppler: bool,
     snr: bool,
     header: HeaderOptions,
@@ -121,6 +124,7 @@ struct Scan {
     types: ObsTypeMap,
     file_mask: Vec<bool>,
     halfc: HalfcTable,
+    navh: mrtk_nav::Nav,
 }
 
 fn parse_time(date: &str, time: &str) -> Option<Gtime> {
@@ -232,6 +236,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut signal_mask = [[b'1'; 71]; 7];
     let mut freq_count = 5;
     let mut halfcyc = false;
+    let mut outiono = false;
+    let mut outtime = false;
+    let mut outleaps = false;
     let mut doppler = true;
     let mut snr = true;
     let mut header = HeaderOptions::default();
@@ -341,6 +348,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 i += 1;
             }
             "-halfc" => halfcyc = true,
+            "-oi" => outiono = true,
+            "-ot" => outtime = true,
+            "-ol" => outleaps = true,
             "-od" => doppler = true,
             "-os" => snr = true,
             "-hc" | "-hm" | "-hn" | "-ht" | "-ho" | "-hr" | "-ha" | "-hp" | "-hd" => {
@@ -443,6 +453,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         signal_mask,
         freq_count,
         halfcyc,
+        outiono,
+        outtime,
+        outleaps,
         doppler,
         snr,
         header,
@@ -1010,6 +1023,8 @@ fn scan_rtcm_file(
     if let Some(pos) = auto_pos {
         station.approx_pos = pos;
     }
+    let mut navh = mrtk_nav::Nav::default();
+    navh.utc_gps = rtcm.utc_gps;
     Scan {
         epochs,
         nav,
@@ -1017,6 +1032,7 @@ fn scan_rtcm_file(
         types,
         file_mask,
         halfc,
+        navh,
     }
 }
 
@@ -1204,6 +1220,23 @@ fn convnav_time_accept(record: &NavRecord, ts: Option<Gtime>, te: Option<Gtime>)
     convnav_screen_at(time, sat, ts, te)
 }
 
+fn harvest_navh(nav: &mrtk_nav::Nav) -> mrtk_nav::Nav {
+    let mut out = mrtk_nav::Nav::default();
+    out.ion_gps = nav.ion_gps;
+    out.ion_gal = nav.ion_gal;
+    out.ion_qzs = nav.ion_qzs;
+    out.ion_cmp = nav.ion_cmp;
+    out.ion_irn = nav.ion_irn;
+    out.utc_gps = nav.utc_gps;
+    out.utc_glo = nav.utc_glo;
+    out.utc_gal = nav.utc_gal;
+    out.utc_qzs = nav.utc_qzs;
+    out.utc_cmp = nav.utc_cmp;
+    out.utc_irn = nav.utc_irn;
+    out.utc_sbs = nav.utc_sbs;
+    out
+}
+
 fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
     let (ts, te, ttol, navsys) = (opt.ts, opt.te, opt.ttol, opt.navsys);
     let text = String::from_utf8_lossy(data);
@@ -1215,12 +1248,14 @@ fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
         .unwrap_or(0.0);
     if rinex_type != Some('O') {
         let mut records = Vec::new();
+        let mut navh = mrtk_nav::Nav::default();
         if version < 3.0 && rinex_type == Some('G') {
             if let Ok(input_nav) = mrtk_io::rinex2_nav::read_rinex2_nav_str(&text) {
                 records.extend(input_nav.geph.into_iter().map(NavRecord::Geph));
             }
         } else if version >= 3.0 {
             if let Ok(input_nav) = mrtk_io::rinex_nav::read_rinex_nav_str(&text) {
+                navh = harvest_navh(&input_nav);
                 records = rinex_nav_input_records(&text, input_nav);
             }
         }
@@ -1255,6 +1290,7 @@ fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
             types: BTreeMap::new(),
             file_mask: vec![true],
             halfc: new_halfc_table(),
+            navh,
         };
     }
     let epochs = rinex_input_epochs(data);
@@ -1277,6 +1313,7 @@ fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
         types: finish_type_scan(type_scan),
         file_mask: vec![true],
         halfc,
+        navh: mrtk_nav::Nav::default(),
     }
 }
 
@@ -1414,6 +1451,19 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
     if let Some(pos) = auto_pos {
         station.approx_pos = pos;
     }
+    let mut navh = mrtk_nav::Nav::default();
+    navh.ion_gps = raw.ion_gps;
+    navh.ion_gal = raw.ion_gal;
+    navh.ion_qzs = raw.ion_qzs;
+    navh.ion_cmp = raw.ion_cmp;
+    navh.ion_irn = raw.ion_irn;
+    navh.utc_gps = raw.utc_gps;
+    navh.utc_glo = raw.utc_glo;
+    navh.utc_gal = raw.utc_gal;
+    navh.utc_qzs = raw.utc_qzs;
+    navh.utc_cmp = raw.utc_cmp;
+    navh.utc_irn = raw.utc_irn;
+    navh.utc_sbs = raw.utc_sbs;
     Scan {
         epochs,
         nav,
@@ -1421,6 +1471,7 @@ fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
         types,
         file_mask,
         halfc,
+        navh,
     }
 }
 
@@ -2190,11 +2241,168 @@ fn write_seph_record(file: &mut impl Write, seph: &Seph, id: &str) -> std::io::R
     Ok(())
 }
 
+// fidelity: outnavf_n — RINEX nav numeric field with D exponent
+fn outnavf_n(value: f64, n: usize) -> String {
+    let e = if value.abs() < 1e-99 {
+        0.0
+    } else {
+        (value.abs().log10() + 1.0).floor()
+    };
+    let scaled = value.abs() / 10f64.powf(e - n as f64);
+    format!(
+        " {}.{:0width$.0}D{:+03.0}",
+        if value < 0.0 { "-" } else { " " },
+        scaled,
+        e,
+        width = n
+    )
+}
+
+fn norm_nonzero(values: &[f64]) -> bool {
+    values.iter().any(|v| *v != 0.0)
+}
+
+// fidelity: out_iono_sys — one or two rows per system, label IONOSPHERIC CORR
+fn out_iono_sys(file: &mut std::fs::File, sys: &str, ion: &[f64], n: usize) -> std::io::Result<()> {
+    if !norm_nonzero(&ion[..n]) {
+        return Ok(());
+    }
+    let rows = n.div_ceil(4);
+    for i in 0..rows {
+        let prefix = if sys.is_empty() {
+            format!("{} ", (b'A' + i as u8) as char)
+        } else {
+            format!("{}{}", sys, (b'A' + i as u8) as char)
+        };
+        write!(file, "{:<4} ", prefix)?;
+        let mut j = 0usize;
+        while j < 4 && i * 4 + j < n {
+            write!(file, " ")?;
+            write!(file, "{}", outnavf_n(ion[i * 4 + j], 4))?;
+            j += 1;
+        }
+        let pad = if sys.is_empty() { 10 } else { 7 + 12 * (4 - j) };
+        let label = if sys.is_empty() {
+            ["ION ALPHA", "ION BETA"][i.min(1)]
+        } else {
+            "IONOSPHERIC CORR"
+        };
+        writeln!(file, "{:>width$}{:<20}", "", label, width = pad)?;
+    }
+    Ok(())
+}
+
+// fidelity: out_iono for rnxver 3.04 combined nav (all systems pass version gates)
+fn out_iono(
+    file: &mut std::fs::File,
+    navsys: u32,
+    opt: &Options,
+    navh: &mrtk_nav::Nav,
+) -> std::io::Result<()> {
+    if !opt.outiono {
+        return Ok(());
+    }
+    if navsys & mrtk_io::sigplan::SYS_GPS != 0 {
+        out_iono_sys(file, "GPS", &navh.ion_gps, 8)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_GAL != 0 {
+        out_iono_sys(file, "GAL", &navh.ion_gal, 3)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_QZS != 0 {
+        out_iono_sys(file, "QZS", &navh.ion_qzs, 8)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_CMP != 0 {
+        out_iono_sys(file, "BDS", &navh.ion_cmp, 8)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_IRN != 0 {
+        out_iono_sys(file, "IRN", &navh.ion_irn, 8)?;
+    }
+    Ok(())
+}
+
+// fidelity: out_time_sys — TIME SYSTEM CORR row (rnxver 3.x form)
+fn out_time_sys(file: &mut std::fs::File, sys: &str, utc: &[f64]) -> std::io::Result<()> {
+    if !norm_nonzero(&utc[..3]) {
+        return Ok(());
+    }
+    write!(file, "{:<4} ", sys)?;
+    write!(file, "{}", outnavf_n(utc[0], 10))?;
+    write!(file, "{}", outnavf_n(utc[1], 9))?;
+    writeln!(
+        file,
+        "{:7.0}{:5.0}{:>10}{:<20}",
+        utc[2], utc[3], "", "TIME SYSTEM CORR"
+    )?;
+    Ok(())
+}
+
+// fidelity: out_time for rnxver 3.04 — GLUT tau_C negated on output
+fn out_time(
+    file: &mut std::fs::File,
+    navsys: u32,
+    opt: &Options,
+    navh: &mrtk_nav::Nav,
+) -> std::io::Result<()> {
+    if !opt.outtime {
+        return Ok(());
+    }
+    if navsys & mrtk_io::sigplan::SYS_GPS != 0 {
+        out_time_sys(file, "GPUT", &navh.utc_gps)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_GLO != 0 {
+        let mut utc = [0.0f64; 8];
+        utc[0] = -navh.utc_glo[0];
+        out_time_sys(file, "GLUT", &utc)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_SBS != 0 {
+        out_time_sys(file, "SBUT", &navh.utc_sbs)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_GAL != 0 {
+        out_time_sys(file, "GAUT", &navh.utc_gal)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_QZS != 0 {
+        out_time_sys(file, "QZUT", &navh.utc_qzs)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_CMP != 0 {
+        out_time_sys(file, "BDUT", &navh.utc_cmp)?;
+    }
+    if navsys & mrtk_io::sigplan::SYS_IRN != 0 {
+        out_time_sys(file, "IRUT", &navh.utc_irn)?;
+    }
+    Ok(())
+}
+
+// fidelity: out_leaps — combined nav always uses utc_gps + 4, rnxver > 3.00 forms
+fn out_leaps(file: &mut std::fs::File, opt: &Options, navh: &mrtk_nav::Nav) -> std::io::Result<()> {
+    if !opt.outleaps {
+        return Ok(());
+    }
+    let leaps = &navh.utc_gps[4..8];
+    if leaps[0] == 0.0 {
+        return Ok(());
+    }
+    if !norm_nonzero(&leaps[1..4]) {
+        writeln!(
+            file,
+            "{:6.0}{:>18}{:>3}{:>33}{:<20}",
+            leaps[0], "", "", "", "LEAP SECONDS"
+        )?;
+    } else {
+        writeln!(
+            file,
+            "{:6.0}{:6.0}{:6.0}{:6.0}{:>3}{:>33}{:<20}",
+            leaps[0], leaps[3], leaps[1], leaps[2], "", "", "LEAP SECONDS"
+        )?;
+    }
+    Ok(())
+}
+
 fn write_nav(
     path: &Path,
     records_in: &[NavRecord],
     opt: &Options,
     input_logs: &[String],
+    navh: &mrtk_nav::Nav,
 ) -> std::io::Result<usize> {
     let mut file = std::fs::File::create(path)?;
     writeln!(
@@ -2210,6 +2418,9 @@ fn write_nav(
     for comment in &opt.header.comments {
         writeln!(file, "{}", comment_line(comment))?;
     }
+    out_iono(&mut file, opt.navsys, opt, navh)?;
+    out_time(&mut file, opt.navsys, opt, navh)?;
+    out_leaps(&mut file, opt, navh)?;
     writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"))?;
     let mut written = 0usize;
     for record in records_in {
@@ -2302,7 +2513,7 @@ pub fn run(args: &[String]) -> i32 {
     let nav_records = scan.nav.clone();
     let epochs = filtered_epochs(scan.epochs, &opt, &scan.halfc);
     let output_types = filter_type_map_signal_masks(scan.types.clone(), &opt);
-    let nav_count = match write_nav(&opt.nav_path, &nav_records, &opt, &input_logs) {
+    let nav_count = match write_nav(&opt.nav_path, &nav_records, &opt, &input_logs, &scan.navh) {
         Ok(n) => n,
         Err(_) => {
             eprintln!("Error: cannot open '{}'", opt.nav_path.display());

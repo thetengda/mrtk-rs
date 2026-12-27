@@ -171,3 +171,8 @@ upstream_ubx_halfc_convert.nav.gz sha256=5c68d6193325746fc8773c914d88794d56c84a0
   input: crates/mrtk-rcv/tests/data/ubx_20080526.ubx sha256=8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870 copied as in.ubx
   command: mrtk convert -r ubx -halfc -o out.obs -n out.nav in.ubx
   note: half-cycle resolution lane: UBX RXM-RAWX halfv/halfc flags drive upstream update_halfc/resolve_halfc; 237 obs epochs uncompressed total/body 192486/190785 bytes and 22 nav records total/body 12681/12276 bytes. Versus the non-halfc baseline, 11 satellite phase lines shift by 0.5 cycles (e.g. G26 L1 132283387.957 -> 132283387.457).
+
+upstream_rinex_nav_iono_convert.nav.gz sha256=fc8b26883e8ceb12add573153720d9a8139faa076b42eead6f56a9f2d6f7c232
+  input: synthetic RINEX3 nav derived in-test from crates/mrtk-cli/tests/data/vrs/sept_2019239.nav with GPSA/GPSB IONOSPHERIC CORR, GPUT TIME SYSTEM CORR and LEAP SECONDS (18/18/377/5) lines inserted before END OF HEADER
+  command: mrtk convert -oi -ot -ol -o out.obs -n out.nav input.nav
+  note: iono/time/leap header lane: 967 ephemeris records roundtrip byte-equal and upstream emits the four header lines (GPSA/GPSB IONOSPHERIC CORR, GPUT TIME SYSTEM CORR, LEAP SECONDS full form) before END OF HEADER; uncompressed nav total 590599 bytes.
