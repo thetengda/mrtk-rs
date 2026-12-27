@@ -1475,28 +1475,90 @@ fn combine_forward_backward(forward: &[Sol], backward: &[Sol], mode: i32) -> Vec
     out
 }
 
-pub(crate) fn rtk_spp_obs(rows: &[&mrtk_io::rinex_obs::Obs]) -> Vec<SppObs> {
+pub(crate) fn rtk_spp_obs(
+    rows: &[&mrtk_io::rinex_obs::Obs],
+    nav: &mrtk_nav::eph::Nav,
+    use_iflc: bool,
+    correction: i32,
+) -> Vec<SppObs> {
     rows.iter()
         .filter_map(|o| {
-            satno2sysprn(o.sat).map(|(sys, _)| SppObs {
-                time: o.time,
-                sat: o.sat,
-                sys,
-                p: o.p[0],
-                code: unpack_obscode(o.code[0]),
-                code2: unpack_obscode(o.code[1]),
-                // Physical secondary pseudorange. Measurement use remains solver-mode
-                // gated; satposs may use it only for geometry, like upstream satposs.
-                p2: o.p[1],
-                snr: o.snr[0],
-                snr2: o.snr[1],
-                freq2_idx: 1,
-                l: o.l[0],
-                d: o.d[0],
-                lli: o.lli[0],
+            satno2sysprn(o.sat).map(|(sys, _)| {
+                let second = post_spp_second_slot(o, sys, use_iflc, correction, nav);
+                SppObs {
+                    time: o.time,
+                    sat: o.sat,
+                    sys,
+                    p: o.p[0],
+                    code: unpack_obscode(o.code[0]),
+                    code2: unpack_obscode(o.code[second]),
+                    // Physical secondary pseudorange. Measurement use remains solver-mode
+                    // gated; satposs may use it only for geometry, like upstream satposs.
+                    p2: o.p[second],
+                    snr: o.snr[0],
+                    snr2: o.snr[second],
+                    freq2_idx: second,
+                    l: o.l[0],
+                    d: o.d[0],
+                    lli: o.lli[0],
+                }
             })
         })
         .collect()
+}
+
+/// Effective options of the mandatory SPP seed inside upstream rtkpos.
+/// fidelity: pntpos overrides ionosphere/troposphere for every non-single
+/// mode: dual-frequency precise seeds use IFLC, conventional relative seeds
+/// use broadcast ionosphere, and both use Saastamoinen troposphere. The
+/// PPP-RTK/VRS rover seed additionally receives upstream's private enhanced
+/// seed copy; moving-base pntpos does not.
+fn rtk_seed_spp_options(pop: &PrcOpt, private_rover_seed: bool) -> SppOptions {
+    let use_iflc = pop.nf > 1 && pop.mode > 5; // PMODE_FIXED
+    let mut opt = SppOptions {
+        elmin: pop.elmin,
+        iono_brdc: !use_iflc,
+        trop_saas: true,
+        use_iflc,
+        iono_off_error: false,
+        trop_off_error: false,
+        err: pop.err,
+        ign_chierr: pop.ign_chierr != 0,
+        tdcp: pop.tdcp == 1,
+        tdcpjump: pop.tdcpjump,
+        thresdop: pop.thresdop,
+        rejethres: pop.rejethres,
+        rejeminsat: pop.rejeminsat.max(0) as usize,
+        raim_fde: pop.posopt[4] != 0,
+        maxgdop: pop.maxgdop,
+        robust: pop.robust,
+        robustk: pop.robustk,
+        snrmask: mrtk_core::misc::SnrMask {
+            ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
+            mask: pop.snrmask.mask,
+        },
+        ..SppOptions::default()
+    };
+    if private_rover_seed && (pop.mode == 9 || pop.mode == 12) {
+        if opt.rejethres == 0.0 {
+            opt.rejethres = 20.0;
+        }
+        if opt.rejeminsat == 0 {
+            opt.rejeminsat = 7;
+        }
+        if pop.enhanced_spp_seed >= 1 {
+            opt.err[5] = 50.0;
+            opt.err[6] = 0.5;
+            opt.tdcp = true;
+            opt.tdcpjump = 5.0;
+            opt.thresdop = 1.0;
+            if pop.enhanced_spp_seed == 2 {
+                opt.robust = 1;
+                opt.robustk = [1.5, 4.0];
+            }
+        }
+    }
+    opt
 }
 
 #[allow(clippy::too_many_arguments)] // fidelity-shaped rover/base processing driver
@@ -1582,16 +1644,13 @@ fn procpos_rtk(
     };
     let mut rtk = Rtk::new(base_pos, ropt);
     rtk.pcv_rover = rcv_pcv.cloned();
-    let opt = SppOptions {
-        use_iflc: false,
-        ign_chierr: pop.ign_chierr != 0,
-        snrmask: mrtk_core::misc::SnrMask {
-            ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
-            mask: pop.snrmask.mask,
-        },
-        ..SppOptions::default()
-    };
+    let opt = rtk_seed_spp_options(pop, true);
+    let base_opt = rtk_seed_spp_options(pop, false);
     let mut out = Vec::new();
+    let mut seed_x = [0.0f64; mrtk_spp::spp::NX];
+    let mut seed_tdcp = mrtk_spp::spp::SppTdcpState::default();
+    let mut seed_time = Gtime::default();
+    let mut seed_rr = [0.0f64; 3];
     /* fidelity: upstream inputobs synchronizes the two receiver streams by
      * observation time, not by index. Forward intpref uses the first base epoch
      * not earlier than rover-DTTOL. Backward passes select the preceding base
@@ -1627,23 +1686,53 @@ fn procpos_rtk(
         pairs.reverse();
     }
     for (robs, bobs) in pairs {
-        let spobs = rtk_spp_obs(robs);
-        let Some(spp) = mrtk_spp::pntpos(&spobs, nav, &opt, &nav.ion_gps) else {
+        let spobs = rtk_spp_obs(robs, nav, opt.use_iflc, pop.correction);
+        // fidelity: rtkpos passes the persistent rtk->sol/ssat state into every
+        // mandatory pntpos seed. The next epoch therefore warm-starts from the
+        // previous final relative/single solution, not from a fresh zero state.
+        seed_x[..3].copy_from_slice(&seed_rr);
+        seed_x[3..].fill(0.0);
+        let seed_prev = mrtk_spp::spp::SppPrevSolution {
+            time: seed_time,
+            rr: seed_rr,
+            valid: seed_time.sec != 0 && seed_rr.iter().map(|v| v * v).sum::<f64>().sqrt() > 0.0,
+        };
+        let solved = if opt.tdcp {
+            mrtk_spp::spp::pntpos_with_init_tdcp(
+                &spobs,
+                nav,
+                &opt,
+                &nav.ion_gps,
+                &mut seed_x,
+                &mut seed_tdcp,
+                &seed_prev,
+            )
+        } else {
+            mrtk_spp::spp::pntpos_with_init(&spobs, nav, &opt, &nav.ion_gps, &mut seed_x)
+        };
+        let Some(spp) = solved else {
             continue;
         };
+        if spp.rejected && !rtk.opt.dynamics {
+            // upstream rtkpos aborts non-dynamics epochs when the mandatory seed
+            // fails; the rejected solution nevertheless remains the next warm start.
+            seed_time = spp.time;
+            seed_rr = spp.rr;
+            continue;
+        }
         let mut moveb_age = None;
         if pop.mode == 4 {
             // fidelity: PMODE_MOVEB — rtkpos estimates the base station by an
             // independent pntpos each epoch, rejects |age| > 0.05 s, and uses the
             // Doppler-estimated base velocity to time-synchronize rb to the rover.
-            let bspobs = rtk_spp_obs(bobs);
+            let bspobs = rtk_spp_obs(bobs, nav, base_opt.use_iflc, pop.correction);
             let mut bx = [0.0; mrtk_spp::spp::NX];
             let mut bstate = mrtk_spp::spp::SppTdcpState::default();
             let bprev = mrtk_spp::spp::SppPrevSolution::default();
             let Some(bsol) = mrtk_spp::spp::pntpos_with_init_tdcp(
                 &bspobs,
                 nav,
-                &opt,
+                &base_opt,
                 &nav.ion_gps,
                 &mut bx,
                 &mut bstate,
@@ -1711,6 +1800,8 @@ fn procpos_rtk(
                 ratio: rtk.ratio as f32 as f64,
                 refid: 0,
             });
+            seed_time = spp.time;
+            seed_rr = [sol_rr[0], sol_rr[1], sol_rr[2]];
         } else {
             // fidelity: relative-mode failures still make rtkpos return a processed
             // epoch with SOLQ_NONE after outsingle suppression. outsols writes no row,
@@ -1729,6 +1820,8 @@ fn procpos_rtk(
                 ratio: 0.0,
                 refid: 0,
             });
+            seed_time = spp.time;
+            seed_rr = [spp.rr[0], spp.rr[1], spp.rr[2]];
         }
     }
     out
@@ -3939,8 +4032,10 @@ mod tests_reppath {
 
 #[cfg(test)]
 mod rtk_spp_obs_adapter_tests {
-    use super::rtk_spp_obs;
+    use super::{rtk_seed_spp_options, rtk_spp_obs};
     use mrtk_io::rinex_obs::Obs;
+    use mrtk_nav::Nav;
+    use mrtk_opt::types::PrcOpt;
 
     #[test]
     fn primary_missing_secondary_present_row_is_retained_for_geometry() {
@@ -3949,9 +4044,38 @@ mod rtk_spp_obs_adapter_tests {
         o.p[0] = 0.0;
         o.p[1] = 22_000_000.0;
         let rows = [&o];
-        let out = rtk_spp_obs(&rows);
+        let nav = Nav::default();
+        let out = rtk_spp_obs(&rows, &nav, false, 0);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].p, 0.0);
         assert_eq!(out[0].p2, 22_000_000.0);
+    }
+
+    #[test]
+    fn vrs_seed_uses_upstream_iflc_and_clas_galileo_third_slot() {
+        let mut o = Obs::default();
+        o.sat = 66; // E07 in upstream satellite numbering
+        o.p[0] = 24_000_000.0;
+        o.p[1] = 24_001_000.0;
+        o.p[2] = 24_002_000.0;
+        let rows = [&o];
+        let nav = Nav::default();
+        let out = rtk_spp_obs(&rows, &nav, true, 6);
+        assert_eq!(out[0].freq2_idx, 2);
+        assert_eq!(out[0].p2, 24_002_000.0);
+
+        let mut pop = PrcOpt::default();
+        pop.mode = 12;
+        pop.nf = 2;
+        pop.ionoopt = 9;
+        pop.tropopt = 0;
+        let opt = rtk_seed_spp_options(&pop, true);
+        assert!(opt.use_iflc, "non-single precise seed forces IFLC");
+        assert!(!opt.iono_brdc);
+        assert!(opt.trop_saas);
+        assert_eq!(opt.rejethres, 20.0);
+        assert_eq!(opt.err[5], 50.0);
+        assert_eq!(opt.err[6], 0.5);
+        assert!(opt.tdcp);
     }
 }

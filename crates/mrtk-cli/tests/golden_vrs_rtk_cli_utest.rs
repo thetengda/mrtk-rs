@@ -100,8 +100,8 @@ fn vrs_rtk_post_matches_upstream_mode12_oracle() {
             unexpected.push((uf[1].to_string(), dist));
         }
     }
-    assert!(
-        exact >= 114,
+    assert_eq!(
+        exact, 120,
         "byte-exact GGA epochs regressed: {exact}/120; unexpected={unexpected:?}"
     );
     assert!(
@@ -127,8 +127,9 @@ fn vrs_rtk_post_matches_upstream_mode12_oracle() {
     // VRS-RTK, to pppoutstat. The oracle therefore uses PPP state semantics:
     // fixed/float x or xa in the first $POS triplet, covariance-like STD fields
     // in the second, zero fixed half of $VELACC, and the PPP clock indexing
-    // quirk. Remaining mismatches are the documented first-transient numeric
-    // residual, not record-shape differences.
+    // quirk. After the upstream seed-option closure, remaining mismatches are
+    // only two position last-digit rows and five velocity/acceleration
+    // last-digit rows in the opening transient, not record-shape differences.
     let oracle_stat = std::fs::read_to_string(data.join("upstream_oracle.stat")).unwrap();
     let oracle_lines: Vec<&str> = oracle_stat.lines().collect();
     let rust_lines: Vec<&str> = stat.lines().collect();
@@ -159,21 +160,21 @@ fn vrs_rtk_post_matches_upstream_mode12_oracle() {
             other => panic!("unexpected stat record {other}"),
         }
     }
-    assert!(
-        exact_sat >= 4601,
+    assert_eq!(
+        exact_sat, 4680,
         "$SAT byte equality regressed: {exact_sat}/4680"
     );
     assert!(
-        exact_pos >= 115,
+        exact_pos >= 118,
         "$POS byte equality regressed: {exact_pos}/120"
     );
     assert!(
-        exact_velacc >= 113,
+        exact_velacc >= 115,
         "$VELACC byte equality regressed: {exact_velacc}/120"
     );
     assert_eq!(exact_clk, 120, "$CLK structural parity regressed");
     assert!(
-        exact_total >= 4949,
+        exact_total >= 5033,
         "total stat byte equality regressed: {exact_total}/5040"
     );
 }
