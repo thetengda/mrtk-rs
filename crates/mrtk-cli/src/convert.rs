@@ -4,10 +4,11 @@
 //! upstream conversion matrix.
 //!
 //! Current documented boundary: rtcm2/rtcm3, RINEX, and receiver-native raw
-//! inputs, one input file, combined 3.04 obs/nav output, and the small option
-//! subset used by the upstream qgc/x20 checkers plus RINEX header overrides.
+//! inputs, combined 3.04 obs/nav output, wildcard-expanded multi-file raw/RTCM
+//! handover, and the small option subset used by the upstream qgc/x20 checkers
+//! plus RINEX header overrides.
 //! RINEX 2 output, separate system nav files, half-cycle resolution, signal
-//! masks, multiple-input handover, station-list transitions/events,
+//! masks, multi-input RINEX handover, station-list transitions/events,
 //! time-tag/file-time inference and the rest of convbin's option matrix are
 //! not implemented here.
 
@@ -101,6 +102,7 @@ struct Scan {
     nav: Vec<NavRecord>,
     station: StationInfo,
     types: ObsTypeMap,
+    file_mask: Vec<bool>,
 }
 
 fn parse_time(date: &str, time: &str) -> Option<Gtime> {
@@ -339,13 +341,11 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
             other => {
-                if input.is_empty() {
-                    input = other.to_string();
-                } else {
-                    return Err(format!(
-                        "multiple input files are not implemented: '{other}'"
-                    ));
-                }
+                // fidelity: convbin assigns every positional argument to the
+                // same input string, so a later positional argument silently
+                // replaces an earlier one. Multiple physical inputs are an
+                // upstream wildcard expansion, not multiple CLI positionals.
+                input = other.to_string();
             }
         }
         i += 1;
@@ -378,6 +378,63 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         snr,
         header,
     })
+}
+
+fn wildcard_match(name: &str, pattern: &str) -> bool {
+    let name = name.to_lowercase();
+    let pattern = pattern.to_lowercase();
+    let parts: Vec<&str> = pattern.split('*').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        return true;
+    }
+    let mut rest = name.as_str();
+    for (index, part) in parts.iter().enumerate() {
+        if index == 0 && !pattern.starts_with('*') {
+            if !rest.starts_with(part) {
+                return false;
+            }
+            rest = &rest[part.len()..];
+            continue;
+        }
+        let Some(pos) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[pos + part.len()..];
+    }
+    if !pattern.ends_with('*') {
+        if let Some(last) = parts.last() {
+            return name.ends_with(last);
+        }
+    }
+    true
+}
+
+fn expand_input_files(input: &str) -> Vec<String> {
+    if !input.contains('*') {
+        return vec![input.to_string()];
+    }
+    let split = input.rfind(['/', '\\']).map(|pos| pos + 1).unwrap_or(0);
+    let (prefix, pattern) = input.split_at(split);
+    let dir = if prefix.is_empty() {
+        "."
+    } else {
+        prefix.trim_end_matches(['/', '\\'])
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || !wildcard_match(&name, pattern) {
+                return None;
+            }
+            Some(format!("{prefix}{name}"))
+        })
+        .collect();
+    paths.sort();
+    paths
 }
 
 fn valid_norm3(v: [f64; 3]) -> bool {
@@ -692,7 +749,7 @@ fn update_sbas_ephemeris(raw: &mut mrtk_rcv::sbf::Raw) -> Option<Seph> {
 }
 
 fn scan_rtcm_file(
-    data: &[u8],
+    datas: &[Vec<u8>],
     trtcm: Option<Gtime>,
     opt: &Options,
     input: fn(&mut mrtk_rtcm::rtcm::Rtcm, &mut std::io::Cursor<&[u8]>) -> i32,
@@ -702,30 +759,28 @@ fn scan_rtcm_file(
     if let Some(time) = trtcm {
         rtcm.time = time;
     }
-    // fidelity: conversion is a two-pass scan. The first pass is only for
-    // observability/state discovery; its lock and loss histories intentionally
-    // carry into the output pass.
+    // fidelity: conversion is a two-pass scan over every wildcard-expanded
+    // input file with one persistent decoder. A post-te event terminates only
+    // the current file's input loop, as in upstream convrnx_s.
     let mut type_scan = TypeScan::new();
-    let mut cursor = std::io::Cursor::new(data);
-    loop {
-        let ret = input(&mut rtcm, &mut cursor);
-        if ret < -1 {
-            break;
-        }
-        if ret >= 1 {
-            // fidelity: the conversion input loop screens the stream event
-            // time before dispatch and terminates the whole input at the
-            // first post-te event. Decoding side effects before `continue`
-            // are intentional upstream state carryover.
+    let mut file_mask = vec![false; datas.len()];
+    for (file_index, data) in datas.iter().enumerate() {
+        let mut cursor = std::io::Cursor::new(data.as_slice());
+        loop {
+            let ret = input(&mut rtcm, &mut cursor);
+            if ret < -1 {
+                break;
+            }
             if ts.is_some_and(|start| rtcm.time.timediff(&start) < -ttol) {
                 continue;
             }
             if te.is_some_and(|end| rtcm.time.timediff(&end) > -ttol) {
                 break;
             }
-        }
-        if ret == 1 && rtcm.obs.n > 0 {
-            update_type_scan(&mut type_scan, &rtcm.obs, navsys);
+            file_mask[file_index] = true;
+            if ret == 1 && rtcm.obs.n > 0 {
+                update_type_scan(&mut type_scan, &rtcm.obs, navsys);
+            }
         }
     }
     let types = finish_type_scan(type_scan);
@@ -735,56 +790,59 @@ fn scan_rtcm_file(
     let mut epochs = Vec::new();
     let mut nav = Vec::new();
     let mut auto_pos = None;
-    let mut cursor = std::io::Cursor::new(data);
-    loop {
-        let ret = input(&mut rtcm, &mut cursor);
-        if ret < -1 {
-            break;
+    for (file_index, data) in datas.iter().enumerate() {
+        if !file_mask[file_index] {
+            continue;
         }
-        if ret >= 1 {
+        let mut cursor = std::io::Cursor::new(data.as_slice());
+        loop {
+            let ret = input(&mut rtcm, &mut cursor);
+            if ret < -1 {
+                break;
+            }
             if ts.is_some_and(|start| rtcm.time.timediff(&start) < -ttol) {
                 continue;
             }
             if te.is_some_and(|end| rtcm.time.timediff(&end) > -ttol) {
                 break;
             }
-        }
-        match ret {
-            1 => {
-                epochs.push(rtcm.obs.clone());
-                if auto_pos.is_none() && !valid_norm3(station.approx_pos) {
-                    let nav_store = nav_from_ephemeris_store(
-                        &rtcm.nav_eph,
-                        &rtcm.nav_geph,
-                        &[],
-                        [0.0; 8],
-                        [0.0; 4],
-                        [0.0; 8],
-                        [0.0; 8],
-                        [0.0; 8],
-                    );
-                    auto_pos = auto_approx_position(&rtcm.obs, &nav_store, opt);
-                }
-            }
-            2 => {
-                let sat = rtcm.ephsat;
-                let record = if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
-                    rtcm.nav_geph
-                        .get((prn - 1) as usize)
-                        .map(|geph| NavRecord::Geph(*geph))
-                } else if sat > 0 {
-                    let idx = (sat - 1) as usize + 231 * rtcm.ephset.max(0) as usize;
-                    rtcm.nav_eph.get(idx).map(|eph| NavRecord::Eph(*eph))
-                } else {
-                    None
-                };
-                if let Some(record) = record {
-                    if convnav_screen_at(rtcm.time, sat, ts, te) {
-                        nav.push(record);
+            match ret {
+                1 => {
+                    epochs.push(rtcm.obs.clone());
+                    if auto_pos.is_none() && !valid_norm3(station.approx_pos) {
+                        let nav_store = nav_from_ephemeris_store(
+                            &rtcm.nav_eph,
+                            &rtcm.nav_geph,
+                            &[],
+                            [0.0; 8],
+                            [0.0; 4],
+                            [0.0; 8],
+                            [0.0; 8],
+                            [0.0; 8],
+                        );
+                        auto_pos = auto_approx_position(&rtcm.obs, &nav_store, opt);
                     }
                 }
+                2 => {
+                    let sat = rtcm.ephsat;
+                    let record = if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
+                        rtcm.nav_geph
+                            .get((prn - 1) as usize)
+                            .map(|geph| NavRecord::Geph(*geph))
+                    } else if sat > 0 {
+                        let idx = (sat - 1) as usize + 231 * rtcm.ephset.max(0) as usize;
+                        rtcm.nav_eph.get(idx).map(|eph| NavRecord::Eph(*eph))
+                    } else {
+                        None
+                    };
+                    if let Some(record) = record {
+                        if convnav_screen_at(rtcm.time, sat, ts, te) {
+                            nav.push(record);
+                        }
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
     if let Some(pos) = auto_pos {
@@ -795,6 +853,7 @@ fn scan_rtcm_file(
         nav,
         station,
         types,
+        file_mask,
     }
 }
 
@@ -1031,6 +1090,7 @@ fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
                 "", "", "", "", "", "", 0, [0.0; 3], 0, [0.0; 3], 0.0, &[0; 27], [0.0; 4],
             ),
             types: BTreeMap::new(),
+            file_mask: vec![true],
         };
     }
     let epochs = rinex_input_epochs(data);
@@ -1047,22 +1107,23 @@ fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
             "", "", "", "", "", "", 0, [0.0; 3], 0, [0.0; 3], 0.0, &[0; 27], [0.0; 4],
         ),
         types: finish_type_scan(type_scan),
+        file_mask: vec![true],
     }
 }
 
-fn scan_rtcm2(data: &[u8], trtcm: Option<Gtime>, opt: &Options) -> Scan {
-    scan_rtcm_file(data, trtcm, opt, |rtcm, cursor| {
+fn scan_rtcm2(datas: &[Vec<u8>], trtcm: Option<Gtime>, opt: &Options) -> Scan {
+    scan_rtcm_file(datas, trtcm, opt, |rtcm, cursor| {
         mrtk_rtcm::rtcm2::input_rtcm2f(rtcm, cursor)
     })
 }
 
-fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, opt: &Options) -> Scan {
-    scan_rtcm_file(data, trtcm, opt, |rtcm, cursor| {
+fn scan_rtcm3(datas: &[Vec<u8>], trtcm: Option<Gtime>, opt: &Options) -> Scan {
+    scan_rtcm_file(datas, trtcm, opt, |rtcm, cursor| {
         mrtk_rtcm::rtcm::input_rtcm3f(rtcm, cursor)
     })
 }
 
-fn scan_raw(data: &[u8], format: Format, opt: &Options) -> Scan {
+fn scan_raw(datas: &[Vec<u8>], format: Format, opt: &Options) -> Scan {
     let (ts, te, ttol, navsys) = (opt.ts, opt.te, opt.ttol, opt.navsys);
     let fmt = match format {
         Format::Oem4 => mrtk_rcv::STRFMT_OEM4,
@@ -1081,22 +1142,24 @@ fn scan_raw(data: &[u8], format: Format, opt: &Options) -> Scan {
     };
     let mut raw = mrtk_rcv::sbf::Raw::default();
     let mut type_scan = TypeScan::new();
-    let mut cursor = std::io::Cursor::new(data);
-    loop {
-        let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
-        if ret < -1 {
-            break;
-        }
-        if ret >= 1 {
+    let mut file_mask = vec![false; datas.len()];
+    for (file_index, data) in datas.iter().enumerate() {
+        let mut cursor = std::io::Cursor::new(data.as_slice());
+        loop {
+            let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
+            if ret < -1 {
+                break;
+            }
             if ts.is_some_and(|start| raw.time.timediff(&start) < -ttol) {
                 continue;
             }
             if te.is_some_and(|end| raw.time.timediff(&end) > -ttol) {
                 break;
             }
-        }
-        if ret == 1 && raw.obs.n > 0 {
-            update_type_scan(&mut type_scan, &raw.obs, navsys);
+            file_mask[file_index] = true;
+            if ret == 1 && raw.obs.n > 0 {
+                update_type_scan(&mut type_scan, &raw.obs, navsys);
+            }
         }
     }
     let types = finish_type_scan(type_scan);
@@ -1111,65 +1174,68 @@ fn scan_raw(data: &[u8], format: Format, opt: &Options) -> Scan {
     let mut epochs = Vec::new();
     let mut nav = Vec::new();
     let mut auto_pos = None;
-    let mut cursor = std::io::Cursor::new(data);
-    loop {
-        let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
-        if ret < -1 {
-            break;
+    for (file_index, data) in datas.iter().enumerate() {
+        if !file_mask[file_index] {
+            continue;
         }
-        if ret >= 1 {
+        let mut cursor = std::io::Cursor::new(data.as_slice());
+        loop {
+            let ret = mrtk_rcv::input_rawf(&mut raw, fmt, &mut cursor);
+            if ret < -1 {
+                break;
+            }
             if ts.is_some_and(|start| raw.time.timediff(&start) < -ttol) {
                 continue;
             }
             if te.is_some_and(|end| raw.time.timediff(&end) > -ttol) {
                 break;
             }
-        }
-        match ret {
-            1 => {
-                epochs.push(raw.obs.clone());
-                if auto_pos.is_none() && !valid_norm3(station.approx_pos) {
-                    let nav_store = nav_from_ephemeris_store(
-                        &raw.nav_eph,
-                        &raw.nav_geph,
-                        &raw.nav_seph,
-                        raw.ion_gps,
-                        raw.ion_gal,
-                        raw.ion_qzs,
-                        raw.ion_cmp,
-                        raw.ion_irn,
-                    );
-                    auto_pos = auto_approx_position(&raw.obs, &nav_store, opt);
-                }
-            }
-            2 => {
-                let sat = raw.ephsat;
-                let record = if let Some((mrtk_io::NavSys::Sbs, prn)) = satno2sysprn(sat) {
-                    raw.nav_seph
-                        .get((prn - 120) as usize)
-                        .map(|seph| NavRecord::Seph(*seph))
-                } else if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
-                    raw.nav_geph
-                        .get((prn - 1) as usize)
-                        .map(|geph| NavRecord::Geph(*geph))
-                } else if sat > 0 {
-                    let idx = (sat - 1) as usize + 231 * raw.ephset.max(0) as usize;
-                    raw.nav_eph.get(idx).map(|eph| NavRecord::Eph(*eph))
-                } else {
-                    None
-                };
-                if let Some(record) = record {
-                    if convnav_screen_at(raw.time, sat, ts, te) {
-                        nav.push(record);
+            match ret {
+                1 => {
+                    epochs.push(raw.obs.clone());
+                    if auto_pos.is_none() && !valid_norm3(station.approx_pos) {
+                        let nav_store = nav_from_ephemeris_store(
+                            &raw.nav_eph,
+                            &raw.nav_geph,
+                            &raw.nav_seph,
+                            raw.ion_gps,
+                            raw.ion_gal,
+                            raw.ion_qzs,
+                            raw.ion_cmp,
+                            raw.ion_irn,
+                        );
+                        auto_pos = auto_approx_position(&raw.obs, &nav_store, opt);
                     }
                 }
-            }
-            3 => {
-                if let Some(seph) = update_sbas_ephemeris(&mut raw) {
-                    nav.push(NavRecord::Seph(seph));
+                2 => {
+                    let sat = raw.ephsat;
+                    let record = if let Some((mrtk_io::NavSys::Sbs, prn)) = satno2sysprn(sat) {
+                        raw.nav_seph
+                            .get((prn - 120) as usize)
+                            .map(|seph| NavRecord::Seph(*seph))
+                    } else if let Some((mrtk_io::NavSys::Glo, prn)) = satno2sysprn(sat) {
+                        raw.nav_geph
+                            .get((prn - 1) as usize)
+                            .map(|geph| NavRecord::Geph(*geph))
+                    } else if sat > 0 {
+                        let idx = (sat - 1) as usize + 231 * raw.ephset.max(0) as usize;
+                        raw.nav_eph.get(idx).map(|eph| NavRecord::Eph(*eph))
+                    } else {
+                        None
+                    };
+                    if let Some(record) = record {
+                        if convnav_screen_at(raw.time, sat, ts, te) {
+                            nav.push(record);
+                        }
+                    }
                 }
+                3 => {
+                    if let Some(seph) = update_sbas_ephemeris(&mut raw) {
+                        nav.push(NavRecord::Seph(seph));
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
     if let Some(pos) = auto_pos {
@@ -1180,6 +1246,7 @@ fn scan_raw(data: &[u8], format: Format, opt: &Options) -> Scan {
         nav,
         station,
         types,
+        file_mask,
     }
 }
 
@@ -1189,10 +1256,19 @@ fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options) -> Vec<Obs> {
     // fidelity: convobs save_slips/rest_slips. Slip bits are remembered before
     // time/interval filtering and re-applied to the next epoch whose carrier is valid.
     let mut slips = [[false; SLOTS]; 256];
+    let mut tend: Option<Gtime> = None;
     for mut epoch in epochs_in {
         if epoch.n == 0 {
             continue;
         }
+        let time = epoch.data[0].time;
+        // fidelity: convobs suppresses multiple-file handover duplicates with
+        // the raw user ttol before saving slip state; default ttol=0 does not
+        // suppress an exactly equal timestamp.
+        if tend.is_some_and(|end| time.timediff(&end) < opt.ttol) {
+            continue;
+        }
+        tend = Some(time);
         for row in &epoch.data[..epoch.n] {
             if row.sat <= 0 {
                 continue;
@@ -1203,7 +1279,6 @@ fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options) -> Vec<Obs> {
                 }
             }
         }
-        let time = epoch.data[0].time;
         if let Some(ts) = opt.ts {
             if time.timediff(&ts) < -ttol {
                 continue;
@@ -1363,13 +1438,19 @@ fn format_name(format: Format) -> &'static str {
     }
 }
 
-fn write_file_comments(file: &mut impl Write, format: Format, input: &str) -> std::io::Result<()> {
+fn write_file_comments(
+    file: &mut impl Write,
+    format: Format,
+    inputs: &[String],
+) -> std::io::Result<()> {
     writeln!(
         file,
         "{}",
         comment_line(&format!("format: {}", format_name(format)))
     )?;
-    writeln!(file, "{}", comment_line(&format!("log: {input}")))?;
+    for input in inputs {
+        writeln!(file, "{}", comment_line(&format!("log: {input}")))?;
+    }
     Ok(())
 }
 
@@ -1493,6 +1574,7 @@ fn write_obs(
     opt: &Options,
     station: &StationInfo,
     types: &ObsTypeMap,
+    input_logs: &[String],
 ) -> std::io::Result<usize> {
     let mut file = std::fs::File::create(path)?;
     writeln!(
@@ -1504,7 +1586,7 @@ fn write_obs(
         )
     )?;
     writeln!(file, "{}", program_line())?;
-    write_file_comments(&mut file, opt.format.unwrap(), &opt.input)?;
+    write_file_comments(&mut file, opt.format.unwrap(), input_logs)?;
     for comment in &opt.header.comments {
         writeln!(file, "{}", comment_line(comment))?;
     }
@@ -1931,7 +2013,12 @@ fn write_seph_record(file: &mut impl Write, seph: &Seph, id: &str) -> std::io::R
     Ok(())
 }
 
-fn write_nav(path: &Path, records_in: &[NavRecord], opt: &Options) -> std::io::Result<usize> {
+fn write_nav(
+    path: &Path,
+    records_in: &[NavRecord],
+    opt: &Options,
+    input_logs: &[String],
+) -> std::io::Result<usize> {
     let mut file = std::fs::File::create(path)?;
     writeln!(
         file,
@@ -1942,7 +2029,7 @@ fn write_nav(path: &Path, records_in: &[NavRecord], opt: &Options) -> std::io::R
         )
     )?;
     writeln!(file, "{}", program_line())?;
-    write_file_comments(&mut file, opt.format.unwrap(), &opt.input)?;
+    write_file_comments(&mut file, opt.format.unwrap(), input_logs)?;
     for comment in &opt.header.comments {
         writeln!(file, "{}", comment_line(comment))?;
     }
@@ -2004,29 +2091,54 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let data = match std::fs::read(&opt.input) {
-        Ok(data) => data,
-        Err(_) => {
-            eprintln!("Error: cannot open '{}'", opt.input);
-            return 1;
+    let input_files = expand_input_files(&opt.input);
+    if input_files.is_empty() {
+        eprintln!("Error: cannot open '{}'", opt.input);
+        return 1;
+    }
+    let mut datas = Vec::new();
+    for input_file in &input_files {
+        match std::fs::read(input_file) {
+            Ok(data) => datas.push(data),
+            Err(_) => {
+                eprintln!("Error: cannot open '{input_file}'");
+                return 1;
+            }
         }
-    };
+    }
+    if input_files.len() > 1 && opt.format == Some(Format::Rinex) {
+        eprintln!("Error: multi-input RINEX conversion is not implemented");
+        return 1;
+    }
     let scan = match opt.format.unwrap() {
-        Format::Rtcm2 => scan_rtcm2(&data, opt.trtcm, &opt),
-        Format::Rtcm3 => scan_rtcm3(&data, opt.trtcm, &opt),
-        Format::Rinex => scan_rinex(&data, &opt),
-        format => scan_raw(&data, format, &opt),
+        Format::Rtcm2 => scan_rtcm2(&datas, opt.trtcm, &opt),
+        Format::Rtcm3 => scan_rtcm3(&datas, opt.trtcm, &opt),
+        Format::Rinex => scan_rinex(&datas[0], &opt),
+        format => scan_raw(&datas, format, &opt),
     };
+    let input_logs: Vec<String> = input_files
+        .iter()
+        .zip(&scan.file_mask)
+        .filter(|(_, mask)| **mask)
+        .map(|(file, _)| file.clone())
+        .collect();
     let nav_records = scan.nav.clone();
     let epochs = filtered_epochs(scan.epochs, &opt);
-    let nav_count = match write_nav(&opt.nav_path, &nav_records, &opt) {
+    let nav_count = match write_nav(&opt.nav_path, &nav_records, &opt, &input_logs) {
         Ok(n) => n,
         Err(_) => {
             eprintln!("Error: cannot open '{}'", opt.nav_path.display());
             return 1;
         }
     };
-    let obs_count = match write_obs(&opt.obs_path, &epochs, &opt, &scan.station, &scan.types) {
+    let obs_count = match write_obs(
+        &opt.obs_path,
+        &epochs,
+        &opt,
+        &scan.station,
+        &scan.types,
+        &input_logs,
+    ) {
         Ok(n) => n,
         Err(_) => {
             eprintln!("Error: cannot open '{}'", opt.obs_path.display());

@@ -396,6 +396,20 @@ fn rtcm3_frames(data: &[u8]) -> Vec<(u16, Vec<u8>)> {
     out
 }
 
+fn rtcm3_frame_offsets(data: &[u8]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i + 6 <= data.len() && data[i] == 0xD3 {
+        let end = i + ((((data[i + 1] & 3) as usize) << 8) | data[i + 2] as usize) + 6;
+        if end > data.len() {
+            break;
+        }
+        out.push((i, end));
+        i = end;
+    }
+    out
+}
+
 fn msm_tow_ms(frame: &[u8]) -> u32 {
     let bits = frame[3..10].iter().fold(0u64, |v, &b| (v << 8) | b as u64);
     ((bits >> 2) & 0x3FFF_FFFF) as u32
@@ -1156,6 +1170,100 @@ fn convert_ubx_input_applies_upstream_event_time_window() {
             "{oracle} body differs from upstream convert oracle"
         );
     }
+}
+
+#[test]
+fn convert_rtcm3_multi_input_handover_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_convert_rtcm3_handover_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/GMSD7_20121014.rtcm3");
+    let data = std::fs::read(input).unwrap();
+    let offsets = rtcm3_frame_offsets(&data);
+    let split = offsets[572].1;
+    let overlap_start = offsets[560].0;
+    std::fs::write(dir.join("input1.rtcm3"), &data[..split]).unwrap();
+    std::fs::write(dir.join("input2.rtcm3"), &data[overlap_start..]).unwrap();
+    let args = vec![
+        "-r".into(),
+        "rtcm3".into(),
+        "-tr".into(),
+        "2012/10/14".into(),
+        "00:00:00".into(),
+        "-tt".into(),
+        "0.5".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "input*.rtcm3".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (output, oracle) in [
+        ("out.obs", "upstream_rtcm3_handover_convert.obs.gz"),
+        ("out.nav", "upstream_rtcm3_handover_convert.nav.gz"),
+    ] {
+        let output = dir.join(output);
+        assert!(output.exists());
+        assert_eq!(
+            header_lines_without_date(&output),
+            oracle_header_lines_without_date(oracle),
+            "{oracle} header differs from upstream convert oracle"
+        );
+        assert_eq!(
+            body_bytes(&output),
+            oracle_body_bytes(oracle),
+            "{oracle} body differs from upstream convert oracle"
+        );
+    }
+}
+
+#[test]
+fn convert_positional_input_replacement_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_convert_positional_replacement_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data/GMSD7_20121014.rtcm3");
+    std::fs::write(dir.join("in.rtcm3"), std::fs::read(input).unwrap()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "rtcm3".into(),
+        "-tr".into(),
+        "2012/10/14".into(),
+        "00:00:00".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        "missing-first.rtcm3".into(),
+        "in.rtcm3".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        body_bytes(&dir.join("out.obs")),
+        oracle_body_bytes("upstream_qgc_rtcm3.obs.gz")
+    );
+    assert!(header_lines_without_date(&dir.join("out.obs"))
+        .iter()
+        .any(|line| line.starts_with("log: in.rtcm3")));
 }
 
 #[test]

@@ -135,3 +135,9 @@ upstream_ubx_window_convert.nav.gz sha256=725aea0599fc4e3781a4ff860f7a1740187b4c
   input: crates/mrtk-rcv/tests/data/ubx_20080526.ubx sha256=8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870 copied as input.ubx
   command: mrtk convert -r ubx -ts 2008/05/26 06:00:00 -te 2008/05/26 06:02:00 -o out.obs -n out.nav input.ubx
   note: locks upstream receiver-native event-time window behavior including convnav screening by stream event time rather than ephemeris reference times; 120 obs epochs uncompressed total/body 98301/96600 bytes and 11 nav records (9 GPS + S37/S29) total/body 6543/6138 bytes.
+
+upstream_rtcm3_handover_convert.obs.gz sha256=94c6ff6927816b71fef42b514b52316a8c7260ed90a2c4458802e9e7c2f98fd2
+upstream_rtcm3_handover_convert.nav.gz sha256=5a7a46fc9a8b10b604ca69bab10def38cc1e42b31d94005d2c6d318085715b47
+  input: crates/mrtk-rcv/tests/data/GMSD7_20121014.rtcm3 sha256=8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1 split at RTCM frame indexes 560/572 into overlapping input1.rtcm3/input2.rtcm3 (overlap 3066 bytes)
+  command: mrtk convert -r rtcm3 -tr 2012/10/14 00:00:00 -tt 0.5 -o out.obs -n out.nav 'input*.rtcm3'
+  note: locks upstream wildcard expansion, persistent cross-file decoder state, multi-log headers, and positive-ttol handover duplicate suppression; 257 obs epochs uncompressed total/body 355745/353801 bytes and 31 nav records total/body 14820/14334 bytes. Without convobs handover suppression the overlap would add duplicated epochs.
