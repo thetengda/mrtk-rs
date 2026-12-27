@@ -1,0 +1,398 @@
+//! upstream semantic lanes for the first `mrtk convert` application slice:
+//! qgc_tools embedded-RTCM equivalence and the synthetic UBX X20 RAWX signal
+//! mapping checker. These are intentionally application-level regressions.
+
+use flate2::read::GzDecoder;
+use std::io::Read;
+use std::path::Path;
+use std::process::Command;
+
+fn run_convert(args: &[String], dir: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("convert")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+fn body_lines(path: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(path).unwrap();
+    let pos = text.find("END OF HEADER").unwrap();
+    text[pos..].lines().skip(1).map(str::to_string).collect()
+}
+
+fn gz_bytes(name: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/convert")
+        .join(name);
+    let mut out = Vec::new();
+    GzDecoder::new(std::fs::File::open(path).unwrap())
+        .read_to_end(&mut out)
+        .unwrap();
+    out
+}
+
+fn body_bytes(path: &Path) -> Vec<u8> {
+    let data = std::fs::read(path).unwrap();
+    let pos = data
+        .windows(b"END OF HEADER".len())
+        .position(|w| w == b"END OF HEADER")
+        .unwrap();
+    data[data[pos..].iter().position(|&b| b == b'\n').unwrap() + pos + 1..].to_vec()
+}
+
+fn oracle_body_bytes(name: &str) -> Vec<u8> {
+    let data = gz_bytes(name);
+    let pos = data
+        .windows(b"END OF HEADER".len())
+        .position(|w| w == b"END OF HEADER")
+        .unwrap();
+    data[data[pos..].iter().position(|&b| b == b'\n').unwrap() + pos + 1..].to_vec()
+}
+
+fn checksum_ubx(message: &[u8]) -> (u8, u8) {
+    let mut a = 0u8;
+    let mut b = 0u8;
+    for &x in message {
+        a = a.wrapping_add(x);
+        b = b.wrapping_add(a);
+    }
+    (a, b)
+}
+
+fn push_rawx_meas(
+    payload: &mut Vec<u8>,
+    index: usize,
+    epoch: usize,
+    system: u8,
+    satellite: u8,
+    signal: u8,
+) {
+    let pr = 24_000_000.0 + 100.0 * index as f64 + epoch as f64;
+    payload.extend_from_slice(&pr.to_le_bytes());
+    payload.extend_from_slice(&(120_000_000.0 + epoch as f64).to_le_bytes());
+    payload.extend_from_slice(&(-1000.0f32).to_le_bytes());
+    payload.extend_from_slice(&[system, satellite, signal, 7]);
+    payload.extend_from_slice(&2000u16.to_le_bytes());
+    payload.extend_from_slice(&[45, 0, 0, 0, 7, 0]);
+}
+
+fn rawx_fixture() -> Vec<u8> {
+    let signals = [
+        (0, 1, 0),
+        (3, 20, 4),
+        (3, 20, 5),
+        (3, 20, 7),
+        (2, 10, 8),
+        (3, 21, 15),
+    ];
+    let mut frames = Vec::new();
+    for epoch in 0..3 {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&(259_000.0 + epoch as f64).to_le_bytes());
+        payload.extend_from_slice(&2440u16.to_le_bytes());
+        payload.extend_from_slice(&[18, signals.len() as u8, 1, 1, 0, 0]);
+        for (index, &(system, satellite, signal)) in signals.iter().enumerate() {
+            push_rawx_meas(&mut payload, index, epoch, system, satellite, signal);
+        }
+        let mut message = vec![0x02, 0x15];
+        message.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+        message.extend_from_slice(&payload);
+        let (a, b) = checksum_ubx(&message);
+        frames.extend_from_slice(&[0xB5, 0x62]);
+        frames.extend_from_slice(&message);
+        frames.extend_from_slice(&[a, b]);
+    }
+    frames
+}
+
+fn obs_types(
+    path: &Path,
+) -> (
+    std::collections::BTreeMap<char, Vec<String>>,
+    Vec<(String, Vec<String>)>,
+) {
+    let mut types: std::collections::BTreeMap<char, Vec<String>> = Default::default();
+    let mut system = ' ';
+    let mut header = true;
+    let mut rows = Vec::new();
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        if header {
+            if line.contains("SYS / # / OBS TYPES") {
+                if !line.starts_with(' ') {
+                    system = line.chars().next().unwrap();
+                    types.insert(system, Vec::new());
+                }
+                let vals: Vec<String> = line[7..60.min(line.len())]
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+                types.get_mut(&system).unwrap().extend(vals);
+            }
+            if line.contains("END OF HEADER") {
+                header = false;
+            }
+        } else if line.starts_with('>') {
+            rows.push((line.to_string(), Vec::new()));
+        } else if let Some((_, satellites)) = rows.last_mut() {
+            if line.len() >= 3 {
+                satellites.push(line.to_string());
+            }
+        }
+    }
+    (types, rows)
+}
+
+#[test]
+fn convert_ubx_x20_rawx_matches_upstream_signal_mapping_check() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_x20_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let raw = dir.join("synthetic.ubx");
+    let obs = dir.join("synthetic.obs");
+    std::fs::write(&raw, rawx_fixture()).unwrap();
+    let args = vec![
+        "-r".into(),
+        "ubx".into(),
+        "-v".into(),
+        "3.04".into(),
+        "-od".into(),
+        "-os".into(),
+        "-o".into(),
+        obs.to_string_lossy().into_owned(),
+        raw.to_string_lossy().into_owned(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        body_bytes(&obs),
+        oracle_body_bytes("upstream_ubx_x20.obs.gz"),
+        "X20 observation body differs from upstream convert oracle"
+    );
+    let (types, rows) = obs_types(&obs);
+    assert_eq!(rows.len(), 3, "epoch count");
+    assert!(types.get(&'C').unwrap().iter().any(|x| x == "C6I"));
+    assert!(types.get(&'C').unwrap().iter().any(|x| x == "C1P"));
+    assert!(types.get(&'C').unwrap().iter().any(|x| x == "C5P"));
+    assert!(types.get(&'E').unwrap().iter().any(|x| x == "C6B"));
+    for (epoch, (_, sats)) in rows.iter().enumerate() {
+        let expected = [
+            ("G01", "C1C", 24_000_000.0 + epoch as f64),
+            ("C20", "C6I", 24_000_100.0 + epoch as f64),
+            ("C20", "C1P", 24_000_200.0 + epoch as f64),
+            ("C20", "C5P", 24_000_300.0 + epoch as f64),
+            ("E10", "C6B", 24_000_400.0 + epoch as f64),
+        ];
+        for (sat, code, want) in expected {
+            let line = sats
+                .iter()
+                .find(|line| line.starts_with(sat))
+                .unwrap_or_else(|| panic!("missing {sat}"));
+            let sysc = sat.chars().next().unwrap();
+            let ix = types[&sysc].iter().position(|x| x == code).unwrap();
+            let start = 3 + 16 * ix;
+            let got: f64 = line[start..start + 14].trim().parse().unwrap();
+            assert_eq!(got, want, "{sat}/{code}");
+        }
+        assert!(!sats.iter().any(|line| line.starts_with("C21")));
+    }
+}
+
+fn fletcher(data: &[u8]) -> [u8; 2] {
+    let mut c1 = 0u8;
+    let mut c2 = 0u8;
+    for &b in data {
+        c1 = c1.wrapping_add(b);
+        c2 = c2.wrapping_add(c1);
+    }
+    [c1, c2]
+}
+
+fn qgc_frames(data: &[u8]) -> Vec<(u8, u8, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i + 8 <= data.len() {
+        if data[i] != 0x51 || data[i + 1] != 0x47 {
+            i += 1;
+            continue;
+        }
+        let length = data[i + 4] as usize | ((data[i + 5] as usize) << 8);
+        let end = i + 8 + length;
+        if end <= data.len() && fletcher(&data[i + 2..end - 2]) == data[end - 2..end] {
+            out.push((data[i + 2], data[i + 3], data[i..end].to_vec()));
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn navtime(template: &[u8], week: u16, tow_ms: u32) -> Vec<u8> {
+    let mut payload = template[6..template.len() - 2].to_vec();
+    payload[1] = 2;
+    payload[10..12].copy_from_slice(&week.to_le_bytes());
+    payload[12..16].copy_from_slice(&tow_ms.to_le_bytes());
+    let mut body = template[2..6].to_vec();
+    body.extend_from_slice(&payload);
+    let checksum = fletcher(&body);
+    let mut out = template[..2].to_vec();
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&checksum);
+    out
+}
+
+fn rtcm3_frames(data: &[u8]) -> Vec<(u16, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i + 6 <= data.len() && data[i] == 0xD3 {
+        let end = i + ((((data[i + 1] & 3) as usize) << 8) | data[i + 2] as usize) + 6;
+        out.push((
+            ((data[i + 3] as u16) << 4) | ((data[i + 4] as u16) >> 4),
+            data[i..end.min(data.len())].to_vec(),
+        ));
+        i = end;
+    }
+    out
+}
+
+fn msm_tow_ms(frame: &[u8]) -> u32 {
+    let bits = frame[3..10].iter().fold(0u64, |v, &b| (v << 8) | b as u64);
+    ((bits >> 2) & 0x3FFF_FFFF) as u32
+}
+
+fn build_mixed_qgc_stream(rtcm_data: &[u8], qgc_data: &[u8]) -> Vec<u8> {
+    let frames = qgc_frames(qgc_data);
+    let template = frames
+        .iter()
+        .find(|(g, n, _)| (*g, *n) == (0x08, 0x21))
+        .unwrap()
+        .2
+        .clone();
+    let mut head = Vec::new();
+    let mut seconds: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut current = None;
+    for (g, n, frame) in frames {
+        if (g, n) == (0x08, 0x21) {
+            seconds.push(Vec::new());
+            current = Some(seconds.len() - 1);
+        } else if let Some(ix) = current {
+            seconds[ix].push(frame);
+        } else {
+            head.push(frame);
+        }
+    }
+    let rtcm = rtcm3_frames(rtcm_data);
+    let mut out = head.concat();
+    let mut inserted = 0usize;
+    let mut week = 1709u16;
+    let mut last = None;
+    for (i, (msgtype, frame)) in rtcm.iter().enumerate() {
+        let bds = rtcm[i..(i + 5).min(rtcm.len())]
+            .iter()
+            .find(|(t, _)| *t == 1127)
+            .map(|(_, f)| f);
+        if *msgtype == 1077 && bds.is_some_and(|f| f.len() >= 10) {
+            let tow = (msm_tow_ms(bds.unwrap()) + 14000) % 604800000;
+            if last.is_some_and(|last| tow < last) {
+                week += 1;
+            }
+            last = Some(tow);
+            out.extend_from_slice(b"$GQGSV,1,1,00,1*65\r\n");
+            out.extend_from_slice(&navtime(&template, week, tow));
+            if inserted < seconds.len() {
+                out.extend_from_slice(&seconds[inserted].concat());
+                inserted += 1;
+            }
+        }
+        out.extend_from_slice(frame);
+    }
+    out
+}
+
+#[test]
+fn convert_qgc_mixed_stream_matches_direct_rtcm3_bodies() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mrtk-rcv/tests/data");
+    let rtcm = std::fs::read(base.join("GMSD7_20121014.rtcm3")).unwrap();
+    let qgc = std::fs::read(base.join("qgc_lg290p.bin")).unwrap();
+    let mixed = build_mixed_qgc_stream(&rtcm, &qgc);
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_qgc_{}", std::process::id()));
+    let reference = dir.join("ref");
+    let embedded = dir.join("qgc");
+    std::fs::create_dir_all(&reference).unwrap();
+    std::fs::create_dir_all(&embedded).unwrap();
+    std::fs::write(reference.join("in.rtcm3"), &rtcm).unwrap();
+    std::fs::write(embedded.join("mixed.qgc"), &mixed).unwrap();
+    for (sub, format, input, extra) in [
+        (
+            &reference,
+            "rtcm3",
+            "in.rtcm3",
+            vec![
+                "-tr".to_string(),
+                "2012/10/14".to_string(),
+                "00:00:00".to_string(),
+            ],
+        ),
+        (&embedded, "qgc", "mixed.qgc", Vec::new()),
+    ] {
+        let mut args = vec!["-r".to_string(), format.to_string()];
+        args.extend(extra);
+        args.extend([
+            "-o".to_string(),
+            "x.obs".to_string(),
+            "-n".to_string(),
+            "x.nav".to_string(),
+            input.to_string(),
+        ]);
+        let out = run_convert(&args, sub);
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            sub.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    for name in ["x.obs", "x.nav"] {
+        let a = body_lines(&reference.join(name));
+        let b = body_lines(&embedded.join(name));
+        assert!(!a.is_empty(), "reference {name} has no records");
+        assert_eq!(a, b, "{name} body differs");
+    }
+    assert_eq!(
+        body_bytes(&reference.join("x.obs")),
+        oracle_body_bytes("upstream_qgc_rtcm3.obs.gz"),
+        "QGC/RTCM3 observation body differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&reference.join("x.nav")),
+        oracle_body_bytes("upstream_qgc_rtcm3.nav.gz"),
+        "QGC/RTCM3 navigation body differs from upstream convert oracle"
+    );
+    let late_args = vec![
+        "-r".into(),
+        "qgc".into(),
+        "-te".into(),
+        "2012/10/15".into(),
+        "00:00:00".into(),
+        "-o".into(),
+        "late.obs".into(),
+        "-n".into(),
+        "late.nav".into(),
+        "mixed.qgc".into(),
+    ];
+    let late = run_convert(&late_args, &embedded);
+    assert!(
+        late.status.success(),
+        "{}",
+        String::from_utf8_lossy(&late.stderr)
+    );
+    assert_eq!(
+        body_lines(&embedded.join("late.obs")),
+        body_lines(&embedded.join("x.obs"))
+    );
+}
