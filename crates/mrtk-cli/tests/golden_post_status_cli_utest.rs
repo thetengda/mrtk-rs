@@ -3,7 +3,7 @@
 //! combination so the regression stays in the default test set; numerical PPP
 //! state oracles live in mrtk-post.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[test]
@@ -369,6 +369,53 @@ fn post_cli_rtk_enu_llh_base_override_matches_upstream_oracle() {
     );
 }
 
+fn assert_cli_spp_stat_oracle(oracle_name: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_cli_spp_stat_{oracle_name}_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pos");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(root.join("tests/reference/spp_reference.conf"))
+        .arg("-t")
+        .arg("-d")
+        .arg("3")
+        .arg("-s")
+        .arg(",")
+        .arg("-y")
+        .arg("2")
+        .arg("-o")
+        .arg(&out)
+        .arg(root.join("tests/data/rinex3/07590920.05o"))
+        .arg(root.join("tests/data/rinex3/07590920.05n"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let actual = std::fs::read(format!("{}.stat", out.display())).unwrap();
+    let oracle = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(oracle_name),
+    )
+    .unwrap();
+    assert_bytes_eq_with_first_diff(&actual, &oracle);
+}
+
+#[test]
+fn post_cli_spp_stat_level2_matches_upstream_oracle() {
+    /* provenance: b9bf8206 clean build, Ubuntu 22.04/glibc 2.35 development
+    host, 2026-12-26, same command and inputs as assert_cli_spp_stat_oracle. */
+    assert_cli_spp_stat_oracle("upstream_cli_spp.pos.stat");
+}
+
 #[test]
 fn post_cli_rtk_stat_level2_matches_upstream_oracle() {
     /* provenance: b9bf8206 clean build, Ubuntu 22.04/glibc 2.35 development
@@ -376,6 +423,74 @@ fn post_cli_rtk_stat_level2_matches_upstream_oracle() {
     -s , -a -l 35.132066140471 139.624302130173 75.802665 -y 2` over the three
     RINEX3 inputs used below. */
     assert_cli_rtk_stat_oracle("upstream_cli_rtk.pos.stat");
+}
+
+#[ignore = "requires external MALIB regression dataset; run explicitly"]
+#[test]
+fn post_cli_sys_override_gj_surface_matches_upstream() {
+    /* fidelity: upstream post_sys_override — repeated `-sys G -sys J` replaces
+    the broader benchmark-config mask, and the SPP status file must contain both
+    GPS and QZSS `$SAT` rows. The row counts below are the b9bf oracle counts on
+    this fixed regression dataset. */
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let data = std::env::var("MRTK_MALIB_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            Path::new(&std::env::var("HOME").unwrap()).join(".cache/mrtk-rs-data/malib")
+        });
+    let obs = data.join("MALIB_OSS_data_obsnav_240822-1100.obs");
+    let nav = data.join("MALIB_OSS_data_obsnav_240822-1100.nav");
+    assert!(obs.exists(), "missing external dataset: {}", obs.display());
+    let dir = std::env::temp_dir().join(format!("mrtk_cli_sys_override_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pos");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(root.join("tests/reference/single_benchmark.toml"))
+        .arg("-sys")
+        .arg("G")
+        .arg("-sys")
+        .arg("J")
+        .arg("-y")
+        .arg("2")
+        .arg("-o")
+        .arg(&out)
+        .arg(obs)
+        .arg(nav)
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let stat = std::fs::read(format!("{}.stat", out.display())).unwrap();
+    let mut systems: Vec<u8> = stat
+        .split(|b| *b == b'\n')
+        .filter(|line| line.starts_with(b"$SAT,") && line.len() > 20)
+        .filter_map(|line| {
+            line.split(|b| *b == b',')
+                .nth(3)
+                .and_then(|v| v.first())
+                .copied()
+        })
+        .collect();
+    systems.sort_unstable();
+    systems.dedup();
+    assert_eq!(systems, b"GJ");
+    assert_eq!(
+        stat.split(|b| *b == b'\n')
+            .filter(|line| line.starts_with(b"$POS,"))
+            .count(),
+        3600
+    );
+    assert_eq!(
+        stat.split(|b| *b == b'\n')
+            .filter(|line| line.starts_with(b"$SAT,"))
+            .count(),
+        33320
+    );
 }
 
 #[test]

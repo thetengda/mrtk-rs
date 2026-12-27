@@ -8958,3 +8958,13 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - green/upstream evidence：修复后oracle共1860行，1859行strict byte-equal；所有`$SAT` residual/topology行一致，唯一残余为00:39:30 float-state `$POS` z坐标`3652513.0648` vs upstream `3652513.0649`（0.1mm末位）。测试只normalize该精确token，其余全部strict byte compare。对应`.pos`残余仍是已记录的00:40:30 north末位差，未新增position regression。
 - boundary：optional `$ION/$TROP/$HWBIAS` rows依赖未实现的conventional-RTK ionosphere/troposphere/GLO hardware-bias state layouts；`ssat.code` trailing field仍为空（与当前conventional RTK引擎一致但upstream完整surface未审计）；RTK velocity covariance/`qv`仍未暴露；00:39:30 float-state末位残余未定罪，不能声称全文件byte-equal。SPP-mode stat lane仍开。
 - 终验：workspace 225 suites/840 passed/0 failed/43 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。
+
+### 2026-12-26 SPP `.stat` output + post TDCP architecture closure
+
+- defect：PMODE_SINGLE不写upstream `$POS/$VELACC/$CLK/$SAT`；`SppSolution`不导出final pseudorange residuals，postproc也没有把`tdcp/tdcpjump/thresdop/rejethres/rejeminsat/raim_fde/maxgdop/robust/robustk`完整接入solver options。
+- hidden defect：先前注释/实现误判“post-processing pntpos passes ssat=NULL，因此TDCP不参与post”。直接阅读b9bf后确认这是错误二分：`avepos`确实用`ssat=NULL`，但主postprocessing即使是PMODE_SINGLE也走`rtkpos`，其强制`pntpos` seed携带persistent `rtk->ssat`；所以`tdcp=1`从第二历元起必须使用TDCP。Rust原始终Doppler-only导致MALIB lane速度分量系统性错误。
+- implementation：`SppSolution`导出input-order `resp`；postpos为SPP建立upstream-shaped `$POS/$VELACC/$CLK`与level2 `$SAT` writer（az/el/SNR覆盖所有输入，`vs/resp`仅accepted rows）；`procpos_single`接入完整SPP rejection/robust/TDCP配置，并用persistent TDCP state/prev-solution lane执行主postproc，`avepos`显式保持upstream `ssat=NULL` Doppler-only语义；TDCP jump rejection按upstream使该历元不输出。
+- red evidence：b9bf RINEX3 SPP level2 oracle `upstream_cli_spp.pos.stat`（1110 lines）初次测试line1即红，因为Rust `.stat`为空；external MALIB lane修复前`$VELACC` 3599/3600行不同且速度方向系统性不符。
+- green/upstream evidence：RINEX3 SPP oracle现在1110/1110行byte-equal。external MALIB regression lane repeated `-sys G -sys J`满足upstream `post_sys_override`断言（systems exactly `GJ`）并复现b9bf topology counts（`$POS`3600、`$SAT`33320）。修复post TDCP后`.pos.stat`达44119/44120行byte-equal：`$POS/$VELACC/$CLK`均3600/3600，`$SAT`33319/33320，唯一残余为2328/385283 J04 pseudorange residual `-0.0490` vs upstream `-0.0491`（0.1mm末位）。配置接线把`$SAT`一致数从32609/33320提升到33319/33320，证明rejection/robust参数此前确实缺失。
+- boundary：同一MALIB `.pos` NMEA仍有42/7200行差异，均为21个历元的GGA+RMC成对longitude末位及checksum差异；单行`$SAT` 0.1mm末位残余未定罪，不能声称full file byte parity。TDCP在relative/PPP seed lanes的persistent-ssat接线仍未系统审计；upstream failure-path `sol` time/writeback细节亦未逐path oracle。
+- 终验：workspace 225 suites/841 passed/0 failed/44 ignored；workspace all-target clippy `-D warnings` rc0；`cargo fmt --all -- --check` rc0；`git diff --check` rc0。

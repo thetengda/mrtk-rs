@@ -116,6 +116,10 @@ pub struct SppSolution {
     /// final accepted-input flags in input observation order.
     /// fidelity: upstream pntpos copies estpos vsat into rtk->ssat.vs.
     pub vsat: Vec<bool>,
+    /// final-iteration pseudorange residuals in input observation order.
+    /// fidelity: upstream pntpos writes these to ssat_t.resp[0] only for
+    /// accepted rows; rejected/missing rows remain zero.
+    pub resp: Vec<f64>,
 }
 
 /// observation input item: one satellite at one epoch
@@ -1338,6 +1342,7 @@ fn estpos_core(
                     rejected: false,
                     azels: azels.clone(),
                     vsat: vsat.clone(),
+                    resp: resp.clone(),
                 },
                 azels,
                 vsat,

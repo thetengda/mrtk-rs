@@ -881,6 +881,7 @@ fn procpos_single(
     pop: &PrcOpt,
     tint: f64,
     warm_start: bool,
+    mut statout: Option<&mut PostStatWriter>,
 ) -> Vec<Sol> {
     // group epochs in-window — fidelity: inputobs sorting + exsats/navsys filter
     let mut epochs: BTreeMap<(i64, i64), Vec<SppObs>> = BTreeMap::new();
@@ -930,6 +931,15 @@ fn procpos_single(
         trop_off_error: pop.tropopt == 0,
         err: pop.err,
         ign_chierr: pop.ign_chierr != 0,
+        tdcp: pop.tdcp == 1,
+        tdcpjump: pop.tdcpjump,
+        thresdop: pop.thresdop,
+        rejethres: pop.rejethres,
+        rejeminsat: pop.rejeminsat.max(0) as usize,
+        raim_fde: pop.posopt[4] != 0,
+        maxgdop: pop.maxgdop,
+        robust: pop.robust,
+        robustk: pop.robustk,
         snrmask: mrtk_core::misc::SnrMask {
             ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
             mask: pop.snrmask.mask,
@@ -943,13 +953,40 @@ fn procpos_single(
         x0[2] = pos[2];
     }
     let mut out = Vec::new();
+    let mut tdcp_state = mrtk_spp::spp::SppTdcpState::default();
+    let mut prev = mrtk_spp::spp::SppPrevSolution::default();
     for epobs in epochs.values() {
         if !warm_start {
             x0 = [0.0; 10];
         }
-        // fidelity: upstream postpos warm-starts the solver across epochs;
-        // avepos instead invokes pntpos independently for each epoch.
-        if let Some(sol) = pntpos_with_init(epobs, nav, &opt, &nav.ion_gps, &mut x0) {
+        // fidelity: upstream postpos runs PMODE_SINGLE through rtkpos, whose
+        // mandatory pntpos seed receives persistent ssat. Therefore tdcp=1 is
+        // live in post-processing too; avepos is the separate ssat=NULL lane.
+        let solved = if opt.tdcp {
+            mrtk_spp::spp::pntpos_with_init_tdcp(
+                epobs,
+                nav,
+                &opt,
+                &nav.ion_gps,
+                &mut x0,
+                &mut tdcp_state,
+                &prev,
+            )
+        } else {
+            pntpos_with_init(epobs, nav, &opt, &nav.ion_gps, &mut x0)
+        };
+        if let Some(sol) = solved {
+            prev = mrtk_spp::spp::SppPrevSolution {
+                time: sol.time,
+                rr: sol.rr,
+                valid: true,
+            };
+            if sol.rejected {
+                continue;
+            }
+            if let Some(statout) = statout.as_mut() {
+                statout.write_spp(&sol, epobs);
+            }
             out.push(Sol {
                 time: sol.time,
                 rr: [
@@ -987,6 +1024,10 @@ fn ave_receiver_pos(
     }
     let zero = Gtime::default();
     let mut avopt = popt.clone();
+    // fidelity: avepos calls pntpos with ssat=NULL, disabling TDCP even when
+    // prcopt.tdcp is set. The shared procpos_single helper otherwise represents
+    // the main rtkpos persistent-ssat lane.
+    avopt.tdcp = 0;
     if avopt.mode != 0 {
         // fidelity: pntpos non-single override — PPP-family modes (>FIXED)
         // force IFLC when dual-frequency; DGPS/RTK relative modes force the
@@ -1004,6 +1045,7 @@ fn ave_receiver_pos(
         &avopt,
         tint,
         false,
+        None,
     );
     let mut sum = [0.0; 3];
     let mut n = 0usize;
@@ -1475,6 +1517,42 @@ impl PostStatWriter {
         if stat > 0 && self.level > 1 {
             let nfreq = if rtk.opt.mode >= 1 { 2 } else { 1 };
             text.push_str(&mrtk_rtk::outstat::rtk_satstat(rtk, time, nfreq));
+        }
+        use std::io::Write;
+        let _ = self.writer.write_all(text.as_bytes());
+    }
+
+    /// fidelity: PMODE_SINGLE outsolstat. pntpos writes azimuth/elevation and
+    /// primary SNR for every input row, but vs/resp only for rows accepted by
+    /// estpos. The adapter reuses the upstream-shaped conventional writer;
+    /// non-estimated mode reads only sol_rr/dtr plus ssat satellite rows.
+    fn write_spp(&mut self, sol: &mrtk_spp::spp::SppSolution, epobs: &[mrtk_spp::spp::SppObs]) {
+        use mrtk_rtk::rtk::{Rtk, RtkOptions};
+        let mut ropt = RtkOptions::default();
+        ropt.mode = 0;
+        let mut adapter = Rtk::new([0.0; 3], ropt);
+        for (i, obs) in epobs.iter().enumerate() {
+            if obs.sat <= 0 || obs.sat as usize > adapter.ssat.len() {
+                continue;
+            }
+            let ssat = &mut adapter.ssat[obs.sat as usize - 1];
+            ssat.azel = sol.azels.get(i).copied().unwrap_or([0.0; 2]);
+            ssat.snr[0] = if obs.snr > 0.0 {
+                (obs.snr * 1000.0).round() as u16
+            } else {
+                0
+            };
+            if sol.vsat.get(i).copied().unwrap_or(false) {
+                ssat.vs = true;
+                ssat.resp[0] = sol.resp.get(i).copied().unwrap_or(0.0);
+            }
+        }
+        let rr = [
+            sol.rr[0], sol.rr[1], sol.rr[2], sol.vel[0], sol.vel[1], sol.vel[2],
+        ];
+        let mut text = mrtk_rtk::outstat::rtk_outstat(&adapter, sol.time, 5, rr, sol.dtr);
+        if self.level > 1 {
+            text.push_str(&mrtk_rtk::outstat::rtk_satstat(&adapter, sol.time, 1));
         }
         use std::io::Write;
         let _ = self.writer.write_all(text.as_bytes());
@@ -2814,7 +2892,18 @@ pub fn postpos_with_solopt(
                         procpos_ppp(&inputs, us, ue, ti, popt, statout.as_mut())
                     }
                 } else if popt.mode == 0 {
-                    procpos_single(obs, nav, us, ue, popt.navsys as u32, seed, popt, ti, true)
+                    procpos_single(
+                        obs,
+                        nav,
+                        us,
+                        ue,
+                        popt.navsys as u32,
+                        seed,
+                        popt,
+                        ti,
+                        true,
+                        statout.as_mut(),
+                    )
                 } else {
                     let bpos = unit_base_pos.unwrap_or_default();
                     if popt.soltype == 2 {

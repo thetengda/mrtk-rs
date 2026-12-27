@@ -1886,6 +1886,7 @@ mod tests {
         let solution = mrtk_spp::spp::SppSolution {
             azels: vec![[0.1, 0.2], [0.3, 0.4]],
             vsat: vec![true, false],
+            resp: vec![0.0, 0.0],
             time: mrtk_core::time::Gtime::default(),
             rr: [0.0; 3],
             dtr: [0.0; mrtk_spp::spp::NT],
@@ -1929,6 +1930,7 @@ mod tests {
         let solution = mrtk_spp::spp::SppSolution {
             azels: vec![[0.1, 0.2], [0.3, 0.4]],
             vsat: vec![true, false],
+            resp: vec![0.0, 0.0],
             time: mrtk_core::time::Gtime::default(),
             rr: [0.0; 3],
             dtr: [0.0; mrtk_spp::spp::NT],
