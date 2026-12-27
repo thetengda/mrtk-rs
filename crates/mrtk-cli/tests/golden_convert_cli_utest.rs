@@ -103,10 +103,11 @@ fn push_rawx_meas(
     system: u8,
     satellite: u8,
     signal: u8,
+    carrier: f64,
 ) {
     let pr = 24_000_000.0 + 100.0 * index as f64 + epoch as f64;
     payload.extend_from_slice(&pr.to_le_bytes());
-    payload.extend_from_slice(&(120_000_000.0 + epoch as f64).to_le_bytes());
+    payload.extend_from_slice(&carrier.to_le_bytes());
     payload.extend_from_slice(&(-1000.0f32).to_le_bytes());
     payload.extend_from_slice(&[system, satellite, signal, 7]);
     payload.extend_from_slice(&2000u16.to_le_bytes());
@@ -129,7 +130,56 @@ fn rawx_fixture() -> Vec<u8> {
         payload.extend_from_slice(&2440u16.to_le_bytes());
         payload.extend_from_slice(&[18, signals.len() as u8, 1, 1, 0, 0]);
         for (index, &(system, satellite, signal)) in signals.iter().enumerate() {
-            push_rawx_meas(&mut payload, index, epoch, system, satellite, signal);
+            push_rawx_meas(
+                &mut payload,
+                index,
+                epoch,
+                system,
+                satellite,
+                signal,
+                120_000_000.0 + epoch as f64,
+            );
+        }
+        let mut message = vec![0x02, 0x15];
+        message.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+        message.extend_from_slice(&payload);
+        let (a, b) = checksum_ubx(&message);
+        frames.extend_from_slice(&[0xB5, 0x62]);
+        frames.extend_from_slice(&message);
+        frames.extend_from_slice(&[a, b]);
+    }
+    frames
+}
+
+fn rawx_scan_types_fixture() -> Vec<u8> {
+    let signals = [
+        (0, 1, 0),
+        (3, 20, 4),
+        (3, 20, 5),
+        (3, 20, 7),
+        (2, 10, 8),
+        (3, 21, 15),
+    ];
+    let mut frames = Vec::new();
+    for epoch in 0..3 {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&(259_000.0 + epoch as f64).to_le_bytes());
+        payload.extend_from_slice(&2440u16.to_le_bytes());
+        payload.extend_from_slice(&[18, signals.len() as u8, 1, 1, 0, 0]);
+        for (index, &(system, satellite, signal)) in signals.iter().enumerate() {
+            push_rawx_meas(
+                &mut payload,
+                index,
+                epoch,
+                system,
+                satellite,
+                signal,
+                if epoch == 1 {
+                    120_000_000.0 + epoch as f64
+                } else {
+                    0.0
+                },
+            );
         }
         let mut message = vec![0x02, 0x15];
         message.extend_from_slice(&(payload.len() as u16).to_le_bytes());
@@ -398,6 +448,43 @@ fn build_mixed_qgc_stream(rtcm_data: &[u8], qgc_data: &[u8]) -> Vec<u8> {
         out.extend_from_slice(frame);
     }
     out
+}
+
+#[test]
+fn convert_ubx_x20_retains_scan_types_filtered_by_tint() {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_scan_types_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("synthetic.ubx"), rawx_scan_types_fixture()).unwrap();
+    let obs = dir.join("out.obs");
+    let args = vec![
+        "-r".into(),
+        "ubx".into(),
+        "-v".into(),
+        "3.04".into(),
+        "-ti".into(),
+        "2".into(),
+        "-od".into(),
+        "-os".into(),
+        "-o".into(),
+        "out.obs".into(),
+        "synthetic.ubx".into(),
+    ];
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        header_lines_without_date(&obs),
+        oracle_header_lines_without_date("upstream_ubx_x20_scan_types.obs.gz"),
+        "scan-pass observation type header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&obs),
+        oracle_body_bytes("upstream_ubx_x20_scan_types.obs.gz"),
+        "scan-pass observation type body differs from upstream convert oracle"
+    );
 }
 
 #[test]

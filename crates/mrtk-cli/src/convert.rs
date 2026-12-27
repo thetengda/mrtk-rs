@@ -7,8 +7,7 @@
 //! upstream qgc/x20 checkers plus RINEX header overrides. RINEX 2 output,
 //! separate system nav files, half-cycle resolution, exclusion/signal masks,
 //! multiple-input handover, station-list transitions/events, time-tag/file-time
-//! inference, true first-pass observation-type retention and the rest of
-//! convbin's option matrix are not implemented here.
+//! inference and the rest of convbin's option matrix are not implemented here.
 
 use mrtk_core::coord::{ecef2enu, ecef2pos};
 use mrtk_core::time::{epoch2time, timeget, Gtime};
@@ -79,6 +78,7 @@ struct Scan {
     epochs: Vec<Obs>,
     nav: Vec<NavRecord>,
     station: StationInfo,
+    types: ObsTypeMap,
 }
 
 fn parse_time(date: &str, time: &str) -> Option<Gtime> {
@@ -362,6 +362,94 @@ fn station_from_raw(raw: &mrtk_rcv::sbf::Raw) -> StationInfo {
     )
 }
 
+type TypeScan = BTreeMap<usize, (NavSys, Vec<(u8, u8)>)>;
+type ObsTypeMap = BTreeMap<usize, (NavSys, Vec<ObsType>)>;
+
+fn scan_type_time_accept(time: Gtime, ts: Option<Gtime>, te: Option<Gtime>) -> bool {
+    if let Some(ts) = ts {
+        if time.timediff(&ts) < -TTOL {
+            return false;
+        }
+    }
+    if let Some(te) = te {
+        if time.timediff(&te) > TTOL {
+            return false;
+        }
+    }
+    true
+}
+
+fn update_type_scan(systems: &mut TypeScan, epoch: &Obs) {
+    // fidelity: scan_file accumulates distinct observation codes in first-use
+    // order and ORs their C/L/D/S measurement masks across the scan pass. The
+    // output interval filter deliberately does not apply to this pass.
+    for row in &epoch.data[..epoch.n] {
+        let Some((sys, _, _)) = sat_id(row.sat) else {
+            continue;
+        };
+        let entry = &mut systems
+            .entry(sys_order(sys))
+            .or_insert_with(|| (sys, Vec::new()))
+            .1;
+        for slot in 0..SLOTS {
+            let code = row.code[slot];
+            if code == 0 {
+                continue;
+            }
+            let pos = match entry.iter().position(|(existing, _)| *existing == code) {
+                Some(pos) => pos,
+                None => {
+                    entry.push((code, 0));
+                    entry.len() - 1
+                }
+            };
+            let mut mask = 0u8;
+            if row.p[slot] != 0.0 {
+                mask |= 1;
+            }
+            if row.l[slot] != 0.0 {
+                mask |= 2;
+            }
+            if row.d[slot] != 0.0 {
+                mask |= 4;
+            }
+            if row.snr[slot] != 0 {
+                mask |= 8;
+            }
+            entry[pos].1 |= mask;
+        }
+    }
+}
+
+fn finish_type_scan(systems: TypeScan) -> ObsTypeMap {
+    let mut out = BTreeMap::new();
+    for (order, (sys, mut entries)) in systems {
+        // fidelity: sort_obstype — frequency index first, then descending
+        // default-signal priority. Conversion intentionally uses the default
+        // signal plan, matching upstream convbin.
+        let bits = sys_bits(sys);
+        entries.sort_by_key(|(code, _)| {
+            (
+                code2freq_idx(bits, *code, None),
+                -getcodepri(bits, *code, "", None),
+            )
+        });
+        let mut types = Vec::new();
+        for (code, mask) in entries {
+            if code2obs(code).is_empty() || code2freq_idx(bits, code, None) < 0 {
+                continue;
+            }
+            for (bit, kind) in [(1, 'C'), (2, 'L'), (4, 'D'), (8, 'S')] {
+                if mask & bit != 0 {
+                    types.push(ObsType { code, kind });
+                }
+            }
+        }
+        out.insert(order, (sys, types));
+    }
+    out
+}
+
 fn reset_eph_store(ephs: &mut [Eph], gephs: &mut [Geph]) {
     // fidelity: scan_file clears navigation between the scan and conversion
     // passes while deliberately preserving receiver lock/loss state.
@@ -380,7 +468,7 @@ fn reset_eph_store(ephs: &mut [Eph], gephs: &mut [Geph]) {
     }
 }
 
-fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>) -> Scan {
+fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     let mut rtcm = Box::new(mrtk_rtcm::rtcm::Rtcm::default());
     if let Some(time) = trtcm {
         rtcm.time = time;
@@ -388,9 +476,16 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>) -> Scan {
     // fidelity: conversion is a two-pass scan. The first pass is only for
     // observability/state discovery; its lock and loss histories intentionally
     // carry into the output pass.
+    let mut type_scan = TypeScan::new();
     for &byte in data {
-        let _ = mrtk_rtcm::rtcm::input_rtcm3(&mut rtcm, byte);
+        if mrtk_rtcm::rtcm::input_rtcm3(&mut rtcm, byte) == 1
+            && rtcm.obs.n > 0
+            && scan_type_time_accept(rtcm.obs.data[0].time, ts, te)
+        {
+            update_type_scan(&mut type_scan, &rtcm.obs);
+        }
     }
+    let types = finish_type_scan(type_scan);
     harvest_geph_channels(&rtcm.nav_geph, &mut rtcm.glo_fcn);
     let station = station_from_rtcm(&rtcm);
     reset_eph_store(&mut rtcm.nav_eph, &mut rtcm.nav_geph);
@@ -419,19 +514,27 @@ fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>) -> Scan {
         epochs,
         nav,
         station,
+        types,
     }
 }
 
-fn scan_raw(data: &[u8], format: Format) -> Scan {
+fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     let fmt = match format {
         Format::Ubx => mrtk_rcv::STRFMT_UBX,
         Format::Qgc => mrtk_rcv::STRFMT_QGC,
         Format::Rtcm3 => unreachable!(),
     };
     let mut raw = mrtk_rcv::sbf::Raw::default();
+    let mut type_scan = TypeScan::new();
     for &byte in data {
-        let _ = mrtk_rcv::input_raw(&mut raw, fmt, byte);
+        if mrtk_rcv::input_raw(&mut raw, fmt, byte) == 1
+            && raw.obs.n > 0
+            && scan_type_time_accept(raw.obs.data[0].time, ts, te)
+        {
+            update_type_scan(&mut type_scan, &raw.obs);
+        }
     }
+    let types = finish_type_scan(type_scan);
     harvest_geph_channels(&raw.nav_geph, &mut raw.glo_fcn);
     raw.rtcm.glo_fcn[..27].copy_from_slice(&raw.glo_fcn);
     let station = station_from_raw(&raw);
@@ -462,6 +565,7 @@ fn scan_raw(data: &[u8], format: Format) -> Scan {
         epochs,
         nav,
         station,
+        types,
     }
 }
 
@@ -593,75 +697,8 @@ fn sat_id(sat: i32) -> Option<(NavSys, i32, String)> {
 
 #[derive(Clone)]
 struct ObsType {
-    slot: usize,
     code: u8,
     kind: char,
-}
-
-fn collect_types(epochs: &[Obs]) -> BTreeMap<usize, (NavSys, Vec<ObsType>)> {
-    let mut systems: BTreeMap<usize, (NavSys, [u8; SLOTS], [u8; SLOTS])> = BTreeMap::new();
-    for epoch in epochs {
-        for row in &epoch.data[..epoch.n] {
-            let Some((sys, _, _)) = sat_id(row.sat) else {
-                continue;
-            };
-            let entry = &mut systems
-                .entry(sys_order(sys))
-                .or_insert((sys, [0; SLOTS], [0; SLOTS]));
-            for slot in 0..SLOTS {
-                if entry.1[slot] == 0 && row.code[slot] != 0 {
-                    entry.1[slot] = row.code[slot];
-                }
-                if row.code[slot] != 0 {
-                    if row.p[slot] != 0.0 {
-                        entry.2[slot] |= 1;
-                    }
-                    if row.l[slot] != 0.0 {
-                        entry.2[slot] |= 2;
-                    }
-                    if row.d[slot] != 0.0 {
-                        entry.2[slot] |= 4;
-                    }
-                    if row.snr[slot] != 0 {
-                        entry.2[slot] |= 8;
-                    }
-                }
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    for (order, (sys, codes, masks)) in systems {
-        // fidelity: sort_obstype — frequency index first, then descending
-        // default-signal priority. Conversion intentionally uses the default
-        // signal plan, matching upstream convbin.
-        let mut entries: Vec<_> = codes
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(_, code)| *code != 0 && !code2obs(*code).is_empty())
-            .map(|(slot, code)| (slot, code, masks[slot]))
-            .collect();
-        let bits = sys_bits(sys);
-        entries.sort_by_key(|(_, code, _)| {
-            (
-                code2freq_idx(bits, *code, None),
-                -getcodepri(bits, *code, "", None),
-            )
-        });
-        let mut types = Vec::new();
-        for (slot, code, mask) in entries {
-            if code2freq_idx(bits, code, None) < 0 {
-                continue;
-            }
-            for (bit, kind) in [(1, 'C'), (2, 'L'), (4, 'D'), (8, 'S')] {
-                if mask & bit != 0 {
-                    types.push(ObsType { slot, code, kind });
-                }
-            }
-        }
-        out.insert(order, (sys, types));
-    }
-    out
 }
 
 fn padded80(s: String) -> String {
@@ -839,11 +876,18 @@ fn write_glo_channel_header(file: &mut impl Write, station: &StationInfo) -> std
     )
 }
 
+fn measurement_slot(row: &mrtk_rtcm::msm::Obsd, code: u8) -> Option<usize> {
+    // fidelity: obsindex — output lookup is by observation code in slot order,
+    // not by a scan-time slot assignment.
+    row.code.iter().position(|existing| *existing == code)
+}
+
 fn write_obs(
     path: &Path,
     epochs: &[Obs],
     opt: &Options,
     station: &StationInfo,
+    types: &ObsTypeMap,
 ) -> std::io::Result<usize> {
     let mut file = std::fs::File::create(path)?;
     writeln!(
@@ -940,7 +984,6 @@ fn write_obs(
         "",
         field20("ANTENNA: DELTA H/E/N")
     )?;
-    let types = collect_types(epochs);
     for (sys, list) in types.values() {
         let mut names = Vec::new();
         for ty in list {
@@ -979,7 +1022,7 @@ fn write_obs(
         .unwrap_or_default();
     write_time_header(&mut file, "TIME OF FIRST OBS", time_first)?;
     write_time_header(&mut file, "TIME OF LAST OBS", time_last)?;
-    write_phase_shift_header(&mut file, &types)?;
+    write_phase_shift_header(&mut file, types)?;
     write_glo_channel_header(&mut file, station)?;
     writeln!(file, "{}{}", fit_width("", 60), field20("END OF HEADER"))?;
     let mut written = 0usize;
@@ -1013,18 +1056,21 @@ fn write_obs(
                 if ty.kind == 'S' && !opt.snr {
                     continue;
                 }
-                let value = match ty.kind {
-                    'C' => row.p[ty.slot],
-                    'L' => row.l[ty.slot],
-                    'D' => row.d[ty.slot],
-                    _ => row.snr[ty.slot] as f64 * SNR_UNIT,
-                };
+                let slot = measurement_slot(row, ty.code);
+                let value = slot
+                    .map(|slot| match ty.kind {
+                        'C' => row.p[slot],
+                        'L' => row.l[slot],
+                        'D' => row.d[slot],
+                        _ => row.snr[slot] as f64 * SNR_UNIT,
+                    })
+                    .unwrap_or(0.0);
                 if value == 0.0 {
                     line.push_str("                ");
                 } else {
                     line.push_str(&format!("{value:14.3}"));
                     if ty.kind == 'L' {
-                        let mut lli = row.lli[ty.slot];
+                        let mut lli = slot.map(|slot| row.lli[slot]).unwrap_or(0);
                         // fidelity: the initial station-id transition in convobs
                         // marks every valid carrier-phase measurement with LLI_SLIP.
                         if written == 0 {
@@ -1287,8 +1333,8 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let scan = match opt.format.unwrap() {
-        Format::Rtcm3 => scan_rtcm3(&data, opt.trtcm),
-        format => scan_raw(&data, format),
+        Format::Rtcm3 => scan_rtcm3(&data, opt.trtcm, opt.ts, opt.te),
+        format => scan_raw(&data, format, opt.ts, opt.te),
     };
     let nav_records = scan.nav.clone();
     let epochs = filtered_epochs(scan.epochs, &opt);
@@ -1299,7 +1345,7 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let obs_count = match write_obs(&opt.obs_path, &epochs, &opt, &scan.station) {
+    let obs_count = match write_obs(&opt.obs_path, &epochs, &opt, &scan.station, &scan.types) {
         Ok(n) => n,
         Err(_) => {
             eprintln!("Error: cannot open '{}'", opt.obs_path.display());
