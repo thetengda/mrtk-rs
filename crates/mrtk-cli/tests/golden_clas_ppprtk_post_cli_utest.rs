@@ -267,6 +267,106 @@ fn run_case(
     );
 }
 
+fn fixture_sf_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/claspostsf")
+}
+
+#[test]
+fn post_clas_ppprtk_sf_first_minute_matches_upstream() {
+    let root = fixture_sf_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_claspost_sf_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conf_template = std::fs::read_to_string(root.join("rnx2rtkp_sf.toml.template")).unwrap();
+    let conf = dir.join("rnx2rtkp_sf.toml");
+    std::fs::write(
+        &conf,
+        conf_template.replace("@D@", root.to_string_lossy().as_ref()),
+    )
+    .unwrap();
+    let out = dir.join("out_sf.nmea");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-ts")
+        .arg("2019/08/27")
+        .arg("16:00:00")
+        .arg("-te")
+        .arg("2019/08/27")
+        .arg("16:01:18")
+        .arg("-ti")
+        .arg("1")
+        .arg("-o")
+        .arg(&out)
+        .arg(root.join("0627239Q_70epoch.bnx"))
+        .arg(root.join("sept_2019239_trim.nav"))
+        .arg(root.join("2019239Q_100s.l6"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+
+    let reference = parse_gga(&root.join("ref_sf_first59.nmea"));
+    let test = parse_gga(&out);
+    assert_eq!(test.len(), reference.len(), "solution epoch count");
+    assert_eq!(reference.len(), 59, "reduced upstream oracle epoch count");
+    let mut sum2_all = 0.0;
+    let mut sum2_after5 = 0.0;
+    let mut max_all = 0.0f64;
+    let mut max_after5 = 0.0f64;
+    let mut common_after5 = 0usize;
+    for (idx, (key, reference_row)) in reference.iter().enumerate() {
+        let test_row = test
+            .get(key)
+            .unwrap_or_else(|| panic!("missing solution epoch {key}"));
+        assert_eq!(test_row.q, reference_row.q, "quality mismatch at {key}");
+        assert_eq!(
+            test_row.ns, reference_row.ns,
+            "satellite-count mismatch at {key}"
+        );
+        assert_eq!(
+            test_row.refid, reference_row.refid,
+            "NMEA refid mismatch at {key}"
+        );
+        let rx = blh2xyz(reference_row.lat, reference_row.lon, reference_row.h);
+        let tx = blh2xyz(test_row.lat, test_row.lon, test_row.h);
+        let enu = xyz2enu(
+            [tx[0] - rx[0], tx[1] - rx[1], tx[2] - rx[2]],
+            reference_row.lat,
+            reference_row.lon,
+        );
+        let d2 = enu[0] * enu[0] + enu[1] * enu[1] + enu[2] * enu[2];
+        sum2_all += d2;
+        max_all = max_all.max(d2.sqrt());
+        if idx >= 5 {
+            sum2_after5 += d2;
+            max_after5 = max_after5.max(d2.sqrt());
+            common_after5 += 1;
+        }
+    }
+    let rms_all = (sum2_all / reference.len() as f64).sqrt();
+    let rms_after5 = (sum2_after5 / common_after5 as f64).sqrt();
+    assert!(
+        rms_all < 0.035,
+        "full reduced-lane 3D RMS {rms_all:.6}m exceeds oracle gate"
+    );
+    assert!(
+        max_all < 0.120,
+        "full reduced-lane 3D maximum {max_all:.6}m exceeds oracle gate"
+    );
+    assert!(
+        rms_after5 < 0.015,
+        "post-convergence 3D RMS {rms_after5:.6}m exceeds oracle gate"
+    );
+    assert!(
+        max_after5 < 0.030,
+        "post-convergence 3D maximum {max_after5:.6}m exceeds oracle gate"
+    );
+}
+
 #[test]
 fn post_clas_ppprtk_2ch_first_epochs_match_upstream() {
     run_case(

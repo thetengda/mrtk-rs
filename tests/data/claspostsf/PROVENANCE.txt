@@ -1,0 +1,76 @@
+CLAS single-frequency PPP-RTK reduced oracle fixture
+====================================================
+
+Upstream baseline: MRTKLIB b9bf8206 (`/tmp/mrtklib-b9bf-clean` in the
+generation environment), test lane `claslib_ppp_rtk_sf`.
+
+Source inputs from `tests/data/claslib/claslib_testdata.tar.gz`:
+
+- `0627239Q.bnx` sha256 02ab1cedb7a19c570907cdcd6cff89b786a4dca49286a9d2dc93c8b10498a65a
+- `sept_2019239.nav` sha256 6234177c9cf4d9357084f52503dffcc0b4eb80a320d2188fb5175ceda4d50312
+- `2019239Q.l6` sha256 9617fa4c03e700e6d0671323a3d3a3537dadedf001a2601bfe6d1f72debedc15
+
+Reductions:
+
+- `0627239Q_70epoch.bnx`: byte-prefix of the BINEX input through the first 70
+  complete 0x7f observation records (the first extra records after the test
+  window are retained so EOF handling does not truncate the final epoch).
+  sha256 fa39a4d996f9e294f63052f37bdfeb059c9b644d9ed2001d92202fca5f2d40a3
+- `2019239Q_100s.l6`: first 100 fixed-width 250-byte L6 frames.
+  sha256 915454bd8c1b268580e1798fe20725fa305c77df8a23ecbea050edf5db88ccc4
+- `sept_2019239_trim.nav`: original RINEX nav header plus GPS/Galileo/QZSS
+  records whose record hour is 08..18 on 2019/08/27. Using this trimmed file
+  reproduces the oracle output byte-for-byte for the reduced window.
+  sha256 1398eb233023e6a6d3f377f28f9de6b884c9452e4c5ce226305e90510f1d6025
+- `igu00p01.erp`: ERP rows bracketing the reduced epoch (MJD 58722.25 through
+  58723.00). Using this reduced ERP file reproduces the oracle output
+  byte-for-byte for the reduced window.
+  sha256 5b0a2fadf3a1cebb9f38dd60e1d7d8bb8fa5635ec7e119ad0e2e4e83bd75c4ff
+- `igs14_mini.atx`: the existing reduced ANTEX fixture copied from
+  `tests/data/claspost2ch`; it retains the receiver antenna and frequencies
+  consumed by this lane. Using it reproduces the oracle output byte-for-byte
+  for the reduced window.
+- `clas_grid.blq`, `clas_grid.def`, `isb.tbl`, and `l2csft.tbl` are unmodified
+  copies of the upstream support files.
+
+Oracle generation command:
+
+```
+mrtk post -k conf/claslib/rnx2rtkp_sf.toml \
+  -ts 2019/08/27 16:00:00 -te 2019/08/27 16:01:18 -ti 1 \
+  -o ref_sf_first59.nmea \
+  0627239Q_70epoch.bnx sept_2019239_trim.nav 2019239Q_100s.l6
+```
+
+The CLI `-ts/-te` window is in the input time scale. The NMEA output covers
+UTC 16:00:02 through 16:01:00, hence 59 epochs. `ref_sf_first59.nmea` is the
+unmodified upstream output, sha256
+bbbc7ada675d031e4536b2c86e5fd22d939120a6f110cede65ff903e54157ac0.
+
+Full-hour upstream-lane probe on 2026-12-27 (not committed because the BINEX
+input exceeds the repository test-data size limit):
+
+- upstream command: same lane with `-te 2019/08/27 16:59:59` and unreduced
+  `0627239Q.bnx`, `sept_2019239.nav`, `2019239Q.l6`.
+- mrtk-rs vs upstream `ref_L6_SF.nmea` / `compare_nmea.py --tolerance 0.10`:
+  3580/3580 common epochs, 0 missing, ENU RMS East 0.713 cm, North 0.429 cm,
+  Up 1.332 cm, 3D 1.571 cm, 3D max 11.388 cm, fix rate 99.86% vs 99.86%,
+  PASS.
+- mrtk-rs vs upstream fresh b9bf output: same metrics except 3D 1.570 cm,
+  PASS.
+- `compare_nmea_abs.py --f5 960627.19.pos --date 2019/08/27 --tolerance
+  0.080`: horizontal 1-sigma 2.953 cm, horizontal 95% 4.542 cm, 2D RMS
+  2.825 cm, max 18.080 cm, TTFF 5.0 s, fix rate 99.86%, PASS.
+
+Fixture hashes:
+
+- `2019239Q_100s.l6` sha256 915454bd8c1b268580e1798fe20725fa305c77df8a23ecbea050edf5db88ccc4
+- `clas_grid.blq` sha256 17e7295452eb4a823b069088b445763f2f5471ce9ee08e388fabb2827d94a6f4
+- `clas_grid.def` sha256 01a95238f97a77b316dfb2b6e0d02ed1514ed16f2acb2adfd5a4790bd5731a94
+- `igs14_mini.atx` sha256 6c850c9ef91bb671378a63ec2e0bad5de992227dd10e54c33d8345a3525559f2
+- `igu00p01.erp` sha256 5b0a2fadf3a1cebb9f38dd60e1d7d8bb8fa5635ec7e119ad0e2e4e83bd75c4ff
+- `isb.tbl` sha256 c137397aebc1b3a12a6d3f2435c8895592ae3bd992480a69d4e958bd2b694f66
+- `l2csft.tbl` sha256 b5cd4c9bc045d5734fc06f7e62a63ca39135e7762659c6e47ded6ff2a4ecf0ee
+- `ref_sf_first59.nmea` sha256 bbbc7ada675d031e4536b2c86e5fd22d939120a6f110cede65ff903e54157ac0
+- `rnx2rtkp_sf.toml.template` sha256 ab0d621f8d8af28d3869f670f021eeedbcba11b159cf3842d570f9399a510622
+- `sept_2019239_trim.nav` sha256 1398eb233023e6a6d3f377f28f9de6b884c9452e4c5ce226305e90510f1d6025

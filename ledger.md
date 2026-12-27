@@ -9441,3 +9441,30 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   lane — so the item is closed as behavioral parity rather than missing
   functionality. Ver2 typed G (GLONASS) remains the only positive ver2 nav
   input lane (912-record oracle, previously closed).
+
+## 2026-12-27 CLAS single-frequency PPP-RTK lane closure
+
+- The old matrix entry for `claslib_ppp_rtk_sf` was stale: with the current
+  engine and correct CLAS support-file layout, the full-hour upstream lane is
+  not a 17.8 m vertical failure. A fresh b9bf run and the Rust run both emit
+  3580 NMEA epochs; Rust vs upstream fresh output has 3580/3580 common
+  epochs, zero missing, identical Q/ns sequence, fix rate 99.86% vs 99.86%,
+  and ENU RMS East 0.713 cm / North 0.429 cm / Up 1.332 cm / 3D 1.570 cm
+  (max 11.388 cm). Against the upstream committed reference
+  `ref_L6_SF.nmea`, the same run passes `compare_nmea.py --tolerance 0.10`
+  with 3D RMS 1.571 cm. The absolute checker against `960627.19.pos` passes:
+  horizontal 1-sigma 2.953 cm, horizontal 95% 4.542 cm, 2D RMS 2.825 cm,
+  TTFF 5.0 s, fix rate 99.86%.
+- Added a self-contained reduced regression fixture in
+  `tests/data/claspostsf` (every file below 1 MiB): first 70 complete BINEX
+  observation records, first 100 L6 frames, hour-filtered broadcast nav,
+  bracketing ERP rows, and the existing reduced ANTEX fixture. The reduced
+  upstream oracle is 59 NMEA epochs (UTC 16:00:02..16:01:00; the CLI window
+  ends at input-scale 16:01:18). Rust matches Q/ns/refid for all 59 epochs;
+  full-window 3D RMS is 2.740 cm/max 11.388 cm, and after the first five
+  convergence epochs RMS is 1.281 cm/max 2.286 cm. The regression gates are
+  3.5 cm/12 cm full-window and 1.5 cm/3 cm post-convergence.
+- Remaining boundary: this is an official-tolerance behavioral oracle, not a
+  byte-equal solver oracle. The initial-convergence transient accounts for
+  most of the position delta; the deeper single-frequency numeric residual is
+  still not convicted to a specific upstream code path.
