@@ -98,3 +98,28 @@ upstream_rinex_nav_window_convert.nav.gz sha256=5d4d178b9b197011e66a69b8f16e6e1f
   input: crates/mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav sha256=b593884ae2678b9cfc576381d7182e04a8d8aa2da1660228f8c1b2ca31290ad5 copied as input.nav
   command: mrtk convert -r rinex -ts 2024/08/22 12:00:00 -te 2024/08/22 13:00:00 -o out.obs -n out.nav input.nav
   note: locks upstream two-level RINEX nav time-window behavior: 29 of 437 records survive after the unshifted event-time prefilter, first-post-te input termination, and the subsequent convnav/screent screen.
+
+upstream_rinex_obs_excl_system_convert.obs.gz sha256=d64a4c2df2dd42d808b2589219552c971286f5f446fa81c92b9000a02b923029
+  input: crates/mrtk-cli/tests/data/vrs/vrs2019239Q_120epoch.obs sha256=ff96b9f7375e1e5f82993b9ecc1bded33f4c7c0275efbe0ba59d5fd52bb4f258 copied as input.obs
+  command: mrtk convert -r rinex -y J -o out.obs -n out.nav input.obs
+  note: upstream navsys exclusion removes QZSS rows and scan types; 120 epochs remain with uncompressed total/body 118105/116080 bytes and the empty .nav output is removed.
+
+upstream_rinex_obs_excl_sat_convert.obs.gz sha256=4cd52211bf98d33745cb73099f3aac0d2f3f8b96e0ed969d36716c2ef32e4f28
+  input: crates/mrtk-cli/tests/data/vrs/vrs2019239Q_120epoch.obs sha256=ff96b9f7375e1e5f82993b9ecc1bded33f4c7c0275efbe0ba59d5fd52bb4f258 copied as input.obs
+  command: mrtk convert -r rinex -x J01 -x G01 -o out.obs -n out.nav input.obs
+  note: upstream satellite exclusion removes J01/G01 rows but not their first-pass observation types; uncompressed total/body 139429/137080 bytes.
+
+upstream_rinex_nav_excl_system_convert.nav.gz sha256=c4359c6c0e7c297150d7008d213536fdc7947930058f5fb0f3db32cc8cdc5c9e
+  input: crates/mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav sha256=b593884ae2678b9cfc576381d7182e04a8d8aa2da1660228f8c1b2ca31290ad5 copied as input.nav
+  command: mrtk convert -r rinex -y R -y S -o out.obs -n out.nav input.nav
+  note: upstream navsys exclusion leaves 168 non-GLO/non-SBAS navigation records; uncompressed total/body 102885/102480 bytes and the empty .obs output is removed.
+
+upstream_rinex_nav_excl_sat_convert.nav.gz sha256=68c0a2537a4455aeb6d00c0a2f28b094169fba6cde3506ee5f61d8ef515319c8
+  input: crates/mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav sha256=b593884ae2678b9cfc576381d7182e04a8d8aa2da1660228f8c1b2ca31290ad5 copied as input.nav
+  command: mrtk convert -r rinex -x G01 -x E18 -o out.obs -n out.nav input.nav
+  note: upstream satellite exclusion leaves 430 of 437 navigation records; uncompressed total/body 185771/185366 bytes.
+
+upstream_rinex_obs_ttol_convert.obs.gz sha256=b3c6b9feeed25c7dc7e6121480a6498f6ce4fa3798cfbef2974995337bbd180e
+  input: crates/mrtk-cli/tests/data/vrs/vrs2019239Q_120epoch.obs sha256=ff96b9f7375e1e5f82993b9ecc1bded33f4c7c0275efbe0ba59d5fd52bb4f258 copied as input.obs
+  command: mrtk convert -r rinex -tt 0.005 -ts 2019/08/27 16:00:20.004 -o out.obs -n out.nav input.obs
+  note: positive ttol lane: the 16:00:20 epoch 4 ms before ts survives both the upstream input prefilter and convobs screen; without -tt upstream starts at 16:00:21 and writes 150144 rather than 151429 uncompressed bytes.

@@ -657,6 +657,112 @@ fn convert_rinex_nav_input_applies_upstream_time_window() {
     );
 }
 
+fn assert_single_file_convert_oracle(
+    test_name: &str,
+    input: &Path,
+    input_name: &str,
+    option_args: &[&str],
+    output_name: &str,
+    oracle_name: &str,
+) {
+    let dir = std::env::temp_dir().join(format!("mrtk_convert_{test_name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(input_name), std::fs::read(input).unwrap()).unwrap();
+    let mut args = vec!["-r".into(), "rinex".into()];
+    args.extend(option_args.iter().map(|arg| (*arg).to_string()));
+    args.extend([
+        "-o".into(),
+        "out.obs".into(),
+        "-n".into(),
+        "out.nav".into(),
+        input_name.into(),
+    ]);
+    let out = run_convert(&args, &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let output = dir.join(output_name);
+    assert!(output.exists());
+    assert_eq!(
+        header_lines_without_date(&output),
+        oracle_header_lines_without_date(oracle_name),
+        "{test_name} header differs from upstream convert oracle"
+    );
+    assert_eq!(
+        body_bytes(&output),
+        oracle_body_bytes(oracle_name),
+        "{test_name} body differs from upstream convert oracle"
+    );
+}
+
+#[test]
+fn convert_rinex_obs_input_applies_upstream_system_exclusion() {
+    assert_single_file_convert_oracle(
+        "system_exclusion",
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mrtk-cli/tests/data/vrs/vrs2019239Q_120epoch.obs"),
+        "input.obs",
+        &["-y", "J"],
+        "out.obs",
+        "upstream_rinex_obs_excl_system_convert.obs.gz",
+    );
+}
+
+#[test]
+fn convert_rinex_obs_input_applies_upstream_satellite_exclusion() {
+    assert_single_file_convert_oracle(
+        "satellite_exclusion",
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mrtk-cli/tests/data/vrs/vrs2019239Q_120epoch.obs"),
+        "input.obs",
+        &["-x", "J01", "-x", "G01"],
+        "out.obs",
+        "upstream_rinex_obs_excl_sat_convert.obs.gz",
+    );
+}
+
+#[test]
+fn convert_rinex_nav_input_applies_upstream_system_exclusion() {
+    assert_single_file_convert_oracle(
+        "nav_system_exclusion",
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav"),
+        "input.nav",
+        &["-y", "R", "-y", "S"],
+        "out.nav",
+        "upstream_rinex_nav_excl_system_convert.nav.gz",
+    );
+}
+
+#[test]
+fn convert_rinex_nav_input_applies_upstream_satellite_exclusion() {
+    assert_single_file_convert_oracle(
+        "nav_satellite_exclusion",
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mrtk-rtksvr/tests/data/rtksvr_rt/malib_post/rover.nav"),
+        "input.nav",
+        &["-x", "G01", "-x", "E18"],
+        "out.nav",
+        "upstream_rinex_nav_excl_sat_convert.nav.gz",
+    );
+}
+
+#[test]
+fn convert_rinex_obs_input_applies_upstream_time_tolerance() {
+    assert_single_file_convert_oracle(
+        "time_tolerance",
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mrtk-cli/tests/data/vrs/vrs2019239Q_120epoch.obs"),
+        "input.obs",
+        &["-tt", "0.005", "-ts", "2019/08/27", "16:00:20.004"],
+        "out.obs",
+        "upstream_rinex_obs_ttol_convert.obs.gz",
+    );
+}
+
 #[test]
 fn convert_rinex_input_blank_slip_matches_upstream_stream_semantics() {
     let dir = std::env::temp_dir().join(format!(

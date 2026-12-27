@@ -6,15 +6,18 @@
 //! Current documented boundary: rtcm2/rtcm3, RINEX, and receiver-native raw
 //! inputs, one input file, combined 3.04 obs/nav output, and the small option
 //! subset used by the upstream qgc/x20 checkers plus RINEX header overrides.
-//! RINEX 2 output, separate system nav files, half-cycle resolution,
-//! exclusion/signal masks, multiple-input handover, station-list
-//! transitions/events, time-tag/file-time inference and the rest of convbin's
-//! option matrix are not implemented here.
+//! RINEX 2 output, separate system nav files, half-cycle resolution, signal
+//! masks, multiple-input handover, station-list transitions/events,
+//! time-tag/file-time inference and the rest of convbin's option matrix are
+//! not implemented here.
 
 use mrtk_core::coord::{ecef2enu, ecef2pos};
 use mrtk_core::time::{epoch2time, timeget, Gtime};
-use mrtk_io::sig::satno2sysprn;
-use mrtk_io::sigplan::{code2freq_idx, code2obs, getcodepri};
+use mrtk_io::sig::{satno, satno2sysprn};
+use mrtk_io::sigplan::{
+    code2freq_idx, code2obs, getcodepri, SYS_CMP, SYS_GAL, SYS_GLO, SYS_GPS, SYS_IRN, SYS_QZS,
+    SYS_SBS,
+};
 use mrtk_io::NavSys;
 use mrtk_nav::eph::{Eph, Geph, Seph};
 use mrtk_rtcm::msm::{Obs, LLI_SLIP, NEXOBS, NFREQ, SNR_UNIT};
@@ -24,7 +27,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const SLOTS: usize = NFREQ + NEXOBS;
-const TTOL: f64 = 0.005;
+const DTTOL: f64 = 0.025;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -67,6 +70,9 @@ struct Options {
     ts: Option<Gtime>,
     te: Option<Gtime>,
     tint: f64,
+    ttol: f64,
+    navsys: u32,
+    exsats: Vec<i32>,
     doppler: bool,
     snr: bool,
     header: HeaderOptions,
@@ -104,6 +110,35 @@ fn parse_time(date: &str, time: &str) -> Option<Gtime> {
         return None;
     }
     Some(epoch2time(&[d[0], d[1], d[2], t[0], t[1], t[2]]))
+}
+
+fn parse_satellite_id(id: &str) -> Option<i32> {
+    if let Ok(prn) = id.parse::<i32>() {
+        if (1..=32).contains(&prn) {
+            return Some(satno(NavSys::Gps, prn));
+        }
+        if (120..=158).contains(&prn) {
+            return Some(satno(NavSys::Sbs, prn));
+        }
+        if (193..=202).contains(&prn) {
+            return Some(satno(NavSys::Qzs, prn));
+        }
+        return None;
+    }
+    let mut chars = id.chars();
+    let system = chars.next()?;
+    let prn: i32 = chars.as_str().parse().ok()?;
+    let (sys, stored_prn) = match system {
+        'G' => (NavSys::Gps, prn),
+        'R' => (NavSys::Glo, prn),
+        'E' => (NavSys::Gal, prn),
+        'J' => (NavSys::Qzs, prn + 192),
+        'C' => (NavSys::Cmp, prn),
+        'I' => (NavSys::Irn, prn),
+        'S' => (NavSys::Sbs, prn + 100),
+        _ => return None,
+    };
+    Some(satno(sys, stored_prn)).filter(|sat| *sat > 0)
 }
 
 fn artifact_default(input: &str, ext: &str) -> PathBuf {
@@ -148,6 +183,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut ts = None;
     let mut te = None;
     let mut tint = 0.0;
+    let mut ttol = 0.0;
+    let mut navsys = SYS_GPS | SYS_GLO | SYS_GAL | SYS_QZS | SYS_SBS | SYS_CMP | SYS_IRN;
+    let mut exsats = Vec::new();
     let mut doppler = true;
     let mut snr = true;
     let mut header = HeaderOptions::default();
@@ -205,6 +243,35 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     _ => te = Some(time),
                 }
                 i += 2;
+            }
+            "-tt" => {
+                if i + 1 >= args.len() {
+                    return Err("missing -tt value".to_string());
+                }
+                ttol = args[i + 1].parse().unwrap_or(0.0);
+                i += 1;
+            }
+            "-y" => {
+                let sys = args.get(i + 1).ok_or("missing -y value")?;
+                let bits = match sys.as_str() {
+                    "G" => SYS_GPS,
+                    "R" => SYS_GLO,
+                    "E" => SYS_GAL,
+                    "J" => SYS_QZS,
+                    "S" => SYS_SBS,
+                    "C" => SYS_CMP,
+                    "I" => SYS_IRN,
+                    _ => 0,
+                };
+                navsys &= !bits;
+                i += 1;
+            }
+            "-x" => {
+                let id = args.get(i + 1).ok_or("missing -x value")?;
+                if let Some(sat) = parse_satellite_id(id) {
+                    exsats.push(sat);
+                }
+                i += 1;
             }
             "-od" => doppler = true,
             "-os" => snr = true,
@@ -304,6 +371,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         ts,
         te,
         tint,
+        ttol,
+        navsys,
+        exsats,
         doppler,
         snr,
         header,
@@ -421,21 +491,23 @@ fn station_from_raw(raw: &mrtk_rcv::sbf::Raw) -> StationInfo {
 type TypeScan = BTreeMap<usize, (NavSys, Vec<(u8, u8)>)>;
 type ObsTypeMap = BTreeMap<usize, (NavSys, Vec<ObsType>)>;
 
-fn scan_type_time_accept(time: Gtime, ts: Option<Gtime>, te: Option<Gtime>) -> bool {
+fn scan_type_time_accept(time: Gtime, ts: Option<Gtime>, te: Option<Gtime>, ttol: f64) -> bool {
+    // fidelity: scan_file/conversion input-loop prefilter uses the user ttol
+    // directly; unlike convobs there is no DTTOL fallback here.
     if let Some(ts) = ts {
-        if time.timediff(&ts) < -TTOL {
+        if time.timediff(&ts) < -ttol {
             return false;
         }
     }
     if let Some(te) = te {
-        if time.timediff(&te) > TTOL {
+        if time.timediff(&te) > -ttol {
             return false;
         }
     }
     true
 }
 
-fn update_type_scan(systems: &mut TypeScan, epoch: &Obs) {
+fn update_type_scan(systems: &mut TypeScan, epoch: &Obs, navsys: u32) {
     // fidelity: scan_file accumulates distinct observation codes in first-use
     // order and ORs their C/L/D/S measurement masks across the scan pass. The
     // output interval filter deliberately does not apply to this pass.
@@ -443,6 +515,9 @@ fn update_type_scan(systems: &mut TypeScan, epoch: &Obs) {
         let Some((sys, _, _)) = sat_id(row.sat) else {
             continue;
         };
+        if sys_bits(sys) & navsys == 0 {
+            continue;
+        }
         let entry = &mut systems
             .entry(sys_order(sys))
             .or_insert_with(|| (sys, Vec::new()))
@@ -538,12 +613,15 @@ fn convert_spp_options() -> SppOptions {
     }
 }
 
-fn spp_observation_rows(epoch: &Obs) -> Vec<SppObs> {
+fn spp_observation_rows(epoch: &Obs, opt: &Options) -> Vec<SppObs> {
     epoch.data[..epoch.n]
         .iter()
-        .filter(|row| row.p[0] != 0.0)
+        .filter(|row| row.p[0] != 0.0 && !opt.exsats.contains(&row.sat))
         .filter_map(|row| {
             let (sys, _) = satno2sysprn(row.sat)?;
+            if sys_bits(sys) & opt.navsys == 0 {
+                return None;
+            }
             Some(SppObs {
                 time: row.time,
                 sat: row.sat,
@@ -585,10 +663,10 @@ fn nav_from_ephemeris_store(
     nav
 }
 
-fn auto_approx_position(epoch: &Obs, nav: &mrtk_nav::eph::Nav) -> Option<[f64; 3]> {
+fn auto_approx_position(epoch: &Obs, nav: &mrtk_nav::eph::Nav, opt: &Options) -> Option<[f64; 3]> {
     // fidelity: setopt_apppos — point positioning with the last observation
     // data; only the ECEF position is transferred to the RINEX header.
-    let rows = spp_observation_rows(epoch);
+    let rows = spp_observation_rows(epoch, opt);
     let sol = pntpos(&rows, nav, &convert_spp_options(), &nav.ion_gps)?;
     let rr = [sol.rr[0], sol.rr[1], sol.rr[2]];
     valid_norm3(rr).then_some(rr)
@@ -616,10 +694,10 @@ fn update_sbas_ephemeris(raw: &mut mrtk_rcv::sbf::Raw) -> Option<Seph> {
 fn scan_rtcm_file(
     data: &[u8],
     trtcm: Option<Gtime>,
-    ts: Option<Gtime>,
-    te: Option<Gtime>,
+    opt: &Options,
     input: fn(&mut mrtk_rtcm::rtcm::Rtcm, &mut std::io::Cursor<&[u8]>) -> i32,
 ) -> Scan {
+    let (ts, te, ttol, navsys) = (opt.ts, opt.te, opt.ttol, opt.navsys);
     let mut rtcm = Box::new(mrtk_rtcm::rtcm::Rtcm::default());
     if let Some(time) = trtcm {
         rtcm.time = time;
@@ -634,8 +712,9 @@ fn scan_rtcm_file(
         if ret < -1 {
             break;
         }
-        if ret == 1 && rtcm.obs.n > 0 && scan_type_time_accept(rtcm.obs.data[0].time, ts, te) {
-            update_type_scan(&mut type_scan, &rtcm.obs);
+        if ret == 1 && rtcm.obs.n > 0 && scan_type_time_accept(rtcm.obs.data[0].time, ts, te, ttol)
+        {
+            update_type_scan(&mut type_scan, &rtcm.obs, navsys);
         }
     }
     let types = finish_type_scan(type_scan);
@@ -656,7 +735,7 @@ fn scan_rtcm_file(
                 epochs.push(rtcm.obs.clone());
                 if auto_pos.is_none()
                     && !valid_norm3(station.approx_pos)
-                    && scan_type_time_accept(rtcm.obs.data[0].time, ts, te)
+                    && scan_type_time_accept(rtcm.obs.data[0].time, ts, te, ttol)
                 {
                     let nav_store = nav_from_ephemeris_store(
                         &rtcm.nav_eph,
@@ -668,7 +747,7 @@ fn scan_rtcm_file(
                         [0.0; 8],
                         [0.0; 8],
                     );
-                    auto_pos = auto_approx_position(&rtcm.obs, &nav_store);
+                    auto_pos = auto_approx_position(&rtcm.obs, &nav_store, opt);
                 }
             }
             2 => {
@@ -834,6 +913,15 @@ fn rinex_nav_input_records(text: &str, input_nav: mrtk_nav::Nav) -> Vec<NavRecor
     records
 }
 
+fn nav_record_system(record: &NavRecord) -> Option<NavSys> {
+    let sat = match record {
+        NavRecord::Eph(eph) => eph.sat,
+        NavRecord::Geph(geph) => geph.sat,
+        NavRecord::Seph(seph) => seph.sat,
+    };
+    satno2sysprn(sat).map(|(sys, _)| sys)
+}
+
 fn convnav_event_time(record: &NavRecord) -> Gtime {
     match record {
         NavRecord::Eph(eph) => eph.ttr,
@@ -868,7 +956,8 @@ fn convnav_time_accept(record: &NavRecord, ts: Option<Gtime>, te: Option<Gtime>)
         && te.is_none_or(|end| time.timediff(&end) < DTTOL)
 }
 
-fn scan_rinex(data: &[u8], ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
+fn scan_rinex(data: &[u8], opt: &Options) -> Scan {
+    let (ts, te, ttol, navsys) = (opt.ts, opt.te, opt.ttol, opt.navsys);
     let text = String::from_utf8_lossy(data);
     let first = text.lines().next().unwrap_or("");
     let rinex_type = first.chars().nth(20);
@@ -889,14 +978,20 @@ fn scan_rinex(data: &[u8], ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
         }
         let mut screened = Vec::new();
         for record in records {
+            // fidelity: readrnxnavb applies the navsys mask while decoding the
+            // RINEX record, so an excluded-system navigation record is not an
+            // input event and cannot terminate the post-te scan.
+            if nav_record_system(&record).is_some_and(|sys| sys_bits(sys) & navsys == 0) {
+                continue;
+            }
             let time = convnav_event_time(&record);
             // fidelity: the conversion input loop first applies the unshifted
             // event-time prefilter and terminates at the first post-te event;
             // convnav's own MAXDTOE-backshifted screen runs only after that.
-            if ts.is_some_and(|start| time.timediff(&start) < 0.0) {
+            if ts.is_some_and(|start| time.timediff(&start) < -ttol) {
                 continue;
             }
-            if te.is_some_and(|end| time.timediff(&end) > 0.0) {
+            if te.is_some_and(|end| time.timediff(&end) > -ttol) {
                 break;
             }
             if convnav_time_accept(&record, ts, te) {
@@ -915,8 +1010,8 @@ fn scan_rinex(data: &[u8], ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     let epochs = rinex_input_epochs(data);
     let mut type_scan = TypeScan::new();
     for epoch in &epochs {
-        if epoch.n > 0 && scan_type_time_accept(epoch.data[0].time, ts, te) {
-            update_type_scan(&mut type_scan, epoch);
+        if epoch.n > 0 && scan_type_time_accept(epoch.data[0].time, ts, te, ttol) {
+            update_type_scan(&mut type_scan, epoch, navsys);
         }
     }
     Scan {
@@ -929,19 +1024,20 @@ fn scan_rinex(data: &[u8], ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
     }
 }
 
-fn scan_rtcm2(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
-    scan_rtcm_file(data, trtcm, ts, te, |rtcm, cursor| {
+fn scan_rtcm2(data: &[u8], trtcm: Option<Gtime>, opt: &Options) -> Scan {
+    scan_rtcm_file(data, trtcm, opt, |rtcm, cursor| {
         mrtk_rtcm::rtcm2::input_rtcm2f(rtcm, cursor)
     })
 }
 
-fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
-    scan_rtcm_file(data, trtcm, ts, te, |rtcm, cursor| {
+fn scan_rtcm3(data: &[u8], trtcm: Option<Gtime>, opt: &Options) -> Scan {
+    scan_rtcm_file(data, trtcm, opt, |rtcm, cursor| {
         mrtk_rtcm::rtcm::input_rtcm3f(rtcm, cursor)
     })
 }
 
-fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -> Scan {
+fn scan_raw(data: &[u8], format: Format, opt: &Options) -> Scan {
+    let (ts, te, ttol, navsys) = (opt.ts, opt.te, opt.ttol, opt.navsys);
     let fmt = match format {
         Format::Oem4 => mrtk_rcv::STRFMT_OEM4,
         Format::Oem3 => mrtk_rcv::STRFMT_OEM3,
@@ -965,8 +1061,8 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
         if ret < -1 {
             break;
         }
-        if ret == 1 && raw.obs.n > 0 && scan_type_time_accept(raw.obs.data[0].time, ts, te) {
-            update_type_scan(&mut type_scan, &raw.obs);
+        if ret == 1 && raw.obs.n > 0 && scan_type_time_accept(raw.obs.data[0].time, ts, te, ttol) {
+            update_type_scan(&mut type_scan, &raw.obs, navsys);
         }
     }
     let types = finish_type_scan(type_scan);
@@ -992,7 +1088,7 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
                 epochs.push(raw.obs.clone());
                 if auto_pos.is_none()
                     && !valid_norm3(station.approx_pos)
-                    && scan_type_time_accept(raw.obs.data[0].time, ts, te)
+                    && scan_type_time_accept(raw.obs.data[0].time, ts, te, ttol)
                 {
                     let nav_store = nav_from_ephemeris_store(
                         &raw.nav_eph,
@@ -1004,7 +1100,7 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
                         raw.ion_cmp,
                         raw.ion_irn,
                     );
-                    auto_pos = auto_approx_position(&raw.obs, &nav_store);
+                    auto_pos = auto_approx_position(&raw.obs, &nav_store, opt);
                 }
             }
             2 => {
@@ -1044,6 +1140,7 @@ fn scan_raw(data: &[u8], format: Format, ts: Option<Gtime>, te: Option<Gtime>) -
 }
 
 fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options) -> Vec<Obs> {
+    let ttol = if opt.ttol > 0.0 { opt.ttol } else { DTTOL };
     let mut merged: Vec<Obs> = Vec::new();
     // fidelity: convobs save_slips/rest_slips. Slip bits are remembered before
     // time/interval filtering and re-applied to the next epoch whose carrier is valid.
@@ -1064,19 +1161,19 @@ fn filtered_epochs(epochs_in: Vec<Obs>, opt: &Options) -> Vec<Obs> {
         }
         let time = epoch.data[0].time;
         if let Some(ts) = opt.ts {
-            if time.timediff(&ts) < -TTOL {
+            if time.timediff(&ts) < -ttol {
                 continue;
             }
         }
         if let Some(te) = opt.te {
-            if time.timediff(&te) > TTOL {
+            if time.timediff(&te) >= ttol {
                 continue;
             }
         }
         // fidelity: convobs writes receiver order rather than sorting by satellite.
         if opt.tint > 0.0 {
             let (_, tow) = time.time2gpst();
-            if (tow + TTOL).rem_euclid(opt.tint) > TTOL * 2.0 {
+            if (tow + ttol).rem_euclid(opt.tint) > ttol * 2.0 {
                 continue;
             }
         }
@@ -1496,12 +1593,17 @@ fn write_obs(
         let rows: Vec<_> = epoch.data[..epoch.n]
             .iter()
             .filter_map(|row| sat_id(row.sat).map(|id| (id, row)))
-            .filter(|((sys, _, _), _)| {
-                types
-                    .get(&sys_order(*sys))
-                    .is_some_and(|(_, list)| !list.is_empty())
+            .filter(|((sys, _, _), row)| {
+                sys_bits(*sys) & opt.navsys != 0
+                    && !opt.exsats.contains(&row.sat)
+                    && types
+                        .get(&sys_order(*sys))
+                        .is_some_and(|(_, list)| !list.is_empty())
             })
             .collect();
+        if rows.is_empty() {
+            continue;
+        }
         writeln!(
             file,
             "> {:4.0} {:02.0} {:02.0} {:02.0} {:02.0} {:010.7}  0{:3}                     ",
@@ -1805,30 +1907,39 @@ fn write_nav(path: &Path, records_in: &[NavRecord], opt: &Options) -> std::io::R
     for record in records_in {
         match record {
             NavRecord::Eph(eph) => {
-                if eph.sat <= 0 || eph.iode < 0 || eph.a <= 0.0 {
+                if eph.sat <= 0 || eph.iode < 0 || eph.a <= 0.0 || opt.exsats.contains(&eph.sat) {
                     continue;
                 }
                 let Some((sys, _prn, id)) = sat_id(eph.sat) else {
                     continue;
                 };
+                if sys_bits(sys) & opt.navsys == 0 {
+                    continue;
+                }
                 write_eph_record(&mut file, eph, sys, &id)?;
             }
             NavRecord::Geph(geph) => {
-                if geph.sat <= 0 || geph.iode < 0 {
+                if geph.sat <= 0 || geph.iode < 0 || opt.exsats.contains(&geph.sat) {
                     continue;
                 }
-                let Some((_sys, _prn, id)) = sat_id(geph.sat) else {
+                let Some((sys, _prn, id)) = sat_id(geph.sat) else {
                     continue;
                 };
+                if sys_bits(sys) & opt.navsys == 0 {
+                    continue;
+                }
                 write_geph_record(&mut file, geph, &id)?;
             }
             NavRecord::Seph(seph) => {
-                if seph.sat <= 0 {
+                if seph.sat <= 0 || opt.exsats.contains(&seph.sat) {
                     continue;
                 }
-                let Some((_sys, _prn, id)) = sat_id(seph.sat) else {
+                let Some((sys, _prn, id)) = sat_id(seph.sat) else {
                     continue;
                 };
+                if sys_bits(sys) & opt.navsys == 0 {
+                    continue;
+                }
                 write_seph_record(&mut file, seph, &id)?;
             }
         }
@@ -1857,10 +1968,10 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let scan = match opt.format.unwrap() {
-        Format::Rtcm2 => scan_rtcm2(&data, opt.trtcm, opt.ts, opt.te),
-        Format::Rtcm3 => scan_rtcm3(&data, opt.trtcm, opt.ts, opt.te),
-        Format::Rinex => scan_rinex(&data, opt.ts, opt.te),
-        format => scan_raw(&data, format, opt.ts, opt.te),
+        Format::Rtcm2 => scan_rtcm2(&data, opt.trtcm, &opt),
+        Format::Rtcm3 => scan_rtcm3(&data, opt.trtcm, &opt),
+        Format::Rinex => scan_rinex(&data, &opt),
+        format => scan_raw(&data, format, &opt),
     };
     let nav_records = scan.nav.clone();
     let epochs = filtered_epochs(scan.epochs, &opt);
