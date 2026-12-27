@@ -59,7 +59,7 @@ fn nv_for(maxinno: f64, maxinno_code: f64, phase_dd: f64, code_dd: f64) -> (usiz
         .collect();
     let rover: Vec<&Obs> = rover_vec.iter().collect();
     let base: Vec<&Obs> = rover.clone();
-    let (_v, _h, _r, nv, _nb) = ddres_x(
+    let (_v, _h, _r, nv, _nb, _vflg) = ddres_x(
         &mut rtk,
         &rover,
         &base,

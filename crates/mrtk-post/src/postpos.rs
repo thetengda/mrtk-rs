@@ -1510,6 +1510,7 @@ fn procpos_rtk(
     pop: &PrcOpt,
     tint: f64,
     mut statout: Option<&mut PostStatWriter>,
+    rcv_pcv: Option<&mrtk_models::antenna::Pcv>,
 ) -> Vec<Sol> {
     use mrtk_rtk::rtk::{process_epoch, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat};
     use std::collections::BTreeMap;
@@ -1530,7 +1531,7 @@ fn procpos_rtk(
     let _ = navsys;
     // fidelity: engine parameters flow from the processing options (sysopts chain)
     let ropt = RtkOptions {
-        maxinno: 30.0,
+        maxinno: pop.maxinno,
         maxinno_code: -1.0,
         elmin: pop.elmin,
         eratio: [pop.eratio[0], pop.eratio[1], pop.eratio[2]],
@@ -1545,9 +1546,9 @@ fn procpos_rtk(
         minlock: pop.minlock,
         sclkstab: pop.sclkstab,
         ionoopt: pop.ionoopt,
-        iono_est: false,
-        prnionomax: 0.05,
-        beta: 0.0,
+        iono_est: pop.ionoopt >= 4,
+        prnionomax: pop.prnionomax,
+        beta: pop.beta,
         elmaskar: pop.elmaskar,
         glomodear: pop.glomodear,
         bdsmodear: pop.bdsmodear,
@@ -1555,10 +1556,10 @@ fn procpos_rtk(
         minfixsats: pop.minfixsats,
         mode: pop.mode,
         ru: pop.ru,
-        alphaar: 6,
+        alphaar: pop.alphaar.max(0) as usize,
         dynamics: pop.dynamics != 0,
-        armaxdelsat: 0,
-        fixchi: 0.0,
+        armaxdelsat: pop.armaxdelsat.max(0) as usize,
+        fixchi: pop.maxinno_ext[4],
         fixhold: pop.modear == 3,
         elmaskhold: pop.elmaskhold,
         varholdamb: pop.varholdamb,
@@ -1569,6 +1570,7 @@ fn procpos_rtk(
         },
     };
     let mut rtk = Rtk::new(base_pos, ropt);
+    rtk.pcv_rover = rcv_pcv.cloned();
     let opt = SppOptions {
         use_iflc: false,
         ign_chierr: pop.ign_chierr != 0,
@@ -1579,7 +1581,35 @@ fn procpos_rtk(
         ..SppOptions::default()
     };
     let mut out = Vec::new();
-    let mut pairs: Vec<_> = re.values().zip(be.values()).collect();
+    /* fidelity: upstream inputobs synchronizes the two receiver streams by
+     * observation time, not by index. Without reference-observation
+     * interpolation it uses the last base epoch not later than rover+DTTOL;
+     * with interpolation it uses the first base epoch not earlier than
+     * rover-DTTOL (the interpolation itself remains documented debt). */
+    let repochs: Vec<_> = re.into_values().collect();
+    let bepochs: Vec<_> = be.into_values().collect();
+    let timesec =
+        |epoch: &[&mrtk_io::rinex_obs::Obs]| epoch[0].time.sec as f64 + epoch[0].time.frac;
+    let mut pairs = Vec::new();
+    let mut bi = 0usize;
+    for reph in &repochs {
+        let rt = timesec(reph);
+        if pop.intpref != 0 {
+            while bi < bepochs.len() && timesec(&bepochs[bi]) < rt - 0.025 {
+                bi += 1;
+            }
+            if bi < bepochs.len() {
+                pairs.push((reph, &bepochs[bi]));
+            }
+        } else {
+            while bi + 1 < bepochs.len() && timesec(&bepochs[bi + 1]) <= rt + 0.025 {
+                bi += 1;
+            }
+            if bi < bepochs.len() && timesec(&bepochs[bi]) <= rt + 0.025 {
+                pairs.push((reph, &bepochs[bi]));
+            }
+        }
+    }
     // fidelity: execses soltype=backward starts inputobs at the final rover/base
     // observation and walks backward; the output rows retain that reverse order.
     if pop.soltype == 1 {
@@ -3161,6 +3191,7 @@ pub fn postpos_with_solopt(
                             &fopt,
                             ti,
                             statout.as_mut(),
+                            inputs.rcv_pcv.as_ref(),
                         );
                         let backward = procpos_rtk(
                             obs,
@@ -3172,6 +3203,7 @@ pub fn postpos_with_solopt(
                             &bopt,
                             ti,
                             statout.as_mut(),
+                            inputs.rcv_pcv.as_ref(),
                         );
                         combine_forward_backward(&forward, &backward, popt.mode)
                     } else {
@@ -3185,6 +3217,7 @@ pub fn postpos_with_solopt(
                             &rtk_popt,
                             ti,
                             statout.as_mut(),
+                            inputs.rcv_pcv.as_ref(),
                         )
                     }
                 };

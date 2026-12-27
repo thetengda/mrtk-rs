@@ -63,7 +63,7 @@ fn ddres_orders_rows_by_upstream_constellation_group_then_frequency() {
     let base: Vec<&Obs> = rover.clone();
     rtk.ssat[2].resp[0] = 9.0;
     rtk.ssat[2].resc[0] = 9.0;
-    let (v, _h, _r, nv, nb) = ddres_x(
+    let (v, _h, _r, nv, nb, _vflg) = ddres_x(
         &mut rtk,
         &rover,
         &base,

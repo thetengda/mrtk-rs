@@ -458,6 +458,20 @@ pub fn varerr_full(
     var
 }
 
+fn slot_frequency(sat: i32, slot: usize) -> f64 {
+    let sys = sysbit_for_sat(sat) as u32;
+    let fnum = mrtk_io::sigplan::freq_idx2freq_num(sys, slot, None);
+    let f = mrtk_io::sigplan::freq_num2freq(sys, fnum, 0, None);
+    if f > 0.0 {
+        f
+    } else {
+        match slot {
+            0 => 1.57542e9,
+            _ => 1.2276e9,
+        }
+    }
+}
+
 /// UD residuals per satellite per frequency. fidelity: zdres_sat (non-IFLC path)
 #[allow(clippy::too_many_arguments)]
 fn zdres_sat(
@@ -475,24 +489,8 @@ fn zdres_sat(
     // whose default band order is L1/L5/L2/L6 (upstream obsdef_t): the L5 phase
     // was scaled at the L2 wavelength, a ~1.55e6 m residual per epoch that
     // poisoned every QZSS double difference (12-23)
-    let sys: u32 = if (1..=32).contains(&obs.sat) {
-        0x01 // SYS_GPS
-    } else if (96..=105).contains(&obs.sat) {
-        0x10 // SYS_QZS
-    } else {
-        0x01
-    };
     for i in 0..NFREQ {
-        let fnum = mrtk_io::sigplan::freq_idx2freq_num(sys, i, None);
-        let f = mrtk_io::sigplan::freq_num2freq(sys, fnum, 0, None);
-        let f = if f > 0.0 {
-            f
-        } else {
-            match i {
-                0 => 1.57542e9,
-                _ => 1.2276e9,
-            }
-        };
+        let f = slot_frequency(obs.sat, i);
         freq[i] = f;
         /* fidelity: zdres_sat #479 — relative positioning masks each receiver
         side independently and uses the actual frequency index. */
@@ -986,7 +984,7 @@ fn udbias(
         for i in 0..ns {
             let cp = sdobs(rover[iu[i]], base[ir[i]], k);
             let pr = sdobs(rover[iu[i]], base[ir[i]], k + NFREQ);
-            let freqi = if k == 0 { 1.57542e9 } else { 1.2276e9 };
+            let freqi = slot_frequency(sat[i], k);
             if cp != 0.0 && pr != 0.0 {
                 bias[i] = cp - pr * freqi / CLIGHT;
             }
@@ -1015,6 +1013,11 @@ fn udbias(
                 rtk.opt.std[0] * rtk.opt.std[0],
                 ib(sat[i], k),
             );
+            // fidelity: VRS upstream marks every newly initialized phase bias
+            // as not yet locked for minlock epochs; conventional RTK does not.
+            if rtk.opt.mode == 12 {
+                rtk.ssat[sat[i] as usize - 1].lock[k] = -rtk.opt.minlock;
+            }
         }
     }
 }
@@ -1202,7 +1205,7 @@ pub fn ddres_x(
     iu: &[usize],
     ir: &[usize],
     ns: usize,
-) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>) {
+) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>, Vec<u32>) {
     let nf = NFREQ;
     let x = xin.to_vec();
     let bl = ((x[0] - rtk.rb[0]).powi(2) + (x[1] - rtk.rb[1]).powi(2) + (x[2] - rtk.rb[2]).powi(2))
@@ -1212,6 +1215,8 @@ pub fn ddres_x(
     let mut ri = Vec::new();
     let mut rj = Vec::new();
     let mut nb = vec![0usize; nf * 2];
+    let mut vflg = Vec::new();
+    let mut block_counts = Vec::new();
 
     // fidelity: upstream ddres discards residuals from the previous call even
     // when the satellite has no row in the current measurement set.
@@ -1235,6 +1240,7 @@ pub fn ddres_x(
     // number inference local to ddres.
     for group in 0..6 {
         for f in 0..nf * 2 {
+            let rows_before_block = v.len();
             // reference satellite: highest elevation with valid obs within the system
             let mut iref: i32 = -1;
             for j in 0..ns {
@@ -1379,22 +1385,41 @@ pub fn ddres_x(
                 }
                 ri.push(vari);
                 rj.push(varj);
-                if f >= nf {
-                    rtk.ssat[sat[i] as usize - 1].vsat[f % nf] = 1;
-                    rtk.ssat[sat[j] as usize - 1].vsat[f % nf] = 1;
+                /* fidelity: conventional relpos flags valid observations on
+                 * code rows (the upstream E5 deadlock revert); VRS relpos flags
+                 * phase rows and marks the satellites as used in the solution. */
+                let valid_row = if rtk.opt.mode == 12 { f < nf } else { f >= nf };
+                if valid_row {
+                    let frq = f % nf;
+                    rtk.ssat[sat[i] as usize - 1].vsat[frq] = 1;
+                    rtk.ssat[sat[j] as usize - 1].vsat[frq] = 1;
+                    if rtk.opt.mode == 12 {
+                        rtk.ssat[sat[i] as usize - 1].vs = true;
+                        rtk.ssat[sat[j] as usize - 1].vs = true;
+                    }
                 }
                 v.push(vv);
                 h.extend_from_slice(&row);
                 nb[f] += 1;
+                vflg.push(
+                    ((sat[i] as u32) << 16)
+                        | ((sat[j] as u32) << 8)
+                        | (((if f < nf { 0u32 } else { 1u32 }) << 4) | ((f % nf) as u32)),
+                );
             }
+            /* fidelity: upstream ddcov blocks are each constellation/frequency/
+             * type segment, not aggregated frequency bands. With the upstream
+             * constellation-major row order, aggregating bands mixes independent
+             * reference satellites and corrupts the covariance handed to the
+             * filter. */
+            block_counts.push(v.len() - rows_before_block);
         }
     }
-    // ddcov: build R from SD variances per frequency block
+    // ddcov: build R from SD variances per constellation/frequency/type block
     let nv = v.len();
     let mut r = vec![0.0f64; nv * nv];
     let mut k0 = 0usize;
-    for b in 0..nf * 2 {
-        let nbb = nb[b];
+    for &nbb in &block_counts {
         for ii in 0..nbb {
             for jj in 0..nbb {
                 r[k0 + ii + (k0 + jj) * nv] =
@@ -1402,23 +1427,6 @@ pub fn ddres_x(
             }
         }
         k0 += nbb;
-    }
-    if std::env::var("RTK_DEBUG_RESAMB").is_ok() {
-        static mut DDNCALL: usize = 0;
-        unsafe {
-            DDNCALL += 1;
-            if DDNCALL == 1 {
-                for i in 0..nv.min(24) {
-                    eprintln!(
-                        "DD row{} v={:.3} ri={:.6} rj={:.6}",
-                        i,
-                        v[i],
-                        ri.get(i).copied().unwrap_or(0.0),
-                        rj.get(i).copied().unwrap_or(0.0)
-                    );
-                }
-            }
-        }
     }
     if std::env::var("NV_DEBUG").is_ok() {
         eprintln!(
@@ -1429,7 +1437,7 @@ pub fn ddres_x(
             sat.iter().take(ns).collect::<Vec<_>>()
         );
     }
-    (v, h, r, nv, nb)
+    (v, h, r, nv, nb, vflg)
 }
 
 fn validobs_pair(y: &[f64], i: usize, jbase: usize, nu: usize, f: usize, nf: usize) -> bool {
@@ -1514,8 +1522,11 @@ fn ddidx(rtk: &mut Rtk, gps: i32, glo: i32, sbs: i32) -> (Vec<(usize, usize)>, u
                 if rtk.x[i] == 0.0 || !test_sys(rtk.ssat[si].sys, m) || rtk.ssat[si].vsat[f] == 0 {
                     continue;
                 }
-                if rtk.ssat[si].lock[f] >= 0
-                    && (rtk.ssat[si].slip[f] & 2) == 0
+                if (if rtk.opt.mode == 12 {
+                    rtk.ssat[si].lock[f] > 0
+                } else {
+                    rtk.ssat[si].lock[f] >= 0
+                }) && (rtk.ssat[si].slip[f] & 2) == 0
                     && rtk.ssat[si].azel[1] >= elmaskar
                     && !nofix
                 {
@@ -1543,8 +1554,11 @@ fn ddidx(rtk: &mut Rtk, gps: i32, glo: i32, sbs: i32) -> (Vec<(usize, usize)>, u
                 if sbs == 0 && rtk.ssat[sj].sys as i32 == SYS_SBS {
                     continue;
                 }
-                if rtk.ssat[sj].lock[f] >= 0
-                    && (rtk.ssat[sj].slip[f] & 2) == 0
+                if (if rtk.opt.mode == 12 {
+                    rtk.ssat[sj].lock[f] > 0
+                } else {
+                    rtk.ssat[sj].lock[f] >= 0
+                }) && (rtk.ssat[sj].slip[f] & 2) == 0
                     && rtk.ssat[sj].azel[1] >= elmaskar
                     && !nofix
                 {
@@ -1637,56 +1651,6 @@ fn resamb_lambda(rtk: &mut Rtk) -> i32 {
         return 0;
     }
     rtk.ratio = upstream_sol_ratio(sv[0], sv[1]);
-    if std::env::var("RTK_DEBUG_RESAMB").is_ok() {
-        static mut NCALL: usize = 0;
-        unsafe {
-            NCALL += 1;
-            if NCALL <= 8 {
-                eprintln!(
-                    "RESAMB nb={} ratio={:.2} s={:.2}/{:.2}",
-                    nb, rtk.ratio, sv[0], sv[1]
-                );
-                eprint!("Y  =");
-                for v in y.iter().take(nb) {
-                    eprint!(" {:.3}", v);
-                }
-                eprintln!();
-                eprint!("PR =");
-                for i in 0..nb {
-                    let dec = |xi: usize| {
-                        let r = xi - na;
-                        let f = r / MAXSAT;
-                        let sat = r % MAXSAT + 1;
-                        format!("{}f{}-{}", sat, f, rtk.ssat[sat - 1].lock[f])
-                    };
-                    eprint!(" {}|{}", dec(ix[i].0), dec(ix[i].1));
-                }
-                eprint!(
-                    "
-FRAC="
-                );
-                for v in y.iter().take(nb) {
-                    eprint!(" {:+.3}", v - v.round());
-                }
-                eprintln!();
-                eprint!("QBd=");
-                for i in 0..nb {
-                    eprint!(" {:.6}", qb[i + i * nb]);
-                }
-                eprintln!();
-                eprint!("N1 =");
-                for i in 0..nb {
-                    eprint!(" {:.3}", bmat[i]);
-                }
-                eprintln!();
-                eprint!("N2 =");
-                for i in 0..nb {
-                    eprint!(" {:.3}", bmat[nb + i]);
-                }
-                eprintln!();
-            }
-        }
-    }
     // fidelity: upstream validation — nb-dependent F-distribution threshold
     // (vrs semantics) when alphaar row is in range; fixed arthres otherwise
     let thres = if rtk.opt.alphaar < 6 {
@@ -1775,9 +1739,9 @@ fn restamb_full(rtk: &mut Rtk, bias: &[f64]) {
         rtk.xa[i] = rtk.x[i];
     }
     let mut nv = 0usize;
-    // fidelity: upstream scans m<5 here (GPS/SBS/GLO/GAL/BDS/QZSS groups as
-    // indexed by test_sys); group 5 IRN is outside this restoration loop.
-    for m in 0..5usize {
+    // fidelity: conventional restamb scans m<5; VRS restamb scans m<6.
+    let groups = if rtk.opt.mode == 12 { 6 } else { 5 };
+    for m in 0..groups {
         for f in 0..NFREQ {
             let mut index = Vec::new();
             for i in 0..MAXSAT {
@@ -1854,7 +1818,7 @@ fn fixed_postfit_ddres(
     iu: &[usize],
     ir: &[usize],
     ns: usize,
-) -> Option<(Vec<f64>, Vec<f64>, usize, Vec<usize>)> {
+) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>, Vec<u32>)> {
     let nu = rover.len();
     // fidelity: upstream preserves the existing base-station half of y/e/azel/freq
     // (including any time interpolation) and recomputes only the rover half at xa.
@@ -1898,10 +1862,10 @@ fn fixed_postfit_ddres(
     }
     let dte = rover[0].time.timediff(&base[0].time);
     let xa = rtk.xa.clone();
-    let (v, _h, r, nv, nb) = ddres_x(
+    let (v, h, r, nv, nb, vflg) = ddres_x(
         rtk, rover, base, dte, &xa, None, &y2, &e2, &az2, &fq2, sat, iu, ir, ns,
     );
-    Some((v, r, nv, nb))
+    Some((v, h, r, nv, nb, vflg))
 }
 
 /// per-epoch RTK processing. fidelity: rtkpos core chain for the current
@@ -1951,14 +1915,15 @@ pub fn process_epoch(
     // the selsat merge-join requires ascending order; file-order input silently
     // dropped every satellite after the first descent (vrs lane kept only
     // 26/29/32 of 6 valid GPS sats, 12-23)
-    // the current lane processes GPS+QZSS (identical L1/L2 frequencies); Galileo needs
-    // the E5b frequency machinery — deferred to the Galileo expansion ticket.
     // beyond-range sats would corrupt the ssat/state indexing. NO_QZS is an
     // ablation probe, not an upstream configuration surface.
     let qzs_on = std::env::var("NO_QZS").is_err();
     let input_rover = rover;
     let input_base = base;
-    let in_lane = |sat: i32| (1..=32).contains(&sat) || ((96..=105).contains(&sat) && qzs_on);
+    let in_lane = |sat: i32| {
+        matches!(satno2sysprn(sat), Some((NavSys::Gps | NavSys::Gal, _)))
+            || (matches!(satno2sysprn(sat), Some((NavSys::Qzs, _))) && qzs_on)
+    };
     let mut rover_s: Vec<&Obs> = rover.iter().copied().filter(|o| in_lane(o.sat)).collect();
     rover_s.sort_by_key(|o| o.sat);
     let mut base_s: Vec<&Obs> = base.iter().copied().filter(|o| in_lane(o.sat)).collect();
@@ -2207,7 +2172,7 @@ pub fn process_epoch(
         }
         // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
         let dte = rover[0].time.timediff(&base[0].time);
-        let (v, h, r, nv, _nb) = ddres_x(
+        let (v, h, r, nv, _nb, _vflg) = ddres_x(
             rtk,
             rover,
             base,
@@ -2284,7 +2249,7 @@ pub fn process_epoch(
         freq[i] = fr[i];
     }
     let dte2 = rover[0].time.timediff(&base[0].time);
-    let (v, _h, r, nv, _nb) = ddres_x(
+    let (v, _h, r, nv, _nb, _vflg) = ddres_x(
         rtk,
         rover,
         base,
@@ -2408,45 +2373,53 @@ pub fn process_epoch(
     // optional Rust/VRS chi gate) because it also owns the exported resp/resc state.
     let mut fixed = nbfix > 1;
     if fixed {
-        if let Some((v2, r2, nv2, nb2)) = fixed_postfit_ddres(
+        if let Some((v2, h2, r2, nv2, _nb2, vflg2)) = fixed_postfit_ddres(
             rtk, time, rover, base, &rs, &dts, &y, &e, &azel, &freq, &sat, &iu, &ir, ns,
         ) {
             if nv2 >= 1 && !valpos(&v2, &r2, nv2, 4.0) {
                 fixed = false;
             }
             if fixed && rtk.opt.fixchi > 0.0 {
-                // fidelity: optional post-fix chi-square validation
-                // (mrtk_vrs.c:2485-2502) — wrong integer lanes inflate the
-                // post-fix carrier residuals and the fix is rejected.
-                let ncp: usize = nb2.iter().take(NFREQ).sum();
-                if ncp > 3 && nv2 >= ncp {
-                    let mut vv = 0.0;
-                    let mut cnt = 0usize;
-                    // upstream passes P=NULL in this validation recompute; the
-                    // covariance is the measurement covariance diagonal only.
-                    for i in 0..ncp {
-                        let q = r2[i + i * nv2];
-                        if q > 0.0 {
-                            vv += v2[i] * v2[i] / q;
-                            cnt += 1;
+                /* fidelity: VRS filter2/residual_test post-fix validation —
+                 * normalized carrier residuals use the innovation covariance
+                 * H'PfloatH+R, not the measurement covariance alone. */
+                let mut vv = 0.0;
+                let mut cnt = 0usize;
+                for i in 0..nv2 {
+                    let ty = (vflg2[i] >> 4) & 0xf;
+                    if ty != 0 {
+                        continue;
+                    }
+                    let sat2 = ((vflg2[i] >> 8) & 0xff) as usize;
+                    let frq = (vflg2[i] & 0xf) as usize;
+                    if sat2 == 0 || sat2 > MAXSAT || rtk.ssat[sat2 - 1].vsat[frq] == 0 {
+                        continue;
+                    }
+                    let mut q = r2[i + i * nv2];
+                    for a in 0..NX {
+                        let ha = h2[a + i * NX];
+                        if ha == 0.0 {
+                            continue;
+                        }
+                        for b in 0..NX {
+                            let hb = h2[b + i * NX];
+                            if hb != 0.0 {
+                                q += ha * pp[a + b * NX] * hb;
+                            }
                         }
                     }
-                    if cnt > 3 {
-                        let dof = (cnt - 4).min(99);
-                        let chi = vv / CHISQR[dof];
-                        if std::env::var("CHI_DEBUG").is_ok() {
-                            eprintln!(
-                                "CHI cnt={} vv={:.2} chi={:.3} acc={}",
-                                cnt,
-                                vv,
-                                chi,
-                                chi < rtk.opt.fixchi
-                            );
-                        }
-                        if chi >= rtk.opt.fixchi {
-                            fixed = false;
-                            rtk.ratio = 0.0;
-                        }
+                    if q > 0.0 {
+                        vv += v2[i] * v2[i] / q;
+                        cnt += 1;
+                    }
+                }
+                let np = if rtk.opt.dynamics { 9 } else { 3 };
+                if cnt > np {
+                    let dof = (cnt - np - 1).min(99);
+                    let chi = vv / CHISQR[dof];
+                    if chi >= rtk.opt.fixchi {
+                        fixed = false;
+                        rtk.ratio = 0.0;
                     }
                 }
             }
@@ -2469,25 +2442,32 @@ pub fn process_epoch(
     if fixed && rtk.opt.fixhold && rtk.nfix as i32 >= rtk.opt.minfix {
         let xa_snapshot = rtk.xa.clone();
         for f in 0..NFREQ {
-            let mut index: Vec<usize> = Vec::new();
-            for si in 0..MAXSAT {
-                if rtk.ssat[si].fix[f] == 2 && rtk.ssat[si].azel[1] >= rtk.opt.elmaskhold {
+            for group in 0..6 {
+                let mut index: Vec<usize> = Vec::new();
+                for si in 0..MAXSAT {
+                    if !test_sysbit(rtk.ssat[si].sys, group)
+                        || rtk.ssat[si].fix[f] != 2
+                        || rtk.ssat[si].azel[1] < rtk.opt.elmaskhold
+                        || rtk.ssat[si].vsat[f] == 0
+                    {
+                        continue;
+                    }
                     index.push(ib((si + 1) as i32, f));
                 }
-            }
-            if index.len() >= 2 {
-                for &bi in &index {
-                    let si = (bi - NR) % MAXSAT;
-                    rtk.ssat[si].fix[f] = 3;
+                if index.len() >= 2 {
+                    for &bi in &index {
+                        let si = (bi - NR) % MAXSAT;
+                        rtk.ssat[si].fix[f] = 3;
+                    }
+                    crate::holdamb::holdamb_core(
+                        &mut rtk.x,
+                        &mut rtk.p,
+                        NX,
+                        &xa_snapshot,
+                        &index,
+                        rtk.opt.varholdamb,
+                    );
                 }
-                crate::holdamb::holdamb_core(
-                    &mut rtk.x,
-                    &mut rtk.p,
-                    NX,
-                    &xa_snapshot,
-                    &index,
-                    rtk.opt.varholdamb,
-                );
             }
         }
     }

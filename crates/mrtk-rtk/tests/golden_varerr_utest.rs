@@ -170,7 +170,7 @@ fn ddres_first_phase_variance(snr2_rover: f64, snr2_base: f64, halfc: bool) -> f
     let base_vec = make_side(true);
     let rover: Vec<&Obs> = rover_vec.iter().collect();
     let base: Vec<&Obs> = base_vec.iter().collect();
-    let (_v, _h, r, _nv, _nb) = ddres_x(
+    let (_v, _h, r, _nv, _nb, _vflg) = ddres_x(
         &mut rtk,
         &rover,
         &base,

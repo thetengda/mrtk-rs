@@ -58,7 +58,7 @@ fn run(var2: f64, zero_p: bool) -> (usize, u8) {
         .collect();
     let rover: Vec<&Obs> = rover_vec.iter().collect();
     let base: Vec<&Obs> = rover.clone();
-    let (_v, _h, _r, _nv, nb) = ddres_x(
+    let (_v, _h, _r, _nv, nb, _vflg) = ddres_x(
         &mut rtk,
         &rover,
         &base,
