@@ -339,6 +339,7 @@ fn run_post(conf: &Path, out: &Path, inputs: &[PathBuf]) {
         conf,
         out,
         inputs,
+        "1",
         "2025/06/06",
         "20:00:00",
         "2025/06/06",
@@ -350,6 +351,7 @@ fn run_post_window(
     conf: &Path,
     out: &Path,
     inputs: &[PathBuf],
+    tint: &str,
     ts_date: &str,
     ts_time: &str,
     te_date: &str,
@@ -366,7 +368,7 @@ fn run_post_window(
         .arg(te_date)
         .arg(te_time)
         .arg("-ti")
-        .arg("1")
+        .arg(tint)
         .arg("-l6msg")
         .arg("1")
         .arg("-y")
@@ -505,6 +507,7 @@ fn post_clas_ppprtk_regularly_matches_upstream() {
             data.join("sept_2019239.nav"),
             data.join("2019239Q.l6"),
         ],
+        "1",
         "2019/08/27",
         "16:00:00",
         "2019/08/27",
@@ -603,6 +606,7 @@ fn post_clas_ppprtk_qzs_ar_off_stat_matches_upstream_semantics() {
             data.join("sept_2019239.nav"),
             data.join("2019239Q.l6"),
         ],
+        "1",
         "2019/08/27",
         "16:00:00",
         "2019/08/27",
@@ -642,4 +646,87 @@ fn post_clas_ppprtk_qzs_ar_off_stat_matches_upstream_semantics() {
     assert_eq!(rows.len(), 580, "upstream output epoch count");
     assert_eq!(rows.values().filter(|r| r.q == 4).count(), 575);
     assert_eq!(rows.values().filter(|r| r.q == 5).count(), 5);
+}
+
+#[test]
+#[ignore = "30-second external-data lane; run in release with MRTK_CLASLIB_DIR or ~/.cache/mrtk-rs-data/claslib"]
+fn post_clas_ppprtk_30s_matches_upstream_oracle() {
+    let data = external_claslib_dir();
+    for name in [
+        "0627239Q.obs",
+        "sept_2019239.nav",
+        "2019239Q.l6",
+        "clas_grid.def",
+        "clas_grid.blq",
+        "igu00p01.erp",
+        "igs14_L5copy.atx",
+        "isb.tbl",
+        "l2csft.tbl",
+    ] {
+        assert!(data.join(name).is_file(), "missing external input {name}");
+    }
+    let dir = std::env::temp_dir().join(format!("mrtk_claspost_30s_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let template = std::fs::read_to_string(fixture_dir().join("rnx2rtkp.toml.template")).unwrap();
+    let conf_text = template
+        .replace("@D@", data.to_string_lossy().as_ref())
+        .replace("igs14_mini.atx", "igs14_L5copy.atx");
+    let conf = dir.join("rnx2rtkp.toml");
+    std::fs::write(&conf, conf_text).unwrap();
+    let out = dir.join("clas30s.nmea");
+    run_post_window(
+        &conf,
+        &out,
+        &[
+            data.join("0627239Q.obs"),
+            data.join("sept_2019239.nav"),
+            data.join("2019239Q.l6"),
+        ],
+        "30",
+        "2019/08/27",
+        "16:00:00",
+        "2019/08/27",
+        "16:59:59",
+    );
+
+    let reference = fixture_dir().join("ref_2019_30s.nmea");
+    let ref_rows = parse_gga(&reference);
+    let test_rows = parse_gga(&out);
+    let metrics = compare_nmea_metrics(&ref_rows, &test_rows);
+    assert_eq!(metrics.missing, 0, "missing upstream epochs");
+    assert_eq!(ref_rows.len(), 119, "upstream oracle epoch count");
+    assert_eq!(test_rows.len(), 119, "Rust output epoch count");
+    for (time, rr) in &ref_rows {
+        let tr = test_rows.get(time).unwrap();
+        assert_eq!(tr.q, rr.q, "quality mismatch at {time}");
+        assert_eq!(tr.ns, rr.ns, "satellite-count mismatch at {time}");
+        assert_eq!(tr.refid, rr.refid, "reference-id mismatch at {time}");
+    }
+    assert_eq!(ref_rows.values().filter(|r| r.q == 4).count(), 114);
+    assert_eq!(test_rows.values().filter(|r| r.q == 4).count(), 114);
+    assert_eq!(ref_rows.values().filter(|r| r.q == 5).count(), 5);
+    assert_eq!(test_rows.values().filter(|r| r.q == 5).count(), 5);
+
+    let ref_gga: std::collections::BTreeMap<String, String> = std::fs::read_to_string(&reference)
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("$GNGGA"))
+        .map(|l| (l.split(',').nth(1).unwrap().to_string(), l.to_string()))
+        .collect();
+    let test_gga: std::collections::BTreeMap<String, String> = std::fs::read_to_string(&out)
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("$GNGGA"))
+        .map(|l| (l.split(',').nth(1).unwrap().to_string(), l.to_string()))
+        .collect();
+    let exact = ref_gga
+        .iter()
+        .filter(|(t, l)| test_gga.get(*t) == Some(*l))
+        .count();
+    assert_eq!(exact, 117, "current upstream byte-parity residual changed");
+    assert!(
+        metrics.rms3d <= 0.00003,
+        "30s oracle 3D RMS {:.6} m exceeds the current 0.03 mm regression bound",
+        metrics.rms3d
+    );
 }

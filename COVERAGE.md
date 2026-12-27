@@ -100,7 +100,7 @@ CLI/output surface：rnx2rtkp `-sys` 已按 upstream 只接受G/R/E/J/C/I、使�
 |---|---|---|
 | base 239Q | ✅ | rinex/binex 双车道 abs+rel PASS 记录；RMS 0.066304、fixed 3515/3599。 |
 | st12 / 022Q / 157U | ✅ | 主判据 PASS 记录在案。 |
-| post 2ch mode9 | ✅ | full-hour upstream判据PASS；fresh upstream oracle 3600/3600 epochs、Q/refid序列全一致、fix均99.86%、3D RMS 0.872cm；`maxobsloss`/`regularly` reset与L2C table consumption已接线，`.pos.stat` topology oracle已闭合；qzs_ar_off official semantic checker直接PASS且QZSS L1/L2/L5/fixed counts与upstream完全相同。 |
+| post 2ch mode9 | ✅ | full-hour upstream判据PASS；fresh upstream oracle 3600/3600 epochs、Q/refid序列全一致、fix均99.86%、3D RMS 0.872cm；`maxobsloss`/`regularly` reset与L2C table consumption已接线，`.pos.stat` topology oracle已闭合；qzs_ar_off official semantic checker直接PASS且QZSS L1/L2/L5/fixed counts与upstream完全相同；30s interval lane已有committed upstream NMEA oracle（119/119 epochs、q/ns/refid全一致、117/119 GGA byte-equal、max0.015cm）。 |
 | post l6mrg 1file | ✅ | upstream official compare PASS：3600/3600、3D RMS 4.160cm、fix均99.86%；merge-diff sensitivity PASS（1.932cm ≥2mm）。 |
 | 30s | ✅ | 116/120 fixed，gate ≥100。 |
 | alpha | ✅ | nb/thres 序列逐字 PASS 记录。 |

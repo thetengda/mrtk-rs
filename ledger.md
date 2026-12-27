@@ -9060,3 +9060,11 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - upstream b9bf oracle：`out.nmea`1160行/`.nmea.stat`31320行；`$SAT/$ION/$POS/$VELACC` counts `22620/7540/580/580`；NMEA epochs580，q4=575/q5=5；QZSS valid frequency records L1=1348/L2=1349/L5=0，fixed-or-held=0。
 - Rust current：所有上述counts逐项完全一致，`.`stat` line count同为31320；`$SAT/$ION` topology keys无missing/extra。与fresh upstream oracle逐行zip exact为30266/31320，keyed exact `$SAT`为22042/22620；差异为filter-state数值残余而非frequency/AR topology。
 - validation：targeted release ignored lane PASS（11.64s）；官方`check_vrs_qzs_freq.py --freqs 1,2 --no-fix`在Rust输出上直接PASS，输出计数与upstream PASS文本完全相同。完整workspace 226 suites/856 passed/0 failed/48 ignored；workspace all-target clippy `-D warnings` rc0；fmt/diff check rc0。
+
+### 2026-12-27 CLAS PPP-RTK 30-second-interval production oracle closure
+
+- lane：upstream `claslib_ppp_rtk_30s/check`，2019/08/27 full hour、`-ti 30`、RINEX obs + broadcast nav + one L6 file。 committed oracle `tests/data/claspost2ch/ref_2019_30s.nmea`由b9bf生成（238行/20KiB）。
+- harness red/green：新增regression首次红因为测试helper把`-ti`硬编码为1，输出3580 epochs而非upstream 119 epochs；修正helper按lane传interval后release lane PASS（4.66s）。生产代码本slice未变。
+- oracle：upstream/Rust均119 GGA epochs、q4=114/q5=5，quality、ns、refid逐历元全一致；117/119 GGA rows byte-equal。仅`162842.00`与`163142.00`两行longitude final digit/checksum不同，对应约0.15mm；3D RMS0.0019cm、max0.0150cm。
+- boundary：byte parity残余是既有mode9 filter-state末位差异，不是30s scheduling缺陷。upstream官方语义gate为fixed>=100/epochs约120，当前严格oracle远高于该门槛。
+- validation：targeted release ignored lane PASS（4.66s）；完整workspace 226 suites/856 passed/0 failed/49 ignored；workspace all-target clippy `-D warnings` rc0；fmt/diff check rc0。
