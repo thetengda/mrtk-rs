@@ -206,3 +206,10 @@ upstream_rnx2_ubx_sbs.gz: same conversion; output in.sbs sha256 579fcbf1985ad03e
 upstream_rnx2_rtcm3_obs.gz: upstream b9bf mrtk convert -v 2.11 -r rtcm3 -tr 2012/10/14 00:00:00 in.rtcm3 (GMSD7_20121014.rtcm3 sha256 8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1); output in.obs sha256 595b2cd354a87fd7f9861def6fe25ef22f918aa5cabab8ac92aed10cc1b7b436 (header-only: rnxver<=211 navsys mask drops BeiDou, GMSD7 is BDS-only)
 upstream_rnx2_rtcm3_nav.gz: same conversion; output in.nav sha256 c726e7d0d6bba62ca71b60637f7bfd3ffd32aa81853566a7f78713d8746538fe
 upstream_rnx2_rtcm3_gnav.gz: same conversion; output in.gnav sha256 b496f5577637e8e60bce1453e092161c5b4fc344d470b68cb9a3f6e6d055fa17
+upstream_rnx212_ubx_obs.gz: upstream b9bf mrtk convert -r ubx -v 2.12 in.ubx (same input as rnx2 lanes); output in.obs sha256 53b13893d2ade67948a87417ceb797963b364b11f0742eb20399409e6b351f07
+upstream_rnx212_ubx_nav.gz: same conversion; output in.nav sha256 034ba8e785226a537f63d3295f1ff55d206bda46ded4bd15a36297952d53cccc
+upstream_rnx212_ubx_hnav.gz: same conversion; output in.hnav sha256 2389f4aa8fb53aefbc1e60d5d777e0e1a7592e9a5141c6fd51a104ded13fd580
+upstream_rnx212_ubx_sbs.gz: same conversion; output in.sbs sha256 579fcbf1985ad03ed1bf5fb4179e0324ec385d86789dbe66b1e96245738ebb2f
+upstream_rnx212_rtcm3_obs.gz: upstream b9bf mrtk convert -v 2.12 -r rtcm3 -tr 2012/10/14 00:00:00 in.rtcm3 (GMSD7); output in.obs sha256 4ce049bc985a902f8d5f2e39c559f319c1da12e9a58547991a181bb4263a5693 (ver2.12 keeps BeiDou per convrnx navsys mask; convcode CMP 2I/2Q/2X->"2")
+upstream_rnx212_rtcm3_nav.gz: same conversion; output in.nav sha256 d1127e1d6bd23b353fd34243ffaf497b68d12cd72f50eea753751529dd56dc6c
+upstream_rnx212_rtcm3_gnav.gz: same conversion; output in.gnav sha256 7adfa3886676eb297609f4363f092ad2198c06aa528f95b8d7b9412a96e53814

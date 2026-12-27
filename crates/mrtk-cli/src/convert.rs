@@ -2133,6 +2133,7 @@ fn obsindex_ver2(
     sysbits: u32,
     tobs: &str,
     mask: &[u8; 71],
+    rnxver: i32,
 ) -> Option<usize> {
     for slot in 0..SLOTS {
         let code = row.code[slot];
@@ -2158,6 +2159,21 @@ fn obsindex_ver2(
                 id == "2C"
             } else if tobs == "P2" {
                 id == "2P" || id == "2W" || id == "2Y" || id == "2N" || id == "2D"
+            } else if rnxver >= 212 && digit == 'A' {
+                // fidelity: ver2.12 L1C/A
+                id == "1C"
+            } else if rnxver >= 212 && digit == 'B' {
+                // fidelity: ver2.12 L1C
+                id == "1S" || id == "1L" || id == "1X"
+            } else if rnxver >= 212 && digit == 'C' {
+                // fidelity: ver2.12 L2C
+                id == "2S" || id == "2L" || id == "2X"
+            } else if rnxver >= 212 && digit == 'D' && sysbits & SYS_GLO != 0 {
+                // fidelity: ver2.12 GLO L2C/A
+                id == "2C"
+            } else if digit == '2' && sysbits & SYS_CMP != 0 {
+                // fidelity: BDS B1
+                id == "2I" || id == "2Q" || id == "2X"
             } else {
                 id.as_bytes()[0] as char == digit
             };
@@ -2364,7 +2380,9 @@ fn write_obs_ver2(
                 if j % 5 == 0 {
                     out.push('\n');
                 }
-                let Some(slot) = obsindex_ver2(row, bits, ty, &opt.signal_mask[sysindex]) else {
+                let Some(slot) =
+                    obsindex_ver2(row, bits, ty, &opt.signal_mask[sysindex], opt.rnxver)
+                else {
                     out.push_str("                ");
                     continue;
                 };

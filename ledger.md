@@ -9365,6 +9365,9 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - Oracles: UBX `-v 2.11` obs/nav/hnav/sbs and GMSD7 `-v 2.11` obs/nav/gnav
   all byte-equal modulo runtime DATE (artifacts in
   crates/mrtk-cli/tests/data/convert/upstream_rnx2_*.gz, provenance pinned).
-- Boundary: `-v 2.12` A/B/C/D convcode lane has no dedicated oracle yet;
-  reppath-fatal errors in separate-system nav paths are currently swallowed
-  as None (minor deviation, recorded).
+- `-v 2.12` follow-up: obsindex ver2 was missing the upstream A/B/C/D and
+  BDS-B1 branches (L1C/A→1C, L1C→1S/1L/1X, L2C→2S/2L/2X, GLO L2C/A→2C,
+  BDS B1→2I/2Q/2X); without them every ver2.12 measurement resolved to a
+  blank field. Both UBX and GMSD7 `-v 2.12` lanes now byte-equal (artifacts
+  upstream_rnx212_*.gz). reppath-fatal errors in separate-system nav paths
+  now propagate as fatal like upstream.
