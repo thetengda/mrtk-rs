@@ -1572,6 +1572,7 @@ fn procpos_rtk(
         varholdamb: pop.varholdamb,
         minfix: pop.minfix,
         nf: pop.nf.max(1) as usize,
+        posopt: pop.posopt,
         snrmask: mrtk_core::misc::SnrMask {
             ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
             mask: pop.snrmask.mask,

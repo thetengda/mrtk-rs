@@ -110,3 +110,115 @@ fn vrs_rtk_post_matches_upstream_mode12_oracle() {
     );
     assert!(max_dist < 0.005, "max residual {max_dist} m");
 }
+
+fn write_frequency_config(
+    data: &Path,
+    dir: &Path,
+    name: &str,
+    gps: Option<&str>,
+    qzs: Option<&str>,
+) -> PathBuf {
+    let mut text = std::fs::read_to_string(data.join("vrs.toml")).unwrap();
+    if let Some(value) = gps {
+        let old = "# gps_frequency     = \"l1+l2\"  # gps freq (2:l1+l2,3:l1+l5)";
+        assert!(text.contains(old), "gps frequency template missing");
+        text = text.replacen(old, &format!("gps_frequency = \"{value}\""), 1);
+    }
+    if let Some(value) = qzs {
+        let old = "# qzs_frequency     = \"l1+l2\"  # qzs freq (2:l1+l2,3:l1+l5)";
+        assert!(text.contains(old), "qzs frequency template missing");
+        text = text.replacen(old, &format!("qzs_frequency = \"{value}\""), 1);
+    }
+    let path = dir.join(format!("{name}.toml"));
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn run_frequency_variant(data: &Path, dir: &Path, name: &str, config: &Path) {
+    let out = dir.join(format!("{name}.nmea"));
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(config)
+        .arg("-ts")
+        .arg("2019/08/27")
+        .arg("16:00:20")
+        .arg("-te")
+        .arg("2019/08/27")
+        .arg("16:00:39")
+        .arg("-ti")
+        .arg("1")
+        .arg("-o")
+        .arg(&out)
+        .arg(data.join("0627239Q_120epoch.obs"))
+        .arg(data.join("sept_2019239.nav"))
+        .arg(data.join("vrs2019239Q_120epoch.obs"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "{name} cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+}
+
+fn valid_frequency_counts(stat: &Path, system: char) -> [usize; 4] {
+    let mut counts = [0usize; 4];
+    for line in std::fs::read_to_string(stat).unwrap().lines() {
+        let f: Vec<&str> = line.split(',').collect();
+        if f.len() > 9 && f[0] == "$SAT" && f[3].starts_with(system) && f[9] == "1" {
+            let freq: usize = f[4].parse().unwrap();
+            if freq < counts.len() {
+                counts[freq] += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// upstream reproduction: claslib_vrs_rtk_qzs_l1l5, claslib_vrs_rtk_l1l2l5 and
+/// claslib_vrs_rtk_gps_l1l5 frequency-use checks on the committed 20-epoch
+/// fixture window. The assertions mirror upstream check_vrs_qzs_freq.py rather
+/// than only testing the pair-selection helper.
+#[test]
+fn vrs_rtk_posopt_frequency_pair_variants_reach_solution_status() {
+    let data = data_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_vrs_freqpair_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let cfg = write_frequency_config(&data, &dir, "qzs_l1l5", None, Some("l1+l5"));
+    run_frequency_variant(&data, &dir, "qzs_l1l5", &cfg);
+    let stat = dir.join("qzs_l1l5.nmea.stat");
+    let qzs = valid_frequency_counts(&stat, 'J');
+    let gps = valid_frequency_counts(&stat, 'G');
+    assert_eq!(qzs, [0, 60, 0, 60], "QZSS must move from L1+L2 to L1+L5");
+    assert_eq!(gps, [0, 120, 120, 0], "qzs_frequency must not move GPS");
+
+    let cfg = write_frequency_config(&data, &dir, "l1l2l5", Some("l1+l2+l5"), Some("l1+l2+l5"));
+    run_frequency_variant(&data, &dir, "l1l2l5", &cfg);
+    let stat = dir.join("l1l2l5.nmea.stat");
+    assert_eq!(
+        valid_frequency_counts(&stat, 'J'),
+        [0, 60, 60, 60],
+        "triple-frequency QZSS must consume both secondary slots"
+    );
+    assert_eq!(
+        valid_frequency_counts(&stat, 'G'),
+        [0, 120, 120, 60],
+        "triple-frequency GPS must consume L2 plus available L5"
+    );
+
+    let cfg = write_frequency_config(&data, &dir, "gps_l1l5", Some("l1+l5"), None);
+    run_frequency_variant(&data, &dir, "gps_l1l5", &cfg);
+    let stat = dir.join("gps_l1l5.nmea.stat");
+    assert_eq!(
+        valid_frequency_counts(&stat, 'G'),
+        [0, 120, 0, 60],
+        "GPS L1+L5 must not fall back to L2 when L5 is absent"
+    );
+    assert_eq!(
+        valid_frequency_counts(&stat, 'J'),
+        [0, 60, 60, 0],
+        "gps_frequency must not move QZSS"
+    );
+}

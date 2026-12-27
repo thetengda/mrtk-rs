@@ -236,6 +236,9 @@ pub struct RtkOptions {
     /// compile-time NFREQ lane width, while residual layout, detectors, bias
     /// updates and AR scans use this dynamic width like upstream NF(opt).
     pub nf: usize,
+    /// fidelity: prcopt.posopt — positioning option extensions. VRS uses
+    /// index 10 (GPS frequency pair) and 12 (QZSS frequency pair).
+    pub posopt: [i32; 13],
     /// rover/base SNR masks — fidelity: opt.snrmask consumed by zdres_sat.
     pub snrmask: mrtk_core::misc::SnrMask,
 }
@@ -284,6 +287,7 @@ impl Default for RtkOptions {
             varholdamb: 0.001,
             minfix: 0,
             nf: 2,
+            posopt: [0; 13],
             snrmask: mrtk_core::misc::SnrMask::default(),
         }
     }
@@ -581,20 +585,19 @@ fn zdres_sat(
     obs: &Obs,
     el: f64,
     dant: &[f64; NFREQ],
-    snrmask: &mrtk_core::misc::SnrMask,
-    nf: usize,
+    opt: &RtkOptions,
     y: &mut [f64],
     freq: &mut [f64],
 ) {
+    let nf = active_nf(opt);
     // fidelity: per-satellite slot frequencies via the sigplan obsdef —
     // the earlier hardcode (slot0=L1/slot1=L2 for all sats) misconverted QZSS slot1,
     // whose default band order is L1/L5/L2/L6 (upstream obsdef_t): the L5 phase
     // was scaled at the L2 wavelength, a ~1.55e6 m residual per epoch that
     // poisoned every QZSS double difference (12-23)
-    // fidelity: clas_osr_selfreqpair default lane — GPS/QZSS use L1+L2,
-    // Galileo uses E1+E5a in the CLAS slot layout. Secondary slot bits are
-    // 1=slot1, 2=slot2; L1 is always eligible.
-    let freq_pair = vrs_freq_pair_mask(obs);
+    // fidelity: upstream zdres_sat pair selection — clas_osr_selfreqpair
+    // plus the Galileo slot1 fallback that udion intentionally does not use.
+    let freq_pair = vrs_zdres_pair_mask(opt, obs);
     for i in 0..nf {
         let f = obs_frequency(obs, i);
         freq[i] = f;
@@ -603,7 +606,7 @@ fn zdres_sat(
         }
         /* fidelity: zdres_sat #479 — relative positioning masks each receiver
         side independently and uses the actual frequency index. */
-        if mrtk_core::misc::testsnr(base, i, el, obs.snr[i], snrmask) {
+        if mrtk_core::misc::testsnr(base, i, el, obs.snr[i], &opt.snrmask) {
             continue;
         }
         if obs.l[i] != 0.0 {
@@ -669,12 +672,11 @@ fn zdres(
     e: &mut [f64],
     azel: &mut [f64],
     freq: &mut [f64],
-    nf: usize,
     base: usize,
-    snrmask: &mrtk_core::misc::SnrMask,
-    elmin: f64,
+    opt: &RtkOptions,
     pcv: Option<&mrtk_models::antenna::Pcv>,
 ) -> bool {
+    let nf = active_nf(opt);
     let n = obs.len();
     for v in y.iter_mut().take(n * nf * 2) {
         *v = 0.0;
@@ -689,7 +691,7 @@ fn zdres(
             continue;
         }
         let (el, az) = satazel(&pos, &ei);
-        if el < elmin {
+        if el < opt.elmin {
             continue;
         }
         azel[i * 2] = az[0];
@@ -722,8 +724,7 @@ fn zdres(
             obs[i],
             el,
             &dant,
-            snrmask,
-            nf,
+            opt,
             &mut y[i * nf * 2..(i + 1) * nf * 2],
             &mut freq[i * nf..(i + 1) * nf],
         );
@@ -1187,20 +1188,63 @@ fn sdobs(rover: &Obs, base: &Obs, k: usize) -> f64 {
     }
 }
 
-/// current CLAS/VRS frequency-pair mask. fidelity: default upstream
-/// clas_osr_selfreqpair lane — GPS/QZSS use L1+L2 and Galileo prefers E1+E5a.
-/// Configured L1+L2+L5 / L1+L5 posopt variants remain an explicit simplification.
-fn vrs_freq_pair_mask(obs: &Obs) -> usize {
-    if sysbit_for_sat(obs.sat) == 0x08 {
-        if obs.l[2] != 0.0 || obs.p[2] != 0.0 {
+/// upstream clas_osr_selfreqpair. The returned bits select secondary slots:
+/// bit0 selects slot1 and bit1 selects slot2; L1 is always eligible. Galileo
+/// prefers E5a in slot2, while GPS/QZSS follow posopt[10]/posopt[12].
+fn vrs_selfreqpair(opt: &RtkOptions, obs: &Obs) -> usize {
+    const POSL1: i32 = 1;
+    const POSL1L2: i32 = 2;
+    const POSL1L5: i32 = 3;
+    const POSL1L2L5: i32 = 4;
+    const POSL1L5_L2: i32 = 5;
+
+    let sysc = sysbit_for_sat(obs.sat);
+    if sysc == 0x08 {
+        return if obs.l[2] != 0.0 || obs.p[2] != 0.0 {
             2
-        } else if obs.l[1] != 0.0 || obs.p[1] != 0.0 {
+        } else {
+            0
+        };
+    }
+    let optf = if sysc == 0x01 {
+        opt.posopt[10]
+    } else if sysc == 0x10 {
+        opt.posopt[12]
+    } else {
+        0
+    };
+    if optf == POSL1 {
+        return 0;
+    }
+    if optf == POSL1L2L5 {
+        return 1 + 2;
+    }
+    if optf == POSL1L5 {
+        return 2;
+    }
+    if optf == POSL1L5_L2 && obs.l[2] != 0.0 && obs.p[2] != 0.0 {
+        return 2;
+    }
+    if optf == POSL1L2 {
+        return if obs.l[1] != 0.0 || obs.p[1] != 0.0 {
             1
         } else {
             0
-        }
-    } else {
+        };
+    }
+    1
+}
+
+/// zdres_sat pair mask. fidelity: upstream mrtk_vrs adds one deviation after
+/// clas_osr_selfreqpair — when Galileo has no slot2 observation, a slot1
+/// observation is still consumed as the secondary frequency. udion does not
+/// use this fallback.
+fn vrs_zdres_pair_mask(opt: &RtkOptions, obs: &Obs) -> usize {
+    let pair = vrs_selfreqpair(opt, obs);
+    if pair == 0 && sysbit_for_sat(obs.sat) == 0x08 && (obs.l[1] != 0.0 || obs.p[1] != 0.0) {
         1
+    } else {
+        pair
     }
 }
 
@@ -1218,7 +1262,7 @@ fn udion_vrs(rtk: &mut Rtk, tt: f64, rover: &[&Obs]) {
         let Some(obs) = rover.iter().copied().find(|obs| obs.sat == sat) else {
             continue;
         };
-        let pair = vrs_freq_pair_mask(obs);
+        let pair = vrs_selfreqpair(&rtk.opt, obs);
         for f in 0..cnf {
             if f > 0 && (f & pair) == 0 {
                 continue;
@@ -2478,10 +2522,8 @@ fn fixed_postfit_ddres(
         &mut er,
         &mut ar,
         &mut fr,
-        nf,
         0,
-        &rtk.opt.snrmask,
-        rtk.opt.elmin,
+        &rtk.opt,
         rtk.pcv_rover.as_ref(),
     ) {
         return None;
@@ -2615,10 +2657,8 @@ pub fn process_epoch(
             &mut eb,
             &mut ab,
             &mut fb,
-            nf,
             1,
-            &rtk.opt.snrmask,
-            rtk.opt.elmin,
+            &rtk.opt,
             rtk.pcv_base.as_ref(),
         ) {
             return None;
@@ -2807,10 +2847,8 @@ pub fn process_epoch(
             &mut er,
             &mut ar,
             &mut fr,
-            nf,
             0,
-            &rtk.opt.snrmask,
-            rtk.opt.elmin,
+            &rtk.opt,
             rtk.pcv_rover.as_ref(),
         ) {
             rtk.nfix = 0;
@@ -2901,10 +2939,8 @@ pub fn process_epoch(
         &mut er,
         &mut ar,
         &mut fr,
-        nf,
         0,
-        &rtk.opt.snrmask,
-        rtk.opt.elmin,
+        &rtk.opt,
         rtk.pcv_rover.as_ref(),
     ) {
         rtk.nfix = 0;
@@ -3258,8 +3294,8 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 mod tests {
     use super::{
         count_cycle_slips, detslp_code, detslp_dop, detslp_gf, detslp_gf_vrs, detslp_ll_vrs, ib,
-        process_epoch, save_phase_memory, udbias, upstream_sol_ratio, zdres_sat, Rtk, RtkOptions,
-        RtkSppSeed, RtkSppSeedSat, NFREQ,
+        process_epoch, save_phase_memory, udbias, upstream_sol_ratio, vrs_selfreqpair,
+        vrs_zdres_pair_mask, zdres_sat, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat, NFREQ,
     };
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
@@ -3317,6 +3353,97 @@ mod tests {
     fn packed_code(s: &str) -> u16 {
         let b = s.as_bytes();
         (b[0] as u16) << 8 | b[1] as u16
+    }
+
+    #[test]
+    fn vrs_selfreqpair_posopt_variants_match_upstream() {
+        let mut opt = RtkOptions::default();
+        let mut obs = one_obs();
+        obs.l[1] = 1.0;
+        obs.p[1] = 1.0;
+        obs.l[2] = 1.0;
+        obs.p[2] = 1.0;
+
+        opt.posopt[10] = 1;
+        assert_eq!(
+            vrs_selfreqpair(&opt, &obs),
+            0,
+            "l1 consumes no secondary slot"
+        );
+        opt.posopt[10] = 4;
+        assert_eq!(
+            vrs_selfreqpair(&opt, &obs),
+            3,
+            "l1+l2+l5 consumes both secondary slots"
+        );
+        opt.posopt[10] = 3;
+        assert_eq!(
+            vrs_selfreqpair(&opt, &obs),
+            2,
+            "l1+l5 consumes slot2 even when l2 exists"
+        );
+        opt.posopt[10] = 5;
+        assert_eq!(
+            vrs_selfreqpair(&opt, &obs),
+            2,
+            "l1+l5(l2) consumes complete slot2"
+        );
+        obs.p[2] = 0.0;
+        assert_eq!(
+            vrs_selfreqpair(&opt, &obs),
+            1,
+            "l1+l5(l2) falls back to slot1 when slot2 lacks phase or code"
+        );
+        obs.p[2] = 1.0;
+
+        opt.posopt[10] = 2;
+        assert_eq!(
+            vrs_selfreqpair(&opt, &obs),
+            1,
+            "l1+l2 consumes slot1 when present"
+        );
+        obs.l[1] = 0.0;
+        obs.p[1] = 0.0;
+        assert_eq!(
+            vrs_selfreqpair(&opt, &obs),
+            0,
+            "explicit l1+l2 has no implicit fallback"
+        );
+    }
+
+    #[test]
+    fn vrs_selfreqpair_qzss_uses_qzs_frequency_independently() {
+        let mut opt = RtkOptions::default();
+        opt.posopt[10] = 3;
+        opt.posopt[12] = 2;
+        let mut qzs = one_obs();
+        qzs.sat = 96; // J01 in the internal satellite numbering
+        qzs.l[1] = 1.0;
+        qzs.l[2] = 1.0;
+        assert_eq!(
+            vrs_selfreqpair(&opt, &qzs),
+            1,
+            "QZSS follows qzs_frequency rather than gps_frequency"
+        );
+        opt.posopt[12] = 3;
+        assert_eq!(vrs_selfreqpair(&opt, &qzs), 2);
+    }
+
+    #[test]
+    fn vrs_galileo_slot1_fallback_is_zdres_only() {
+        let opt = RtkOptions::default();
+        let mut gal = one_obs();
+        gal.sat = 60; // E01 in the internal satellite numbering
+        gal.l[1] = 1.0;
+        assert_eq!(vrs_selfreqpair(&opt, &gal), 0);
+        assert_eq!(
+            vrs_zdres_pair_mask(&opt, &gal),
+            1,
+            "upstream zdres_sat alone falls back to a slot1 Galileo observation"
+        );
+        gal.l[2] = 1.0;
+        assert_eq!(vrs_selfreqpair(&opt, &gal), 2);
+        assert_eq!(vrs_zdres_pair_mask(&opt, &gal), 2);
     }
 
     #[test]
@@ -3592,9 +3719,10 @@ mod tests {
             rcv: 1,
             facility: 0,
         };
-        let mut snrmask = mrtk_core::misc::SnrMask::default();
-        snrmask.ena[0] = true;
-        snrmask.mask[1] = [30.0; 9];
+        let mut opt = RtkOptions::default();
+        opt.nf = NFREQ;
+        opt.snrmask.ena[0] = true;
+        opt.snrmask.mask[1] = [30.0; 9];
         let mut y = [0.0; NFREQ * 2];
         let mut freq = [0.0; NFREQ];
         zdres_sat(
@@ -3603,8 +3731,7 @@ mod tests {
             &obs,
             60.0f64.to_radians(),
             &[0.0; NFREQ],
-            &snrmask,
-            NFREQ,
+            &opt,
             &mut y,
             &mut freq,
         );
@@ -3620,8 +3747,7 @@ mod tests {
             &obs,
             60.0f64.to_radians(),
             &[0.0; NFREQ],
-            &snrmask,
-            NFREQ,
+            &opt,
             &mut yb,
             &mut freq,
         );
