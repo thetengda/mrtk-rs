@@ -238,6 +238,12 @@ pub struct RtkOptions {
     /// fidelity: prcopt.posopt — positioning option extensions. VRS uses
     /// index 10 (GPS frequency pair) and 12 (QZSS frequency pair).
     pub posopt: [i32; 13],
+    /// fidelity: prcopt.intpref — interpolate base-station residuals to the
+    /// rover epoch between neighboring reference observation epochs.
+    pub intpref: bool,
+    /// fidelity: prcopt.maxtdiff — maximum age of differential correction (s).
+    /// intpres gives up when the wider rover-reference span exceeds twice this.
+    pub maxtdiff: f64,
     /// rover/base SNR masks — fidelity: opt.snrmask consumed by zdres_sat.
     pub snrmask: mrtk_core::misc::SnrMask,
 }
@@ -287,6 +293,8 @@ impl Default for RtkOptions {
             minfix: 0,
             nf: 2,
             posopt: [0; 13],
+            intpref: false,
+            maxtdiff: 30.0,
             snrmask: mrtk_core::misc::SnrMask::default(),
         }
     }
@@ -416,6 +424,10 @@ pub struct Rtk {
     /// correction (upstream zeroes anttype when the type is not found in the atx)
     pub pcv_rover: Option<mrtk_models::antenna::Pcv>,
     pub pcv_base: Option<mrtk_models::antenna::Pcv>,
+    /// previous reference epoch kept by intpres. fidelity: upstream static
+    /// obsb — refreshed only on the first call or when the current reference
+    /// is at the rover epoch, never after a successful interpolation.
+    intpres_obsb: Vec<Obs>,
 }
 
 fn initx(x: &mut [f64], p: &mut [f64], xi: f64, var: f64, i: usize) {
@@ -448,6 +460,7 @@ impl Rtk {
             sol_age: 0.0,
             pcv_rover: None,
             pcv_base: None,
+            intpres_obsb: Vec::new(),
         }
     }
 }
@@ -749,6 +762,84 @@ fn zdres(
         }
     }
     true
+}
+
+/// time interpolation of base-station residuals. fidelity: upstream intpres —
+/// the previous reference epoch is static solver memory; it is refreshed only
+/// on the first call or when the current reference is already at the rover
+/// epoch. Interpolating does not refresh that memory.
+fn intpres(
+    time: mrtk_core::time::Gtime,
+    obs: &[&Obs],
+    nav: &Nav,
+    rtk: &mut Rtk,
+    y: &mut [f64],
+) -> f64 {
+    const DTTOL: f64 = 0.025;
+    let nf = active_nf(&rtk.opt);
+    let tt = time.timediff(&obs[0].time);
+    if rtk.intpres_obsb.is_empty() || tt.abs() < DTTOL {
+        rtk.intpres_obsb = obs.iter().map(|o| **o).collect();
+        return tt;
+    }
+    let obsb = rtk.intpres_obsb.clone();
+    let ttb = time.timediff(&obsb[0].time);
+    if ttb.abs() > rtk.opt.maxtdiff * 2.0 || ttb == tt {
+        return tt;
+    }
+    let obsb_refs: Vec<&Obs> = obsb.iter().collect();
+    let satpos = satposs_rtk(time, &obsb_refs, nav);
+    let n = obsb_refs.len();
+    let mut rs = vec![0.0; n * 6];
+    let mut dts = vec![0.0; n * 2];
+    for (i, sp) in satpos.iter().enumerate() {
+        if !sp.0 {
+            continue;
+        }
+        rs[i * 6] = sp.1[0];
+        rs[i * 6 + 1] = sp.1[1];
+        rs[i * 6 + 2] = sp.1[2];
+        dts[i * 2] = sp.2;
+    }
+    let mut yb = vec![0.0; n * nf * 2];
+    let mut eb = vec![0.0; n * 3];
+    let mut ab = vec![0.0; n * 2];
+    let mut fb = vec![0.0; n * nf];
+    if !zdres(
+        time,
+        &obsb_refs,
+        &rs,
+        &dts,
+        &rtk.rb,
+        &mut yb,
+        &mut eb,
+        &mut ab,
+        &mut fb,
+        1,
+        &rtk.opt,
+        rtk.pcv_base.as_ref(),
+    ) {
+        return tt;
+    }
+    for (i, cur) in obs.iter().enumerate() {
+        let Some(j) = obsb.iter().position(|prev| prev.sat == cur.sat) else {
+            continue;
+        };
+        for k in 0..nf * 2 {
+            let pc = i * nf * 2 + k;
+            let pb = j * nf * 2 + k;
+            if y[pc] == 0.0 || yb[pb] == 0.0 {
+                y[pc] = 0.0;
+            } else {
+                y[pc] = (ttb * y[pc] - tt * yb[pb]) / (ttb - tt);
+            }
+        }
+    }
+    if ttb.abs() > tt.abs() {
+        ttb
+    } else {
+        tt
+    }
 }
 
 /// compacting Joseph-form update returning the adaptive vd vd' matrix
@@ -1144,15 +1235,24 @@ fn update_adaptive_process_noise(rtk: &mut Rtk, input_rover: &[&Obs], qproc: &[f
 
 // ---------- epoch processing chain ----------
 
-/// satellite positions for the merged obs array. reuses mrtk-spp-style selection:
-/// ephemeris at epoch time, clock iteration, position evaluation at corrected time.
-fn satposs_rtk(obs: &[&Obs], nav: &Nav) -> Vec<(bool, [f64; 3], f64, f64)> {
+/// satellite positions for the merged obs array. fidelity: upstream satposs —
+/// transmission time comes from each observation's own time/pseudorange, while
+/// ephemeris/clock selection uses the rover epoch `teph`; the pseudorange scan
+/// covers the upstream NFREQ=5 primary slots rather than only slot0.
+fn satposs_rtk(
+    teph: mrtk_core::time::Gtime,
+    obs: &[&Obs],
+    nav: &Nav,
+) -> Vec<(bool, [f64; 3], f64, f64)> {
     obs.iter()
         .map(|o| {
-            let Some(eph) = nav.eph_for(o.sat, o.time) else {
+            let Some(eph) = nav.eph_for(o.sat, teph) else {
                 return (false, [0.0; 3], 0.0, 0.0);
             };
-            let p = if o.p[0] != 0.0 { o.p[0] } else { 0.0 };
+            let p = o.p[..5].iter().copied().find(|&p| p != 0.0).unwrap_or(0.0);
+            if p == 0.0 {
+                return (false, [0.0; 3], 0.0, 0.0);
+            }
             let mut t = o.time.timeadd(-p / CLIGHT);
             let Some(dt) = mrtk_nav::ephclk::ephclk_with(t, eph) else {
                 return (false, [0.0; 3], 0.0, 0.0);
@@ -2553,6 +2653,7 @@ fn fixed_postfit_ddres(
     iu: &[usize],
     ir: &[usize],
     ns: usize,
+    dt: f64,
     excluded_refs: &[(usize, usize, i32)],
 ) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, usize, Vec<usize>, Vec<u32>)> {
     let nu = rover.len();
@@ -2596,13 +2697,12 @@ fn fixed_postfit_ddres(
     for i in 0..nu * nf {
         fq2[i] = fr[i];
     }
-    let dte = rover[0].time.timediff(&base[0].time);
     let xa = rtk.xa.clone();
     let ((v, h, r, nv, nb, vflg), _refs) = ddres_x_impl(
         rtk,
         rover,
         base,
-        dte,
+        dt,
         &xa,
         None,
         &y2,
@@ -2689,7 +2789,7 @@ pub fn process_epoch(
     let mut all: Vec<&Obs> = Vec::new();
     all.extend_from_slice(rover);
     all.extend_from_slice(base);
-    let satpos = satposs_rtk(&all, nav);
+    let satpos = satposs_rtk(time, &all, nav);
     let mut rs = vec![0.0; all.len() * 6];
     let mut dts = vec![0.0; all.len() * 2];
     for (i, sp) in satpos.iter().enumerate() {
@@ -2707,6 +2807,9 @@ pub fn process_epoch(
     let mut freq = vec![0.0; all.len() * nf];
     let rover_slice: Vec<&Obs> = rover.to_vec();
     let base_slice: Vec<&Obs> = base.to_vec();
+    // fidelity: dt = timediff(rover epoch, first base obs); intpres may widen
+    // it to the farther side of the interpolation interval.
+    let mut dte = rover[0].time.timediff(&base[0].time);
     // fidelity: upstream relpos computes only the base UD residuals before
     // satellite selection; rover zdres first occurs inside the measurement
     // iteration at xp, never as a preliminary state-dependent pass.
@@ -2732,6 +2835,9 @@ pub fn process_epoch(
             rtk.pcv_base.as_ref(),
         ) {
             return None;
+        }
+        if rtk.opt.intpref {
+            dte = intpres(time, &base_slice, nav, rtk, &mut yb);
         }
         for i in 0..nr * nf * 2 {
             y[nu * nf * 2 + i] = yb[i];
@@ -2951,8 +3057,6 @@ pub fn process_epoch(
         for i in 0..nu * nf {
             freq[i] = fr[i];
         }
-        // fidelity: dt = timediff(rover epoch, first base obs) — clock-stability noise term
-        let dte = rover[0].time.timediff(&base[0].time);
         let ((v0, h0, r0, nv0, _nb0, vflg0), refs0) = ddres_x_impl(
             rtk,
             rover,
@@ -3225,6 +3329,7 @@ pub fn process_epoch(
             &iu,
             &ir,
             ns,
+            dte,
             &excluded_refs,
         ) {
             if rtk.opt.mode == 12 {
@@ -3404,8 +3509,9 @@ fn valpos(_v: &[f64], _r: &[f64], _nv: usize, _thres: f64) -> bool {
 mod tests {
     use super::{
         count_cycle_slips, detslp_code, detslp_dop, detslp_gf, detslp_gf_vrs, detslp_ll_vrs, ib,
-        process_epoch, save_phase_memory, udbias, upstream_sol_ratio, vrs_selfreqpair,
-        vrs_zdres_pair_mask, zdres_sat, Rtk, RtkOptions, RtkSppSeed, RtkSppSeedSat, NFREQ,
+        intpres, process_epoch, satposs_rtk, save_phase_memory, udbias, upstream_sol_ratio,
+        vrs_selfreqpair, vrs_zdres_pair_mask, zdres, zdres_sat, Rtk, RtkOptions, RtkSppSeed,
+        RtkSppSeedSat, NFREQ,
     };
 
     fn one_obs() -> mrtk_io::rinex_obs::Obs {
@@ -3799,6 +3905,123 @@ mod tests {
             run_udbias_with_modear(2, 1, 2, true).1,
             0,
             "instantaneous AR bypasses slip/rejc lock reset because the bias was already reset"
+        );
+    }
+
+    #[test]
+    fn intpres_interpolates_previous_base_residuals_without_refreshing_memory() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/rinex3");
+        let base = mrtk_io::rinex2_obs::read_rinex2_obs(&dir.join("30400920.05o")).unwrap();
+        let nav = mrtk_io::rinex2_nav::read_rinex2_nav(&dir.join("07590920.05n")).unwrap();
+        let mut times = Vec::new();
+        for obs in &base {
+            if times
+                .last()
+                .is_none_or(|&t: &mrtk_core::time::Gtime| obs.time.timediff(&t).abs() > 0.001)
+            {
+                times.push(obs.time);
+            }
+            if times.len() == 2 {
+                break;
+            }
+        }
+        assert_eq!(times.len(), 2);
+        let prev: Vec<_> = base
+            .iter()
+            .filter(|o| o.time.timediff(&times[0]).abs() < 0.001)
+            .cloned()
+            .collect();
+        let cur: Vec<_> = base
+            .iter()
+            .filter(|o| o.time.timediff(&times[1]).abs() < 0.001)
+            .cloned()
+            .collect();
+        let text = std::fs::read_to_string(dir.join("30400920.05o")).unwrap();
+        let mut rb = [0.0; 3];
+        for line in text.lines() {
+            if line.contains("APPROX POSITION XYZ") {
+                for (i, x) in rb.iter_mut().enumerate() {
+                    *x = line[i * 14..(i * 14 + 14).min(line.len())]
+                        .trim()
+                        .parse()
+                        .unwrap();
+                }
+                break;
+            }
+        }
+        let mut opt = RtkOptions::default();
+        opt.intpref = true;
+        let mut rtk = Rtk::new(rb, opt);
+        rtk.intpres_obsb = prev.clone();
+        let cur_refs: Vec<&mrtk_io::rinex_obs::Obs> = cur.iter().collect();
+        let prev_refs: Vec<&mrtk_io::rinex_obs::Obs> = prev.iter().collect();
+        let time = times[0].timeadd(15.0);
+        let nf = super::active_nf(&rtk.opt);
+        let residuals = |rtk: &Rtk,
+                         time: mrtk_core::time::Gtime,
+                         obs: &[&mrtk_io::rinex_obs::Obs]|
+         -> (Vec<f64>, Vec<f64>) {
+            let satpos = satposs_rtk(time, obs, &nav);
+            let mut rs = vec![0.0; obs.len() * 6];
+            let mut dts = vec![0.0; obs.len() * 2];
+            for (i, sp) in satpos.iter().enumerate() {
+                if sp.0 {
+                    rs[i * 6..i * 6 + 3].copy_from_slice(&sp.1);
+                    dts[i * 2] = sp.2;
+                }
+            }
+            let mut y = vec![0.0; obs.len() * nf * 2];
+            let mut e = vec![0.0; obs.len() * 3];
+            let mut azel = vec![0.0; obs.len() * 2];
+            let mut freq = vec![0.0; obs.len() * nf];
+            assert!(zdres(
+                time, obs, &rs, &dts, &rtk.rb, &mut y, &mut e, &mut azel, &mut freq, 1, &rtk.opt,
+                None,
+            ));
+            (y, freq)
+        };
+        let (ycur0, _) = residuals(&rtk, time, &cur_refs);
+        let (yprev, _) = residuals(&rtk, time, &prev_refs);
+        let mut ycur = ycur0.clone();
+        let tt = time.timediff(&cur[0].time);
+        let ttb = time.timediff(&prev[0].time);
+        let dt = intpres(time, &cur_refs, &nav, &mut rtk, &mut ycur);
+        assert_eq!(
+            dt, tt,
+            "at the exact midpoint upstream returns tt because the comparison is strict"
+        );
+        assert!((dt + 15.0).abs() < 1e-9);
+        assert!(tt < 0.0 && ttb > 0.0);
+        let mut checked = 0usize;
+        for (i, co) in cur.iter().enumerate() {
+            let Some(j) = prev.iter().position(|po| po.sat == co.sat) else {
+                continue;
+            };
+            for k in 0..nf * 2 {
+                let a = ycur0[i * nf * 2 + k];
+                let b = yprev[j * nf * 2 + k];
+                let got = ycur[i * nf * 2 + k];
+                if a == 0.0 || b == 0.0 {
+                    assert_eq!(got, 0.0);
+                } else {
+                    let want = (ttb * a - tt * b) / (ttb - tt);
+                    assert!(
+                        (got - want).abs() < 1e-9,
+                        "sat{} row{k}: got{got} want{want}",
+                        co.sat
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(
+            checked > 0,
+            "fixture must contain interpolable residual rows"
+        );
+        assert_eq!(
+            rtk.intpres_obsb[0].time.timediff(&prev[0].time).abs(),
+            0.0,
+            "upstream interpolation does not refresh previous-reference memory"
         );
     }
 

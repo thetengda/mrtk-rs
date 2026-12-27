@@ -1573,6 +1573,8 @@ fn procpos_rtk(
         minfix: pop.minfix,
         nf: pop.nf.max(1) as usize,
         posopt: pop.posopt,
+        intpref: pop.intpref != 0,
+        maxtdiff: pop.maxtdiff,
         snrmask: mrtk_core::misc::SnrMask {
             ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
             mask: pop.snrmask.mask,
@@ -1591,10 +1593,10 @@ fn procpos_rtk(
     };
     let mut out = Vec::new();
     /* fidelity: upstream inputobs synchronizes the two receiver streams by
-     * observation time, not by index. Without reference-observation
-     * interpolation it uses the last base epoch not later than rover+DTTOL;
-     * with interpolation it uses the first base epoch not earlier than
-     * rover-DTTOL (the interpolation itself remains documented debt). */
+     * observation time, not by index. Forward intpref uses the first base epoch
+     * not earlier than rover-DTTOL. Backward passes select the preceding base
+     * epoch, matching the reverse input scan that lets intpres interpolate
+     * against the already processed later reference epoch. */
     let repochs: Vec<_> = re.into_values().collect();
     let bepochs: Vec<_> = be.into_values().collect();
     let timesec =
@@ -1603,7 +1605,7 @@ fn procpos_rtk(
     let mut bi = 0usize;
     for reph in &repochs {
         let rt = timesec(reph);
-        if pop.intpref != 0 {
+        if pop.intpref != 0 && pop.soltype != 1 {
             while bi < bepochs.len() && timesec(&bepochs[bi]) < rt - 0.025 {
                 bi += 1;
             }

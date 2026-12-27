@@ -369,6 +369,148 @@ fn post_cli_rtk_enu_llh_base_override_matches_upstream_oracle() {
     );
 }
 
+fn write_rtk_intpres_inputs(root: &Path, dir: &Path) -> (PathBuf, PathBuf) {
+    // Shift every rover epoch by +0.5 s without changing measurements. With
+    // 30 s base epochs, intpref pairs each rover epoch with the following base
+    // epoch and interpolates it against the retained previous base epoch.
+    let mut shifted = Vec::new();
+    for line in std::fs::read_to_string(root.join("tests/data/rinex3/07590920.05o"))
+        .unwrap()
+        .lines()
+    {
+        let mut line = line.to_string();
+        if line.starts_with(" 05") {
+            if line[..30].contains(" 0.0000000") {
+                line = line.replacen(" 0.0000000", " 0.5000000", 1);
+            } else if line[..30].contains("30.0000000") {
+                line = line.replacen("30.0000000", "30.5000000", 1);
+            }
+        }
+        shifted.push(line);
+    }
+    let rover = dir.join("rover_shift.obs");
+    std::fs::write(&rover, shifted.join("\n") + "\n").unwrap();
+    let config = dir.join("rtk_intpres.conf");
+    std::fs::write(
+        &config,
+        std::fs::read_to_string(root.join("tests/reference/rtk_reference.conf")).unwrap()
+            + "\nmisc-timeinterp    =on\n",
+    )
+    .unwrap();
+    (rover, config)
+}
+
+fn scrub_rtk_intpres_known_residual(data: &[u8]) -> Vec<u8> {
+    // Same solver/display boundary as the exact-epoch RTK oracle: one north
+    // 0.1 mm final digit and two ratio final digits differ on the development
+    // host. All other bytes remain strict.
+    String::from_utf8(data.to_vec())
+        .unwrap()
+        .replace("3196.2391,", "3196.239#,")
+        .replace("3196.2390,", "3196.239#,")
+        .replace(" 164.2\r", " 164.#\r")
+        .replace(" 164.3\r", " 164.#\r")
+        .replace(" 180.5\r", " 180.#\r")
+        .replace(" 180.6\r", " 180.#\r")
+        .replace(" 240.1\r", " 240.#\r")
+        .replace(" 240.2\r", " 240.#\r")
+        .into_bytes()
+}
+
+#[test]
+fn post_cli_rtk_time_interpolation_matches_upstream_oracle() {
+    /* provenance: b9bf8206 clean build, Ubuntu 22.04/glibc 2.35 development
+    host, 2026-12-27, same shifted rover input/config/options generated below.
+    The upstream on/off probe differs in 21 of 118 rows, so this lane exercises
+    intpres rather than accidental exact-epoch behavior. */
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::temp_dir().join(format!("mrtk_cli_intpres_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (rover, config) = write_rtk_intpres_inputs(&root, &dir);
+    let out = dir.join("out.pos");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&config)
+        .arg("-t")
+        .arg("-d")
+        .arg("3")
+        .arg("-s")
+        .arg(",")
+        .arg("-a")
+        .arg("-l")
+        .arg("35.132066140471")
+        .arg("139.624302130173")
+        .arg("75.802665")
+        .arg("-o")
+        .arg(&out)
+        .arg(&rover)
+        .arg(root.join("tests/data/rinex3/30400920.05o"))
+        .arg(root.join("tests/data/rinex3/07590920.05n"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let oracle =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/upstream_cli_rtk_intpres.pos");
+    assert_bytes_eq_with_first_diff(
+        &scrub_rtk_intpres_known_residual(&scrub_input_paths(&out)),
+        &scrub_rtk_intpres_known_residual(&scrub_input_paths(&oracle)),
+    );
+}
+
+#[test]
+fn post_cli_rtk_time_interpolation_backward_matches_upstream_oracle() {
+    /* provenance: same generated shifted input as the forward oracle, with
+    pos1-soltype=backward. Backward input selection uses the preceding base
+    epoch; the first row is the final rover epoch as upstream. */
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::temp_dir().join(format!("mrtk_cli_intpres_back_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (rover, config) = write_rtk_intpres_inputs(&root, &dir);
+    std::fs::write(
+        &config,
+        std::fs::read_to_string(&config).unwrap() + "pos1-soltype     =backward\n",
+    )
+    .unwrap();
+    let out = dir.join("out.pos");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&config)
+        .arg("-t")
+        .arg("-d")
+        .arg("3")
+        .arg("-s")
+        .arg(",")
+        .arg("-a")
+        .arg("-l")
+        .arg("35.132066140471")
+        .arg("139.624302130173")
+        .arg("75.802665")
+        .arg("-o")
+        .arg(&out)
+        .arg(&rover)
+        .arg(root.join("tests/data/rinex3/30400920.05o"))
+        .arg(root.join("tests/data/rinex3/07590920.05n"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let oracle = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/upstream_cli_rtk_intpres_backward.pos");
+    assert_bytes_eq_with_first_diff(
+        &scrub_rtk_intpres_known_residual(&scrub_input_paths(&out)),
+        &scrub_rtk_intpres_known_residual(&scrub_input_paths(&oracle)),
+    );
+}
+
 fn assert_cli_spp_stat_oracle(oracle_name: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = std::env::temp_dir().join(format!(
