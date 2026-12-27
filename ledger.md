@@ -9156,3 +9156,10 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
 - red/green evidence：同一120-epoch level2 oracle中，SNR slice后aligned byte-lines4602/5040，`$POS/$VELACC/$CLK`分别0/1/0条byte-equal；按upstream dispatch修正后aligned byte-lines4949/5040，`$POS`115/120、`$VELACC`113/120、`$CLK`120/120、`$SAT`4601/4680。剩余91行全部属于first-transient/孤立数值残余：`$SAT`79（resp/resc）、`$VELACC`7、`$POS`5；不再有record-shape、clock或fixed-row structural mismatch。
 - oracle/regression：committed `crates/mrtk-cli/tests/data/vrs/upstream_oracle.stat`（373745 bytes，低于1MB限制）；VRS mode12 regression现在逐行检查record topology/order并设置byte-equality下限，同时保留unpaired SNR语义断言。
 - boundary：`.stat`尚未达到全文byte-equal。剩余差异是solver first 5 epochs及少量孤立历元的数值递推残余，不是output formatter缺口；upstream `STD()` leading-dimension行为属于observable quirk，已在代码注释和本节记录。
+
+### 2026-12-27 SPP Galileo group-delay storage-order closure
+
+- source conviction：upstream `prange`调用`gettgd(sat,nav,type)`；`gettgd`不是`seleph/time-selected ephemeris`，而是在排序后的`nav->eph`中返回第一个匹配satellite number的记录。Rust IFLC helper此前已复刻该storage-order scan，但single-frequency `tgd_corr`误用`eph_for`选择的当前历元ephemeris，两条路径自相矛盾。
+- decisive evidence：VRS fixture第一历元GPS-only与GPS+QZSS SPP本来已逐字段一致；GPS+Galileo则位置/时钟不一致。upstream diagnostic显示E30 `gettgd`使用第一条记录`tgd1=-0.069800870959m`，而Rust time-selected newer IODnav记录为`-0.139601741917m`，差值正好`0.069800869m`并等于E30 corrected pseudorange偏差。E07/E27/E30差异随第一条记录是否巧合相同而消失/出现，排除权重、iono/trop或几何模型。
+- red/green：修复前GPS+Galileo upstream/Rust `$POS/$CLK`不一致；修复后第一历元`$POS/$CLK` byte-equal，全16行level2 `.stat`只剩2个`$SAT` residual末位0.0001差异；full mixed GPS+Galileo+QZSS同样只剩2个末位差异。新增unit直接锁定first-vs-selected语义，新增committed b9bf 1-epoch mixed-system `.stat` oracle回归。
+- boundary：这关闭的是SPP TGD storage-order quirk，不是VRS first-transient本身；同一修复后VRS 120-epoch `.stat` byte equality仍为4949/5040，说明first-transient还存在独立solver差异，不能混为一谈。

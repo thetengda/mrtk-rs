@@ -559,6 +559,85 @@ fn post_cli_spp_stat_level2_matches_upstream_oracle() {
 }
 
 #[test]
+fn post_cli_spp_galileo_tgd_first_record_matches_upstream_oracle() {
+    /* upstream gettgd scans the first sorted nav record for a satellite rather
+    than the time-selected ephemeris. E30 in this fixture changes BGD across an
+    IODnav update; using the selected record shifts its pseudorange by exactly
+    0.069800869 m. The oracle is b9bf mode=single output for the first epoch of
+    the committed VRS rover/nav fixture. */
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/vrs")
+        .canonicalize()
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mrtk_spp_gal_tgd_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conf = dir.join("single.toml");
+    let text = std::fs::read_to_string(data.join("vrs.toml"))
+        .unwrap()
+        .replace("mode = \"vrs-rtk\"", "mode = \"single\"");
+    std::fs::write(&conf, text).unwrap();
+    let out = dir.join("out.nmea");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-ts")
+        .arg("2019/08/27")
+        .arg("16:00:20")
+        .arg("-te")
+        .arg("2019/08/27")
+        .arg("16:00:20")
+        .arg("-ti")
+        .arg("1")
+        .arg("-y")
+        .arg("2")
+        .arg("-o")
+        .arg(&out)
+        .arg(data.join("0627239Q_120epoch.obs"))
+        .arg(data.join("sept_2019239.nav"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let actual = std::fs::read_to_string(format!("{}.stat", out.display())).unwrap();
+    let oracle = std::fs::read_to_string(data.join("upstream_spp_galileo.stat")).unwrap();
+    let actual_lines: Vec<&str> = actual.lines().collect();
+    let oracle_lines: Vec<&str> = oracle.lines().collect();
+    assert_eq!(
+        actual_lines.len(),
+        oracle_lines.len(),
+        "stat topology changed"
+    );
+    let mut exact = 0usize;
+    for (&up, &rs) in oracle_lines.iter().zip(actual_lines.iter()) {
+        if up == rs {
+            exact += 1;
+            continue;
+        }
+        assert!(
+            up.starts_with("$SAT,"),
+            "non-satellite mismatch: {up} vs {rs}"
+        );
+        let uf: Vec<&str> = up.split(',').collect();
+        let rf: Vec<&str> = rs.split(',').collect();
+        assert_eq!(uf.len(), rf.len());
+        for k in 0..uf.len() {
+            if k == 7 {
+                let du: f64 = uf[k].parse().unwrap();
+                let dr: f64 = rf[k].parse().unwrap();
+                assert!((du - dr).abs() <= 0.00015, "residual drift {up} vs {rs}");
+            } else {
+                assert_eq!(uf[k], rf[k], "field {k} mismatch: {up} vs {rs}");
+            }
+        }
+    }
+    assert!(exact >= 14, "too few byte-equal rows: {exact}/16");
+}
+
+#[test]
 fn post_cli_rtk_stat_level2_matches_upstream_oracle() {
     /* provenance: b9bf8206 clean build, Ubuntu 22.04/glibc 2.35 development
     host, 2026-12-26, `mrtk post -k tests/reference/rtk_reference.conf -t -d 3

@@ -597,7 +597,7 @@ fn rescode(
             (iflc_pseudorange(&obs[i], nav, opt), true, 0.0)
         } else {
             (
-                p_raw - tgd_corr(obs[i].sys, eph),
+                p_raw - tgd_corr(obs[i].sys, nav, obs[i].sat),
                 false,
                 ERR_CBIAS * ERR_CBIAS,
             )
@@ -674,14 +674,17 @@ fn freq1_of(sys: NavSys) -> f64 {
 }
 
 /// TGD correction term (m) for single-frequency pseudorange.
-/// fidelity: prange single-frequency branches — BDS B1I: tgd[0], GAL: tgd[0] (I/NAV E1E5a)
-fn tgd_corr(sys: NavSys, eph: Option<&mrtk_nav::Eph>) -> f64 {
+/// fidelity: upstream gettgd deliberately scans the sorted nav table for the
+/// first ephemeris with the satellite number, not the time-selected ephemeris
+/// used for satellite position. That ordering quirk is observable when a
+/// Galileo IODnav update changes BGD.
+fn tgd_corr(sys: NavSys, nav: &Nav, sat: i32) -> f64 {
     // fidelity: prange single-frequency branches —
     // GPS/QZS L1: tgd[0] (TGD); BDS B1I: tgd[0] (TGD_B1I);
     // Galileo default I/NAV: tgd[1] (BGD E1E5b)
     match sys {
-        NavSys::Gps | NavSys::Qzs | NavSys::Cmp => eph.map(|e| e.tgd[0] * CLIGHT).unwrap_or(0.0),
-        NavSys::Gal => eph.map(|e| e.tgd[1] * CLIGHT).unwrap_or(0.0),
+        NavSys::Gps | NavSys::Qzs | NavSys::Cmp => first_eph_tgd_m(nav, sat, 0),
+        NavSys::Gal => first_eph_tgd_m(nav, sat, 1),
         _ => 0.0,
     }
 }
@@ -1805,6 +1808,31 @@ mod tests {
         let gamma = (1_575_420_000.0 / 1_227_600_000.0f64).powi(2);
         let want = ((20_001_000.0 + 0.7) - gamma * (20_000_000.0 + 0.3)) / (1.0 - gamma);
         assert!((got - want).abs() < 1e-9, "got {got} want {want}");
+    }
+
+    #[test]
+    fn tgd_corr_uses_first_sorted_ephemeris_like_upstream_gettgd() {
+        // upstream gettgd scans nav->eph for the first matching satellite,
+        // while satpos/prange use the time-selected ephemeris. This is visible
+        // when an IODnav update changes Galileo BGD.
+        let first = mrtk_nav::Eph {
+            sat: 89,
+            tgd: [0.0, -0.069800870959 / CLIGHT, 0.0, 0.0, 0.0, 0.0],
+            toe: Gtime::gpst(2068, 200000.0),
+            ..Default::default()
+        };
+        let mut later = first;
+        later.tgd[1] = -0.139601741917 / CLIGHT;
+        later.toe = Gtime::gpst(2068, 230000.0);
+        let nav = Nav {
+            eph: vec![first, later],
+            ..Default::default()
+        };
+        let got = tgd_corr(NavSys::Gal, &nav, 89);
+        assert!(
+            (got - -0.069800870959).abs() < 1e-9,
+            "upstream gettgd uses the first sorted record, got {got}"
+        );
     }
 
     #[test]
