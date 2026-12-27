@@ -90,7 +90,94 @@ fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/claspost2ch")
 }
 
-fn run_case(te: &str, oracle_name: &str, rms_gate: f64, max_gate: f64) {
+fn validate_stat_oracle(reference: &Path, test: &Path, min_exact_sat: usize) {
+    use std::collections::{BTreeSet, HashMap};
+    let ref_lines: Vec<String> = std::fs::read_to_string(reference)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let test_lines: Vec<String> = std::fs::read_to_string(test)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let count = |lines: &[String], tag: &str| lines.iter().filter(|l| l.starts_with(tag)).count();
+    assert_eq!(
+        count(&test_lines, "$POS,"),
+        count(&ref_lines, "$POS,"),
+        "state $POS epoch count"
+    );
+    assert_eq!(
+        count(&test_lines, "$VELACC,"),
+        count(&ref_lines, "$VELACC,"),
+        "state $VELACC epoch count"
+    );
+    let keyed = |lines: &[String], tag: &str, sat_field: usize, freq: bool| {
+        let mut map = HashMap::new();
+        for line in lines.iter().filter(|l| l.starts_with(tag)) {
+            let f: Vec<&str> = line.split(',').collect();
+            let key = if freq {
+                (f[2].to_string(), f[3].to_string(), f[4].to_string())
+            } else {
+                (f[2].to_string(), f[sat_field].to_string(), String::new())
+            };
+            map.insert(key, line.clone());
+        }
+        map
+    };
+    let ref_sat = keyed(&ref_lines, "$SAT,", 3, true);
+    let test_sat = keyed(&test_lines, "$SAT,", 3, true);
+    let ref_keys: BTreeSet<_> = ref_sat.keys().cloned().collect();
+    let test_keys: BTreeSet<_> = test_sat.keys().cloned().collect();
+    let missing: Vec<_> = ref_keys.difference(&test_keys).collect();
+    let extra: Vec<_> = test_keys.difference(&ref_keys).collect();
+    assert!(
+        missing.is_empty(),
+        "missing upstream $SAT keys: {missing:?}"
+    );
+    assert!(
+        extra.len() <= 3
+            && extra
+                .iter()
+                .all(|(tow, sat, _)| *tow == "504000.000" && sat == "G07"),
+        "unexpected extra $SAT topology keys: {extra:?}"
+    );
+    let exact = ref_sat
+        .iter()
+        .filter(|(key, line)| test_sat.get(*key) == Some(*line))
+        .count();
+    assert!(
+        exact >= min_exact_sat,
+        "exact $SAT records {exact} below gate {min_exact_sat}"
+    );
+    let ref_ion = keyed(&ref_lines, "$ION,", 4, false);
+    let test_ion = keyed(&test_lines, "$ION,", 4, false);
+    let ref_ion_keys: BTreeSet<_> = ref_ion.keys().cloned().collect();
+    let test_ion_keys: BTreeSet<_> = test_ion.keys().cloned().collect();
+    let missing_ion: Vec<_> = ref_ion_keys.difference(&test_ion_keys).collect();
+    let extra_ion: Vec<_> = test_ion_keys.difference(&ref_ion_keys).collect();
+    assert!(
+        missing_ion.is_empty(),
+        "missing upstream $ION keys: {missing_ion:?}"
+    );
+    assert!(
+        extra_ion.len() <= 1
+            && extra_ion
+                .iter()
+                .all(|(tow, sat, _)| *tow == "504000.000" && sat == "G07"),
+        "unexpected extra $ION topology keys: {extra_ion:?}"
+    );
+}
+
+fn run_case(
+    te: &str,
+    oracle_name: &str,
+    stat_oracle_name: &str,
+    min_exact_sat: usize,
+    rms_gate: f64,
+    max_gate: f64,
+) {
     let root = fixture_dir();
     let dir = std::env::temp_dir().join(format!(
         "mrtk_claspost_{}_{}",
@@ -120,6 +207,8 @@ fn run_case(te: &str, oracle_name: &str, rms_gate: f64, max_gate: f64) {
         .arg("1")
         .arg("-l6msg")
         .arg("1")
+        .arg("-y")
+        .arg("2")
         .arg("-o")
         .arg(&out)
         .arg(root.join("0627157U_1min.bnx"))
@@ -171,17 +260,36 @@ fn run_case(te: &str, oracle_name: &str, rms_gate: f64, max_gate: f64) {
         max3d < max_gate,
         "3D maximum {max3d:.6}m exceeds the tight oracle gate"
     );
+    validate_stat_oracle(
+        &root.join(stat_oracle_name),
+        &out.with_extension("nmea.stat"),
+        min_exact_sat,
+    );
 }
 
 #[test]
 fn post_clas_ppprtk_2ch_first_epochs_match_upstream() {
-    run_case("20:00:10", "ref_2ch_first11.nmea", 0.020, 0.035);
+    run_case(
+        "20:00:10",
+        "ref_2ch_first11.nmea",
+        "ref_2ch_first11.nmea.stat",
+        400,
+        0.020,
+        0.035,
+    );
 }
 
 #[test]
 #[ignore = "13 s in a debug build; the 11-epoch default lane covers the same integration surface"]
 fn post_clas_ppprtk_2ch_first_minute_matches_upstream() {
-    run_case("20:01:00", "ref_2ch_first61.nmea", 0.010, 0.040);
+    run_case(
+        "20:01:00",
+        "ref_2ch_first61.nmea",
+        "ref_2ch_first61.nmea.stat",
+        2200,
+        0.010,
+        0.040,
+    );
 }
 
 struct CompareMetrics {

@@ -1071,7 +1071,7 @@ pub(crate) fn screent_input(time: Gtime, ts: Gtime, te: Gtime, tint: f64) -> boo
         && (te.sec == 0 || time.timediff(&te) < DTTOL)
 }
 
-fn input_navsys_allows(sys: NavSys, sat: i32, navsys: u32) -> bool {
+pub(crate) fn input_navsys_allows(sys: NavSys, sat: i32, navsys: u32) -> bool {
     // fidelity: upstream input filtering is exactly `(satsys(sat) & navsys)`.
     // MRTKLIB's dynamic satsys reports BDS-2 as SYS_BD2 rather than SYS_CMP.
     navsys_bits(sys, sat) & navsys != 0
@@ -1693,7 +1693,7 @@ fn procpos_rtk(
     out
 }
 
-struct PostStatWriter {
+pub(crate) struct PostStatWriter {
     level: i32,
     writer: std::io::BufWriter<std::fs::File>,
 }
@@ -1761,6 +1761,25 @@ impl PostStatWriter {
         let mut text = mrtk_rtk::outstat::rtk_outstat(&adapter, sol.time, 5, rr, sol.dtr);
         if self.level > 1 {
             text.push_str(&mrtk_rtk::outstat::rtk_satstat(&adapter, sol.time, 1));
+        }
+        use std::io::Write;
+        let _ = self.writer.write_all(text.as_bytes());
+    }
+
+    /// fidelity: PMODE_PPP_RTK outsolstat. State records are written whenever
+    /// the internal solution status is nonzero; level > 1 additionally emits
+    /// upstream-shaped per-satellite `$SAT` rows.
+    pub(crate) fn write_ppprtk(
+        &mut self,
+        engine: &mrtk_ppprtk::engine::PppRtkEngine,
+        time: Gtime,
+        stat: i32,
+        rr: [f64; 6],
+        nfreq: usize,
+    ) {
+        let mut text = mrtk_ppprtk::outstat::ppprtk_outstat(engine, time, stat, rr);
+        if stat > 0 && self.level > 1 {
+            text.push_str(&mrtk_ppprtk::outstat::ppprtk_satstat(engine, time, nfreq));
         }
         use std::io::Write;
         let _ = self.writer.write_all(text.as_bytes());
@@ -3103,7 +3122,15 @@ pub fn postpos_with_solopt(
                         procpos_ppp(&inputs, us, ue, ti, popt, statout.as_mut())
                     }
                 } else if popt.mode == 9 {
-                    crate::ppprtkpost::procpos_ppprtk(&inputs, us, ue, ti, popt, fopt)
+                    crate::ppprtkpost::procpos_ppprtk(
+                        &inputs,
+                        us,
+                        ue,
+                        ti,
+                        popt,
+                        fopt,
+                        statout.as_mut(),
+                    )
                 } else if popt.mode == 0 {
                     procpos_single(
                         obs,

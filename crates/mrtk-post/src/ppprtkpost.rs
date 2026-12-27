@@ -5,7 +5,10 @@
 //! assembly and the persistent filter are shared with the realtime lane.
 
 use crate::claspost::PostClasRuntime;
-use crate::postpos::{post_spp_second_slot, screent_input, unpack_obscode, Inputs};
+use crate::postpos::{
+    input_navsys_allows, post_spp_second_slot, screent_input, unpack_obscode, Inputs,
+    PostStatWriter,
+};
 use crate::sol::Sol;
 use mrtk_core::coord::ecef2pos;
 use mrtk_core::time::Gtime;
@@ -548,15 +551,16 @@ fn load_resources(
 
 /// Run the persistent post PPP-RTK filter over rover epochs. This is the first
 /// production dispatch slice: correction scheduling/retrieval, measurement
-/// assembly and single/merged-channel filtering are upstream-shaped; L2C phase
-/// shift and detailed `.stat` output remain separately documented gaps.
-pub fn procpos_ppprtk(
+/// assembly, single/merged-channel filtering and detailed `.stat` emission are
+/// upstream-shaped; their remaining numeric residuals are separately documented.
+pub(crate) fn procpos_ppprtk(
     inputs: &Inputs,
     ts: Gtime,
     te: Gtime,
     tint: f64,
     pop: &PrcOpt,
     fopt: &FilOpt,
+    mut statout: Option<&mut PostStatWriter>,
 ) -> Vec<Sol> {
     use mrtk_ppprtk::engine::{
         ppp_rtk_epoch_after_time_update, ppp_rtk_epoch_multi_after_time_update,
@@ -599,11 +603,13 @@ pub fn procpos_ppprtk(
     let mut clas_filreset = false;
 
     let mut epochs: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
-    for o in inputs
-        .obs
-        .iter()
-        .filter(|o| o.rcv == 1 && screent_input(o.time, ts, te, tint))
-    {
+    for o in inputs.obs.iter().filter(|o| {
+        o.rcv == 1
+            && screent_input(o.time, ts, te, tint)
+            && mrtk_io::sig::satno2sysprn(o.sat)
+                .map(|(sys, _)| input_navsys_allows(sys, o.sat, pop.navsys as u32))
+                .unwrap_or(false)
+    }) {
         epochs
             .entry((o.time.sec, (o.time.frac * 1e6) as i64))
             .or_default()
@@ -676,6 +682,9 @@ pub fn procpos_ppprtk(
             // seed itself failed (including TDCP jump rejection).
             seed.sol.stat = if sppok { SOLQ_SINGLE } else { SOLQ_NONE };
             seed.sol.refid = 0;
+            if let Some(st) = statout.as_mut() {
+                st.write_ppprtk(&engine, sol_time, seed.sol.stat, seed.sol.rr, nf);
+            }
             out.push(seed.sol);
             continue;
         }
@@ -863,6 +872,9 @@ pub fn procpos_ppprtk(
             if corrections_ready {
                 seed.sol.age = correction_age(time, &meas_obs, &runtime.nav_ssr_ch, nch);
             }
+            if let Some(st) = statout.as_mut() {
+                st.write_ppprtk(&engine, sol_time, seed.sol.stat, seed.sol.rr, nf);
+            }
             continue;
         }
         let mut ch_epochs: Vec<Option<mrtk_ppprtk::meas::MeasEpoch>> =
@@ -964,6 +976,9 @@ pub fn procpos_ppprtk(
                 seed.sol.qr = engine.sol.qr;
             }
             seed.sol.stat = single_stat;
+            if let Some(st) = statout.as_mut() {
+                st.write_ppprtk(&engine, sol_time, seed.sol.stat, seed.sol.rr, nf);
+            }
             continue;
         }
         let nx = engine.layout.nx();
@@ -1012,6 +1027,9 @@ pub fn procpos_ppprtk(
             ratio: engine.sol.ratio,
             refid,
         };
+        if let Some(st) = statout.as_mut() {
+            st.write_ppprtk(&engine, sol_time, seed.sol.stat, seed.sol.rr, nf);
+        }
         out.push(seed.sol);
     }
     out
