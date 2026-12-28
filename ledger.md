@@ -9913,3 +9913,72 @@ Final gate for this slice: fresh `cargo test --workspace` rc0 with 928 passed /
 0 failed / 51 ignored across 231 suites, including all six persistent
 `golden_ssr2obs_cli_utest` tests; `cargo clippy --workspace --all-targets --
 -D warnings` rc0; `cargo fmt --all -- --check` rc0; `git diff --check` rc0.
+
+## 2026-12-28 ssr2osr `.stat` reduced closure and full-hour near-byte evidence
+
+This slice implements the upstream SSR2OSR solution-status output surface for
+mode10. It closes the reduced persistent oracle byte-for-byte but does not claim
+strict full-hour byte parity or the remaining mode11/stdout surfaces.
+
+TDD red evidence: after committing the upstream oracle and extending
+`golden_ssr2osr_cli_utest.rs` to compare `<outfile>.stat`, the pre-implementation
+Rust output was 0 lines / 0 bytes versus 4560 lines / 326110 bytes upstream.
+The failure was observed before production code was written.
+
+Upstream semantic root shape:
+
+- `rtkpos` always runs the mandatory `pntpos` seed first. That seed writes the
+  per-satellite `vs`, azimuth/elevation and first-frequency pseudorange residual
+  (`resp[0]`) used by `outsolstat`.
+- `clas_ssr2osr` then clears all `vsat`/SNR slots and fills SNR from the
+  generated VRS pseudo-observations using upstream's elevation-dependent model
+  `25+20*sin(el)` (or fixed SNR when configured). It does not write observation
+  codes in the `y==NULL` conversion path. Consequently the `.stat` `$SAT` rows
+  are intentionally a mixture of seed residual state and generated-VRS SNR,
+  with empty trailing code fields; they are not output from a second positioning
+  solver.
+- State rows use the generic PPP-style `rtkoutstat` branch because modes 10/11
+  are numerically above the PPP mode range. In the oracle configuration this
+  means `$POS` plus zero-valued `$CLK`; no `$VELACC` because dynamics is off.
+
+Implementation: `PostStatWriter::write_ssr2osr` now constructs that exact
+upstream-shaped adapter state per epoch, and `procpos_ssr2osr` passes the SPP
+solution, input rows and generated VRS measurement epoch into it.
+
+Persistent oracle evidence:
+
+- `crates/mrtk-cli/tests/data/ssr2osr/upstream_oracle.nmea.stat`, sha256
+  `4f4c4e4cfc7cd506dccfff6a1f72ec168efc0b1eb58cf94f36861d48cb3fe10b`.
+- Reduced first-120-epoch lane: `.stat` is strict byte-equal, 4560/4560 lines
+  and 326110/326110 bytes. The line topology is 120 `$POS`, 120 `$CLK` and
+  4320 `$SAT` rows.
+- The pre-existing NMEA oracle remains strict byte-equal at 240/240 lines.
+- Oracle provenance, including the diagnostic-instrumented upstream binary
+  boundary and hash reproduction, is recorded in
+  `crates/mrtk-cli/tests/data/ssr2osr/upstream_oracle.provenance`.
+
+Manual full-hour evidence (not a persistent gate): both sides were run as
+`mrtk ssr2osr -k crates/mrtk-cli/tests/data/ssr2osr/ssr2osr.toml -ts 2019/08/27
+16:00:00 -te 2019/08/27 16:59:59 -ti 1 -o <out.nmea>
+crates/mrtk-ppprtk/tests/0627239Q.obs crates/mrtk-ppprtk/tests/sept_2019239.nav
+crates/mrtk-ppprtk/tests/2019239Q.l6`. The comparator aligned all lines exactly
+and compared bytes without normalization. The upstream b9bf8206 run reproduced
+the previously recorded upstream artifacts exactly (`.stat` sha256
+`e51e97be6d076bec896b4d606c4151407ac44368340abeb69a65f51fc9e73894`; NMEA sha256
+`2236f31bbd1b4bd69d7e16834e360e55c9343cd519caf40826474670839d1c3c`). Both
+`.stat` files are 9,731,287 bytes / 136,208 lines with identical line
+structure. 136,207 lines are byte-equal; the sole differing line is GPST 231559
+G31 frequency 1, where
+the Rust seed residual displays `0.1387` versus upstream `0.1386`. This is a
+final-display-digit seed-solver numerical residual, not a missing output
+surface. The full-hour NMEA lane still has the previously registered 15 final
+latitude digit differences, so strict full-hour parity remains open.
+
+Remaining boundaries registered: mode11 has no independent oracle; stdout is
+still explicitly fail-closed; the full-hour `.stat` comparison is manual rather
+than a persistent regression because the upstream artifact is about 9.3 MiB;
+the single full-hour residual line is not exempted; only mode10 is evidenced.
+
+Final gate for this slice: fresh `cargo test --workspace` rc0 with 928 passed /
+0 failed / 51 ignored across 231 suites; `cargo clippy --workspace --all-targets
+-D warnings` rc0; `cargo fmt --all -- --check` rc0; `git diff --check` rc0.

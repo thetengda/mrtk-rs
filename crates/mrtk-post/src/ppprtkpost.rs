@@ -1235,9 +1235,9 @@ mod tests {
 /// exactly as upstream `clas_ssr2osr`; no second positioning solver is run.
 /// Converted pseudo-observations are internal to the epoch and the externally
 /// visible solution is the seed coordinate with SOLQ_PPP, correction count and
-/// SSR age metadata. The upstream per-satellite OSR residual `.stat` surface is
-/// intentionally not emitted yet; the NMEA/postpos solution lane is the first
-/// closed oracle surface.
+/// SSR age metadata. The detailed `.stat` writer preserves upstream's mixed
+/// seed/conversion satellite-state surface rather than treating it as a second
+/// positioning solver output.
 pub(crate) fn procpos_ssr2osr(
     inputs: &Inputs,
     ts: Gtime,
@@ -1245,7 +1245,7 @@ pub(crate) fn procpos_ssr2osr(
     tint: f64,
     pop: &PrcOpt,
     fopt: &FilOpt,
-    _statout: Option<&mut PostStatWriter>,
+    mut statout: Option<&mut PostStatWriter>,
 ) -> Vec<Sol> {
     use std::collections::BTreeMap;
 
@@ -1294,7 +1294,7 @@ pub(crate) fn procpos_ssr2osr(
         let time = epobs[0].time;
         let t = unix_time(time);
         runtime.update(time);
-        let (sppok, _) = spp_seed(
+        let (sppok, seed_solution) = spp_seed(
             &mut seed,
             &epobs,
             &inputs.nav,
@@ -1323,6 +1323,7 @@ pub(crate) fn procpos_ssr2osr(
         if pop.outsingle == 0 {
             sol.stat = SOLQ_NONE;
         }
+        let mut vrs_epoch = None;
         let corrections_ready = runtime.prepare_corrections([pos[0], pos[1]], t, 1, pop.gridsel);
         /* fidelity: upstream clas_ssr2osr exposes the seed as SINGLE when grid
         or correction-bank lookup fails; zdres failure alone leaves the suppressed
@@ -1371,11 +1372,23 @@ pub(crate) fn procpos_ssr2osr(
                         sol.ratio = 0.0;
                         sol.refid = 0;
                     }
+                    vrs_epoch = Some(vrs);
                 }
             }
         }
         if !sppok && sol.stat == SOLQ_SINGLE {
             sol.stat = SOLQ_NONE;
+        }
+        if let Some(st) = statout.as_mut() {
+            st.write_ssr2osr(
+                time,
+                sol.stat,
+                [rr_state[0], rr_state[1], rr_state[2], 0.0, 0.0, 0.0],
+                pop,
+                seed_solution.as_ref(),
+                &epobs,
+                vrs_epoch.as_ref(),
+            );
         }
         out.push(sol);
     }

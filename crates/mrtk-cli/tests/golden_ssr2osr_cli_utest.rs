@@ -88,6 +88,33 @@ fn ssr2osr_2019_reduced_matches_upstream_oracle_and_official_shape() {
         }
         panic!("{detail}");
     }
+
+    let stat_path = format!("{}.stat", out.display());
+    let rust_stat = std::fs::read(&stat_path).unwrap();
+    let oracle_stat = std::fs::read(data.join("upstream_oracle.nmea.stat")).unwrap();
+    if rust_stat != oracle_stat {
+        let rust_stat_text = String::from_utf8_lossy(&rust_stat);
+        let oracle_stat_text = String::from_utf8_lossy(&oracle_stat);
+        let rust_lines: Vec<&str> = rust_stat_text.lines().collect();
+        let oracle_lines: Vec<&str> = oracle_stat_text.lines().collect();
+        let mut detail = format!(
+            "stat byte mismatch: rust {} lines/{} bytes, oracle {} lines/{} bytes",
+            rust_lines.len(),
+            rust_stat.len(),
+            oracle_lines.len(),
+            oracle_stat.len()
+        );
+        for (i, (rline, oline)) in rust_lines.iter().zip(oracle_lines.iter()).enumerate() {
+            if rline != oline {
+                detail.push_str(&format!(
+                    "; first diff line {}: rust={rline} oracle={oline}",
+                    i + 1
+                ));
+                break;
+            }
+        }
+        panic!("{detail}");
+    }
 }
 
 #[test]

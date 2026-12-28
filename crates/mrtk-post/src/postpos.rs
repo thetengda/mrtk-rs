@@ -1923,6 +1923,79 @@ impl PostStatWriter {
         let _ = self.writer.write_all(text.as_bytes());
     }
 
+    /// fidelity: SSR2OSR-mode outsolstat. This output is a mixture of two
+    /// upstream states: az/el, vs and resp come from the mandatory pntpos seed,
+    /// while clas_ssr2osr clears vsat/SNR and then writes the elevation-model
+    /// SNR of the generated VRS pseudo-observations. Code fields stay empty in
+    /// this lane because the y==NULL zdres path never records ssat.code.
+    pub(crate) fn write_ssr2osr(
+        &mut self,
+        time: Gtime,
+        stat: i32,
+        rr: [f64; 6],
+        pop: &PrcOpt,
+        seed_solution: Option<&mrtk_spp::spp::SppSolution>,
+        epobs: &[&mrtk_io::rinex_obs::Obs],
+        vrs: Option<&mrtk_ppprtk::meas::VrsEpoch>,
+    ) {
+        use mrtk_rtk::rtk::{Rtk, RtkOptions, NFREQ};
+        let mut ropt = RtkOptions::default();
+        ropt.mode = pop.mode;
+        ropt.dynamics = pop.dynamics != 0;
+        ropt.ionoopt = pop.ionoopt;
+        ropt.nf = pop.nf.max(1) as usize;
+        ropt.posopt = pop.posopt;
+        let mut adapter = Rtk::new([0.0; 3], ropt);
+        adapter.x[..3].copy_from_slice(&rr[..3]);
+
+        if let Some(solution) = seed_solution {
+            for (ix, obs) in epobs.iter().enumerate() {
+                if obs.sat <= 0 || obs.sat as usize > adapter.ssat.len() {
+                    continue;
+                }
+                let ssat = &mut adapter.ssat[obs.sat as usize - 1];
+                ssat.azel = solution.azels.get(ix).copied().unwrap_or([0.0; 2]);
+                if solution.vsat.get(ix).copied().unwrap_or(false) {
+                    ssat.vs = true;
+                    ssat.resp[0] = solution.resp.get(ix).copied().unwrap_or(0.0);
+                }
+            }
+        }
+        if let Some(vrs) = vrs {
+            for satmeas in &vrs.sats {
+                if satmeas.sat <= 0 || satmeas.sat as usize > adapter.ssat.len() {
+                    continue;
+                }
+                let ssat = &mut adapter.ssat[satmeas.sat as usize - 1];
+                for j in 0..satmeas.ns.min(NFREQ) {
+                    if satmeas.code[j] == 0 || (satmeas.p[j] == 0.0 && satmeas.c[j] == 0.0) {
+                        continue;
+                    }
+                    let snr_db = if pop.posopt[11] > 0 {
+                        pop.posopt[11] as f64
+                    } else {
+                        25.0 + 20.0 * satmeas.azel[1].sin()
+                    };
+                    // fidelity: upstream stores (uint16_t)(snr_db/SNR_UNIT);
+                    // conversion is truncation, not nearest-integer rounding.
+                    ssat.snr[j] = (snr_db / 0.001) as u16;
+                }
+            }
+        }
+
+        let mut text = mrtk_rtk::outstat::rtk_outstat(&adapter, time, stat, rr, [0.0; 7]);
+        if stat > 0 && self.level > 1 {
+            let nfreq = if pop.ionoopt == 3 {
+                1
+            } else {
+                (pop.nf.max(1) as usize).min(NFREQ)
+            };
+            text.push_str(&mrtk_rtk::outstat::rtk_satstat(&adapter, time, nfreq));
+        }
+        use std::io::Write;
+        let _ = self.writer.write_all(text.as_bytes());
+    }
+
     /// fidelity: rtkpos outsolstat for the supported PPP engines. State rows
     /// are emitted for forward and backward passes independently; combined
     /// processing therefore repeats epochs, exactly as upstream.
