@@ -1,0 +1,47 @@
+ssr2obs first-slice oracle fixture
+==================================
+
+Upstream baseline: MRTKLIB b9bf8206, `mrtk ssr2obs`.
+
+Inputs (already committed elsewhere in this repository):
+
+- `crates/mrtk-ppprtk/tests/sept_2019239.nav`, sha256
+  6234177c9cf4d9357084f52503dffcc0b4eb80a320d2188fb5175ceda4d50312
+- `crates/mrtk-ppprtk/tests/2019239Q.l6`, sha256
+  9617fa4c03e700e6d0671323a3d3a3537dadedf001a2601bfe6d1f72debedc15
+
+The oracle-generation command copies those two inputs to `input.nav` and
+`input.l6` in the working directory so the RINEX header comments are stable:
+
+```
+mrtk ssr2obs -k ssr2obs.toml \
+  -ts 2019/08/27 16:00:00 -te 2019/08/27 16:01:00 -ti 1 \
+  -r -o ref_first46.obs input.nav input.l6
+```
+
+`ref_first46.obs` is the unmodified upstream output, sha256
+bc060b3763e95134de550129231fc5bb88cb068b0b494b2350f3b3d80d8a68d0.
+It contains 46 epochs, UTC/input-scale 2019-08-27 16:00:15 through 16:01:00.
+The first 15 seconds produce no observation epochs because the correction bank
+is not yet complete; the regression must reproduce that startup behavior.
+
+Support files:
+
+- `clas_grid.def` and `clas_grid.blq` are unmodified upstream fixture files,
+  sha256 01a95238f97a77b316dfb2b6e0d02ed1514ed16f2acb2adfd5a4790bd5731a94 and
+  17e7295452eb4a823b069088b445763f2f5471ce9ee08e388fabb2827d94a6f4.
+- `igu00p01.erp` is a bracketing reduction of the upstream multi-year ERP file:
+  header plus MJD 58720.00..58729.75. It is retained because the upstream config
+  names it, but upstream `apps/ssr2obs` never reads it into `nav`; the oracle is
+  generated with zero ERP values in the pole-tide branch. sha256
+  32a9d8fa113de0a49ed7b03260dc32a77e5489f5b0e51cd2aaae6e3ff6b0936b.
+- `ssr2obs.toml.template` is the upstream config with support paths replaced by
+  `@D@`. sha256 81cba3f5e0fec5497fb6fca42c78b55f29bb3891ce53d443553b3250e4d967a5.
+
+Comparison boundary: the `PGM / RUN BY / DATE` line embeds wall-clock generation
+time and is normalized by the regression. The current implementation makes all
+header/epoch-structure lines byte-equal and 503/506 satellite body rows
+byte-equal; the regression requires at least 503 exact body rows and rejects any
+residual larger than one final display digit (0.001 cycle or metre). The three
+remaining rows are final-digit carrier-phase residuals and are recorded in
+`ledger.md`; strict 506/506 byte equality remains open.

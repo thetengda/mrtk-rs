@@ -9500,3 +9500,61 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   evidence, not the current numerical state. Remaining boundary: full-hour
   output is not yet strictly byte-equal because of the six-line 0.0000001
   minute latitude residual; the committed reduced oracle is byte-equal.
+
+## 2026-12-28 ssr2obs generation-side first RINEX slice
+
+- Scope closed: `mrtk ssr2obs` now has a production RINEX3 generation lane for
+  the 2019 CLAS VRS oracle. It implements the causal L6 decode loop,
+  unknown-network bootstrap scan, subtype-10 global-SSR refresh, per-epoch
+  correction retrieval/fallback, actualdist seeding, SSR-APC satellite
+  geometry, grid troposphere/STEC correction path, tide/Shapiro/windup terms,
+  signal-list observation assembly, upstream-width compressed signal output
+  (including GPS L2W and L2X simultaneously), RINEX3 header/body writer, and
+  the `-c` component CSV diagnostic.
+- Upstream oracle evidence: `tests/data/ssr2obs/ref_first46.obs` is the fresh
+  b9bf output for 2019-08-27 16:00:00..16:01:00. Both implementations emit 46
+  epochs/581 lines, with first output at 16:00:15. After normalization of only
+  the runtime `PGM / RUN BY / DATE` line, all header/epoch-structure lines are
+  byte-equal and 503/506 satellite body rows are byte-equal. The remaining
+  three rows differ only in one final carrier-phase display digit
+  (0.001 cycle); the regression checks all non-body lines byte-equal and all
+  numeric body residuals within one display digit. A non-committed full-hour
+  cross-check over 2019-08-27 16:00:00..16:59:59 also matches upstream
+  structurally: 3585/3585 epochs, 42914/42914 lines, first/last epochs
+  16:00:15/16:59:59, and 38835/39300 body rows byte-equal. All 480 differing
+  observation fields are within 0.001 (one final display digit); none exceeds
+  that threshold. This is therefore a near-byte-equal generation oracle, not
+  yet a claim of strict full byte equality.
+- Root-cause evidence recorded during alignment: upstream `clas_ssr2osr` never
+  calls `clas_osr_satcorr_update` in its generation path, unlike rover PPP-RTK.
+  Its generation-side SIS discontinuity state therefore remains zero. mrtk-rs
+  initially reused the rover SIS update in the VRS generation assembler and
+  produced alternating 15 s full-span errors at correction-reference epochs;
+  removing that rover-only state update made the interval body nearly byte
+  equal. This distinction is intentional fidelity, not missing SIS support.
+- ERP/tide fidelity: upstream `apps/ssr2obs` never reads the configured ERP
+  file into `nav`; because upstream `nav.erp` is an embedded non-NULL object,
+  `tidedisp` still applies the pole-tide branch but `geterp` leaves zero ERP
+  values. mrtk-rs replicates that behavior with an empty ERP object. The ERP
+  support file remains in the fixture because it is present in the upstream
+  configuration, not because it numerically affects the oracle.
+- Decode-loop fidelity: correction bytes are consumed only while the decoded
+  CSSR reference time is behind the output epoch, with equality included
+  (`+1 ms` comparison); subtype decoding now returns the decoded subtype rather
+  than a message count, so subtype-10 global-SSR refresh is reachable. The
+  generation path uses unshifted realtime correction retrieval rather than the
+  legacy post-processing vintage shift. Grid candidate radius is upstream
+  `MAX_DIST=120 km`.
+- Width/architecture note: generation required the upstream build width
+  `NFREQ=5/NEXOBS=5` in correction measurement arrays and compressed CSSR
+  signal lists rather than the receiver-frequency-slot-only assembler width.
+  This is an upstream-width representation change, not a claim that every
+  rover solver state layout is now the full upstream dynamic NFREQ5 design.
+- Recorded deviations and boundaries: `-b` RTCM3 MSM4 output is explicitly
+  unimplemented. The `-c` CSV is a diagnostic port but does not replicate the
+  upstream output-index compaction misalignment when candidate satellites are
+  skipped; mrtk-rs writes rows keyed to their actual satellites. Full-hour
+  output, downstream self-generated VRS-RTK closure, L1C/L1C+L5 2025 variants,
+  late-satellite variants, ssr2osr application-side oracle, exact final-digit
+  carrier numerics (3 rows in the reduced oracle, 465 rows in the full-hour
+  cross-check), and complete config/option surface remain open.

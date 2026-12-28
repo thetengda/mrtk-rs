@@ -6,7 +6,7 @@
 //! rectangularity test, barycentric weights via 2x2 inverse.
 
 const MAX_GRID_CACHE: usize = 8;
-const MAX_DIST_KM: f64 = 100.0;
+const MAX_DIST_KM: f64 = 120.0;
 const RE_WGS84: f64 = 6_378_137.0;
 const D2R: f64 = std::f64::consts::PI / 180.0;
 const R2D: f64 = 180.0 / std::f64::consts::PI;

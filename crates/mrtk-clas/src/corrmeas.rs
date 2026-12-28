@@ -12,8 +12,8 @@ use crate::interp::{stec_grid_data, StecSeries};
 
 pub const CLAS_MAXAGESSR_BIAS: f64 = 120.0;
 pub const CLAS_CSSRINVALID: f64 = -10000.0;
-pub const NFREQ: usize = 2;
-pub const NEXOBS: usize = 1;
+pub const NFREQ: usize = 5;
+pub const NEXOBS: usize = 5;
 
 /// per-frequency correction terms for one satellite at one epoch
 pub struct OsrMeas {

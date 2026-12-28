@@ -122,14 +122,16 @@ impl PostClasRuntime {
         anchor: Option<mrtk_clas::decode::WeekRefAnchor>,
     ) -> i32 {
         for _ in 0..4096 {
-            if decode_available_with_anchor(ch, 0, anchor) > 0 {
-                return 1;
+            let ret = decode_available_with_anchor(ch, 0, anchor);
+            if ret > 0 {
+                return ch.l6.subtype;
             }
             let mut b = [0u8; 1];
             match fp.read(&mut b) {
                 Ok(1) => {
-                    if feed_byte_with_anchor(ch, b[0], 0, anchor) > 0 {
-                        return 1;
+                    let ret = feed_byte_with_anchor(ch, b[0], 0, anchor);
+                    if ret > 0 {
+                        return ch.l6.subtype;
                     }
                 }
                 _ => return -2,
@@ -145,13 +147,13 @@ impl PostClasRuntime {
     ) -> i32 {
         for _ in 0..4096 {
             if decode_available_with_anchor(ch, 0, anchor) > 0 {
-                return 1;
+                return ch.l6.subtype;
             }
             let Some(data) = seq.getc() else {
                 return -2;
             };
             if feed_byte_with_anchor(ch, data, 0, anchor) > 0 {
-                return 1;
+                return ch.l6.subtype;
             }
         }
         0
@@ -319,6 +321,91 @@ impl PostClasRuntime {
             apply_clas_global(&mut self.nav_ssr_ch, &corr, ch);
         }
         any
+    }
+
+    /// causal decode loop of apps/ssr2obs: consume bytes only while the
+    /// decoded CSSR reference time is behind the output epoch, refresh global
+    /// SSR on subtype 10, then run the unknown-network bootstrap scan at the
+    /// L6 buffer time. This deliberately differs from postpos's lookahead
+    /// correction-boundary scheduler.
+    pub fn update_ssr2obs(&mut self, time: Gtime) {
+        if time.sec != 0 && !week_ref_isset(&self.channels) {
+            set_week_ref(&mut self.channels, time.gpst_week());
+        }
+        let obs_unix = unix_time(time);
+        for ch in 0..CLAS_CH_NUM {
+            if self.plan.files[ch].is_empty() {
+                continue;
+            }
+            if !self.plan.seq_on {
+                let (path, _) = crate::postpos::reppath_time(&self.plan.files[ch], time, "", "");
+                if path != self.paths[ch] {
+                    self.paths[ch] = path.clone();
+                    self.fps[ch] = File::open(&path).ok();
+                }
+                if self.fps[ch].is_none() {
+                    continue;
+                }
+            }
+
+            loop {
+                if self.channels[ch].l6.time >= obs_unix + 1e-3 {
+                    break;
+                }
+                let anchor = week_ref_anchor(&self.channels[1 - ch]);
+                let ret = if self.plan.seq_on {
+                    Self::input_seq_once(&mut self.channels[ch], &mut self.plan.seqs[ch], anchor)
+                } else {
+                    let Some(fp) = self.fps[ch].as_mut() else {
+                        break;
+                    };
+                    Self::input_file_once(&mut self.channels[ch], fp, anchor)
+                };
+                if ret < -1 {
+                    break;
+                }
+                if ret == 10 && self.channels[ch].grid.network > 0 {
+                    let chst = &mut self.channels[ch];
+                    let network = chst.grid.network;
+                    let fastfix = chst
+                        .bank
+                        .fastfix
+                        .get(network as usize)
+                        .copied()
+                        .unwrap_or(false);
+                    if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
+                        &chst.bank,
+                        chst.l6.time,
+                        network,
+                        fastfix,
+                    ) {
+                        chst.current = corr.clone();
+                        check_grid_status(chst, &corr);
+                        apply_clas_global(&mut self.nav_ssr_ch, &corr, ch);
+                    }
+                }
+            }
+
+            if self.channels[ch].grid.network <= 0 && self.channels[ch].bank.in_use {
+                for net in 1..mrtk_clas::griddef::CLAS_MAX_NETWORK as i32 {
+                    let fastfix = self.channels[ch]
+                        .bank
+                        .fastfix
+                        .get(net as usize)
+                        .copied()
+                        .unwrap_or(false);
+                    if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
+                        &self.channels[ch].bank,
+                        self.channels[ch].l6.time,
+                        net,
+                        fastfix,
+                    ) {
+                        check_grid_status(&mut self.channels[ch], &corr);
+                        apply_clas_global(&mut self.nav_ssr_ch, &corr, ch);
+                    }
+                }
+            }
+        }
     }
 
     /// fidelity: update_clas — initialize the week reference once, open/swap

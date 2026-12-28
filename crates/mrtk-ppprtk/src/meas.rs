@@ -8,7 +8,7 @@
 //! and residual formation. Persistent pieces that upstream keeps in
 //! `clas_osr_ctx_t` live in [`MeasAssembler`].
 
-use mrtk_clas::compdisp::{compensatedisp, compensatedisp_meas, CompState};
+use mrtk_clas::compdisp::{compensatedisp, compensatedisp_meas, compensatedisp_sig, CompState};
 use mrtk_clas::corr::ClasCorr;
 use mrtk_clas::corrmeas::{corrmeas_assemble, GridCtx, SsrSatState};
 use mrtk_clas::gridsel::ClasGrid;
@@ -22,7 +22,7 @@ use mrtk_clas::zdres::{
 };
 use mrtk_core::coord::{ecef2pos, geodist, satazel};
 use mrtk_core::time::{epoch2time, time2epoch, Gtime};
-use mrtk_io::sigplan::{freq_idx2freq_num, sat_lambda, SigPlan};
+use mrtk_io::sigplan::{code2freq, code2freq_num, freq_idx2freq_num, sat_lambda, SigPlan};
 use mrtk_models::antenna::{antmodel, Pcv};
 use mrtk_models::geoid::geoidh;
 use mrtk_models::tides::{enu2ecef_geocentric, tide_oload, tidedisp_erp};
@@ -34,7 +34,7 @@ use crate::ddres::DdresObs;
 use crate::detslp::SlipObs;
 
 pub const CLIGHT: f64 = 299_792_458.0;
-const NF: usize = 3;
+const NF: usize = 5;
 const CSSR_INVALID: f64 = -10000.0;
 const MAXSAT: usize = 231;
 
@@ -212,6 +212,36 @@ pub struct ReasmSat {
     pub code: Vec<u8>,
 }
 
+/// one generated VRS satellite observation. Arrays use the upstream
+/// NFREQ+NEXOBS=10 observation width; only the first `ns` compressed CSSR
+/// signal slots are meaningful in this lane.
+#[derive(Clone)]
+pub struct VrsSatMeas {
+    pub sat: i32,
+    pub sys: i32,
+    pub ns: usize,
+    pub code: [u8; 10],
+    pub lam: [f64; 10],
+    pub p: [f64; 10],
+    pub c: [f64; 10],
+    pub pbias_ofst: [f64; 10],
+    pub pbias: [f64; 10],
+    pub cbias: [f64; 10],
+    pub trop: f64,
+    pub iono: f64,
+    pub cpc_corr: [f64; 10],
+    pub prc_corr: [f64; 10],
+    pub sis: f64,
+    pub azel: [f64; 2],
+}
+
+pub struct VrsEpoch {
+    pub sats: Vec<VrsSatMeas>,
+    pub rr_geo: [f64; 3],
+    pub tide_disp: [f64; 3],
+    pub time_gps_s: f64,
+}
+
 /// upstream tidal-correction inputs for one epoch. `mode` keeps the CLAS
 /// semantic values: 1 solid, 2 solid+station OTL+pole,
 /// 3 solid+CLAS-grid OTL+pole.
@@ -250,6 +280,8 @@ pub struct MeasAssembler {
     /// `orbit-clock+CPC` in metres. The Arc is copied into reassembly lanes so
     /// postfit zdres can commit the recomputed key as upstream does.
     pbias_cont: [Arc<Mutex<PbiasCont>>; 2],
+    /// upstream osr_ctx.pbias_ofst in the VRS/output lane (cycles), channel-local
+    pbias_ofst: [[f64; MAXSAT * NF]; 2],
     /// rover SNR mask copied from prcopt at epoch assembly. Rust ownership
     /// adaptation: upstream passes opt through zdres; the stateful assembler
     /// owns this run-static configuration beside its correction continuity.
@@ -276,6 +308,7 @@ impl Default for MeasAssembler {
             phw: [0.0; MAXSAT],
             sis: std::array::from_fn(|_| std::array::from_fn(|_| SisState::default())),
             pbias_cont: std::array::from_fn(|_| Arc::new(Mutex::new(PbiasCont::default()))),
+            pbias_ofst: [[0.0; MAXSAT * NF]; 2],
             snrmask: mrtk_core::misc::SnrMask::default(),
             l2c_shift_cycles: 0.0,
             last_facility: [-1; 2],
@@ -653,6 +686,68 @@ fn tideopt_mask(mode: i32) -> i32 {
     }
 }
 
+fn osr_l1idx(smode: &[i32], ns: usize, sysc: u32, plan: Option<&SigPlan>) -> Option<usize> {
+    let mut best = None;
+    let mut bestpri = -1;
+    for (i, &mode) in smode.iter().take(ns).enumerate() {
+        if mode <= 0 || mode > u8::MAX as i32 {
+            continue;
+        }
+        if mrtk_clas::osrutil::code_freq_idx(sysc as i32, mode) != 1 {
+            continue;
+        }
+        let code = mode as u8;
+        let pri = if sysc == 0x10 {
+            // fidelity: claslib QZSS L1 priority C>S>L>X>Z.
+            [1u8, 7, 8, 12, 13]
+                .iter()
+                .position(|&c| c == code)
+                .map(|ix| 14 - ix as i32)
+                .unwrap_or(0)
+        } else {
+            mrtk_io::sigplan::getcodepri(sysc, code, "", plan)
+        };
+        if pri > bestpri {
+            bestpri = pri;
+            best = Some(i);
+        }
+    }
+    best
+}
+
+/// fidelity: clas_osr_vrs_codes — compressed CSSR signal order, with duplicate
+/// L1 output suppressed to the selected L1 signal when SSR ionosphere
+/// compensation is active.
+pub fn osr_vrs_codes(
+    corr: &ClasCorr,
+    isat: usize,
+    sysc: u32,
+    posopt: &[i32; 13],
+    plan: Option<&SigPlan>,
+) -> ([u8; 10], usize, Option<usize>) {
+    let smode = &corr.smode[isat];
+    let ns = smode.iter().filter(|&&m| m != 0).count().min(5);
+    let l1 = if posopt[5] == 1 {
+        osr_l1idx(smode, ns, sysc, plan)
+    } else {
+        None
+    };
+    let mut codes = [0u8; 10];
+    for j in 0..ns {
+        let mode = smode[j];
+        if mode <= 0 || mode > u8::MAX as i32 {
+            continue;
+        }
+        if let Some(l1i) = l1 {
+            if j != l1i && mrtk_clas::osrutil::code_freq_idx(sysc as i32, mode) == 1 {
+                continue;
+            }
+        }
+        codes[j] = mode as u8;
+    }
+    (codes, ns, l1)
+}
+
 impl MeasAssembler {
     /// raw observation inputs for the upstream udstate_ppp lane. Unlike the
     /// corrected-measurement assembler this deliberately does not apply ISB or
@@ -863,7 +958,7 @@ impl MeasAssembler {
         };
 
         let mut ddobs = Vec::new();
-        let mut bias_obs = vec![Vec::new(); NF];
+        let mut bias_obs = vec![Vec::new(); nf];
         let mut slip_obs = Vec::new();
         let mut reasm = Vec::new();
 
@@ -1288,6 +1383,387 @@ impl MeasAssembler {
         })
     }
 
+    /// assemble one VRS pseudo-observation epoch. fidelity: clas_ssr2osr with
+    /// y==NULL plus the generation-side fill loop. Unlike the rover assembler,
+    /// compressed CSSR signal order is preserved and model pseudo-observations
+    /// are emitted directly instead of residuals against receiver measurements.
+    #[allow(clippy::too_many_arguments)]
+    pub fn assemble_vrs_epoch(
+        &mut self,
+        obs: &[MeasObs],
+        corr: &ClasCorr,
+        grid: &ClasGrid,
+        nav: &Nav,
+        plan: &SigPlan,
+        rr_cur: [f64; 3],
+        elmin: f64,
+        tidecorr: &TideCfg,
+        posopt: [i32; 13],
+        rcv_pcv: Option<&Pcv>,
+    ) -> Option<VrsEpoch> {
+        let ch = 0usize;
+        if obs.is_empty() {
+            return None;
+        }
+        let time = obs[0].time;
+        let t = time.sec as f64 + time.frac;
+        // fidelity: upstream clas_ssr2osr never calls clas_osr_satcorr_update()
+        // in its generation path (unlike the rover PPP-RTK engine), so the
+        // generation-side SIS states remain at their zero initialization.
+        // Running the rover update here creates false ±centimetre PRC/CPC jumps
+        // exactly at 30 s correction-reference epochs.
+        let mut disp = [0.0; 3];
+        if tidecorr.mode != 0 {
+            let tutc = time.gpst2utc();
+            let optmask = tideopt_mask(tidecorr.mode);
+            disp = tidedisp_erp(tutc, &rr_cur, optmask, tidecorr.erp, tidecorr.station_odisp);
+            if tidecorr.mode == 3 {
+                if let Some(grid_otl) = ocean_tide_clasgrid(time, &rr_cur, grid, tidecorr.oloads) {
+                    for i in 0..3 {
+                        disp[i] += grid_otl[i];
+                    }
+                }
+            }
+        }
+        let rr_geo = [
+            rr_cur[0] + disp[0],
+            rr_cur[1] + disp[1],
+            rr_cur[2] + disp[2],
+        ];
+        let tide_disp = [
+            rr_geo[0] - rr_cur[0],
+            rr_geo[1] - rr_cur[1],
+            rr_geo[2] - rr_cur[2],
+        ];
+        let pos = ecef2pos(&rr_geo);
+        let pos_llh = [pos[0], pos[1]];
+        let (ztd_ratio, zwd_ratio) = trop_grid_ratio(corr, grid, t)?;
+        let hg = geoidh(&pos_llh);
+        let (tdv_user, twv_user) = get_sttv(doy(time), pos_llh[0], pos[2], hg)?;
+        let (series, index, weight, gmat, emat) = build_stec_grid(corr, grid)?;
+        let gridctx = GridCtx {
+            stec_series: &series,
+            index: &index,
+            weight: &weight,
+            gmat: gmat.as_ref(),
+            emat: emat.as_deref(),
+        };
+        let mut out_sats = Vec::new();
+
+        for o in obs {
+            let sat = o.sat;
+            if !(1..=MAXSAT as i32).contains(&sat) || o.p[0] == 0.0 {
+                continue;
+            }
+            let Some((sys_enum, _)) = mrtk_io::sig::satno2sysprn(sat) else {
+                continue;
+            };
+            if !matches!(sys_enum, NavSys::Gps | NavSys::Gal | NavSys::Qzs) {
+                continue;
+            }
+            let sysc = navsys_code(sys_enum);
+            let isat = (sat - 1) as usize;
+            if isat >= corr.smode.len() {
+                continue;
+            }
+            let (out_codes, ns, l1idx) =
+                osr_vrs_codes(corr, isat, sysc as u32, &posopt, Some(plan));
+            if ns == 0 {
+                continue;
+            }
+            // fidelity: satposs(EPHOPT_SSRAPC) transmission-time iteration.
+            let tt0 = time.timeadd(-o.p[0] / CLIGHT);
+            let ciode = corr.iode[isat];
+            let Some(eph) = nav.seleph(time, sat, ciode) else {
+                continue;
+            };
+            let Some(dt0) = ephclk_with(tt0, eph) else {
+                continue;
+            };
+            let tt = tt0.timeadd(-dt0);
+            let Some((mut rs6, dts_pos)) = ephpos6(tt, eph) else {
+                continue;
+            };
+            let mut dts = dts_pos[0];
+            // fidelity: generic satpos_ssr rejects an orbit/clock IOD mismatch;
+            // this is deliberately stricter than the rover CLAS residual lane.
+            if corr.iod[isat][0] != corr.iod[isat][1] {
+                continue;
+            }
+            let inp = mrtk_clas::satcorr::SsrCorrInput {
+                t0: [corr.time[isat][0], corr.time[isat][1], 0.0],
+                udi: [corr.udi[isat][0], corr.udi[isat][1]],
+                deph: [corr.deph0[isat], corr.deph1[isat], corr.deph2[isat]],
+                ddeph: [0.0; 3],
+                dclk: [corr.c0[isat], 0.0, 0.0],
+                hrclk: 0.0,
+                iod: [corr.iod[isat][0], corr.iod[isat][1], 0],
+            };
+            let Some((_orb_los, clk_m)) =
+                mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_geo)
+            else {
+                continue;
+            };
+            let (er, ea, ec) = rac_frame(&rs6)?;
+            let deph = [corr.deph0[isat], corr.deph1[isat], corr.deph2[isat]];
+            for c in 0..3 {
+                rs6[c] += -(er[c] * deph[0] + ea[c] * deph[1] + ec[c] * deph[2]);
+            }
+            dts += clk_m / CLIGHT;
+
+            let rs3 = [rs6[0], rs6[1], rs6[2]];
+            let (r, e) = geodist(&rs3, &rr_geo);
+            if r <= 0.0 {
+                continue;
+            }
+            let (_el, azel) = satazel(&pos, &e);
+            if azel[1] < elmin {
+                continue;
+            }
+            let svh = eph.svh;
+            if svh != 0 && sys_enum != NavSys::Qzs {
+                continue;
+            }
+
+            let mut lam = [0.0; 10];
+            let mut codes_i32 = [0i32; 10];
+            for j in 0..10 {
+                codes_i32[j] = if j < ns { out_codes[j] as i32 } else { 0 };
+                if codes_i32[j] > 0 && codes_i32[j] <= u8::MAX as i32 {
+                    let freq = code2freq(sysc as u32, codes_i32[j] as u8, 0, Some(plan));
+                    lam[j] = if freq > 0.0 { CLIGHT / freq } else { 0.0 };
+                }
+            }
+            let mut cbias_x = [CSSR_INVALID; 70];
+            let mut pbias_x = [CSSR_INVALID; 70];
+            for slot in 0..mrtk_clas::ssr::MAXCODE {
+                let sm = corr.smode[isat][slot];
+                if sm > 0 && (sm as usize) <= mrtk_clas::ssr::MAXCODE {
+                    let cb = corr.cbias[isat][slot];
+                    if cb > -9000.0 {
+                        cbias_x[(sm - 1) as usize] = cb;
+                    }
+                    let pb = corr.pbias[isat][slot];
+                    if pb > -9000.0 {
+                        pbias_x[(sm - 1) as usize] = pb;
+                    }
+                }
+            }
+            let ssrst = SsrSatState {
+                t0: corr.time[isat],
+                cbias: cbias_x,
+                pbias: pbias_x,
+            };
+            let Ok(osr) = corrmeas_assemble(corr, &gridctx, &ssrst, sat, t, sysc, &codes_i32[..ns])
+            else {
+                continue;
+            };
+            let stec_data_time = series
+                .get(index[0])
+                .and_then(|ser| ser.data.iter().find(|d| d.sat == sat))
+                .map(|d| d.time_gps_s);
+            let comp = if posopt[5] == 1 {
+                let mut compst = lock_compst(&self.compst[ch]);
+                compensatedisp_sig(
+                    &mut compst,
+                    stec_data_time,
+                    t,
+                    sat,
+                    osr.iono,
+                    &osr.pbias[..ns],
+                    &lam[..ns],
+                    &[false; NF],
+                    sysc,
+                    &corr.smode[isat],
+                    l1idx.unwrap_or(0),
+                )
+            } else {
+                [0.0; NF]
+            };
+            let mut antr = [0.0; 10];
+            if posopt[1] != 0 {
+                if let Some(pcv) = rcv_pcv {
+                    let dant = antmodel(pcv, &[0.0; 3], &azel, true);
+                    for (j, antr_j) in antr.iter_mut().enumerate().take(ns) {
+                        let freq_num = code2freq_num(out_codes[j]);
+                        let mut antidx = mrtk_models::antenna::freq_num2ant_idx(sys_enum, freq_num);
+                        if antidx == 1 && !pcv.var[4].iter().all(|&v| v == 0.0) {
+                            antidx = 4;
+                        }
+                        *antr_j = if antidx >= 0 {
+                            dant.get(antidx as usize).copied().unwrap_or(0.0)
+                        } else {
+                            0.0
+                        };
+                    }
+                }
+            }
+            let wup = phase_windup_clas(&rs6, &rr_geo, &mut self.phw[isat]);
+            let relatv = if posopt[7] != 0 {
+                shapiro(&rs6, &rr_geo)
+            } else {
+                0.0
+            };
+            let (m_d, m_w) = mrtk_models::atmos::nmf(time, &pos, &azel);
+            let trop_corr = prectrop_apply(ztd_ratio, zwd_ratio, tdv_user, twv_user, m_d, m_w);
+            let scis = self.sis[ch][isat];
+            let pbias_tow = tow_from_abs(corr.time[isat][5]);
+            let (_, _, iodeflag_raw) = adjust_epoch_hop_flag(
+                0.0,
+                pbias_tow,
+                scis.currtow,
+                scis.currsis,
+                corr.iode[isat],
+                scis.previode,
+            );
+            let adjust_enabled = posopt[9] == 0;
+            let iodeflag = adjust_enabled && iodeflag_raw;
+            let base_geom = r - CLIGHT * dts;
+            let (r_model, dts_model) = if iodeflag {
+                adjust_r_dts(time, sat, corr, nav, &rr_geo, o.p[0], scis.previode)
+                    .unwrap_or((r, dts))
+            } else {
+                (r, dts)
+            };
+            let geom_delta = (r_model - CLIGHT * dts_model) - base_geom;
+            let pbias_abs = corr.time[isat][5];
+            let (orb_det, clk_det) = if scis.tow == time.tow() {
+                (scis.orb, scis.clk)
+            } else {
+                (0.0, 0.0)
+            };
+            let pbias_cont = self.pbias_cont[ch].clone();
+            let mut cont = lock_pbias_cont(&pbias_cont);
+            let mut vp = [0.0; 10];
+            let mut vc = [0.0; 10];
+            let mut vofst = [0.0; 10];
+            let mut vpbias = [0.0; 10];
+            let mut vcbias = [0.0; 10];
+            let mut vcpc = [0.0; 10];
+            let mut vprc = [0.0; 10];
+            for j in 0..ns {
+                if out_codes[j] == 0
+                    || osr.pbias[j] == CSSR_INVALID
+                    || osr.cbias[j] == CSSR_INVALID
+                    || lam[j] == 0.0
+                {
+                    continue;
+                }
+                let fi = if lam[0] > 0.0 { lam[j] / lam[0] } else { 0.0 };
+                let corrpair = assemble_corrections(
+                    trop_corr,
+                    relatv,
+                    antr[j],
+                    osr.iono,
+                    fi,
+                    osr.cbias[j],
+                    osr.pbias[j],
+                    wup * lam[j],
+                    comp.get(j).copied().unwrap_or(0.0),
+                );
+                let mut prc_model = corrpair.prc;
+                let mut cpc_model = corrpair.cpc;
+                if adjust_enabled {
+                    (cpc_model, _, _) = adjust_epoch_hop_flag(
+                        cpc_model,
+                        pbias_tow,
+                        scis.currtow,
+                        scis.currsis,
+                        corr.iode[isat],
+                        scis.previode,
+                    );
+                    (prc_model, _, _) = adjust_epoch_hop_flag(
+                        prc_model,
+                        pbias_tow,
+                        scis.currtow,
+                        scis.currsis,
+                        corr.iode[isat],
+                        scis.previode,
+                    );
+                }
+                let cpc_corr = cpc_model + geom_delta;
+                let prc_corr = prc_model + geom_delta;
+                // fidelity: upstream cpctmp continuity uses orbit-clock plus
+                // the fully geometry-adjusted CPC correction term.
+                let key = orb_det - clk_det + cpc_corr;
+                let dt_pbias = pbias_abs - cont.pt0[isat];
+                let idx = j * MAXSAT + isat;
+                self.pbias_ofst[ch][idx] = if dt_pbias != 0.0 && dt_pbias.abs() < 120.0 {
+                    let dcpc = key - cont.cpc[j][isat];
+                    if dcpc >= 95.0 * lam[j] && dcpc < 105.0 * lam[j] {
+                        self.pbias_ofst[ch][idx] - 100.0
+                    } else if dcpc <= -95.0 * lam[j] && dcpc > -105.0 * lam[j] {
+                        self.pbias_ofst[ch][idx] + 100.0
+                    } else {
+                        self.pbias_ofst[ch][idx]
+                    }
+                } else {
+                    0.0
+                };
+                cont.cpc[j][isat] = key;
+                let model_corr = CorrMeas {
+                    prc: prc_corr,
+                    cpc: cpc_corr,
+                };
+                let (modl_ph, modl_pr) = model_rows(r_model, dts_model, &model_corr);
+                vc[j] = modl_ph;
+                vp[j] = modl_pr;
+                vofst[j] = self.pbias_ofst[ch][idx];
+                vpbias[j] = osr.pbias[j];
+                vcbias[j] = osr.cbias[j];
+                vcpc[j] = cpc_corr;
+                vprc[j] = prc_corr;
+            }
+            cont.pt0[isat] = pbias_abs;
+            drop(cont);
+
+            // fidelity: QZS per-signal LNAV health mask 0x2C. Other systems
+            // were excluded above; zero only the unhealthy bands here.
+            if sys_enum == NavSys::Qzs && svh & 0x2c != 0 {
+                for j in 0..ns {
+                    let band = code2freq_num(out_codes[j]);
+                    if (band == 1 && svh & 0x20 != 0)
+                        || (band == 2 && svh & 0x08 != 0)
+                        || (band == 5 && svh & 0x04 != 0)
+                    {
+                        vp[j] = 0.0;
+                        vc[j] = 0.0;
+                    }
+                }
+            }
+            if vp.iter().take(ns).all(|&v| v == 0.0) && vc.iter().take(ns).all(|&v| v == 0.0) {
+                continue;
+            }
+            out_sats.push(VrsSatMeas {
+                sat,
+                sys: sysc,
+                ns,
+                code: out_codes,
+                lam,
+                p: vp,
+                c: vc,
+                pbias_ofst: vofst,
+                pbias: vpbias,
+                cbias: vcbias,
+                trop: trop_corr,
+                iono: osr.iono,
+                cpc_corr: vcpc,
+                prc_corr: vprc,
+                sis: scis.currsis,
+                azel,
+            });
+        }
+        if out_sats.is_empty() {
+            return None;
+        }
+        Some(VrsEpoch {
+            sats: out_sats,
+            rr_geo,
+            tide_disp,
+            time_gps_s: t,
+        })
+    }
+
     /// upstream SND-pass reassembly: geometric range/los/azel are recomputed
     /// with `rr_new`; correction terms captured in the first pass are preserved
     /// except compensatedisp, whose pbreset/slip gates upstream re-evaluates on
@@ -1441,7 +1917,7 @@ mod tests {
             carrier: [0.0; NF],
             iono: 1.0,
             pbias: [0.1; NF],
-            smode: [1, 20, 0],
+            smode: [1, 20, 0, 0, 0],
         };
         let sat = ReasmSat {
             sat: 1,
@@ -1450,10 +1926,16 @@ mod tests {
             rs: [20_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             dts: 0.0,
             prc: [0.0; NF],
-            cpc: [comp0, 0.0, 0.0],
-            cp_pr: [(1000.0, 100.0), (1000.0, 100.0), (0.0, 0.0)],
+            cpc: [comp0, 0.0, 0.0, 0.0, 0.0],
+            cp_pr: [
+                (1000.0, 100.0),
+                (1000.0, 100.0),
+                (0.0, 0.0),
+                (0.0, 0.0),
+                (0.0, 0.0),
+            ],
             lam,
-            comp: [comp0, 0.0, 0.0],
+            comp: [comp0, 0.0, 0.0, 0.0, 0.0],
             comp_input: Some(input),
             compst: Some(compst.clone()),
             pbias_cont: None,
@@ -1538,7 +2020,7 @@ mod tests {
             carrier: [0.0; NF],
             iono: 1.0,
             pbias: [0.1; NF],
-            smode: [1, 20, 0],
+            smode: [1, 20, 0, 0, 0],
         };
         let sat = ReasmSat {
             sat: 1,
@@ -1547,16 +2029,22 @@ mod tests {
             rs: [20_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             dts: 0.0,
             prc: [0.0; NF],
-            cpc: [comp0, 0.0, 0.0],
-            cp_pr: [(1000.0, 100.0), (1000.0, 100.0), (0.0, 0.0)],
+            cpc: [comp0, 0.0, 0.0, 0.0, 0.0],
+            cp_pr: [
+                (1000.0, 100.0),
+                (1000.0, 100.0),
+                (0.0, 0.0),
+                (0.0, 0.0),
+                (0.0, 0.0),
+            ],
             lam,
-            comp: [comp0, 0.0, 0.0],
+            comp: [comp0, 0.0, 0.0, 0.0, 0.0],
             comp_input: Some(input),
             compst: Some(compst),
             pbias_cont: Some(cont.clone()),
             pbias_time: 1000.0,
             pbias_orb_clk: (0.0, 0.0),
-            pbias_valid: [true, false, false],
+            pbias_valid: [true, false, false, false, false],
             pbias_suppress: false,
             code: vec![0; NF],
         };
@@ -1567,7 +2055,7 @@ mod tests {
             sys: 1,
             lock: vec![0; NF],
             slip: vec![0; NF],
-            pbreset: vec![true, false, false],
+            pbreset: vec![true, false, false, false, false],
             vsat: vec![false; NF],
             el: 0.0,
             fix: vec![0; NF],
@@ -1603,7 +2091,7 @@ mod tests {
         let time = Gtime::gpst(0, 1010.0);
         let time_abs = time.sec as f64 + time.frac;
         let lam = vec![0.19029, 0.24421, 0.0];
-        let carrier = [1000.0, 900.0, 0.0];
+        let carrier = [1000.0, 900.0, 0.0, 0.0, 0.0];
         let mut compst_inner = CompState::default();
         compst_inner.comp_t0[0] = time_abs - 10.0;
         compst_inner.comp_b0[0] = 995.0 * lam[0];
@@ -1627,10 +2115,16 @@ mod tests {
             rs: [20_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             dts: 0.0,
             prc: [0.0; NF],
-            cpc: [comp0, 0.0, 0.0],
-            cp_pr: [(carrier[0], 100.0), (carrier[1], 100.0), (0.0, 0.0)],
+            cpc: [comp0, 0.0, 0.0, 0.0, 0.0],
+            cp_pr: [
+                (carrier[0], 100.0),
+                (carrier[1], 100.0),
+                (0.0, 0.0),
+                (0.0, 0.0),
+                (0.0, 0.0),
+            ],
             lam,
-            comp: [comp0, 0.0, 0.0],
+            comp: [comp0, 0.0, 0.0, 0.0, 0.0],
             comp_input: Some(input),
             compst: Some(compst),
             pbias_cont: None,
@@ -2301,7 +2795,7 @@ mod tests {
     }
     #[test]
     fn l2c_shift_applies_only_to_l2c_codes() {
-        let mut l3 = [10.0, 20.0, 30.0];
+        let mut l3 = [10.0, 20.0, 30.0, 0.0, 0.0];
         let mut codes = [0; NF];
         codes[1] = mrtk_io::sigplan::obs2code("2X") as i32;
         apply_l2c_shift(&mut l3, &codes, -0.25);

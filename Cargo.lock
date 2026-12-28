@@ -111,11 +111,14 @@ name = "mrtk-cli"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "mrtk-clas",
  "mrtk-core",
  "mrtk-io",
+ "mrtk-models",
  "mrtk-nav",
  "mrtk-opt",
  "mrtk-post",
+ "mrtk-ppprtk",
  "mrtk-rcv",
  "mrtk-rtcm",
  "mrtk-spp",
