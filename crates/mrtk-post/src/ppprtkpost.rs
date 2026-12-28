@@ -1381,7 +1381,7 @@ pub(crate) fn procpos_ssr2osr(
         }
         if let Some(st) = statout.as_mut() {
             st.write_ssr2osr(
-                time,
+                sol.time,
                 sol.stat,
                 [rr_state[0], rr_state[1], rr_state[2], 0.0, 0.0, 0.0],
                 pop,
