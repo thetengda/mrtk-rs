@@ -283,10 +283,10 @@ index,test,family,family_status,row_status,evidence,notes
 282,claslib_ssr2obs_l1ca_check,claslib_ssr2obs_ssr2osr,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 283,claslib_ssr2obs_l1cl5_latesat,claslib_ssr2obs_ssr2osr,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 284,claslib_ssr2obs_l1cl5_latesat_check,claslib_ssr2obs_ssr2osr,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-285,claslib_vrs_rtk_l1cl5,claslib_vrs_rtk,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-286,claslib_vrs_rtk_l1cl5_check,claslib_vrs_rtk,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-287,claslib_vrs_rtk_l1cl5_abs_check,claslib_vrs_rtk,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-288,claslib_vrs_rtk_l1cl5_freq_check,claslib_vrs_rtk,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
+285,claslib_vrs_rtk_l1cl5,claslib_vrs_rtk,partial,partial,crates/mrtk-cli/tests/golden_ssr2obs_cli_utest.rs::ssr2obs_2025_l1cl5_downstream_reduced_official_regression,persistent reduced first-minute Rust-generated-ssr2obs to VRS post lane passes; not full-hour and rover input is a documented RINEX reduction rather than original BINEX stream
+286,claslib_vrs_rtk_l1cl5_check,claslib_vrs_rtk,partial,partial,crates/mrtk-cli/tests/golden_ssr2obs_cli_utest.rs::ssr2obs_2025_l1cl5_downstream_reduced_official_regression,"persistent reduced upstream-reference compare: 61/61 epochs aligned, exact q sequence, 3D RMS gate <0.10m and max <0.15m; not full-hour official checker"
+287,claslib_vrs_rtk_l1cl5_abs_check,claslib_vrs_rtk,partial,partial,crates/mrtk-cli/tests/golden_ssr2obs_cli_utest.rs::ssr2obs_2025_l1cl5_downstream_reduced_official_regression,persistent reduced F5-derived absolute gate on q4 epochs: p68/p95 horizontal <0.085m; startup q5 transient excluded and full-hour lane remains manual evidence
+288,claslib_vrs_rtk_l1cl5_freq_check,claslib_vrs_rtk,partial,partial,crates/mrtk-cli/tests/golden_ssr2obs_cli_utest.rs::ssr2obs_2025_l1cl5_downstream_reduced_official_regression,"persistent reduced official-shaped frequency gate: QZSS frequency 1 present, frequency 2 zero, frequency 3/L1 ratio >=0.95"
 289,claslib_ssr2osr,claslib_ssr2obs_ssr2osr,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 290,claslib_ssr2osr_check,claslib_ssr2obs_ssr2osr,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 291,rtkrcv_rt_clas_tag_sync_check,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status

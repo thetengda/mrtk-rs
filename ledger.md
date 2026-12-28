@@ -9634,3 +9634,29 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   because the debug-lane runtime is too long for the default workspace suite.
   A reduced persistent regression remains the next implementation task when
   work resumes.
+
+## 2026-12-28 ssr2obs 2025 L1C+L5 downstream reduced regression persisted
+
+- Persistent regression added:
+  `mrtk-cli/tests/golden_ssr2obs_cli_utest.rs::ssr2obs_2025_l1cl5_downstream_reduced_official_regression`.
+  The lane generates the 2025 L1C+L5 VRS reference with mrtk-rs `ssr2obs`,
+  consumes it in `mrtk post` with the upstream `rnx2rtkp_L1CL5_vrs.toml`
+  settings, and compares against the committed first-61-epoch upstream oracle.
+- Fixture provenance: `tests/data/ssr2obs2025/0627022Q_first61.obs` is generated
+  by upstream MRTKLIB b9bf8206 `mrtk convert` from the original BINEX rover
+  stream, not by mrtk-rs. `ref_l1cl5_vrs_first61.nmea` is the first 61 epochs
+  of upstream `ref_L6_L1CL5_VRS.nmea`. `vrs_l1cl5.toml.template` is the upstream
+  VRS config with only local support paths templated. Full hashes and commands
+  are in `tests/data/ssr2obs2025/PROVENANCE.txt`.
+- Current persistent result: 61/61 epochs aligned, zero missing, exact quality
+  sequence `55555` followed by 56 fixed epochs, official-shaped compare RMS
+  4.478 cm / max 5.688 cm at tolerance 10 cm. QZSS valid `$SAT` records are
+  frequency1=122, frequency2=0, frequency3=122 (ratio 1.000). F5-derived
+  fixed-epoch absolute horizontal gate: p68 2.211 cm, p95 2.865 cm, both below
+  the official 8.5 cm bound. Targeted debug test runtime about 13 s.
+- Boundary: this is a reduced first-minute persistent regression, not a
+  full-hour regression and not byte equality. The rover input is the committed
+  upstream-generated RINEX reduction rather than the original full BINEX stream,
+  so full-hour BINEX input scanning/behavior remains outside the default gate.
+  Strict final-digit generation numerics, the single G15 correction-boundary
+  inclusion difference, RTCM3 `-b`, and `ssr2osr` remain open.
