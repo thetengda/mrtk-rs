@@ -9,6 +9,7 @@
 - upstream `develop` 已继续前进到 `3178e55d`（679/122）。这些新增量属于后续 roll-forward，不回溯改写 b9bf 锚，也不能假装已经覆盖。
 - `cargo test --workspace` 绿不等于 upstream matrix 绿。2026-12-28 本机复核默认结果是 **924 pass / 0 fail / 51 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。row-level upstream matrix 见 `docs/upstream-matrix/`。
 - 任何 PASS 声明都必须带 upstream commit、输入、命令、host、deterministic/wall-clock 属性和 oracle 位置；否则只能叫 local regression。
+- 进程环境变量不得静默改变求解/改正行为。2026-12-28 全量登记见 `docs/env-gates.md`：97 个唯一变量，其中 23 个是 behavior/config-gap；清理前任何 parity 证据必须先确认这些变量未设置。
 
 ## 当前已确认状态
 

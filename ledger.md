@@ -9676,3 +9676,23 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   this records the mixed-license reality for upstream-ported portions; it is
   attribution/compliance hygiene, not legal advice or a re-licensing of
   upstream code.
+
+## 2026-12-28 environment behavior gates registered
+
+- Added `docs/env-gates.md`, a complete snapshot of `env::var`/`env::var_os`
+  string literals under `crates/*/src/**/*.rs`: 97 unique variables, 872 total
+  occurrences. Classification: 23 behavior/config-gap, 73 diagnostic output or
+  diagnostic state, 1 test-only fixture-discovery use (`HOME` in source test
+  code).
+- Highest-risk behavior gates are `TROP_SHIFT`/`NO_VINTAGE` (process-global
+  artificial correction aging), `REFGATE` (optional upstream reference-satellite
+  qualification gate), and `PPP_SEEDFILE` (external seed injection in production
+  post-processing). `PPP_TIDES`/`PPP_PHW` can silently override configured model
+  options; frequency/constellation ablations (`NO_F2`, `NO_L2`, `NO_QZS`),
+  filter experiments (`PPP_MULTI`, `TWO_PASS`, `SMALL_VAR`, `PRNPOS_H/V`,
+  `MIN_AR_T`), and PPP ablations (`PPP_NOAR`, `PPP_NOOSB`, `PPP_NOREJ`,
+  `PPP_NOSLIPGATE`, `PPP_NOSTEER`, `PPP_NO_ECLIPSE`) are also registered.
+- Boundary: this task only registered and classified the gates; no behavior was
+  removed or changed. Until cleanup lands, parity evidence is valid only when
+  these variables are explicitly absent or the intended experimental lane is
+  named in the evidence record.
