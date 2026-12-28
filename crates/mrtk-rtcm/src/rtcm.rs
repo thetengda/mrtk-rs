@@ -320,6 +320,13 @@ fn decode_rtcm3(rtcm: &mut Rtcm) -> i32 {
 /// fidelity: gen_rtcm3 — frame the encoded payload in-place: preamble+length
 /// header, 8-bit padding, crc24q; nbyte = len + 3 total bytes
 pub fn gen_rtcm3(rtcm: &mut Rtcm, type_: i32) -> i32 {
+    gen_rtcm3_sync(rtcm, type_, 0)
+}
+
+/// fidelity: gen_rtcm3(type, subtype=0, sync) for the implemented encoder
+/// lanes. The separate Rust entry point preserves the existing two-argument
+/// users while exposing the upstream MSM multiple-message sync bit.
+pub fn gen_rtcm3_sync(rtcm: &mut Rtcm, type_: i32, sync: i32) -> i32 {
     rtcm.nbit = 0;
     rtcm.len = 0;
     rtcm.nbyte = 0;
@@ -331,21 +338,24 @@ pub fn gen_rtcm3(rtcm: &mut Rtcm, type_: i32) -> i32 {
     let ok = match type_ {
         2001 | 2011 => crate::lclcorr::encode_lcltrop(rtcm, type_),
         2002..=2006 | 2012..=2016 => crate::lclcorr::encode_lcliono(rtcm, type_),
-        1004 => crate::legacy::encode_type1004(rtcm, 0),
-        1012 => crate::legacy::encode_type1012(rtcm, 0),
+        1004 => crate::legacy::encode_type1004(rtcm, sync),
+        1005 => crate::ephdec::encode_type1005(rtcm),
+        1012 => crate::legacy::encode_type1012(rtcm, sync),
         1230 => crate::ephdec::encode_type1230(rtcm),
-        1074 => encode_msm4(rtcm, SYS_GPS, 0),
-        1075 => encode_msm5(rtcm, SYS_GPS, 0),
-        1076 => encode_msm6(rtcm, SYS_GPS, 0),
-        1077 => encode_msm7(rtcm, SYS_GPS, 0),
-        1084 => encode_msm4(rtcm, SYS_GLO, 0),
-        1085 => encode_msm5(rtcm, SYS_GLO, 0),
-        1086 => encode_msm6(rtcm, SYS_GLO, 0),
-        1087 => encode_msm7(rtcm, SYS_GLO, 0),
-        1124 => encode_msm4(rtcm, SYS_CMP, 0),
-        1125 => encode_msm5(rtcm, SYS_CMP, 0),
-        1126 => encode_msm6(rtcm, SYS_CMP, 0),
-        1127 => encode_msm7(rtcm, SYS_CMP, 0),
+        1074 => encode_msm4(rtcm, SYS_GPS, sync),
+        1075 => encode_msm5(rtcm, SYS_GPS, sync),
+        1076 => encode_msm6(rtcm, SYS_GPS, sync),
+        1077 => encode_msm7(rtcm, SYS_GPS, sync),
+        1084 => encode_msm4(rtcm, SYS_GLO, sync),
+        1085 => encode_msm5(rtcm, SYS_GLO, sync),
+        1086 => encode_msm6(rtcm, SYS_GLO, sync),
+        1087 => encode_msm7(rtcm, SYS_GLO, sync),
+        1094 => encode_msm4(rtcm, SYS_GAL, sync),
+        1114 => encode_msm4(rtcm, SYS_QZS, sync),
+        1124 => encode_msm4(rtcm, SYS_CMP, sync),
+        1125 => encode_msm5(rtcm, SYS_CMP, sync),
+        1126 => encode_msm6(rtcm, SYS_CMP, sync),
+        1127 => encode_msm7(rtcm, SYS_CMP, sync),
         _ => 0,
     };
     if ok == 0 {

@@ -122,16 +122,22 @@ impl PostClasRuntime {
         anchor: Option<mrtk_clas::decode::WeekRefAnchor>,
     ) -> i32 {
         for _ in 0..4096 {
-            let ret = decode_available_with_anchor(ch, 0, anchor);
-            if ret > 0 {
-                return ch.l6.subtype;
+            // fidelity: upstream decoders return 10 only for a completed
+            // sync=0 correction message. Other complete messages keep the
+            // input loop consuming the subframe instead of reporting their
+            // subtype number to the scheduler.
+            let before = ch.nret10;
+            decode_available_with_anchor(ch, 0, anchor);
+            if ch.nret10 > before {
+                return 10;
             }
             let mut b = [0u8; 1];
             match fp.read(&mut b) {
                 Ok(1) => {
-                    let ret = feed_byte_with_anchor(ch, b[0], 0, anchor);
-                    if ret > 0 {
-                        return ch.l6.subtype;
+                    let before = ch.nret10;
+                    feed_byte_with_anchor(ch, b[0], 0, anchor);
+                    if ch.nret10 > before {
+                        return 10;
                     }
                 }
                 _ => return -2,
@@ -146,14 +152,18 @@ impl PostClasRuntime {
         anchor: Option<mrtk_clas::decode::WeekRefAnchor>,
     ) -> i32 {
         for _ in 0..4096 {
-            if decode_available_with_anchor(ch, 0, anchor) > 0 {
-                return ch.l6.subtype;
+            let before = ch.nret10;
+            decode_available_with_anchor(ch, 0, anchor);
+            if ch.nret10 > before {
+                return 10;
             }
             let Some(data) = seq.getc() else {
                 return -2;
             };
-            if feed_byte_with_anchor(ch, data, 0, anchor) > 0 {
-                return ch.l6.subtype;
+            let before = ch.nret10;
+            feed_byte_with_anchor(ch, data, 0, anchor);
+            if ch.nret10 > before {
+                return 10;
             }
         }
         0

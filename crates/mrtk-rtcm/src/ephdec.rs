@@ -4,6 +4,7 @@
 //! including week adjustment, unchanged-message suppression and staid testing
 
 use crate::frame::{getbitu, setbitu};
+use crate::msm::setbits;
 use crate::rtcm::Rtcm;
 use mrtk_core::time::Gtime;
 use mrtk_nav::eph::{Eph, Geph};
@@ -838,6 +839,62 @@ pub fn decode_type1230(rtcm: &mut Rtcm) -> i32 {
         }
     }
     5
+}
+
+fn set38bits(buff: &mut [u8], pos: usize, value: f64) {
+    let word_h = (value / 64.0).floor() as i64;
+    let word_l = (value - word_h as f64 * 64.0) as u64;
+    setbits(buff, pos, 32, word_h);
+    setbitu(buff, pos + 32, 6, word_l);
+}
+
+/// fidelity: encode_type1005 — stationary RTK reference station ARP. QZSS
+/// sets the GPS indicator exactly as upstream satsys(SYS_QZS) handling does.
+pub fn encode_type1005(rtcm: &mut Rtcm) -> i32 {
+    let p = rtcm.sta_pos;
+    let mut i = 24usize;
+    let mut has_gps = 0u64;
+    let mut has_glo = 0u64;
+    let mut has_gal = 0u64;
+    for row in rtcm.obs.data.iter().take(rtcm.obs.n) {
+        let (sys, _) = mrtk_nav::satpos::satsys(row.sat);
+        match sys {
+            mrtk_nav::satpos::NavSys::Gps | mrtk_nav::satpos::NavSys::Qzs => has_gps = 1,
+            mrtk_nav::satpos::NavSys::Glo => has_glo = 1,
+            mrtk_nav::satpos::NavSys::Gal => has_gal = 1,
+            _ => {}
+        }
+    }
+    if has_gps == 0 && has_glo == 0 && has_gal == 0 {
+        has_gps = 1;
+    }
+    setbitu(&mut rtcm.buff, i, 12, 1005);
+    i += 12;
+    setbitu(&mut rtcm.buff, i, 12, rtcm.staid as u64);
+    i += 12;
+    setbitu(&mut rtcm.buff, i, 6, rtcm.sta_itrf as u64);
+    i += 6;
+    setbitu(&mut rtcm.buff, i, 1, has_gps);
+    i += 1;
+    setbitu(&mut rtcm.buff, i, 1, has_glo);
+    i += 1;
+    setbitu(&mut rtcm.buff, i, 1, has_gal);
+    i += 1;
+    setbitu(&mut rtcm.buff, i, 1, 1);
+    i += 1;
+    set38bits(&mut rtcm.buff, i, p[0] / 0.0001);
+    i += 38;
+    setbitu(&mut rtcm.buff, i, 1, 1);
+    i += 1;
+    setbitu(&mut rtcm.buff, i, 1, 0);
+    i += 1;
+    set38bits(&mut rtcm.buff, i, p[1] / 0.0001);
+    i += 38;
+    setbitu(&mut rtcm.buff, i, 2, 0);
+    i += 2;
+    set38bits(&mut rtcm.buff, i, p[2] / 0.0001);
+    rtcm.nbit = i + 38;
+    1
 }
 
 /// fidelity: decode_type1005 — stationary RTK reference station ARP

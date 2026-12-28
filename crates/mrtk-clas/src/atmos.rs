@@ -246,8 +246,13 @@ pub fn decode_cssr_grid(
                 valid = false;
             }
             if valid {
-                net.trop_wet[j] = wet as f32 * 0.004 + 0.252;
-                net.trop_total[j] = (hs + wet) as f32 * 0.004 + 0.252 + CSSR_TROP_HS_REF;
+                // fidelity: upstream computes these expressions in double and
+                // only then narrows on assignment to the float correction array.
+                // f32 arithmetic lands one ulp above the oracle for nominal
+                // values such as 0.248/0.240. CSSR_TROP_HS_REF is a double 2.3
+                // literal upstream, not the f32-rounded constant.
+                net.trop_wet[j] = (wet as f64 * 0.004 + 0.252) as f32;
+                net.trop_total[j] = ((hs + wet) as f64 * 0.004 + 0.252 + 2.3) as f32;
             } else {
                 net.trop_wet[j] = CSSR_INVALID_VALUE as f32;
                 net.trop_total[j] = CSSR_INVALID_VALUE as f32;
@@ -389,7 +394,7 @@ pub fn decode_cssr_atmos(
         net.grid[j][2] = grid_pos[j][2];
         let dlat = (net.grid[j][0] - net.grid[0][0]) * R2D;
         let dlon = (net.grid[j][1] - net.grid[0][1]) * R2D;
-        let mut total = CSSR_TROP_HS_REF as f64 + ct[0];
+        let mut total = 2.3 + ct[0];
         if trop_type > 0 {
             total += ct[1] * dlat + ct[2] * dlon;
         }

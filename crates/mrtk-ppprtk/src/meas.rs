@@ -464,7 +464,7 @@ fn trop_grid_ratio(corr: &ClasCorr, grid: &ClasGrid, time: f64) -> Option<(f64, 
             hg,
         )?;
         let tt = time - z.time_gps_s;
-        if let Some((ztd, zwd)) = trop_data_ratio(z.ztd as f64, z.zwd as f64, tt, tdvd, twvd) {
+        if let Some((ztd, zwd)) = trop_data_ratio(z.ztd, z.zwd, tt, tdvd, twvd) {
             ztdr[k] = ztd;
             zwdr[k] = zwd;
             *v = true;
@@ -1004,13 +1004,19 @@ impl MeasAssembler {
             // along-track motion for large-clock satellites.
             let tt0 = time.timeadd(-o.p[0] / CLIGHT);
             let ciode = corr.iode[isat];
-            let Some(eph) = nav.seleph(time, sat, ciode) else {
+            // fidelity: upstream ephclk() inside satposs selects the nearest
+            // ephemeris without the SSR IODE constraint; only the subsequent
+            // satpos_ssr() evaluation selects with ciode.
+            let Some(eph_clk) = nav.seleph(time, sat, -1) else {
                 continue;
             };
-            let Some(dt0) = ephclk_with(tt0, eph) else {
+            let Some(dt0) = ephclk_with(tt0, eph_clk) else {
                 continue;
             };
             let tt = tt0.timeadd(-dt0);
+            let Some(eph) = nav.seleph(time, sat, ciode) else {
+                continue;
+            };
             let Some((mut rs6, dts_pos)) = ephpos6(tt, eph) else {
                 continue;
             };
@@ -1493,13 +1499,19 @@ impl MeasAssembler {
             // fidelity: satposs(EPHOPT_SSRAPC) transmission-time iteration.
             let tt0 = time.timeadd(-o.p[0] / CLIGHT);
             let ciode = corr.iode[isat];
-            let Some(eph) = nav.seleph(time, sat, ciode) else {
+            // fidelity: upstream ephclk() inside satposs selects the nearest
+            // ephemeris without the SSR IODE constraint; only the subsequent
+            // satpos_ssr() evaluation selects with ciode.
+            let Some(eph_clk) = nav.seleph(time, sat, -1) else {
                 continue;
             };
-            let Some(dt0) = ephclk_with(tt0, eph) else {
+            let Some(dt0) = ephclk_with(tt0, eph_clk) else {
                 continue;
             };
             let tt = tt0.timeadd(-dt0);
+            let Some(eph) = nav.seleph(time, sat, ciode) else {
+                continue;
+            };
             let Some((mut rs6, dts_pos)) = ephpos6(tt, eph) else {
                 continue;
             };

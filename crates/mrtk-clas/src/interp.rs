@@ -152,8 +152,8 @@ pub struct TropZd {
 // delays (Tdv/Twv) so interpolation operates on scale-free ratios. caller
 // re-multiplies at the user location.
 pub fn trop_data_ratio(
-    ztd_raw: f64,
-    zwd_raw: f64,
+    ztd_raw: f32,
+    zwd_raw: f32,
     time_since_entry: f64,
     tdvd: f64,
     twvd: f64,
@@ -164,7 +164,10 @@ pub fn trop_data_ratio(
     if ztd_raw <= -9999.0 || zwd_raw <= -9999.0 {
         return None;
     }
-    Some(((ztd_raw - zwd_raw) / tdvd, zwd_raw / twvd))
+    // fidelity: upstream zwdd_t stores ztd/zwd as float. The subtraction is
+    // therefore performed in f32 before promotion to the double division;
+    // subtracting after f64 promotion invents bits the C oracle never had.
+    Some((((ztd_raw - zwd_raw) as f64) / tdvd, (zwd_raw as f64) / twvd))
 }
 
 // ---------------------------------------------------------------------------
@@ -248,7 +251,11 @@ pub fn get_sttv(doy: f64, lat_rad: f64, hs_ell: f64, hg_geoid: f64) -> Option<(f
     if es > et {
         es = et;
     }
-    Some((get_tdv(lat_rad, hs, ps), get_twv(ts, es)))
+    // fidelity: upstream get_stTv recomposes the ellipsoidal height for the
+    // dry-delay gravity/height term as Hs+hg after Hs=hs-hg, rather than using
+    // the orthometric Hs. Keep the recomposition (not hs_ell) for bit-level
+    // floating-point association parity.
+    Some((get_tdv(lat_rad, hs + hg_geoid, ps), get_twv(ts, es)))
 }
 
 #[cfg(test)]

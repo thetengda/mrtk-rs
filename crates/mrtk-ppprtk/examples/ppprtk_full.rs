@@ -1432,13 +1432,9 @@ fn main() {
                         // twvd by the vertical profile at negative elevation
                         let (tdv_g, twv_g) =
                             mrtk_clas::interp::get_sttv(doy, glat, 0.0, gh).unwrap_or((2.3, 0.15));
-                        if let Some((zr, wr)) = mrtk_clas::interp::trop_data_ratio(
-                            zd.ztd as f64,
-                            zd.zwd as f64,
-                            age,
-                            tdv_g,
-                            twv_g,
-                        ) {
+                        if let Some((zr, wr)) =
+                            mrtk_clas::interp::trop_data_ratio(zd.ztd, zd.zwd, age, tdv_g, twv_g)
+                        {
                             if n_epochs == 0 && o.sat == 26 {
                                 println!("interp g{}: ztd={:.3} zwd={:.3} age={age:.0} zr={zr:.2} wr={wr:.2}", g.index, zd.ztd, zd.zwd);
                             }

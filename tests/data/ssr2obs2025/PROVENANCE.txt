@@ -46,16 +46,18 @@ produce no observation epochs because the correction bank is not yet complete.
   must expose QZSS `C1X/L1X` and no `C1C/L1C`.
 
 Comparison boundary: the `PGM / RUN BY / DATE` line embeds wall-clock generation
-time and is normalized by the regression. Current reduced-oracle reproduction is
-640/644 exact body rows for L1C/A, with the four differing rows limited to one
-final display digit, and 644/644 exact body rows for L1C+L5. The regression
-requires those counts and rejects any residual larger than 0.0011 cycle or
-metre.
+time and is normalized by the regression. After the 2026-12-28 arithmetic-order
+fixes, both 46-epoch reduced variants are strict byte-equal for every remaining
+line: L1C/A 644/644 exact body rows and L1C+L5 644/644 exact body rows. The
+regression rejects any line-level difference rather than applying a numeric
+tolerance.
 
-Full-hour cross-check evidence recorded in `ledger.md`: both variants have
-3585/3585 epochs and no differing observation field larger than 0.001. Each has
-one Rust-only satellite row at 16:54:50 (G15); that correction-boundary output
-difference remains open.
+Full-hour cross-check evidence recorded in `ledger.md`: the fresh 2025 L1C+L5
+rerun has aligned 3585/3585 epochs, 56228/56228 lines and 52614/52614 body
+rows, but 8 body rows still have one carrier-phase final-display-digit residual
+of 0.001 cycle. The correction-boundary single-epoch G15 output difference was
+root-caused and closed by the persistent boundary oracle below; strict
+full-hour generation parity remains open because of those 8 rows.
 
 Downstream reduced persistent regression fixtures
 -------------------------------------------------
@@ -94,3 +96,16 @@ upstream reference, pins the exact quality sequence, applies the official-shaped
 records, and applies the official-shaped 8.5 cm F5-derived horizontal p68/p95
 absolute gate on fixed epochs. It remains official-tolerance behavioral evidence,
 not byte equality and not a full-hour regression.
+
+ref_l1cl5_boundary.obs:
+  sha256 f88a0167e78f8585ec1b7e2dc6df65b78465a4e3ceae619b13d58d8fd96b8ae6.
+  Generated with the temporary diagnostic-instrumented b9bf binary used for
+  scheduler investigation. Against a clean b9bf archive, the relevant source
+  differences were stderr-only `fprintf` probes in `apps/ssr2obs/ssr2obs.c` and
+  `src/clas/mrtk_clas_grid.c`; no arithmetic or control-flow edits were present.
+  upstream MRTKLIB b9bf8206 `mrtk ssr2obs -k ssr2obs_l1cl5.toml -ts 2025/01/22 16:54:48 -te 2025/01/22 16:54:52 -ti 1 -r -o ref_l1cl5_boundary.obs brdc_0627022Q.nav 2025022Q.l6` with the same templated local support files. This 5-epoch oracle isolates the correction-completion boundary at 16:54:50, where upstream omits G15 for exactly one epoch because a completed sync=0 correction batch refreshes the global SSR state before `actualdist`.
+
+ref_l1cl5_boundary.rtcm3:
+  sha256 459dfe98f1d42e682174befea1b980e5ce4817abd725be4c48196f34f206a4ac.
+  Generated with the same diagnostic-instrumented binary described above.
+  upstream MRTKLIB b9bf8206 `mrtk ssr2obs -k ssr2obs_l1cl5.toml -ts 2025/01/22 16:54:48 -te 2025/01/22 16:54:52 -ti 1 -b -o ref_l1cl5_boundary.rtcm3 brdc_0627022Q.nav 2025022Q.l6` with the same templated local support files. The 5-epoch binary oracle contains the upstream type1005 + MSM4 GPS/Galileo/QZSS frame sequence, including the single-epoch G15 correction-boundary exclusion.

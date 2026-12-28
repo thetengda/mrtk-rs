@@ -1006,25 +1006,45 @@ fn to_msm_lock_ex(lock: f64) -> u64 {
 }
 
 fn to_satid(sys: i32, sat: i32) -> i32 {
-    // inverse of satno_of for the satellite's own system
-    match sys {
-        SYS_GPS if (1..=32).contains(&sat) => sat,
-        SYS_GLO if (33..=59).contains(&sat) => sat - 32,
-        SYS_QZS if (96..=105).contains(&sat) => sat - 96 + 1, // msm id = prn-192: sat=prn-97 -> id=sat-95
-        SYS_CMP if (106..=168).contains(&sat) => sat - 105,
-        _ => 0,
+    // fidelity: upstream to_satid — reject other systems, then compress only
+    // the QZSS/SBS PRN bases into MSM satellite ids.
+    let (navsys, mut prn) = mrtk_nav::satpos::satsys(sat);
+    let sysbits = match navsys {
+        mrtk_nav::satpos::NavSys::Gps => SYS_GPS,
+        mrtk_nav::satpos::NavSys::Glo => SYS_GLO,
+        mrtk_nav::satpos::NavSys::Gal => SYS_GAL,
+        mrtk_nav::satpos::NavSys::Qzs => SYS_QZS,
+        mrtk_nav::satpos::NavSys::Cmp => SYS_CMP,
+        mrtk_nav::satpos::NavSys::Sbs => SYS_SBS,
+        mrtk_nav::satpos::NavSys::Irn => SYS_IRN,
+    };
+    if sysbits != sys {
+        return 0;
     }
+    if sys == SYS_QZS {
+        prn -= 193 - 1;
+    } else if sys == SYS_SBS {
+        prn -= 120 - 1;
+    }
+    prn
 }
 
-fn to_sigid(sys: i32, code: u8) -> i32 {
+fn to_sigid(sys: i32, mut code: u8) -> i32 {
+    // fidelity: upstream to_sigid maps undefined GPS military/civil variants
+    // onto the RTCM-defined P-code signal before table lookup.
+    if sys == SYS_GPS {
+        code = match code {
+            4..=6 => CODE_L1P,             // L1Y/L1M/L1N
+            15 | 21 | 22 | 23 => CODE_L2P, // L2D/L2Y/L2M/L2N
+            _ => code,
+        };
+    }
     let obs = code2obs(code);
     if obs.is_empty() {
         return 0;
     }
-    let tbl: &[&str; 32] = match sys {
-        SYS_GPS => &MSM_SIG_GPS,
-        SYS_CMP => &MSM_SIG_CMP,
-        _ => return 0,
+    let Some(tbl) = msm_sig_table(sys) else {
+        return 0;
     };
     for (i, s) in tbl.iter().enumerate() {
         if !s.is_empty() && *s == obs {
@@ -1208,6 +1228,7 @@ fn encode_msm_head(rtcm: &mut Rtcm, type_: i32, sys: i32, sync: i32, ix: &MsmInd
         + match sys {
             SYS_GPS => 1070,
             SYS_GLO => 1080,
+            SYS_GAL => 1090,
             SYS_CMP => 1120,
             SYS_QZS => 1110,
             _ => return 0,

@@ -22,76 +22,15 @@ fn normalize_program_date(text: &str) -> String {
         .join("\n")
 }
 
-fn observation_values(line: &str) -> Vec<Option<f64>> {
-    let mut out = Vec::new();
-    let mut start = 3usize;
-    while start + 14 <= line.len() {
-        let text = line[start..start + 14].trim();
-        out.push(text.parse::<f64>().ok());
-        start += 16;
-    }
-    out
-}
-
-fn assert_near_byte_equal_oracle(
-    actual: &str,
-    reference: &str,
-    expected_body_rows: usize,
-    min_exact_body_rows: usize,
-) {
+fn assert_strict_byte_equal_oracle(actual: &str, reference: &str) {
     let actual = normalize_program_date(actual);
     let reference = normalize_program_date(reference);
     let a: Vec<&str> = actual.lines().collect();
     let b: Vec<&str> = reference.lines().collect();
     assert_eq!(a.len(), b.len(), "line count differs");
-    let mut exact_body = 0usize;
-    let mut total_body = 0usize;
     for (ix, (aa, bb)) in a.iter().zip(b.iter()).enumerate() {
-        let body = matches!(aa.as_bytes().first(), Some(b'G' | b'E' | b'J'))
-            && aa.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
-        if !body {
-            assert_eq!(aa, bb, "header/epoch line {} differs", ix + 1);
-            continue;
-        }
-        total_body += 1;
-        if aa == bb {
-            exact_body += 1;
-            continue;
-        }
-        assert_eq!(
-            &aa[..3],
-            &bb[..3],
-            "satellite row order differs at line {}",
-            ix + 1
-        );
-        let av = observation_values(aa);
-        let bv = observation_values(bb);
-        assert_eq!(
-            av.len(),
-            bv.len(),
-            "observation width differs at line {}",
-            ix + 1
-        );
-        for (av, bv) in av.iter().zip(bv.iter()) {
-            match (av, bv) {
-                (Some(av), Some(bv)) => assert!(
-                    (av - bv).abs() <= 0.0011,
-                    "numeric residual exceeds one display digit at line {}: {aa} vs {bb}",
-                    ix + 1
-                ),
-                (None, None) => {}
-                _ => panic!(
-                    "blank observation layout differs at line {}: {aa} vs {bb}",
-                    ix + 1
-                ),
-            }
-        }
+        assert_eq!(aa, bb, "strict oracle line {} differs", ix + 1);
     }
-    assert_eq!(total_body, expected_body_rows, "upstream body row count");
-    assert!(
-        exact_body >= min_exact_body_rows,
-        "byte-equal body rows regressed: {exact_body}/{total_body}"
-    );
 }
 
 #[test]
@@ -145,7 +84,7 @@ fn ssr2obs_first_epochs_match_upstream() {
 
     let reference = std::fs::read_to_string(root.join("ref_first46.obs")).unwrap();
     let actual = std::fs::read_to_string(&out).unwrap();
-    assert_near_byte_equal_oracle(&actual, &reference, 506, 503);
+    assert_strict_byte_equal_oracle(&actual, &reference);
     assert_eq!(
         actual.lines().filter(|line| line.starts_with('>')).count(),
         46,
@@ -162,20 +101,18 @@ fn ssr2obs_2025_l1_variants_match_upstream() {
         .unwrap();
     let l6 =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream_replay/work022/2025022Q.l6");
-    for (template, oracle, want, unwanted, min_exact) in [
+    for (template, oracle, want, unwanted) in [
         (
             "ssr2obs.toml.template",
             "ref_l1ca_first46.obs",
             "J    6 C1C L1C C2X L2X C5X L5X",
             "J    6 C1X L1X C2X L2X C5X L5X",
-            640,
         ),
         (
             "ssr2obs_l1cl5.toml.template",
             "ref_l1cl5_first46.obs",
             "J    6 C1X L1X C2X L2X C5X L5X",
             "J    6 C1C L1C C2X L2X C5X L5X",
-            644,
         ),
     ] {
         let dir = std::env::temp_dir().join(format!(
@@ -229,13 +166,119 @@ fn ssr2obs_2025_l1_variants_match_upstream() {
             !actual.lines().any(|line| line.starts_with(unwanted)),
             "unselected QZSS L1 type header emitted in {oracle}"
         );
-        assert_near_byte_equal_oracle(&actual, &reference, 644, min_exact);
+        assert_strict_byte_equal_oracle(&actual, &reference);
         assert_eq!(
             actual.lines().filter(|line| line.starts_with('>')).count(),
             46,
             "upstream startup epoch count for {oracle}"
         );
     }
+}
+
+#[test]
+fn ssr2obs_2025_correction_boundary_matches_upstream() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/ssr2obs2025");
+    let support = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/ssr2obs")
+        .canonicalize()
+        .unwrap();
+    let l6 =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream_replay/work022/2025022Q.l6");
+    let dir =
+        std::env::temp_dir().join(format!("mrtk_ssr2obs2025_boundary_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root.join("brdc_0627022Q.nav"), dir.join("input.nav")).unwrap();
+    std::fs::copy(&l6, dir.join("input.l6")).unwrap();
+    let conf_template = std::fs::read_to_string(root.join("ssr2obs_l1cl5.toml.template")).unwrap();
+    let conf = dir.join("ssr2obs.toml");
+    std::fs::write(
+        &conf,
+        conf_template.replace("@D@", support.to_string_lossy().as_ref()),
+    )
+    .unwrap();
+    let out = dir.join("out.obs");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .current_dir(&dir)
+        .arg("ssr2obs")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-ts")
+        .arg("2025/01/22")
+        .arg("16:54:48")
+        .arg("-te")
+        .arg("2025/01/22")
+        .arg("16:54:52")
+        .arg("-ti")
+        .arg("1")
+        .arg("-r")
+        .arg("-o")
+        .arg(&out)
+        .arg("input.nav")
+        .arg("input.l6")
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let reference = std::fs::read_to_string(root.join("ref_l1cl5_boundary.obs")).unwrap();
+    let actual = std::fs::read_to_string(&out).unwrap();
+    assert_strict_byte_equal_oracle(&actual, &reference);
+}
+
+#[test]
+fn ssr2obs_2025_rtcm3_boundary_matches_upstream_bytes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/ssr2obs2025");
+    let support = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/ssr2obs")
+        .canonicalize()
+        .unwrap();
+    let l6 =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../upstream_replay/work022/2025022Q.l6");
+    let dir = std::env::temp_dir().join(format!(
+        "mrtk_ssr2obs2025_rtcm3_boundary_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root.join("brdc_0627022Q.nav"), dir.join("input.nav")).unwrap();
+    std::fs::copy(&l6, dir.join("input.l6")).unwrap();
+    let conf_template = std::fs::read_to_string(root.join("ssr2obs_l1cl5.toml.template")).unwrap();
+    let conf = dir.join("ssr2obs.toml");
+    std::fs::write(
+        &conf,
+        conf_template.replace("@D@", support.to_string_lossy().as_ref()),
+    )
+    .unwrap();
+    let out = dir.join("out.rtcm3");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .current_dir(&dir)
+        .arg("ssr2obs")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-ts")
+        .arg("2025/01/22")
+        .arg("16:54:48")
+        .arg("-te")
+        .arg("2025/01/22")
+        .arg("16:54:52")
+        .arg("-ti")
+        .arg("1")
+        .arg("-b")
+        .arg("-o")
+        .arg(&out)
+        .arg("input.nav")
+        .arg("input.l6")
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let reference = std::fs::read(root.join("ref_l1cl5_boundary.rtcm3")).unwrap();
+    let actual = std::fs::read(&out).unwrap();
+    assert_eq!(actual, reference, "RTCM3 binary output differs");
 }
 
 fn nmea_deg(value: &str) -> f64 {

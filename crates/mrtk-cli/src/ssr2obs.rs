@@ -1,8 +1,7 @@
 //! `mrtk ssr2obs` — generation-side Compact SSR to VRS pseudo-observations.
 //!
-//! fidelity: apps/ssr2obs/ssr2obs.c. This first slice implements the upstream
-//! RINEX3 observation lane and CSV component diagnostic used by the claslib
-//! 2019 oracle; the RTCM3 side output remains deliberately outside this slice.
+//! fidelity: apps/ssr2obs/ssr2obs.c, including the RINEX3 observation, CSV
+//! component diagnostic, and RTCM3 MSM4 binary output lanes.
 
 use mrtk_core::coord::{geodist, pos2ecef};
 use mrtk_core::time::{epoch2time, timeget, Gtime};
@@ -14,7 +13,7 @@ use mrtk_opt::conf::loadopts_str;
 use mrtk_post::claspost::PostClasRuntime;
 use mrtk_post::postpos::ClasInputPlan;
 use mrtk_ppprtk::meas::{MeasAssembler, MeasObs, TideCfg};
-use mrtk_rtcm::msm::{Obs, Obsd, SNR_UNIT};
+use mrtk_rtcm::msm::{Obs, Obsd, MAXOBS, SNR_UNIT};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -320,6 +319,78 @@ fn write_rinex3(
     Ok(())
 }
 
+fn write_rtcm3(
+    path: &Path,
+    epochs: &[Obs],
+    sigplan: &mrtk_io::sigplan::SigPlan,
+    approx_pos: [f64; 3],
+) -> std::io::Result<()> {
+    use mrtk_rtcm::msm::{
+        SYS_GAL as RTCM_SYS_GAL, SYS_GLO as RTCM_SYS_GLO, SYS_GPS as RTCM_SYS_GPS,
+        SYS_QZS as RTCM_SYS_QZS,
+    };
+    let mut file = std::fs::File::create(path)?;
+    for epoch in epochs {
+        if epoch.n == 0 {
+            continue;
+        }
+        let mut rtcm = mrtk_rtcm::rtcm::Rtcm::default();
+        mrtk_rtcm::rtcm::init_rtcm(&mut rtcm);
+        rtcm.time = epoch.data[0].time;
+        rtcm.sigplan.freq_num = sigplan.freq_num;
+        rtcm.sigplan.set = sigplan.set;
+        rtcm.sigplan.qzs_l1_claslib = sigplan.qzs_l1_claslib;
+        rtcm.sta_pos = approx_pos;
+
+        // fidelity: upstream ssr2obs writes type1005 before the per-epoch MSM4
+        // constellation messages and before loading rows into rtcm->obs. Its
+        // constellation indicators therefore use the empty-observation
+        // fallback (GPS only), even when Galileo MSM follows.
+        rtcm.obs.n = 0;
+        if mrtk_rtcm::rtcm::gen_rtcm3_sync(&mut rtcm, 1005, 1) != 0 {
+            file.write_all(&rtcm.buff[..rtcm.nbyte])?;
+        }
+
+        let lanes = [
+            (1074, RTCM_SYS_GPS),
+            (1084, RTCM_SYS_GLO),
+            (1094, RTCM_SYS_GAL),
+            (1114, RTCM_SYS_QZS),
+        ];
+        let sys_of = |sat: i32| match mrtk_nav::satpos::satsys(sat).0 {
+            mrtk_nav::satpos::NavSys::Gps => RTCM_SYS_GPS,
+            mrtk_nav::satpos::NavSys::Glo => RTCM_SYS_GLO,
+            mrtk_nav::satpos::NavSys::Gal => RTCM_SYS_GAL,
+            mrtk_nav::satpos::NavSys::Qzs => RTCM_SYS_QZS,
+            _ => 0,
+        };
+        for (lane_ix, (msg_type, sys)) in lanes.iter().enumerate() {
+            rtcm.obs.n = 0;
+            for row in epoch.data[..epoch.n].iter() {
+                if rtcm.obs.n >= MAXOBS {
+                    break;
+                }
+                if sys_of(row.sat) == *sys {
+                    rtcm.obs.data[rtcm.obs.n] = *row;
+                    rtcm.obs.n += 1;
+                }
+            }
+            if rtcm.obs.n == 0 {
+                continue;
+            }
+            let sync = lanes[lane_ix + 1..].iter().any(|(_, later)| {
+                epoch.data[..epoch.n]
+                    .iter()
+                    .any(|row| sys_of(row.sat) == *later)
+            }) as i32;
+            if mrtk_rtcm::rtcm::gen_rtcm3_sync(&mut rtcm, *msg_type, sync) != 0 {
+                file.write_all(&rtcm.buff[..rtcm.nbyte])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn rinex_types(
     corr: &mrtk_clas::corr::ClasCorr,
     navsys: i32,
@@ -499,10 +570,6 @@ pub fn run(args: &[String]) -> i32 {
             _ => {}
         }
         i += 1;
-    }
-    if !mode_rinex {
-        eprintln!("error : ssr2obs RTCM3 output is not implemented");
-        return -1;
     }
     let Some(ts) = ts else {
         eprintln!("error : no start time");
@@ -747,7 +814,12 @@ pub fn run(args: &[String]) -> i32 {
         &popt.rnxopt[0],
         &popt.sigplan,
     );
-    match write_rinex3(Path::new(&outfile), &epochs, &types, &inputs, popt.ru) {
+    let result = if mode_rinex {
+        write_rinex3(Path::new(&outfile), &epochs, &types, &inputs, popt.ru)
+    } else {
+        write_rtcm3(Path::new(&outfile), &epochs, &popt.sigplan, popt.ru)
+    };
+    match result {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("Output file open error. {outfile}: {e}");
