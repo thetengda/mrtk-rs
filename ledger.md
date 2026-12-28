@@ -9696,3 +9696,17 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   removed or changed. Until cleanup lands, parity evidence is valid only when
   these variables are explicitly absent or the intended experimental lane is
   named in the evidence record.
+
+## 2026-12-28 unimplemented ssr2osr modes fail closed
+
+- Added persistent regression
+  `mrtk-cli/tests/golden_nf_reject_utest.rs::ssr2osr_modes_reject_until_implemented`.
+  Before the fix, direct `postpos` mode10 returned success on ordinary RINEX
+  input by falling through the conventional RTK dispatch path; the test first
+  reproduced that wrong-success behavior, then the implementation was changed
+  to return `-1` before unit processing for both mode10 and mode11 with
+  `error : ssr2osr mode <n> is not implemented`.
+- Matrix rows 289/290 are now `missing` with explicit evidence. Boundary:
+  this is a fail-closed guard, not an `ssr2osr` implementation; the upstream
+  conversion/checker lane remains absent until the application-side engine is
+  implemented.

@@ -3078,6 +3078,14 @@ pub fn postpos_with_solopt(
     if !(1..=5).contains(&popt.nf) {
         return -1;
     }
+    /* mode10/11 are accepted by the option/input scan because upstream routes
+    them through postpos, but the SSR2OSR conversion engine is not implemented
+    here yet. Reject explicitly rather than falling through to conventional RTK
+    dispatch with the wrong semantics. */
+    if (10..=11).contains(&popt.mode) {
+        eprintln!("error : ssr2osr mode {} is not implemented", popt.mode);
+        return -1;
+    }
     // tu-unit period loop — fidelity: gpst-week-aligned unit splitting; a unit with
     // no overlapping data is an error for the whole call (upstream test semantics)
     let (week, sow) = ts.time2gpst();
