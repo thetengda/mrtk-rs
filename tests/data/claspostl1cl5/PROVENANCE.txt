@@ -41,14 +41,31 @@ rewritten to `@D@` placeholders and `igs14_L5copy.atx` replaced by the reduced
 `igs14_mini.atx` name. No positioning, correction, AR, SNR, output, or signal
 setting is changed.
 
-Oracle generation command:
+Oracle generation commands:
 
 ```
 mrtk post -k rnx2rtkp.toml \
   -ts 2025/01/22 16:00:00 -te 2025/01/22 16:01:10 -ti 1 \
   -o ref_l1cl5_first71.nmea \
   0627022Q_75epoch.bnx 2025022Q_100s.l6
+
+mrtk post -k rnx2rtkp.toml \
+  -ts 2025/01/22 16:00:00 -te 2025/01/22 16:01:00 -ti 1 \
+  -o ref_l1cl5_rinex_first61.nmea \
+  ../ssr2obs2025/0627022Q_first61.obs \
+  ../ssr2obs2025/brdc_0627022Q.nav \
+  2025022Q_100s.l6
 ```
+
+The second command uses the already-versioned upstream-generated RINEX
+reductions in `tests/data/ssr2obs2025`; they are intentionally not duplicated
+here. Their hashes are `0627022Q_first61.obs` sha256
+28300e65f45b9ae90e149c364d4d895987633879d8d1ce54f2a4e133510b149d and
+`brdc_0627022Q.nav` sha256
+93024831850d93b99540a2ed3c233ccbd66fe5b9423773dd29a4e53a25f6e87b.
+It is the companion input-representation lane: upstream itself produces
+centimetre-level position differences between direct BINEX and converted RINEX
+input, while each representation is internally consistent.
 
 The generating binary was the diagnostic b9bf8206 copy used for the upstream
 matrix. Its `mrtk_clas_osr.c` differs from clean b9bf8206 only by unconditional
@@ -61,6 +78,9 @@ upstream outputs:
   035cb2f7896f0e408172e4badee8e083daa86e81766f97abea0b70a0e0cdb430
 - `ref_l1cl5_first71.nmea.stat`: 5250 lines. sha256
   9ea500b0c98ef24fd5ccf788e1d4e64b7d5388d3170d2f9bfb87f4baea3ba475
+- `ref_l1cl5_rinex_first61.nmea`: 122 lines = 61 epochs x `$GNRMC`/`$GNGGA`
+  for the converted-RINEX input chain. sha256
+  91b725e87f6c5d374cc9b2024e2aecc838ff72fd1ab7b104fb94a5526f480ad9
 
-The complete fixture is 837934 bytes, below the repository 1 MiB test-data
-limit. No individual file is 1 MiB or larger.
+The complete fixture remains below the repository 1 MiB test-data limit. No
+individual file is 1 MiB or larger.

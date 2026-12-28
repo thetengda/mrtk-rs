@@ -10276,13 +10276,26 @@ Registered boundaries:
   elevation rounding, compensatedisp/final-decimal residuals, and non-strict
   full-hour persistent artifacts. These are smaller output/state residuals,
   not the former decimetre-level J03 L1 defect.
-- BINEX-versus-RINEX measurement-stream divergence remains an independent open
-  item; this fix does not claim that chain is closed.
+- BINEX-versus-RINEX measurement-stream divergence is now reclassified as an
+  upstream-intrinsic input-representation difference, not an additional Rust
+  positioning defect. Fresh 61-epoch reduced evidence after the code-bias fix:
+  upstream direct-BINEX versus upstream converted-RINEX positions differ with
+  3D RMS 1.270 cm and maximum 3.921 cm, while Rust reproduces the upstream
+  converted-RINEX solution byte-for-byte in all 61/61 `$GNGGA` rows (and the
+  complete 122-line NMEA output). The `.stat` topology is also identical
+  (`$POS`/`$VELACC` 61/61, `$ION` 1097/1097, `$SAT` 3291/3291); outside the
+  already registered first-epoch azimuth/elevation output-state difference,
+  remaining numeric differences are at most one final residual digit
+  (`0.0001 m`). Persistent regression
+  `post_clas_ppprtk_l1cl5_rinex_chain_matches_upstream` now locks the strict
+  upstream RINEX-chain NMEA oracle. This does not audit the separate 2019/239
+  official `claslib_ppp_rtk_bnx` rows 212-214.
 - Rows 262-264 in `docs/upstream-matrix/b9bf-matrix.csv` are therefore
   `partial`, not `pass`: reduced persistent evidence and manual full-hour
   semantic checks exist, but the full-hour strict/persistent official-input
   reproduction is not yet closed.
 
-Verification for this slice: fresh `cargo test --workspace` rc0 with 932
-passed / 0 failed / 51 ignored across 233 suites; the focused reduced oracle
-was run red before the fix and green after it.
+Verification for this slice: fresh `cargo test --workspace` rc0 with 933
+passed / 0 failed / 51 ignored across 233 suites; the focused direct-BINEX
+reduced oracle was run red before the fix and green after it, and the
+converted-RINEX companion oracle was green before registration.

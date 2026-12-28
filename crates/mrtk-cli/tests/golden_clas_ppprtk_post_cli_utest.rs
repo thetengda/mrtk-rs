@@ -461,6 +461,52 @@ fn post_clas_ppprtk_l1cl5_j03_residuals_match_upstream() {
     );
 }
 
+#[test]
+fn post_clas_ppprtk_l1cl5_rinex_chain_matches_upstream() {
+    let root = fixture_l1cl5_dir();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/ssr2obs2025");
+    let dir =
+        std::env::temp_dir().join(format!("mrtk_claspost_l1cl5_rinex_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conf_template = std::fs::read_to_string(root.join("rnx2rtkp_l1cl5.toml.template")).unwrap();
+    let conf = dir.join("rnx2rtkp_l1cl5.toml");
+    std::fs::write(
+        &conf,
+        conf_template.replace("@D@", root.to_string_lossy().as_ref()),
+    )
+    .unwrap();
+    let out = dir.join("out_l1cl5_rinex.nmea");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-ts")
+        .arg("2025/01/22")
+        .arg("16:00:00")
+        .arg("-te")
+        .arg("2025/01/22")
+        .arg("16:01:00")
+        .arg("-ti")
+        .arg("1")
+        .arg("-o")
+        .arg(&out)
+        .arg(source.join("0627022Q_first61.obs"))
+        .arg(source.join("brdc_0627022Q.nav"))
+        .arg(root.join("2025022Q_100s.l6"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        std::fs::read(root.join("ref_l1cl5_rinex_first61.nmea")).unwrap(),
+        "upstream RINEX-input PPP-RTK solution bytes differ"
+    );
+}
+
 fn fixture_f9p_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/claspostf9p")
 }
