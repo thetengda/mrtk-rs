@@ -1237,7 +1237,9 @@ impl MeasAssembler {
                 };
                 let (m_d, m_w) = mrtk_models::atmos::nmf(time, &pos, &azel);
                 let trop_corr = prectrop_apply(ztd_ratio, zwd_ratio, tdv_user, twv_user, m_d, m_w);
-                let cb_use = if f == 0 { 0.0 } else { osr.cbias[f] };
+                // fidelity: upstream applies the SSR code bias on every frequency,
+                // including the reference frequency; it is not clock-absorbed here.
+                let cb_use = osr.cbias[f];
                 let corrpair = assemble_corrections(
                     trop_corr,
                     if posopt[7] != 0 {

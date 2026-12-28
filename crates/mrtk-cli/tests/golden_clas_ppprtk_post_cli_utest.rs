@@ -367,6 +367,100 @@ fn post_clas_ppprtk_sf_first_minute_matches_upstream() {
     );
 }
 
+fn fixture_l1cl5_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/claspostl1cl5")
+}
+
+fn keyed_j03_sat_rows(path: &Path) -> BTreeMap<(String, String, String), String> {
+    let mut rows = BTreeMap::new();
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let f: Vec<&str> = line.split(',').collect();
+        if f.len() > 4 && f[0] == "$SAT" && f[3] == "J03" {
+            rows.insert(
+                (f[1].to_string(), f[2].to_string(), f[4].to_string()),
+                line.to_string(),
+            );
+        }
+    }
+    rows
+}
+
+#[test]
+fn post_clas_ppprtk_l1cl5_j03_residuals_match_upstream() {
+    let root = fixture_l1cl5_dir();
+    let dir = std::env::temp_dir().join(format!("mrtk_claspost_l1cl5_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let conf_template = std::fs::read_to_string(root.join("rnx2rtkp_l1cl5.toml.template")).unwrap();
+    let conf = dir.join("rnx2rtkp_l1cl5.toml");
+    std::fs::write(
+        &conf,
+        conf_template.replace("@D@", root.to_string_lossy().as_ref()),
+    )
+    .unwrap();
+    let out = dir.join("out_l1cl5.nmea");
+    let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
+        .arg("post")
+        .arg("-k")
+        .arg(&conf)
+        .arg("-ts")
+        .arg("2025/01/22")
+        .arg("16:00:00")
+        .arg("-te")
+        .arg("2025/01/22")
+        .arg("16:01:10")
+        .arg("-ti")
+        .arg("1")
+        .arg("-o")
+        .arg(&out)
+        .arg(root.join("0627022Q_75epoch.bnx"))
+        .arg(root.join("2025022Q_100s.l6"))
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+
+    let reference = parse_gga(&root.join("ref_l1cl5_first71.nmea"));
+    let test = parse_gga(&out);
+    assert_eq!(reference.len(), 71, "reduced upstream oracle epoch count");
+    assert_eq!(test.len(), reference.len(), "solution epoch count");
+    for (time, reference_row) in &reference {
+        let test_row = test
+            .get(time)
+            .unwrap_or_else(|| panic!("missing solution epoch {time}"));
+        assert_eq!(test_row.q, reference_row.q, "quality mismatch at {time}");
+        assert_eq!(
+            test_row.ns, reference_row.ns,
+            "satellite-count mismatch at {time}"
+        );
+    }
+
+    let reference_rows = keyed_j03_sat_rows(&root.join("ref_l1cl5_first71.nmea.stat"));
+    let test_rows = keyed_j03_sat_rows(&out.with_extension("nmea.stat"));
+    assert_eq!(
+        reference_rows.len(),
+        213,
+        "71 epochs x 3 QZSS frequencies in upstream oracle"
+    );
+    assert_eq!(
+        test_rows.keys().collect::<Vec<_>>(),
+        reference_rows.keys().collect::<Vec<_>>(),
+        "J03 $SAT topology"
+    );
+    let mismatches: Vec<_> = reference_rows
+        .iter()
+        .filter(|(key, line)| test_rows.get(*key) != Some(*line))
+        .map(|(key, line)| (key.clone(), line.clone(), test_rows[key].clone()))
+        .collect();
+    assert!(
+        mismatches.is_empty(),
+        "J03 residual rows differ; first mismatch: {:?}",
+        mismatches.first()
+    );
+}
+
 fn fixture_f9p_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/claspostf9p")
 }

@@ -10193,3 +10193,96 @@ Recorded boundaries:
   `.sbs` wildcard/time-keyword expansion, non-rtklib EMS/OEM line forms, and
   wall-clock scheduler parity are still open. They must not be hidden behind
   the deterministic-position result.
+
+## 2026-12-28 legacy PPP-RTK L1C+L5 first-frequency code-bias closure
+
+Task direction: user explicitly prioritized the larger HAS/PVS and legacy PPP-RTK
+differences over final-digit-only generation residuals. Fresh direct comparison
+first showed that the inherited “l1cl5 steady-state about 0.108 m” position
+defect no longer reproduced as a large position error, but `.stat` still had a
+systematic QZSS J03 L1 carrier-residual discrepancy: 5699/10800 J03 rows
+differed, 3390 of them on frequency 1, with maximum displayed residual
+difference 0.220 m.
+
+Root cause conviction:
+
+- upstream b9bf8206 `src/clas/mrtk_clas_osr.c` forms pseudorange correction as
+  `trop + relatv + antr + iono + cbias[j]` for every correction frequency `j`;
+- Rust `crates/mrtk-ppprtk/src/meas.rs` instead forced the first-frequency code
+  bias to zero (`cb_use = 0.0` for `f == 0`), so QZSS L1P/L1X SSR code bias was
+  omitted from PPP-RTK measurement formation;
+- correction selection itself was not the cause: temporary probes showed the
+  same J03 code/phase biases in Rust and upstream (`L1 cbias 0.1 m`, phase bias
+  `0.632 m` at tow 317793), while the raw measurement residual differed. The
+  omitted code bias disturbs code/phase consistency, ambiguity initialization,
+  and AR integer selection even though postfit code residuals remain small.
+- the temporary `J03OSRDBG` probe was diagnostic-only and removed before
+  commit.
+
+TDD evidence:
+
+- Added self-contained reduced fixture `tests/data/claspostl1cl5` (837934
+  bytes total; every file below 1 MiB). It keeps the first 75 complete BINEX
+  record-0x7f observation frames and first 100 L6 frames. Provenance,
+  reduction method, upstream command, input hashes, oracle hashes, and the
+  missing-ERP/mini-ANTEX limitations are documented in
+  `tests/data/claspostl1cl5/PROVENANCE.txt`.
+- Before the production fix, persistent regression
+  `post_clas_ppprtk_l1cl5_j03_residuals_match_upstream` failed red: first J03
+  L1 row at week 2350/tow 316800.000 was Rust residual `-0.0303` versus
+  upstream `+0.1492`.
+- After applying upstream `cbias[j]` on every frequency, the same test passed:
+  all 213/213 J03 `$SAT` rows (71 epochs x 3 frequencies) strict byte-equal,
+  with quality and satellite-count sequences matching all 71 epochs.
+
+Fresh full-hour direct upstream-versus-Rust evidence after the final source
+edit (same 2025/022 BINEX/L6 inputs and same missing-ERP local lane on both
+sides):
+
+- positions: 3600/3600 common epochs; 3598/3600 `$GNGGA` rows byte-equal.
+  The only two differing rows are latitude-final-digit rollover differences at
+  15:59:42 and 16:05:43; direct 3D RMS is 0.000434 cm and maximum 0.0184 cm.
+- J03 `$SAT`: 10800/10800 rows aligned; only 44 rows differ, maximum numeric
+  residual difference is one final displayed unit (`0.0001 m`); 24 of those
+  rows are L1. This replaces the pre-fix 5699-row / 0.220 m systematic defect.
+- whole `.stat` topology: `$POS` 3600/3600, `$VELACC` 3600/3600,
+  `$ION` 65199/65199, `$SAT` 195597/195597. Exact line counts are
+  3598/3600, 3585/3600, 65193/65199, and 187799/195597 respectively. Excluding
+  a first-epoch zero-versus-nonzero azimuth/elevation output-state difference,
+  remaining numeric differences are at most 0.1 deg in one rounded elevation
+  field or 0.0001 m in residual fields.
+- official semantic compare against upstream committed reference PASS:
+  3600/3600 epochs, zero missing, ENU 3D RMS 4.610 cm, fix rate 99.86% versus
+  reference 99.83% (delta +0.03%), matching the fresh upstream binary's
+  displayed metrics exactly.
+- official absolute GSI F5 check PASS: horizontal 1-sigma 2.294 cm, horizontal
+  95% 4.041 cm, TTFF 5.0 s, fix rate 99.86%, again matching the fresh upstream
+  binary's displayed values.
+
+Fix: `cb_use` now uses `osr.cbias[f]` for every frequency. This is a minimal
+upstream-fidelity correction, not a tuned compensation.
+
+Registered boundaries:
+
+- The direct full-hour lane intentionally used the same absent ERP path on
+  both sides because the official `igu00p01.erp` file is not locally present;
+  it proves upstream-versus-Rust component parity but is not the exact
+  official full-input lane. Official compare/absolute checks still PASS within
+  their tolerances.
+- `igs14_mini.atx` is used in the reduced persistent fixture rather than full
+  `igs14_L5copy.atx`; the full-hour comparison used the full local ATX.
+- Remaining `.stat` differences include a first-epoch G07/G29 az/el output
+  state difference (upstream zero versus Rust nonzero), one-epoch 0.1-degree
+  elevation rounding, compensatedisp/final-decimal residuals, and non-strict
+  full-hour persistent artifacts. These are smaller output/state residuals,
+  not the former decimetre-level J03 L1 defect.
+- BINEX-versus-RINEX measurement-stream divergence remains an independent open
+  item; this fix does not claim that chain is closed.
+- Rows 262-264 in `docs/upstream-matrix/b9bf-matrix.csv` are therefore
+  `partial`, not `pass`: reduced persistent evidence and manual full-hour
+  semantic checks exist, but the full-hour strict/persistent official-input
+  reproduction is not yet closed.
+
+Verification for this slice: fresh `cargo test --workspace` rc0 with 932
+passed / 0 failed / 51 ignored across 233 suites; the focused reduced oracle
+was run red before the fix and green after it.
