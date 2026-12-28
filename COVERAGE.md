@@ -1,6 +1,6 @@
 # COVERAGE — upstream reproduction matrix
 
-校正日期：2026-12-27
+校正日期：2026-12-28
 兼容性锚：MRTKLIB `develop @ b9bf8206`（448 个 ctest，其中 114 个 `utest_*`）。
 
 > 2026-12-24 版误把 `main @ 62f07aa` 的 391/79 矩阵当成项目锚，并称 448/114 为“过时侦察”。该说法已撤销：448/114 才是 README/design 以来使用的 develop 锚。upstream 当前 `develop` 已继续前进；新增量见文末 roll-forward 节，不计入本锚。
@@ -12,11 +12,13 @@
 - 🔴：主体缺失、明确失败，或只有 scaffold/fixture contract。
 - ⚪：未系统审计。
 
-`cargo test --workspace` 的 919/0/51 ignored**不是** upstream matrix 通过率；最新终验计数见ledger/git记录。51 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
+`cargo test --workspace` 的 923/0/51 ignored（2026-12-28 本机复核）**不是** upstream matrix 通过率；最新终验计数见ledger/git记录。51 个 ignored 中包含多数 full-hour realtime/behavioral-gate 车道和外部 IGS 数据依赖 golden；这些车道只有显式 `--ignored` 且数据齐全时才构成 fidelity 证据。
 
 部分既有 oracle 的 provenance 记录为 `main @ 62f07aa`（尤其 rtksvr/post twin/stat oracle）。在重新按 `develop @ b9bf8206` 采收或证明两套 oracle 输出一致前，它们只能作为 provisional oracle，不能当作 b9bf 锚的最终证据。
 
 ## b9bf 448-test matrix 总览
+
+row-level inventory/status ledger 已固定在 `docs/upstream-matrix/`。本节保留 family-level 摘要，不能替代逐行审计。
 
 | upstream 类别 | 数量 | 当前状态 | 摘要 |
 |---|---:|---|---|
