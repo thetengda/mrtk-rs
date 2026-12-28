@@ -9610,3 +9610,27 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   correction-boundary inclusion difference, RTCM3 `-b` output, the 2025 L1C+L5
   downstream official lanes, and the separate `ssr2osr` application-side
   executable remain open.
+
+## 2026-12-28 ssr2obs 2025 L1C+L5 downstream official closure evidence
+
+- Non-committed but freshly reproduced end-to-end lane: mrtk-rs generated the
+  full-hour 2025 L1C+L5 VRS reference with `ssr2obs`, then consumed that
+  Rust-generated reference in `mrtk post` with the upstream
+  `rnx2rtkp_L1CL5_vrs.toml` settings and the committed `0627022Q.bnx` rover
+  stream. This is stronger evidence than consuming an upstream-generated VRS
+  artifact because generation and rover-side decoding/pairing are both Rust.
+- Official upstream parity checker passes against
+  `ref_L6_L1CL5_VRS.nmea` at tolerance 0.10 m: 3600/3600 common epochs, zero
+  missing, ENU RMS East 2.503 cm/North 2.890 cm/Up 4.231 cm/3D 5.702 cm,
+  maximum 14.052 cm, fix rate 99.86% versus reference 99.83% (delta +0.03%).
+  The reference itself has q4=3594/q5=6; Rust has q4=3595/q5=5.
+- Official frequency checker passes on the Rust `.stat`: QZSS valid records
+  frequency 1 = 6772, frequency 2 = 0, frequency 3 = 6771, ratio 1.000.
+- Official absolute checker passes against GSI F5 `960627.25.pos` at tolerance
+  8.5 cm: 2D horizontal 1-sigma 2.931 cm, 95% 5.405 cm, RMS 2.964 cm, TTFF
+  5.0 s, fix rate 99.86%. 3D RMS is 5.832 cm.
+- Boundary: this is official-tolerance behavioral closure, not byte equality,
+  and the evidence is not yet encoded as a persistent full-hour regression
+  because the debug-lane runtime is too long for the default workspace suite.
+  A reduced persistent regression remains the next implementation task when
+  work resumes.
