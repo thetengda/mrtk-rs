@@ -1,0 +1,28 @@
+upstream oracle: MRTKLIB develop@b9bf8206 binary at /tmp/mrtklib-b9bf-matrix-build/mrtk
+generated: 2026-12-28 on this workspace
+
+input chain:
+  mrtk convert -r sbf -ts 2026/10/23 19:59:30 -te 2026/10/23 20:01:29 \
+    -o red.obs -n red.nav crates/mrtk-rtksvr/tests/data/rtksvr_has/G5P3296u_has.sbf
+  mrtk l6extract -in crates/mrtk-rtksvr/tests/data/rtksvr_has/G5P3296u_has.sbf -o l6
+  mrtk post -k has_g5p3.toml -y 2 -o upstream_oracle.pos red.obs red.nav red.has
+
+committed files:
+  has296_first2min.obs.gz: gzip -n of upstream-generated red.obs
+    sha256(gz)=4ed799ff9e00ba634ea51c9b2b52a6780c729c8535f963ef53b83527b234bb6e
+  has296_first2min.nav: upstream-generated red.nav
+    sha256=ce7bdfde6ea7a0d39cbc6b33730fbb71cdcb9dea3f2062b7593a35fc5708405b
+  upstream_oracle.pos sha256=838a9795f5f5e4eee316c2b3a89d3eacc518b9c43b7cfa337a8f9f89f8e54bae
+  upstream_oracle.pos.stat sha256=8f9f5abe6aa7db704e436f7adf75141db6a60c00d943c78e0cd50f596870082c
+
+The .has input is not duplicated here: the test decompresses
+../l6extract/upstream_G5P3296u_has.has.gz. Its decompressed sha256 is
+eaee84afebea8e9de9b41ad95fcea4fe13b3fabbad2e2b9f4653b1fae72e0b19.
+
+has_g5p3.template.toml is upstream tests/data/has/has_g5p3.toml.in with only
+@HAS_ATX@ rewritten as {{ATX}} for test-time substitution. The upstream binary's
+relevant postpos/HAS/PPP/SPP/SBAS sources were diffed against git object
+b9bf8206 and are byte-identical. Its mrtk_eph.c differs only by SSRCHK/SSRREJ/
+SATDBG stderr probes; the arithmetic used on these lanes is algebraically
+identical (the reverse-order dot product is unchanged), so stderr is not clean
+upstream evidence but .pos/.stat outputs remain usable.

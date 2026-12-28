@@ -365,11 +365,11 @@ index,test,family,family_status,row_status,evidence,notes
 364,has_ppp_check,has,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 365,has296_extract,has,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 366,has296_convert,has,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-367,has296_ppp,has,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-368,has296_ppp_check,has,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-369,rtkrcv_has,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-370,rtkrcv_has_check,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-371,rtkrcv_has_sat_usage_check,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
+367,has296_ppp,has,partial,partial,crates/mrtk-cli/tests/golden_post_has_cli_utest.rs::post_has296_first2min_matches_upstream_oracle,"persistent reduced deterministic HAS post lane is 111/111 solution rows strict byte-equal; manual full-hour Rust output passes the upstream semantic checker with identical displayed metrics but is not strict byte-equal, so row remains partial"
+368,has296_ppp_check,has,partial,partial,crates/mrtk-cli/tests/golden_post_has_cli_utest.rs::post_has296_first2min_matches_upstream_oracle,"manual full-hour official-shaped checker on Rust output PASSes (3549/3557 H95 0.154 V95 0.273); full-hour artifacts are manual and have final-digit residuals, not a persistent strict reproduction"
+369,rtkrcv_has,rtkrcv,partial,partial,crates/mrtk-rtksvr/tests/golden_rtksvr_has_utest.rs::has296_lane_passes_upstream_behavioral_gates,"fresh release wall-clock replay PASSed existing behavioral gates with zero (Q,ns) oracle mismatches and no decimetre position residual; wall-clock scheduler parity remains outside the gate"
+370,rtkrcv_has_check,rtkrcv,partial,partial,crates/mrtk-rtksvr/tests/golden_rtksvr_has_utest.rs::has296_lane_passes_upstream_behavioral_gates,"fresh release wall-clock replay PASSed the encoded official-shaped accuracy/epoch gates; not deterministic and ignored by default"
+371,rtkrcv_has_sat_usage_check,rtkrcv,partial,partial,crates/mrtk-rtksvr/tests/golden_rtksvr_has_utest.rs::has296_lane_passes_upstream_behavioral_gates,"fresh release replay PASSed the encoded satellite-usage gates with exact GPS/Galileo signal-use ratios; not deterministic and ignored by default"
 372,lg290p_setup,misc,unaudited,not_applicable,upstream-only harness step,upstream fixture extraction/setup step; no independent Rust reproduction target
 373,rtkrcv_lg290p_madoca,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 374,rtkrcv_lg290p_madoca_check,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
@@ -384,11 +384,11 @@ index,test,family,family_status,row_status,evidence,notes
 383,rtkrcv_b2b_check,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 384,rtkrcv_b2b_sat_usage_check,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 385,pvs_sbs_check,pvs,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-386,pvs_ppp,pvs,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-387,pvs_ppp_check,pvs,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-388,rtkrcv_pvs,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-389,rtkrcv_pvs_check,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
-390,rtkrcv_pvs_sat_usage_check,rtkrcv,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
+386,pvs_ppp,pvs,partial,partial,crates/mrtk-cli/tests/golden_post_pvs_cli_utest.rs::post_pvs296_first2min_matches_upstream_oracle,"persistent reduced deterministic PVS post lane is 61/61 solution rows and 479/479 .stat lines strict byte-equal; manual full-hour checker PASSes but official BRD auxiliary input and full strict artifacts remain open"
+387,pvs_ppp_check,pvs,partial,partial,crates/mrtk-cli/tests/golden_post_pvs_cli_utest.rs::post_pvs296_first2min_matches_upstream_oracle,"manual full-hour official-shaped checker on Rust output PASSes with identical displayed metrics (3499/3557 horiz 0.122 3D 0.220); upstream BRD4296u.rnx is absent locally and full output is near-byte rather than strict"
+388,rtkrcv_pvs,rtkrcv,partial,partial,crates/mrtk-rtksvr/tests/golden_rtksvr_pvs_utest.rs::pvs296_lane_passes_upstream_behavioral_gates,"fresh release wall-clock replay PASSed existing behavioral gates with zero (Q,ns) oracle mismatches and no decimetre position residual; wall-clock scheduler parity remains outside the gate"
+389,rtkrcv_pvs_check,rtkrcv,partial,partial,crates/mrtk-rtksvr/tests/golden_rtksvr_pvs_utest.rs::pvs296_lane_passes_upstream_behavioral_gates,"fresh release wall-clock replay PASSed the encoded official-shaped accuracy/epoch gates; not deterministic and ignored by default"
+390,rtkrcv_pvs_sat_usage_check,rtkrcv,partial,partial,crates/mrtk-rtksvr/tests/golden_rtksvr_pvs_utest.rs::pvs296_lane_passes_upstream_behavioral_gates,"fresh release replay PASSed the encoded satellite-usage gates with exact GPS/Galileo signal-use ratios; not deterministic and ignored by default"
 391,southpan_setup,misc,unaudited,not_applicable,upstream-only harness step,upstream fixture extraction/setup step; no independent Rust reproduction target
 392,pvs_alic_das2sbs,pvs,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status
 393,pvs_alby_kin,pvs,partial,unaudited,,row-level Rust reproduction not yet audited; do not infer pass from family_status

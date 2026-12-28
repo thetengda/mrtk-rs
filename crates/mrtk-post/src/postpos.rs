@@ -446,6 +446,10 @@ pub struct Inputs {
     /// first .rtcm3 correction input — fidelity: rtcm_file. Time-keyword
     /// reopen/swap and local iono/trop correction transfer are still gaps.
     pub rtcm_file: Option<String>,
+    /// first Galileo HAS correction input — fidelity: gal_has_file.
+    pub has_file: Option<String>,
+    /// SBAS/PVS message log rows read from .sbs/.ems inputs — fidelity: sbss.
+    pub sbs_msgs: Vec<mrtk_nav::sbas::SbsMsg>,
     /// CLAS L6/L6D correction inputs in input order. fidelity: clas_in passed
     /// to set_clas_files; mode9 scheduling/engine consumption is implemented,
     /// while mode12 uses pre-generated VRS observations rather than L6 input.
@@ -707,6 +711,21 @@ fn prepare_inputs(
         inp.rcv_antdel = popt.antdel[0];
     }
     inp.clas_plan = set_clas_files(&inp.clas_files, popt.l6mrg != 0);
+    /* fidelity: readpreceph correction-specific input/ephemeris selection —
+    .has is scanned only for correction=gal-has; PPP-B2b selects B-CNAV1 and
+    SouthPAN PVS selects Galileo F/NAV. Rust Nav indexes the system slots as
+    in rtksvrstart (BDS=4, GAL=2). */
+    if popt.correction != mrtk_ppp::ssr_meas::CORR_GAL_HAS {
+        inp.has_file = None;
+    }
+    inp.nav.setseleph(
+        4,
+        i32::from(popt.correction == mrtk_ppp::ssr_meas::CORR_BDS_B2B),
+    );
+    inp.nav.setseleph(
+        2,
+        i32::from(popt.correction == mrtk_ppp::ssr_meas::CORR_SOUTHPAN_PVS),
+    );
     inp
 }
 
@@ -805,6 +824,8 @@ fn read_inputs_span(
     let mut rcv = 1u8;
     let mut l6e_file: Option<String> = None;
     let mut rtcm_file: Option<String> = None;
+    let mut has_file: Option<String> = None;
+    let mut sbs_msgs = Vec::new();
     let mut clas_files = Vec::new();
     let mut l6d_files = Vec::new();
     let mut input_files = Vec::new();
@@ -834,6 +855,11 @@ fn read_inputs_span(
         expanded.dedup();
         if lower_pattern.ends_with(".rtcm3") && rtcm_file.is_none() {
             rtcm_file = paths.first().cloned();
+        }
+        /* fidelity: readpreceph scans the raw input pattern for the first
+        Galileo HAS .has file and keeps it as a per-epoch reppath template. */
+        if lower_pattern.ends_with(".has") && has_file.is_none() {
+            has_file = Some((*f).to_string());
         }
         /* fidelity: readpreceph passes every input pattern through readsp3 and
         readrnxc, including correction streams. Those readers expand wildcards
@@ -901,6 +927,15 @@ fn read_inputs_span(
                 } else if l6e_file.is_none() {
                     l6e_file = Some(pstr.clone());
                 }
+                continue;
+            }
+            if lower.ends_with(".sbs") || lower.ends_with(".ems") {
+                /* fidelity: readpreceph calls sbsreadmsg for every SBAS/EMS
+                input before positioning; PVS later walks the sorted list with
+                the per-epoch ipvs cursor. */
+                let mut sbs = mrtk_nav::sbas::Sbs::default();
+                mrtk_nav::sbas::sbsreadmsg(&pstr, 0, &mut sbs);
+                sbs_msgs.extend(sbs.msgs);
                 continue;
             }
             if lower.ends_with(".bia") {
@@ -1014,6 +1049,7 @@ fn read_inputs_span(
     // fidelity: readobsnav uniqnav — duplicate ephemerides from multi-file or
     // wildcard inputs are removed before positioning.
     mrtk_nav::eph::uniqnav(&mut nav);
+    sbs_msgs.sort_by_key(|m| (m.week, m.tow, m.prn));
     // fidelity: precise products are combined across all inputs before use,
     // not merely appended; later same-time satellite rows override earlier ones.
     let sp3 = mrtk_io::sp3::combine_sp3_rows(&sp3, 0);
@@ -1029,6 +1065,8 @@ fn read_inputs_span(
         bia_input,
         l6e_file,
         rtcm_file,
+        has_file,
+        sbs_msgs,
         clas_files,
         l6d_files,
         clas_plan: ClasInputPlan::default(),
@@ -2669,6 +2707,63 @@ fn update_rtcm(time: Gtime, input: &mut PostRtcmInput, nav_ssr: &mut [mrtk_nav::
     }
 }
 
+struct PostHasInput {
+    template: String,
+    path: String,
+    has: mrtk_nav::has::Has,
+    reader: Option<std::io::BufReader<std::fs::File>>,
+    pending: Option<[u8; 64]>,
+}
+
+fn has_record_parts(rec: &[u8; 64]) -> (Gtime, i32) {
+    let tow_ms = u32::from_le_bytes([rec[0], rec[1], rec[2], rec[3]]);
+    let week = i32::from(u16::from_le_bytes([rec[4], rec[5]]));
+    (Gtime::gpst(week, tow_ms as f64 * 1e-3), i32::from(rec[6]))
+}
+
+/// fidelity: update_gal_has + has_input_file — reopen a time-keyword-expanded
+/// .has log when its path changes, consume every 64-byte little-endian page
+/// record up to the processing epoch, rewind the first future record, then
+/// copy consistent completed correction sets into SSR channel 0.
+fn update_gal_has(time: Gtime, input: &mut PostHasInput, nav_ssr: &mut [mrtk_nav::has::Ssr]) {
+    let (path, _) = reppath_time(&input.template, time, "", "");
+    if path != input.path {
+        input.path = path.clone();
+        input.reader = std::fs::File::open(&path).ok().map(std::io::BufReader::new);
+        input.pending = None;
+    }
+    let Some(reader) = input.reader.as_mut() else {
+        return;
+    };
+    loop {
+        let rec = if let Some(rec) = input.pending.take() {
+            rec
+        } else {
+            let mut rec = [0u8; 64];
+            if std::io::Read::read_exact(reader, &mut rec).is_err() {
+                break;
+            }
+            rec
+        };
+        let (rec_time, prn) = has_record_parts(&rec);
+        if rec_time.timediff(&time) > 0.0 {
+            input.pending = Some(rec);
+            break;
+        }
+        mrtk_nav::has::has_input_page(&mut input.has, prn, &rec[8..], rec_time);
+    }
+    for i in 0..mrtk_ppp::ppp::MAXSAT.min(nav_ssr.len()) {
+        if input.has.ssr[i].update == 0
+            || input.has.ssr[i].iod[0] != input.has.ssr[i].iod[1]
+            || time.timediff(&input.has.ssr[i].t0[0]) < -1e-3
+        {
+            continue;
+        }
+        nav_ssr[i] = input.has.ssr[i].clone();
+        input.has.ssr[i].update = 0;
+    }
+}
+
 /// fidelity: the broadcast+SSR branch of the postpos PPP pass — per-epoch
 /// L6E correction streaming (update_qzssl6e), satposs_ssr positions and the
 /// persistent ppp filter, mirroring the realtime rtkpos_ppp driver whose
@@ -2704,7 +2799,13 @@ fn procpos_ppp_ssr(
             .or_default()
             .push(o);
     }
-    if inputs.l6e_file.is_none() && inputs.rtcm_file.is_none() {
+    let has_pvs_input =
+        pop.correction == mrtk_ppp::ssr_meas::CORR_SOUTHPAN_PVS && !inputs.sbs_msgs.is_empty();
+    if inputs.l6e_file.is_none()
+        && inputs.rtcm_file.is_none()
+        && inputs.has_file.is_none()
+        && !has_pvs_input
+    {
         return Vec::new();
     }
     let first_time = epochs
@@ -2741,10 +2842,18 @@ fn procpos_ppp_ssr(
             reader: None,
         }
     });
-    if l6e_state.is_none() && rtcm_state.is_none() {
+    let mut has_state = inputs.has_file.clone().map(|template| PostHasInput {
+        template,
+        path: String::new(),
+        has: mrtk_nav::has::Has::default(),
+        reader: None,
+        pending: None,
+    });
+    if l6e_state.is_none() && rtcm_state.is_none() && has_state.is_none() && !has_pvs_input {
         return Vec::new();
     }
     let mut nav_ssr = vec![mrtk_nav::has::Ssr::default(); mrtk_ppp::ppp::MAXSAT];
+    let mut ipvs = 0usize;
 
     let reference = if pop.sateph == 4 {
         mrtk_models::ssrpos::SsrReference::Com
@@ -2819,6 +2928,22 @@ fn procpos_ppp_ssr(
         }
         if let Some(rtcm_input) = rtcm_state.as_mut() {
             update_rtcm(time, rtcm_input, &mut nav_ssr);
+        }
+        if let Some(has_input) = has_state.as_mut() {
+            update_gal_has(time, has_input, &mut nav_ssr);
+        }
+        if has_pvs_input {
+            while ipvs < inputs.sbs_msgs.len() {
+                let msg = &inputs.sbs_msgs[ipvs];
+                let msg_time = Gtime::gpst(msg.week, msg.tow as f64);
+                if msg_time.timediff(&time) > 1e-3 {
+                    break;
+                }
+                if msg.band == mrtk_nav::sbas::SBS_BAND_L5 {
+                    mrtk_nav::sbas::sbsupdatepvs(msg, &mut nav_ssr);
+                }
+                ipvs += 1;
+            }
         }
         let cands: Vec<_> = ep
             .iter()
@@ -3317,7 +3442,12 @@ pub fn postpos_with_solopt(
                 /* fidelity: PMODE_PPP_KINEMA/STATIC/FIXED are 6/7/8 — fixed(5) is an
                 RTK mode and must not enter the PPP driver chain */
                 let sols = if (6..=8).contains(&popt.mode) {
-                    if inputs.l6e_file.is_some() || inputs.rtcm_file.is_some() {
+                    if inputs.l6e_file.is_some()
+                        || inputs.rtcm_file.is_some()
+                        || inputs.has_file.is_some()
+                        || (popt.correction == mrtk_ppp::ssr_meas::CORR_SOUTHPAN_PVS
+                            && !inputs.sbs_msgs.is_empty())
+                    {
                         procpos_ppp_ssr(&inputs, us, ue, ti, popt, statout.as_mut())
                     } else if popt.soltype == 2 {
                         // fidelity: execses combined — independent forward/backward
@@ -3924,6 +4054,8 @@ mod tests {
             bia_input: false,
             l6e_file: None,
             rtcm_file: None,
+            has_file: None,
+            sbs_msgs: Vec::new(),
             clas_files: Vec::new(),
             l6d_files: Vec::new(),
             clas_plan: ClasInputPlan::default(),

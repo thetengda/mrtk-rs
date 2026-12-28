@@ -10076,3 +10076,107 @@ and no persistent full-hour strict regression.
 Final gate for this slice: fresh `cargo test --workspace` rc0 with 929 passed /
 0 failed / 51 ignored across 231 suites; `cargo clippy --workspace --all-targets
 -D warnings` rc0; `cargo fmt --all -- --check` rc0; `git diff --check` rc0.
+
+## 2026-12-28 HAS/PVS deterministic post correction inputs and position parity
+
+This slice started from the larger behavioral-difference queue item rather than
+the sub-millimetre `ssr2obs` residual. Fresh evidence first corrected the
+premise: the old tail300 mean3d ≈0.137 m HAS/PVS realtime notes were not stable
+on the current host. Fresh release replays on 2026-12-28 both passed their
+existing behavioral gates with zero `(Q,ns)` mismatches and no decimetre Rust-to-
+oracle position offset:
+
+- HAS: 3538/3538 common epochs, 3341/3538 solution rows byte-equal, and all
+  300/300 tail rows byte-equal; worst displayed-position residual over the run
+  was about 0.143 mm.
+- PVS: 3498/3498 common epochs, 3462/3498 solution rows byte-equal, worst
+  displayed-position residual about 0.111 mm; 282/300 tail rows were byte-equal.
+- These realtime runs remain wall-clock/host-load evidence, not proof of
+  scheduler bit-parity, but they retire the stale “0.137 m tail” claim as a
+  current reproducible defect.
+
+The reproducible large defect was in deterministic post-processing instead:
+`mrtk post` accepted the upstream HAS/PVS input chains but emitted zero solution
+rows. Root causes were input-surface omissions, not correction-vintage noise:
+
+1. `.has` files were never scanned into post inputs, and `procpos_ppp_ssr`
+   treated only MADOCA L6E/RTCM3 as correction-stream inputs.
+2. `.sbs`/`.ems` messages were never read into the post navigation correction
+   path, so SouthPAN PVS had no MT32 fast corrections.
+3. After the first PVS implementation attempt the lane still emitted zero rows
+   because the second correction-state guard only recognized file-backed L6E,
+   RTCM3, or HAS state and did not recognize message-list PVS input. That guard
+   was fixed only after reproducing the empty-epoch path with diagnostic
+   evidence.
+
+TDD red evidence:
+
+- `golden_post_has_cli_utest` initially failed with Rust 0 solution rows versus
+  111 upstream rows.
+- `golden_post_pvs_cli_utest` initially failed with Rust 0 solution rows versus
+  61 upstream rows.
+
+Implementation is upstream-shaped rather than a special-case fixture hook:
+
+- input scan records the first `.has` pattern as the Galileo HAS correction
+  template, while `.sbs`/`.ems` inputs are read through the existing
+  `sbsreadmsg` parser and sorted as upstream `sbss` rows;
+- `prepare_inputs` applies upstream correction-specific selection: `.has` is
+  active only for `correction=gal-has`, PPP-B2b selects B-CNAV1, and SouthPAN
+  PVS selects Galileo F/NAV;
+- `update_gal_has` mirrors upstream `has_input_file`: 64-byte little-endian
+  records are consumed up to the processing epoch, the first future record is
+  rewound/pending, completed consistent HAS correction sets are copied into SSR
+  channel 0, and time-keyword-expanded `.has` paths can reopen/swap;
+- PVS post processing walks the sorted message list with the per-epoch `ipvs`
+  cursor and applies DFMC L5 MT32 messages through the existing upstream-shaped
+  `sbsupdatepvs` decoder.
+
+Reduced persistent upstream oracles (MRTKLIB b9bf8206 diagnostic binary; the
+relevant postpos/HAS/PPP/SPP/SBAS sources were byte-diffed against clean git
+object b9bf8206 and are identical; `mrtk_eph.c` differs only by stderr probes
+whose used arithmetic is algebraically identical):
+
+- HAS first two minutes: 111/111 solution rows strict byte-equal. `.stat` has
+  the upstream record counts exactly; one `$CLK` line still differs in the last
+  displayed digit (`0.001` in the printed field), so the test intentionally
+  locks shape/counts rather than claiming strict stat bytes.
+- PVS first two minutes: 61/61 solution rows strict byte-equal and
+  `.stat` 479/479 lines strict byte-equal.
+- Fixture provenance, hashes, and generation commands are committed under
+  `crates/mrtk-cli/tests/data/post_has/` and `post_pvs/`; the compressed obs
+  fixtures are below the 1 MiB per-file rule and the HAS `.has` payload is
+  reused from the existing compressed l6extract oracle rather than duplicated.
+
+Manual full-hour deterministic evidence on 2026-12-28 (same converted input
+chain on both sides, upstream b9bf8206 versus current Rust):
+
+- HAS: 3549/3549 epochs aligned; upstream official `check_has_ppp.py` against
+  Rust output PASSes with epochs 3549/3557, H95 0.154 m, V95 0.273 m, GPS mean
+  6.21 and Galileo mean 5.65 satellites — the same displayed values as upstream.
+  3351/3549 solution rows are byte-equal; worst displayed-position residual is
+  about 0.150 mm. `.stat` line count is exactly 52745/52745; 2927 lines differ,
+  with maximum numeric field difference 0.001 in the printed units.
+- PVS: 3499/3499 epochs aligned; upstream official `check_has_ppp.py` against
+  Rust output PASSes with epochs 3499/3557, last-20-minute mean dENU
+  [-0.121,-0.017,+0.183], horizontal 0.122 m and 3D 0.220 m — the same displayed
+  values as upstream. 3468/3499 solution rows are byte-equal; worst
+  displayed-position residual is about 0.111 mm. `.stat` line count is exactly
+  46301/46301; 590 lines differ, with maximum numeric field difference 0.001 in
+  the printed units.
+
+Recorded boundaries:
+
+- The PVS manual full-hour comparison uses the locally converted
+  `G5P3296u.obs/.nav/.sbs` chain because the upstream `BRD4296u.rnx` auxiliary
+  dataset is not present on this host. It is a valid upstream-versus-Rust
+  component comparison and reproduces the official displayed metrics, but it is
+  not yet the byte-exact official four-input ctest command. Rows 386/387 remain
+  `partial`.
+- HAS rows 367/368 likewise remain `partial`: the official semantic checker
+  passes, but full-hour output is not strict byte-equal and the full artifacts
+  are not persistent fixtures.
+- `.stat` final-digit residuals, mixed correction-source ownership/ordering,
+  `.sbs` wildcard/time-keyword expansion, non-rtklib EMS/OEM line forms, and
+  wall-clock scheduler parity are still open. They must not be hidden behind
+  the deterministic-position result.

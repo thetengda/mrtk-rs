@@ -1,0 +1,23 @@
+upstream oracle: MRTKLIB develop@b9bf8206 binary at /tmp/mrtklib-b9bf-matrix-build/mrtk
+generated: 2026-12-28 on this workspace
+
+input chain:
+  mrtk convert -r sbf -ts 2026/10/23 19:59:30 -te 2026/10/23 20:01:29 \
+    -o red.obs -n red.nav -s red.sbs crates/mrtk-rtksvr/tests/data/rtksvr_pvs/G5P3296u.sbf
+  mrtk post -k pvs_g5p3.toml -y 2 -o upstream_oracle.pos red.obs red.nav red.sbs
+
+committed files:
+  pvs296_first2min.obs.gz: gzip -n of upstream-generated red.obs
+    sha256(gz)=74fb7716e055c3e52bac4139dcfea090cfad9fe3b9ec68a80692718ef3e73b7b
+  pvs296_first2min.nav sha256=bf60abc1acb3777851c8d0589c8a7abbccf9acf08a0eab4054ddeb3627a3443c
+  pvs296_first2min.sbs sha256=9e5dcf7c52fb20260c1e70a1b238bf04fbdaaf93c4f03e1ab0cb3eeba98fb9d0
+  upstream_oracle.pos sha256=b0741067aa57990c608fd756cd566297b4c4281472506199d203bbf7ed06acf0
+  upstream_oracle.pos.stat sha256=42ad2277705b81fadae7197c6e4b7dc6baf6ddd82614ee692339d0e1cd181b98
+
+pvs_g5p3.template.toml is upstream tests/data/g5p3_296u/pvs_g5p3.toml.in with
+only @PVS_ATX@ rewritten as {{ATX}} for test-time substitution. The upstream
+binary's relevant postpos/HAS/PPP/SPP/SBAS sources were diffed against git
+object b9bf8206 and are byte-identical. Its mrtk_eph.c differs only by
+SSRCHK/SSRREJ/SATDBG stderr probes; the arithmetic used on these lanes is
+algebraically identical (the reverse-order dot product is unchanged), so stderr
+is not clean upstream evidence but .pos/.stat outputs remain usable.
