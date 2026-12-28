@@ -9710,3 +9710,89 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   this is a fail-closed guard, not an `ssr2osr` implementation; the upstream
   conversion/checker lane remains absent until the application-side engine is
   implemented.
+
+## 2026-12-28 ssr2osr mode10 first closure
+
+Task-10 implements the first upstream-shaped `mrtk ssr2osr` closure at
+`develop@b9bf8206` without claiming the whole application surface.
+
+Evidence:
+
+- New persistent regression:
+  `crates/mrtk-cli/tests/golden_ssr2osr_cli_utest.rs::ssr2osr_2019_reduced_matches_upstream_oracle_and_official_shape`.
+  The reduced first-120-epoch lane uses the committed rover/nav/L6 inputs and a
+  committed upstream oracle whose provenance is in
+  `crates/mrtk-cli/tests/data/ssr2osr/upstream_oracle.provenance`.
+  Result: 240/240 NMEA lines byte-equal (120 RMC + 120 GGA), with GGA quality,
+  satellite count and correction age exactly matching upstream; the official
+  upstream checker shape (`>=100` GGA plus first-five-position bounds) passes.
+- Manual full-hour original-input validation used
+  `crates/mrtk-ppprtk/tests/0627239Q.obs` rather than the reduced rover stream.
+  Rust and upstream both emit 7160 lines / 3580 GGA rows. The upstream official
+  checker semantics pass. 3565/3580 GGA rows are byte-equal; 15 epochs differ
+  only in the final displayed latitude digit (the paired RMC differs by the
+  same rounding token and checksum). This full-hour lane is manual evidence,
+  not a persistent regression gate.
+
+Root causes fixed while closing the lane:
+
+1. The SSR2OSR seed previously fell back to broadcast-only satellite positions
+   because the Rust SPP seed did not implement the upstream `satposs`
+   `EPHOPT_SSRAPC` branch. Upstream mode10 therefore used SSR-corrected
+   satellite positions while Rust did not. A controlled upstream comparison
+   (`satellite_ephemeris = brdc`) reproduced the old Rust positions exactly,
+   proving this was the meter-level systematic offset.
+2. Post CLAS bootstrap retrieval incorrectly used the legacy experimental
+   `bank_get_close` wrapper. That wrapper's vintage/aging behavior rejected
+   the first correction set for ten epochs. Upstream `clas_bank_get_close`
+   semantics are the unshifted retrieval chain represented in Rust by
+   `bank_get_close_realtime`; switching the bootstrap scan restored the first
+   ten epochs.
+3. After SSR positions matched upstream to displayed millimetres, residual
+   positions still had a constant few-centimetre vertical offset. Upstream
+   `satpos_ssr` recomputes the broadcast clock relativistic term as
+   `-2*dot(rs,rs+3)/c^2` using the finite-difference satellite velocity rather
+   than reusing the analytic ephemeris clock expression. Implementing that
+   exact clock expression removed the residual and made the reduced oracle
+   byte-equal.
+
+Fidelity/deviation register:
+
+- `.stat` OSR residual output is not implemented. Rust currently creates only
+  the empty output-side stat artifact from the postpos wrapper, while upstream
+  writes the large per-satellite residual stream. This is a known missing
+  surface, not byte parity.
+- Upstream's default stdout output surface is not closed. The Rust CLI now
+  fails explicitly with `ssr2osr stdout output is not implemented; use -o`
+  rather than silently failing in the file-oriented postpos writer; the
+  persistent oracle uses the upstream ctest-style explicit `-o` path.
+- mode11 (`ssr2osr-fixed`) shares the dispatch implementation but has no
+  independent upstream oracle yet; only mode10 is evidenced.
+- The full-hour manual lane is not claimed byte-equal: 15/3580 valid epochs
+  retain a one-final-digit latitude rounding difference. Satellite positions
+  and clocks for a representative differing epoch were verified equal to the
+  upstream displayed millimetre/nanosecond precision, so the residual is
+  likely solver/warm-start floating-point ordering, but that mechanism is not
+  yet root-caused and must not be silently exempted.
+- The persistent lane is reduced to the first 120 epochs. It is upstream-generated
+  oracle evidence, but not the full-hour upstream ctest input container.
+- Small CLI fidelity details were aligned with upstream: repeated `-k` resets
+  the complete system-option set before loading the next file, and the
+  no-config application default uses `solopt.timef=0`.
+- If an operator explicitly enables the TDCP seed in SSR2OSR, the Rust seed
+  currently falls back to uncorrected broadcast satellite geometry because the
+  TDCP solver has no external satellite-data injection point; the committed
+  oracle configuration does not enable TDCP. This is a residual
+  configuration-surface simplification, not upstream default behavior.
+- Fixture generation exposed a separate `mrtk convert` header-fidelity gap:
+  the Rust conversion of this BINEX rover stream produced an observation body
+  identical to upstream but differed in three header lines (run date,
+  receiver type/version and approximate position). The committed reduced
+  oracle input is therefore the upstream-generated conversion; the convert
+  header gap remains open and is not evidence against this SSR2OSR lane.
+
+Final gate for this closure: `cargo test --workspace` 926 passed / 0 failed /
+51 ignored across 231 suites, `cargo clippy --workspace --all-targets --
+-D warnings`, `cargo fmt --all -- --check` and `git diff --check` all pass.
+The final full-hour rerun reproduced the registered 3580/3580 official-checker
+result and the same 3565/3580 byte-equal GGA rows.

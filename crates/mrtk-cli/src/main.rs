@@ -1,12 +1,13 @@
 //! mrtk unified CLI — fidelity: apps/mrtk/mrtk_main.c + apps/rnx2rtkp/rnx2rtkp.c.
-//! current scope: the `post`, `l6extract`, `convert` and `ssr2obs` subcommands
+//! current scope: the `post`, `l6extract`, `convert`, `ssr2obs` and `ssr2osr` subcommands
 //! are exposed. `post` drives the mrtk-post pipeline for the implemented
 //! single/relative/PPP families with conf-file option loading. `run`, `relay`,
-//! `ssr2osr`, `bias`, `dump`, `cssr2rtcm3`, and `sim` are not implemented.
+//! `bias`, `dump`, `cssr2rtcm3`, and `sim` are not implemented.
 
 mod convert;
 mod l6extract;
 mod ssr2obs;
+mod ssr2osr;
 
 use mrtk_core::coord::pos2ecef;
 use mrtk_core::time::epoch2time;
@@ -17,7 +18,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!(
-            "usage: mrtk [COMMAND] [OPTIONS]  (implemented: post, l6extract, convert, ssr2obs)"
+            "usage: mrtk [COMMAND] [OPTIONS]  (implemented: post, l6extract, convert, ssr2obs, ssr2osr)"
         );
         std::process::exit(1);
     }
@@ -26,6 +27,7 @@ fn main() {
         "l6extract" => std::process::exit(l6extract::run(&args[2..])),
         "convert" => std::process::exit(convert::run(&args[2..])),
         "ssr2obs" => std::process::exit(ssr2obs::run(&args[2..])),
+        "ssr2osr" => std::process::exit(ssr2osr::run(&args[2..])),
         "--version" | "-v" => {
             eprintln!("mrtk-rs (mrtklib rust evolution) v0.1.0");
         }

@@ -79,12 +79,16 @@ fn spp_options(pop: &PrcOpt) -> SppOptions {
             Some(&pop.sigplan),
         );
     }
-    opt.rejethres = if pop.rejethres == 0.0 {
+    /* fidelity: the 20 m/7-satellite SPP seed auto-default is private to
+    PPP-RTK/VRS. SSR2OSR uses the ordinary configured threshold (zero means
+    off), even though its correction conversion consumes the same seed. */
+    let clas_seed_defaults = pop.mode == 9 || pop.mode == 12;
+    opt.rejethres = if pop.rejethres == 0.0 && clas_seed_defaults {
         20.0
     } else {
         pop.rejethres
     };
-    opt.rejeminsat = if pop.rejeminsat == 0 {
+    opt.rejeminsat = if pop.rejeminsat == 0 && clas_seed_defaults {
         7
     } else {
         pop.rejeminsat.max(0) as usize
@@ -94,7 +98,7 @@ fn spp_options(pop: &PrcOpt) -> SppOptions {
     opt.ign_chierr = pop.ign_chierr != 0;
     opt.robust = pop.robust;
     opt.robustk = pop.robustk;
-    if pop.enhanced_spp_seed >= 1 {
+    if clas_seed_defaults && pop.enhanced_spp_seed >= 1 {
         opt.err[5] = 50.0;
         opt.err[6] = 0.5;
         opt.tdcp = true;
@@ -129,6 +133,7 @@ fn spp_seed(
     epobs: &[&mrtk_io::rinex_obs::Obs],
     nav: &mrtk_nav::eph::Nav,
     pop: &PrcOpt,
+    ssr_ch: Option<&[mrtk_nav::has::Ssr]>,
 ) -> (bool, Option<mrtk_spp::spp::SppSolution>) {
     let spobs = ppprtk_spp_obs(epobs, nav, pop);
     if spobs.is_empty() {
@@ -145,6 +150,11 @@ fn spp_seed(
             && (state.sol.rr[0].powi(2) + state.sol.rr[1].powi(2) + state.sol.rr[2].powi(2)).sqrt()
                 > 0.0,
     };
+    let ssrapc_sd = if !opt.tdcp && pop.sateph == 3 {
+        ssr_ch.map(|ssr| ssrapc_satposs(&spobs, nav, ssr))
+    } else {
+        None
+    };
     let solution = if opt.tdcp {
         pntpos_with_init_tdcp(
             &spobs,
@@ -155,6 +165,8 @@ fn spp_seed(
             &mut state.tdcp,
             &prev,
         )
+    } else if let Some(sd) = ssrapc_sd.as_deref() {
+        mrtk_spp::spp::pntpos_ext(&spobs, sd, nav, &opt, &nav.ion_gps, &mut state.x)
     } else {
         mrtk_spp::spp::pntpos_with_init(&spobs, nav, &opt, &nav.ion_gps, &mut state.x)
     };
@@ -187,6 +199,145 @@ fn spp_seed(
     };
     let rejected = solution.rejected;
     (!rejected, Some(solution))
+}
+
+/// transmission-time satellite positions with CLAS/L6 SSR APC corrections.
+/// fidelity: upstream satposs(EPHOPT_SSRAPC): broadcast-clock transmission
+/// iteration, iode-matched broadcast ephemeris, midpointed SSR validity window,
+/// radial/along/cross correction application and SSR clock correction. This is
+/// needed by SSR2OSR because unlike PPP-RTK/VRS its SPP seed deliberately uses
+/// brdc+ssrapc rather than a broadcast-only private copy.
+fn ssrapc_satposs(
+    obs: &[mrtk_spp::spp::SppObs],
+    nav: &mrtk_nav::eph::Nav,
+    ssr_ch: &[mrtk_nav::has::Ssr],
+) -> Vec<mrtk_spp::spp::SatData> {
+    const MAXAGESSR: f64 = 60.0;
+    const MAXECORSSR: f64 = 10.0;
+    const MAXCCORSSR: f64 = 1e-6 * CLIGHT;
+
+    fn var_urassr(ura: i32) -> f64 {
+        if ura <= 0 {
+            return 0.15 * 0.15;
+        }
+        if ura >= 63 {
+            return 5.4665 * 5.4665;
+        }
+        let std = (3.0f64.powi((ura >> 3) & 7) * (1.0 + (ura & 7) as f64 / 4.0) - 1.0) * 1e-3;
+        std * std
+    }
+
+    fn cross(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+
+    obs.iter()
+        .map(|o| {
+            let mut out = mrtk_spp::spp::SatData {
+                rs: [0.0; 3],
+                rsv: [0.0; 3],
+                dts: 0.0,
+                ddts: 0.0,
+                var: 0.0,
+                ok: false,
+            };
+            let pr = if o.p != 0.0 { o.p } else { o.p2 };
+            if pr == 0.0 || !(1..=mrtk_clas::ssr::MAXSAT as i32).contains(&o.sat) {
+                return out;
+            }
+            let ssr = &ssr_ch[(o.sat - 1) as usize];
+            if ssr.t0[0].sec == 0 && ssr.t0[0].frac == 0.0 {
+                return out;
+            }
+            if ssr.t0[1].sec == 0 && ssr.t0[1].frac == 0.0 {
+                return out;
+            }
+            if ssr.iod[0] != ssr.iod[1] {
+                return out;
+            }
+            let Some(eph0) = nav.eph_for(o.sat, o.time) else {
+                return out;
+            };
+            let tt0 = o.time.timeadd(-pr / CLIGHT);
+            let Some(dt0) = mrtk_nav::ephclk::ephclk_with(tt0, eph0) else {
+                return out;
+            };
+            let tt = tt0.timeadd(-dt0);
+            let mut t1 = tt.timediff(&ssr.t0[0]);
+            let mut t2 = tt.timediff(&ssr.t0[1]);
+            if t1.abs() > MAXAGESSR || t2.abs() > MAXAGESSR {
+                return out;
+            }
+            if ssr.udi[0] >= 1.0 {
+                t1 -= ssr.udi[0] / 2.0;
+            }
+            if ssr.udi[1] >= 1.0 {
+                t2 -= ssr.udi[1] / 2.0;
+            }
+            let mut deph = [0.0; 3];
+            for i in 0..3 {
+                deph[i] = ssr.deph[i] + ssr.ddeph[i] * t1;
+            }
+            let mut dclk = ssr.dclk[0] + ssr.dclk[1] * t2 + ssr.dclk[2] * t2 * t2;
+            let t3 = tt.timediff(&ssr.t0[2]);
+            if ssr.iod[0] == ssr.iod[2]
+                && (ssr.t0[2].sec != 0 || ssr.t0[2].frac != 0.0)
+                && t3.abs() < 10.0
+            {
+                dclk += ssr.hrclk;
+            }
+            let enorm = deph.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if enorm > MAXECORSSR || dclk.abs() > MAXCCORSSR {
+                return out;
+            }
+            let Some(eph) = nav.seleph(o.time, o.sat, ssr.iode) else {
+                return out;
+            };
+            let sp0 = mrtk_nav::satpos::satpos_eph(tt, eph);
+            if sp0.rs == [0.0; 3] {
+                return out;
+            }
+            let sp1 = mrtk_nav::satpos::satpos_eph(tt.timeadd(1e-3), eph);
+            if sp1.rs == [0.0; 3] {
+                return out;
+            }
+            let mut rsv = [0.0; 3];
+            for i in 0..3 {
+                rsv[i] = (sp1.rs[i] - sp0.rs[i]) / 1e-3;
+            }
+            let vn = rsv.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if vn == 0.0 {
+                return out;
+            }
+            let ea = [rsv[0] / vn, rsv[1] / vn, rsv[2] / vn];
+            let rc = cross(&sp0.rs, &rsv);
+            let rn = rc.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if rn == 0.0 {
+                return out;
+            }
+            let ec = [rc[0] / rn, rc[1] / rn, rc[2] / rn];
+            let er = cross(&ea, &ec);
+            let mut rs = sp0.rs;
+            for i in 0..3 {
+                rs[i] += -(er[i] * deph[0] + ea[i] * deph[1] + ec[i] * deph[2]);
+            }
+            let tk = tt.timediff(&eph.toc);
+            let mut brdc_dts = eph.f0 + eph.f1 * tk + eph.f2 * tk * tk;
+            let rv = sp0.rs[0] * rsv[0] + sp0.rs[1] * rsv[1] + sp0.rs[2] * rsv[2];
+            brdc_dts -= 2.0 * rv / CLIGHT / CLIGHT;
+            out.rs = rs;
+            out.rsv = rsv;
+            out.dts = brdc_dts + dclk / CLIGHT;
+            out.ddts = eph.f1 + 2.0 * eph.f2 * tk;
+            out.var = var_urassr(ssr.ura);
+            out.ok = true;
+            out
+        })
+        .collect()
 }
 
 fn propagate_spp_ssat(
@@ -651,7 +802,7 @@ pub(crate) fn procpos_ppprtk(
         let t = unix_time(time);
         runtime.update(time);
         let spobs = ppprtk_spp_obs(&epobs, &inputs.nav, pop);
-        let (sppok, spp_solution) = spp_seed(&mut seed, &epobs, &inputs.nav, pop);
+        let (sppok, spp_solution) = spp_seed(&mut seed, &epobs, &inputs.nav, pop, None);
         if let Some(solution) = spp_solution.as_ref() {
             propagate_spp_ssat(&mut engine, &spobs, solution);
         }
@@ -1075,4 +1226,158 @@ mod tests {
         assert_eq!(out[0].p2, 21_000_000.0);
         assert_eq!(out[0].snr2, 45.0);
     }
+}
+
+/// fidelity: PMODE_SSR2OSR/PMODE_SSR2OSR_FIXED branch of upstream rtkpos.
+/// The application-side conversion reuses the same correction retrieval and
+/// per-satellite VRS measurement assembly as the generation lane, but the
+/// receiver coordinate is the current SPP seed (or the fixed rover position),
+/// exactly as upstream `clas_ssr2osr`; no second positioning solver is run.
+/// Converted pseudo-observations are internal to the epoch and the externally
+/// visible solution is the seed coordinate with SOLQ_PPP, correction count and
+/// SSR age metadata. The upstream per-satellite OSR residual `.stat` surface is
+/// intentionally not emitted yet; the NMEA/postpos solution lane is the first
+/// closed oracle surface.
+pub(crate) fn procpos_ssr2osr(
+    inputs: &Inputs,
+    ts: Gtime,
+    te: Gtime,
+    tint: f64,
+    pop: &PrcOpt,
+    fopt: &FilOpt,
+    _statout: Option<&mut PostStatWriter>,
+) -> Vec<Sol> {
+    use std::collections::BTreeMap;
+
+    const SOLQ_PPP: i32 = 6;
+
+    let (grid, oloads, _isb, l2c) = load_resources(fopt, pop);
+    let Some(grid_pos) = grid else {
+        return Vec::new();
+    };
+    let mut runtime = PostClasRuntime::new(inputs.clas_plan.clone(), grid_pos);
+    let mut meas_asm = mrtk_ppprtk::meas::MeasAssembler::default();
+    meas_asm.snrmask = mrtk_core::misc::SnrMask {
+        ena: [pop.snrmask.ena[0] != 0, pop.snrmask.ena[1] != 0],
+        mask: pop.snrmask.mask,
+    };
+    meas_asm.l2c_shift_cycles = if pop.phasshft == 1 {
+        l2c.as_ref().map(|t| t.bias(&pop.rectype[0])).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let empty_erp = mrtk_io::erp::Erp::default();
+    let erp = inputs.erp.as_ref().unwrap_or(&empty_erp);
+    let mut seed = SeedState::default();
+
+    let mut epochs: BTreeMap<(i64, i64), Vec<&mrtk_io::rinex_obs::Obs>> = BTreeMap::new();
+    for o in inputs.obs.iter().filter(|o| {
+        o.rcv == 1
+            && screent_input(o.time, ts, te, tint)
+            && mrtk_io::sig::satno2sysprn(o.sat)
+                .map(|(sys, _)| input_navsys_allows(sys, o.sat, pop.navsys as u32))
+                .unwrap_or(false)
+    }) {
+        epochs
+            .entry((o.time.sec, (o.time.frac * 1e6) as i64))
+            .or_default()
+            .push(o);
+    }
+    let mut epoch_rows: Vec<_> = epochs.into_values().collect();
+    if pop.soltype == 1 {
+        epoch_rows.reverse();
+    }
+
+    let mut out = Vec::new();
+    let mut rr_state = [0.0; 3];
+    for epobs in epoch_rows {
+        let time = epobs[0].time;
+        let t = unix_time(time);
+        runtime.update(time);
+        let (sppok, _) = spp_seed(
+            &mut seed,
+            &epobs,
+            &inputs.nav,
+            pop,
+            Some(&runtime.nav_ssr_ch[..mrtk_clas::ssr::MAXSAT]),
+        );
+        if !sppok && pop.dynamics == 0 {
+            continue;
+        }
+
+        if pop.mode == 11 {
+            rr_state = pop.ru;
+        } else if seed.sol.rr[..3].iter().map(|v| v * v).sum::<f64>().sqrt() > 0.0 {
+            rr_state.copy_from_slice(&seed.sol.rr[..3]);
+        }
+        let pos = ecef2pos(&rr_state);
+        let meas_obs: Vec<_> = epobs
+            .iter()
+            .map(|o| mrtk_ppprtk::meas::meas_obs_from_rinex(o))
+            .collect();
+
+        let mut sol = seed.sol;
+        /* fidelity: rtkpos suppresses the SPP fallback before entering the
+        SSR2OSR branch. A successful conversion overwrites this with SOLQ_PPP;
+        otherwise drop_unseeded_single removes an unseeded/stale single row. */
+        if pop.outsingle == 0 {
+            sol.stat = SOLQ_NONE;
+        }
+        let corrections_ready = runtime.prepare_corrections([pos[0], pos[1]], t, 1, pop.gridsel);
+        /* fidelity: upstream clas_ssr2osr exposes the seed as SINGLE when grid
+        or correction-bank lookup fails; zdres failure alone leaves the suppressed
+        state unchanged. */
+        if !corrections_ready {
+            sol.stat = SOLQ_SINGLE;
+        }
+        if corrections_ready {
+            sol.age = correction_age(time, &meas_obs, &runtime.nav_ssr_ch, 1);
+            let corr = runtime.channels[0].current.clone();
+            if corr.in_use {
+                let grid = runtime.channels[0].grid;
+                let tidecorr = mrtk_ppprtk::meas::TideCfg {
+                    mode: pop.tidecorr,
+                    station_odisp: if pop.odisp[0].iter().any(|v| *v != 0.0) {
+                        Some(pop.odisp[0].as_slice())
+                    } else {
+                        None
+                    },
+                    oloads: if oloads.is_empty() {
+                        None
+                    } else {
+                        Some(oloads.as_slice())
+                    },
+                    erp: Some(erp),
+                };
+                if let Some(vrs) = meas_asm.assemble_vrs_epoch(
+                    &meas_obs,
+                    &corr,
+                    &grid,
+                    &inputs.nav,
+                    &pop.sigplan,
+                    rr_state,
+                    pop.elmin,
+                    &tidecorr,
+                    pop.posopt,
+                    &pop.rnxopt[0],
+                    inputs.rcv_pcv.as_ref(),
+                ) {
+                    if !vrs.sats.is_empty() {
+                        sol.rr[..3].copy_from_slice(&rr_state);
+                        sol.time = time;
+                        sol.stat = SOLQ_PPP;
+                        sol.ns = vrs.sats.len() as i32;
+                        sol.age = correction_age(time, &meas_obs, &runtime.nav_ssr_ch, 1);
+                        sol.ratio = 0.0;
+                        sol.refid = 0;
+                    }
+                }
+            }
+        }
+        if !sppok && sol.stat == SOLQ_SINGLE {
+            sol.stat = SOLQ_NONE;
+        }
+        out.push(sol);
+    }
+    out
 }

@@ -373,6 +373,9 @@ impl PostClasRuntime {
                         .get(network as usize)
                         .copied()
                         .unwrap_or(false);
+                    /* fidelity: upstream postpos/rtkpos and realtime share the
+                    same unshifted clas_bank_get_close retrieval chain. The plain
+                    Rust bank_get_close wrapper is a legacy vintage experiment. */
                     if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
                         &chst.bank,
                         chst.l6.time,
@@ -465,7 +468,7 @@ impl PostClasRuntime {
                         .get(net as usize)
                         .copied()
                         .unwrap_or(false);
-                    if let Some(corr) = mrtk_clas::corr::bank_get_close(
+                    if let Some(corr) = mrtk_clas::corr::bank_get_close_realtime(
                         &self.channels[ch].bank,
                         obs_unix,
                         net,

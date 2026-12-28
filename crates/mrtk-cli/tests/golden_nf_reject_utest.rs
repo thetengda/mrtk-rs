@@ -27,48 +27,6 @@ fn golden_nf_reject_postpos_library() {
 }
 
 #[test]
-fn ssr2osr_modes_reject_until_implemented() {
-    for mode in [10, 11] {
-        let mut popt = mrtk_opt::types::PrcOpt::default();
-        popt.mode = mode;
-        let obs = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/07590920.05o");
-        let nav = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/07590920.05n");
-        let stat = postpos(
-            Default::default(),
-            Default::default(),
-            0.0,
-            0.0,
-            &popt,
-            &Default::default(),
-            &[obs, nav],
-            "/tmp/ssr2osr-reject-lib.pos",
-            "",
-            "",
-        );
-        assert_eq!(stat, -1, "postpos mode={mode} must reject before dispatch");
-
-        let out = Command::new(env!("CARGO_BIN_EXE_mrtk"))
-            .args([
-                "post",
-                "-p",
-                &mode.to_string(),
-                "-o",
-                "/tmp/ssr2osr-reject.pos",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/07590920.05o"),
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/07590920.05n"),
-            ])
-            .output()
-            .unwrap();
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && err.contains("ssr2osr") && err.contains("not implemented"),
-            "mode {mode}: status {:?} stderr '{err}'",
-            out.status
-        );
-    }
-}
-
-#[test]
 fn golden_nf_reject_cli() {
     for bad in [0, -1, 6] {
         for flag in ["-f", "--freq"] {

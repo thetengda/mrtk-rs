@@ -1,0 +1,5 @@
+source: upstream MRTKLIB develop@b9bf8206 binary built at /tmp/mrtklib-b9bf-matrix-build/mrtk
+command: mrtk ssr2osr -k <same options as ssr2osr.toml> -ts 2019/08/27 16:00:00 -te 2019/08/27 16:59:59 -ti 1 -o upstream_oracle.nmea crates/mrtk-cli/tests/data/vrs/0627239Q_120epoch.obs crates/mrtk-cli/tests/data/vrs/sept_2019239.nav crates/mrtk-ppprtk/tests/2019239Q.l6
+inputs: committed reduced 120-epoch rover stream and committed nav/L6 resources
+generated: 2026-12-28
+notes: output timestamps are UTC in the upstream NMEA writer even when the configuration requests GPST; the lane is a reduced first-120-epoch oracle, not the full-hour upstream ctest lane.
