@@ -10143,8 +10143,11 @@ whose used arithmetic is algebraically identical):
   `35.666341270` (1e-9 deg) with row count/topology unchanged. This is evidence
   of cross-host final-decimal numeric sensitivity, not yet conviction to a
   specific libm instruction; the persistent test therefore first attempts exact
-  rows and then applies the repository's documented final-decimal fallback
-  while still rejecting topology, integer-field, or larger numeric changes.
+  rows and then applies the repository's documented final-decimal numeric
+  fallback while still rejecting topology, integer-field, or larger numeric
+  changes. Because the observed difference rolls `...269` to `...270`, simple
+  last-digit masking is insufficient; the comparator permits at most one unit
+  in the last displayed decimal of numeric fields.
   `.stat` has the upstream record counts exactly; one `$CLK` line still differs
   in the last displayed digit (`0.001` in the printed field), so the test
   intentionally locks shape/counts rather than claiming strict stat bytes.
