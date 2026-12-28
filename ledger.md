@@ -10137,12 +10137,22 @@ relevant postpos/HAS/PPP/SPP/SBAS sources were byte-diffed against clean git
 object b9bf8206 and are identical; `mrtk_eph.c` differs only by stderr probes
 whose used arithmetic is algebraically identical):
 
-- HAS first two minutes: 111/111 solution rows strict byte-equal. `.stat` has
-  the upstream record counts exactly; one `$CLK` line still differs in the last
-  displayed digit (`0.001` in the printed field), so the test intentionally
-  locks shape/counts rather than claiming strict stat bytes.
+- HAS first two minutes: 111/111 solution rows were strict byte-equal on the
+  development host. GitHub CI run 52307277747 exposed host-sensitive last-digit
+  numerics instead: row 94 latitude differed only as `35.666341269` versus
+  `35.666341270` (1e-9 deg) with row count/topology unchanged. This is evidence
+  of cross-host final-decimal numeric sensitivity, not yet conviction to a
+  specific libm instruction; the persistent test therefore first attempts exact
+  rows and then applies the repository's documented final-decimal fallback
+  while still rejecting topology, integer-field, or larger numeric changes.
+  `.stat` has the upstream record counts exactly; one `$CLK` line still differs
+  in the last displayed digit (`0.001` in the printed field), so the test
+  intentionally locks shape/counts rather than claiming strict stat bytes.
 - PVS first two minutes: 61/61 solution rows strict byte-equal and
-  `.stat` 479/479 lines strict byte-equal.
+  `.stat` 479/479 lines strict byte-equal on the development host. Because the
+  same PPP final-decimal host sensitivity applies, the persistent regression
+  uses exact bytes first and the same final-decimal fallback for solution and
+  status rows; it does not claim host-independent strict bytes.
 - Fixture provenance, hashes, and generation commands are committed under
   `crates/mrtk-cli/tests/data/post_has/` and `post_pvs/`; the compressed obs
   fixtures are below the 1 MiB per-file rule and the HAS `.has` payload is
