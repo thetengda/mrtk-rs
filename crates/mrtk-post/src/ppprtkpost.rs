@@ -1390,6 +1390,11 @@ pub(crate) fn procpos_ssr2osr(
                 vrs_epoch.as_ref(),
             );
         }
+        /* fidelity: upstream writes the SSR2OSR conversion result into the
+        same rtk->sol object consumed as the next mandatory-SPP warm start.
+        In fixed mode that makes the configured rover coordinate the next
+        seed initial position even though no positioning solver ran here. */
+        seed.sol = sol;
         out.push(sol);
     }
     out

@@ -15,11 +15,38 @@ fn gga_lat_lon(line: &str) -> (f64, f64) {
     (lat, lon)
 }
 
-#[test]
-fn ssr2osr_2019_reduced_matches_upstream_oracle_and_official_shape() {
+fn assert_bytes_equal(label: &str, rust: &[u8], oracle: &[u8]) {
+    if rust == oracle {
+        return;
+    }
+    let rust_text = String::from_utf8_lossy(rust);
+    let oracle_text = String::from_utf8_lossy(oracle);
+    let rust_lines: Vec<&str> = rust_text.lines().collect();
+    let oracle_lines: Vec<&str> = oracle_text.lines().collect();
+    let mut detail = format!(
+        "{label} byte mismatch: rust {} lines/{} bytes, oracle {} lines/{} bytes",
+        rust_lines.len(),
+        rust.len(),
+        oracle_lines.len(),
+        oracle.len()
+    );
+    for (i, (rline, oline)) in rust_lines.iter().zip(oracle_lines.iter()).enumerate() {
+        if rline != oline {
+            detail.push_str(&format!(
+                "; first diff line {}: rust={rline} oracle={oline}",
+                i + 1
+            ));
+            break;
+        }
+    }
+    panic!("{detail}");
+}
+
+fn assert_reduced_upstream_oracle(config_name: &str, oracle_prefix: &str, lane: &str) {
     let root = workspace_root();
     let data = root.join("crates/mrtk-cli/tests/data/ssr2osr");
-    let dir = std::env::temp_dir().join(format!("mrtk_ssr2osr_oracle_{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("mrtk_ssr2osr_oracle_{lane}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("ssr2osr.nmea");
     let _ = std::fs::remove_file(&out);
@@ -29,7 +56,7 @@ fn ssr2osr_2019_reduced_matches_upstream_oracle_and_official_shape() {
         .current_dir(&root)
         .arg("ssr2osr")
         .arg("-k")
-        .arg(data.join("ssr2osr.toml"))
+        .arg(data.join(config_name))
         .arg("-ts")
         .arg("2019/08/27")
         .arg("16:00:00")
@@ -52,7 +79,7 @@ fn ssr2osr_2019_reduced_matches_upstream_oracle_and_official_shape() {
     );
 
     let rust = std::fs::read(&out).unwrap();
-    let oracle = std::fs::read(data.join("upstream_oracle.nmea")).unwrap();
+    let oracle = std::fs::read(data.join(format!("{oracle_prefix}.nmea"))).unwrap();
     let rust_text = String::from_utf8_lossy(&rust);
     let gga: Vec<&str> = rust_text.lines().filter(|l| l.contains("GGA,")).collect();
     assert!(
@@ -65,56 +92,22 @@ fn ssr2osr_2019_reduced_matches_upstream_oracle_and_official_shape() {
         assert!((lat - 36.1036).abs() < 0.01, "lat {lat}");
         assert!((lon - 140.0863).abs() < 0.01, "lon {lon}");
     }
-
-    if rust != oracle {
-        let rust_lines: Vec<&str> = rust_text.lines().collect();
-        let oracle_text = String::from_utf8_lossy(&oracle);
-        let oracle_lines: Vec<&str> = oracle_text.lines().collect();
-        let mut detail = format!(
-            "byte mismatch: rust {} lines/{} bytes, oracle {} lines/{} bytes",
-            rust_lines.len(),
-            rust.len(),
-            oracle_lines.len(),
-            oracle.len()
-        );
-        for (i, (rline, oline)) in rust_lines.iter().zip(oracle_lines.iter()).enumerate() {
-            if rline != oline {
-                detail.push_str(&format!(
-                    "; first diff line {}: rust={rline} oracle={oline}",
-                    i + 1
-                ));
-                break;
-            }
-        }
-        panic!("{detail}");
-    }
+    assert_bytes_equal("nmea", &rust, &oracle);
 
     let stat_path = format!("{}.stat", out.display());
     let rust_stat = std::fs::read(&stat_path).unwrap();
-    let oracle_stat = std::fs::read(data.join("upstream_oracle.nmea.stat")).unwrap();
-    if rust_stat != oracle_stat {
-        let rust_stat_text = String::from_utf8_lossy(&rust_stat);
-        let oracle_stat_text = String::from_utf8_lossy(&oracle_stat);
-        let rust_lines: Vec<&str> = rust_stat_text.lines().collect();
-        let oracle_lines: Vec<&str> = oracle_stat_text.lines().collect();
-        let mut detail = format!(
-            "stat byte mismatch: rust {} lines/{} bytes, oracle {} lines/{} bytes",
-            rust_lines.len(),
-            rust_stat.len(),
-            oracle_lines.len(),
-            oracle_stat.len()
-        );
-        for (i, (rline, oline)) in rust_lines.iter().zip(oracle_lines.iter()).enumerate() {
-            if rline != oline {
-                detail.push_str(&format!(
-                    "; first diff line {}: rust={rline} oracle={oline}",
-                    i + 1
-                ));
-                break;
-            }
-        }
-        panic!("{detail}");
-    }
+    let oracle_stat = std::fs::read(data.join(format!("{oracle_prefix}.nmea.stat"))).unwrap();
+    assert_bytes_equal("stat", &rust_stat, &oracle_stat);
+}
+
+#[test]
+fn ssr2osr_2019_reduced_matches_upstream_oracle_and_official_shape() {
+    assert_reduced_upstream_oracle("ssr2osr.toml", "upstream_oracle", "mode10");
+}
+
+#[test]
+fn ssr2osr_fixed_2019_reduced_matches_upstream_oracle_and_official_shape() {
+    assert_reduced_upstream_oracle("ssr2osr-fixed.toml", "upstream_oracle_fixed", "mode11");
 }
 
 #[test]

@@ -9982,3 +9982,62 @@ the single full-hour residual line is not exempted; only mode10 is evidenced.
 Final gate for this slice: fresh `cargo test --workspace` rc0 with 928 passed /
 0 failed / 51 ignored across 231 suites; `cargo clippy --workspace --all-targets
 -D warnings` rc0; `cargo fmt --all -- --check` rc0; `git diff --check` rc0.
+
+## 2026-12-28 ssr2osr mode11 oracle and shared-solution warm state
+
+This slice adds an independent upstream oracle for mode11 (`ssr2osr-fixed`) and
+locks it in the persistent reduced regression. Unlike the `.stat` slice, the
+pre-implementation mode11 behavior was already byte-equal on this lane, so this
+was oracle coverage rather than a red-green numerical repair.
+
+Reduced persistent oracle:
+
+- `crates/mrtk-cli/tests/data/ssr2osr/ssr2osr-fixed.toml` differs from the
+  mode10 fixture only in `positioning.mode = "ssr2osr-fixed"`.
+- Upstream command: `mrtk ssr2osr -k <same options as ssr2osr-fixed.toml> -ts
+  2019/08/27 16:00:00 -te 2019/08/27 16:59:59 -ti 1 -o
+  upstream_oracle_fixed.nmea crates/mrtk-cli/tests/data/vrs/0627239Q_120epoch.obs
+  crates/mrtk-cli/tests/data/vrs/sept_2019239.nav
+  crates/mrtk-ppprtk/tests/2019239Q.l6`.
+- NMEA oracle sha256 `bce39a943aa385868c5ed4c70a7e2bbc608c11dc0228a18e6a547457b4371f5c`,
+  240 lines / 20,280 bytes. `.stat` oracle sha256
+  `b68dd98ebd72c5957cb9704590909b7aeb1f509721f42fe544efd0e48f44d27b`,
+  4560 lines / 326,110 bytes.
+- Before any production change in this slice, the current Rust output was
+  already byte-equal to both artifacts. The persistent regression now compares
+  both byte streams strictly.
+
+Source review and fidelity fix: upstream writes a successful conversion into
+the same `rtk->sol` object later consumed by the mandatory next-epoch `pntpos`
+seed. In mode11 that makes the configured fixed rover coordinate the next seed
+initial position. Rust previously copied the output solution out of the seed
+state without copying it back. `procpos_ssr2osr` now writes the final epoch
+solution back into the seed state after conversion/drop-out handling. This is
+an internal state-lifecycle fidelity fix; it did not change the strict reduced
+or manual full-hour oracle bytes on the tested inputs.
+
+Manual full-hour mode11 evidence (not a persistent gate): both sides were run
+on 2026-12-28 as `mrtk ssr2osr -k
+crates/mrtk-cli/tests/data/ssr2osr/ssr2osr-fixed.toml -ts 2019/08/27 16:00:00
+-te 2019/08/27 16:59:59 -ti 1 -o <out.nmea>
+crates/mrtk-ppprtk/tests/0627239Q.obs crates/mrtk-ppprtk/tests/sept_2019239.nav
+crates/mrtk-ppprtk/tests/2019239Q.l6`. The comparator aligned all lines and
+compared bytes without normalization. After the shared-solution fix, Rust and
+upstream b9bf8206 are strict byte-equal for both outputs:
+
+- NMEA sha256 `672e3aaf752d075b58059e5d789738f8bf4e537c1ed1c96fe0363bb1c65c9c27`,
+  7160 lines / 605,020 bytes.
+- `.stat` sha256 `92d5a5281bb9bc6805314a9b0d5cf907e44e537cc76909ae9e85216864253b1d`,
+  136,208 lines / 9,731,287 bytes.
+
+Boundary: the full-hour upstream artifacts are not committed because the
+uncompressed `.stat` is about 9.3 MiB, so this remains manual evidence rather
+than a persistent full-input regression. Rows 289/290 also remain `partial`:
+the upstream official lane uses mode10, whose full-hour output still has 15
+NMEA final-latitude-digit epochs and one `$SAT` final-digit residual line, and
+stdout output is still fail-closed. The strict mode11 result does not erase
+those mode10/stdout gaps.
+
+Final gate for this slice: fresh `cargo test --workspace` rc0 with 929 passed /
+0 failed / 51 ignored across 231 suites; `cargo clippy --workspace --all-targets
+-D warnings` rc0; `cargo fmt --all -- --check` rc0; `git diff --check` rc0.
