@@ -9660,3 +9660,19 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   so full-hour BINEX input scanning/behavior remains outside the default gate.
   Strict final-digit generation numerics, the single G15 correction-boundary
   inclusion difference, RTCM3 `-b`, and `ssr2osr` remain open.
+
+## 2026-12-28 upstream license attribution aligned
+
+- Added `LICENSE-MRTKLIB` as a byte-identical copy of upstream MRTKLIB
+  b9bf8206 `LICENSE` (verified with direct `diff`, no differences) and added
+  `NOTICE` explaining which portions are upstream fidelity ports versus
+  original Rust implementation work.
+- Corrected README/design wording: the upstream notice is now retained at the
+  repository root instead of claiming every ported module carries all upstream
+  copyright lines. Ported modules continue to carry upstream provenance in
+  leading `fidelity:` comments.
+- Workspace package metadata is now uniform:
+  `(MIT OR Apache-2.0) AND BSD-2-Clause`, inherited by every crate. Boundary:
+  this records the mixed-license reality for upstream-ported portions; it is
+  attribution/compliance hygiene, not legal advice or a re-licensing of
+  upstream code.

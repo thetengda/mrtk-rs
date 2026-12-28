@@ -1,0 +1,17 @@
+mrtk-rs third-party attribution
+================================
+
+mrtk-rs contains fidelity ports of algorithms and file-format behavior from
+MRTKLIB, anchored for compatibility work at MRTKLIB `develop @ b9bf8206`.
+MRTKLIB descends from RTKLIB, MALIB, MADOCALIB, CLASLIB, and RTKLIB demo5.
+
+The MRTKLIB copyright notice, conditions, and disclaimer are retained verbatim
+in `LICENSE-MRTKLIB`. Those BSD 2-Clause terms continue to apply to the ported
+upstream portions of this repository. Source files that are fidelity ports
+identify their upstream provenance in their leading comments and `fidelity:`
+notes.
+
+Original Rust implementation work contributed in this repository is offered
+under the MIT License or Apache License 2.0, at the recipient's option, as
+stated in `LICENSE-MIT` and `LICENSE-APACHE`. The upstream BSD 2-Clause notice
+must be retained with the ported portions regardless of that choice.

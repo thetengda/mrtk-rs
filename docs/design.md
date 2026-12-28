@@ -31,7 +31,7 @@
 
 ## 约束
 
-- 上游 license BSD 2-Clause：逐行移植部分保留全部版权行；新项目 MIT OR Apache-2.0 双许可
+- 上游 license BSD 2-Clause：完整上游 copyright notice、条件和免责声明集中保存在根目录 `LICENSE-MRTKLIB`，归属关系在 `NOTICE` 说明；逐行移植文件继续用 `fidelity:` provenance 注释指向上游来源。新写 Rust 实现 MIT OR Apache-2.0 双许可，移植部分不脱离上游 BSD 条款
 - MRTKLIB 兼容性验证锚固定：`develop @ b9bf8206`（448-test matrix）。`b9bf8206` 之后的 upstream develop 变动单列为 roll-forward 工作，不回溯改写该锚
 - 验证数据：MRTKLIB 测试套件的数据集（`~/.cache/mrtklib-data`，EuRoC 式本地复现）+ IGS 站日数据抽样
 - Rust edition 2021/2024，MSRV 待定（建议 1.85+）
