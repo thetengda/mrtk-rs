@@ -10041,3 +10041,38 @@ those mode10/stdout gaps.
 Final gate for this slice: fresh `cargo test --workspace` rc0 with 929 passed /
 0 failed / 51 ignored across 231 suites; `cargo clippy --workspace --all-targets
 -D warnings` rc0; `cargo fmt --all -- --check` rc0; `git diff --check` rc0.
+
+## 2026-12-28 ssr2osr stdout output surface
+
+Upstream evidence: `apps/ssr2osr/ssr2osr.c` passes an empty output filename
+when `-o` is absent. In upstream `postpos`, `outhead` writes to `stdout` for
+that empty filename, `openfile` returns `stdout`, and the solution-statistics
+path is still formed mechanically as `<outfile>.stat`; with an empty outfile
+that is the current working directory file `.stat`. A b9bf8206 reduced-lane
+run without `-o` produced stdout sha256
+`cfcbd82868f7048f9d9cded95e40d8f91e7a540d6c2c696c89d357b7af71e12f`, exactly the
+committed mode10 NMEA oracle, and `.stat` sha256
+`4f4c4e4cfc7cd506dccfff6a1f72ec168efc0b1eb58cf94f36861d48cb3fe10b`, exactly the
+committed mode10 stat oracle.
+
+TDD red evidence: the new persistent test initially failed because Rust's CLI
+rejected the surface with `error : ssr2osr stdout output is not implemented;
+use -o`. The production change is intentionally generic in `postpos`: an empty
+expanded output path writes the already ordered unit header/body stream to
+stdout, while the existing stat writer's empty-prefix behavior naturally writes
+cwd `.stat`. Non-empty output-file behavior is unchanged.
+
+Persistent regression evidence:
+`crates/mrtk-cli/tests/golden_ssr2osr_cli_utest.rs::ssr2osr_stdout_matches_upstream_stdout_oracle`
+runs the reduced mode10 lane in a temporary cwd with an absolute-ized config,
+without `-o`; stdout is strict byte-equal to `upstream_oracle.nmea` and cwd
+`.stat` is strict byte-equal to `upstream_oracle.nmea.stat`.
+
+Remaining boundary: this closes only the output transport surface. Rows
+289/290 remain `partial` because the official mode10 full-hour lane still has
+15 NMEA final-latitude-digit epochs plus one `.stat` final-digit residual line
+and no persistent full-hour strict regression.
+
+Final gate for this slice: fresh `cargo test --workspace` rc0 with 929 passed /
+0 failed / 51 ignored across 231 suites; `cargo clippy --workspace --all-targets
+-D warnings` rc0; `cargo fmt --all -- --check` rc0; `git diff --check` rc0.

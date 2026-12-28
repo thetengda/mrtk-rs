@@ -111,23 +111,51 @@ fn ssr2osr_fixed_2019_reduced_matches_upstream_oracle_and_official_shape() {
 }
 
 #[test]
-fn ssr2osr_stdout_surface_fails_closed_until_implemented() {
+fn ssr2osr_stdout_matches_upstream_stdout_oracle() {
     let root = workspace_root();
     let data = root.join("crates/mrtk-cli/tests/data/ssr2osr");
+    let dir = std::env::temp_dir().join(format!("mrtk_ssr2osr_stdout_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root_text = root.to_string_lossy();
+    let config = std::fs::read_to_string(data.join("ssr2osr.toml"))
+        .unwrap()
+        .replace("\"crates/", &format!("\"{root_text}/crates/"))
+        .replace("\"tests/data/", &format!("\"{root_text}/tests/data/"));
+    let config_path = dir.join("ssr2osr-stdout.toml");
+    std::fs::write(&config_path, config).unwrap();
+    let _ = std::fs::remove_file(dir.join(".stat"));
+
     let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
-        .current_dir(&root)
+        .current_dir(&dir)
         .arg("ssr2osr")
         .arg("-k")
-        .arg(data.join("ssr2osr.toml"))
+        .arg(&config_path)
+        .arg("-ts")
+        .arg("2019/08/27")
+        .arg("16:00:00")
+        .arg("-te")
+        .arg("2019/08/27")
+        .arg("16:59:59")
+        .arg("-ti")
+        .arg("1")
         .arg(root.join("crates/mrtk-cli/tests/data/vrs/0627239Q_120epoch.obs"))
         .arg(root.join("crates/mrtk-cli/tests/data/vrs/sept_2019239.nav"))
         .arg(root.join("crates/mrtk-ppprtk/tests/2019239Q.l6"))
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&r.stderr);
     assert!(
-        !r.status.success() && stderr.contains("stdout output is not implemented"),
-        "status {:?} stderr '{stderr}'",
-        r.status
+        r.status.success(),
+        "ssr2osr stdout failed: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert_bytes_equal(
+        "stdout nmea",
+        &r.stdout,
+        &std::fs::read(data.join("upstream_oracle.nmea")).unwrap(),
+    );
+    assert_bytes_equal(
+        "stdout cwd stat",
+        &std::fs::read(dir.join(".stat")).unwrap(),
+        &std::fs::read(data.join("upstream_oracle.nmea.stat")).unwrap(),
     );
 }

@@ -111,10 +111,6 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("error : no input file");
         return -2;
     }
-    if outfile.is_empty() {
-        eprintln!("error : ssr2osr stdout output is not implemented; use -o");
-        return -2;
-    }
     let refs: Vec<&str> = infile.iter().map(|s| s.as_str()).collect();
     if trace_level > 0 {
         let ctx = std::sync::Arc::new(mrtk_core::trace::TraceCtx::default());
