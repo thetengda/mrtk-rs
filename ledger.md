@@ -9558,3 +9558,55 @@ utest 17/20+t_* 33/33——PPP item 26/27 收官——benchmark 锚定：239Q 0.
   late-satellite variants, ssr2osr application-side oracle, exact final-digit
   carrier numerics (3 rows in the reduced oracle, 465 rows in the full-hour
   cross-check), and complete config/option surface remain open.
+
+## 2026-12-28 ssr2obs 2025 L1 variants and self-generated VRS closure
+
+- Scope closed: `misc-rnxopt1`/`-JL1X` now participates in generation-side QZSS
+  L1 selection. The implementation follows upstream `osr_l1_pri`: an explicit
+  `-JL1x` selection receives priority 15 and suppresses every other QZSS L1;
+  without it the CLAS order remains C>S>L>X>Z. Upstream's two-stage distinction
+  is preserved: zero-difference correction assembly uses the unfiltered compact
+  CSSR signal list (so `compensatedisp` sees biases for both L1 signals), while
+  the suppressed duplicate L1 is removed only when output observations are
+  filled. The first implementation incorrectly fed the output-filtered list to
+  correction assembly; that shifted the compensated-dispersion initialization
+  and contaminated every QZSS frequency by up to about 10.9 m in the L1C+L5
+  lane. The correction is therefore numerical fidelity, not merely a RINEX
+  type-label change.
+- 2025 reduced upstream oracles are committed in `tests/data/ssr2obs2025/`.
+  Both have 46 startup epochs and 644 body rows. L1C/A reproduction is 640/644
+  exact body rows, with the other four rows within one final display digit;
+  L1C+L5 reproduction is 644/644 exact body rows. The regression checks the
+  mutually exclusive QZSS `C1C/L1C` versus `C1X/L1X` headers as well as the
+  numeric rows.
+- Non-committed full-hour cross-checks against fresh upstream b9bf output:
+  L1C/A has 3585/3585 epochs, 52087/52614 common body rows byte-equal, 554
+  differing numeric fields, maximum difference 0.001 and no field above one
+  final display digit. L1C+L5 has 3585/3585 epochs, 52107/52614 common body
+  rows byte-equal, 531 differing numeric fields, maximum difference 0.001 and
+  no large difference. Each variant has one Rust-only G15 satellite row at
+  16:54:50 (hence one extra line); that correction-boundary inclusion
+  difference is unresolved and remains recorded here.
+- Late-satellite start variant: a start inside the upstream-documented QZS
+  outage (16:33:30..16:45:00) emits the same 691 epochs/10171 body rows as
+  upstream. The official signal-presence checker passes exactly as upstream
+  (J L1X/L2X/L5X present, J L1C absent, zero NaN/Inf). Numerically
+  10084/10171 body rows are byte-equal; all 91 differing numeric fields are
+  final-display-digit residuals and no non-body line differs after normalizing
+  the runtime date.
+- Downstream self-generated VRS closure is now persistent. The regression
+  generates the 2019 reduced VRS observations with mrtk-rs, feeds them as the
+  reference input to `mrtk post` together with the committed rover observations,
+  and verifies the upstream-style convergence sequence: 41 emitted epochs,
+  five initial q=5 epochs followed by 36 q=4 epochs. The fixed-epoch mean
+  horizontal position is within 2 cm of the configured antenna position,
+  ellipsoidal-height bias is within 12 cm, and fixed-epoch dispersion is below
+  5 cm. This closes the previous “generation output cannot be consumed by the
+  Rust VRS pipeline” boundary at reduced-oracle scale. A full-hour upstream
+  10-minute manual cross-check also passed `compare_nmea.py --tolerance 0.20`
+  with 581/581 epochs matched, 3D RMS 4.043 cm, maximum 17.704 cm, and fix rate
+  99.14% versus 99.14%.
+- Remaining boundaries: strict final-digit carrier numerics, the single G15
+  correction-boundary inclusion difference, RTCM3 `-b` output, the 2025 L1C+L5
+  downstream official lanes, and the separate `ssr2osr` application-side
+  executable remain open.

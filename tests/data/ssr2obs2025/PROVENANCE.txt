@@ -1,0 +1,58 @@
+ssr2obs 2025 QZSS L1 selection oracle fixture
+=============================================
+
+Upstream baseline: MRTKLIB b9bf8206, `mrtk ssr2obs`.
+
+These fixtures close the two upstream 2025 variants that exercise multiple CLAS
+QZSS L1 signals:
+
+- `ssr2obs.toml.template` is the upstream L1C/A configuration with support paths
+  replaced by `@D@`, sha256
+  81cba3f5e0fec5497fb6fca42c78b55f29bb3891ce53d443553b3250e4d967a5.
+- `ssr2obs_l1cl5.toml.template` is the upstream L1C+L5 configuration. Its only
+  oracle-relevant option difference is `misc-rnxopt1 = "-JL1X"`; the rover
+  position also differs slightly, as upstream. sha256
+  208dbdcf0cc723dc77cadcd5a3eff3d3b2b50399a242249ccf08e64be479bb61.
+- `brdc_0627022Q.nav` is the unmodified upstream navigation fixture, sha256
+  93024831850d93b99540a2ed3c233ccbd66fe5b9423773dd29a4e53a25f6e87b.
+- The L6 input is the already committed `upstream_replay/work022/2025022Q.l6`,
+  sha256 6d2f99cf4fe2de267f7405ea094267333a647dbc6b025b3bd142cc9a687b87d0.
+  The regression copies it to `input.l6` so the generated RINEX input comments
+  are stable.
+- Grid, BLQ and ERP support files are the shared fixtures in
+  `tests/data/ssr2obs/`. As for the 2019 oracle, upstream never reads the ERP
+  file into `nav`; zero ERP values are therefore part of the oracle behavior.
+
+The oracle-generation commands copy `brdc_0627022Q.nav` and `2025022Q.l6` to
+`input.nav` and `input.l6`, instantiate one template, and run:
+
+```
+mrtk ssr2obs -k ssr2obs.toml \
+  -ts 2025/01/22 16:00:00 -te 2025/01/22 16:01:00 -ti 1 \
+  -r -o ref_l1ca_first46.obs input.nav input.l6
+```
+
+(and equivalently for `ref_l1cl5_first46.obs`).
+
+Both references contain 46 observation epochs, UTC/input-scale 2025-01-22
+16:00:15 through 16:01:00, and 644 satellite body rows. The first 15 seconds
+produce no observation epochs because the correction bank is not yet complete.
+
+- `ref_l1ca_first46.obs`, sha256
+  064a067086eadac9dbc07a765e09c7420f6699f106cacae2f3c5bfe75db89d58,
+  must expose QZSS `C1C/L1C` and no `C1X/L1X`.
+- `ref_l1cl5_first46.obs`, sha256
+  2f1f36bd5e1aed09763510b5cedc93b22d70fc3020b462a527d7be426de31833,
+  must expose QZSS `C1X/L1X` and no `C1C/L1C`.
+
+Comparison boundary: the `PGM / RUN BY / DATE` line embeds wall-clock generation
+time and is normalized by the regression. Current reduced-oracle reproduction is
+640/644 exact body rows for L1C/A, with the four differing rows limited to one
+final display digit, and 644/644 exact body rows for L1C+L5. The regression
+requires those counts and rejects any residual larger than 0.0011 cycle or
+metre.
+
+Full-hour cross-check evidence recorded in `ledger.md`: both variants have
+3585/3585 epochs and no differing observation field larger than 0.001. Each has
+one Rust-only satellite row at 16:54:50 (G15); that correction-boundary output
+difference remains open.

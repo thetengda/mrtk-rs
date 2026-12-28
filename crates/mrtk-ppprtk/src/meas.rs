@@ -686,7 +686,13 @@ fn tideopt_mask(mode: i32) -> i32 {
     }
 }
 
-fn osr_l1idx(smode: &[i32], ns: usize, sysc: u32, plan: Option<&SigPlan>) -> Option<usize> {
+fn osr_l1idx(
+    smode: &[i32],
+    ns: usize,
+    sysc: u32,
+    rnxopt: &str,
+    plan: Option<&SigPlan>,
+) -> Option<usize> {
     let mut best = None;
     let mut bestpri = -1;
     for (i, &mode) in smode.iter().take(ns).enumerate() {
@@ -698,14 +704,25 @@ fn osr_l1idx(smode: &[i32], ns: usize, sysc: u32, plan: Option<&SigPlan>) -> Opt
         }
         let code = mode as u8;
         let pri = if sysc == 0x10 {
-            // fidelity: claslib QZSS L1 priority C>S>L>X>Z.
-            [1u8, 7, 8, 12, 13]
-                .iter()
-                .position(|&c| c == code)
-                .map(|ix| 14 - ix as i32)
-                .unwrap_or(0)
+            if let Some(pos) = rnxopt.find("-JL1") {
+                // fidelity: upstream osr_l1_pri gives an explicitly selected
+                // QZSS L1 signal priority 15 and suppresses every other L1.
+                let obs = mrtk_io::sigplan::code2obs(code);
+                if rnxopt.as_bytes().get(pos + 4) == obs.as_bytes().get(1) {
+                    15
+                } else {
+                    0
+                }
+            } else {
+                // fidelity: claslib QZSS L1 priority C>S>L>X>Z.
+                [1u8, 7, 8, 12, 13]
+                    .iter()
+                    .position(|&c| c == code)
+                    .map(|ix| 14 - ix as i32)
+                    .unwrap_or(0)
+            }
         } else {
-            mrtk_io::sigplan::getcodepri(sysc, code, "", plan)
+            mrtk_io::sigplan::getcodepri(sysc, code, rnxopt, plan)
         };
         if pri > bestpri {
             bestpri = pri;
@@ -723,12 +740,13 @@ pub fn osr_vrs_codes(
     isat: usize,
     sysc: u32,
     posopt: &[i32; 13],
+    rnxopt: &str,
     plan: Option<&SigPlan>,
 ) -> ([u8; 10], usize, Option<usize>) {
     let smode = &corr.smode[isat];
     let ns = smode.iter().filter(|&&m| m != 0).count().min(5);
     let l1 = if posopt[5] == 1 {
-        osr_l1idx(smode, ns, sysc, plan)
+        osr_l1idx(smode, ns, sysc, rnxopt, plan)
     } else {
         None
     };
@@ -1399,6 +1417,7 @@ impl MeasAssembler {
         elmin: f64,
         tidecorr: &TideCfg,
         posopt: [i32; 13],
+        rnxopt: &str,
         rcv_pcv: Option<&Pcv>,
     ) -> Option<VrsEpoch> {
         let ch = 0usize;
@@ -1467,7 +1486,7 @@ impl MeasAssembler {
                 continue;
             }
             let (out_codes, ns, l1idx) =
-                osr_vrs_codes(corr, isat, sysc as u32, &posopt, Some(plan));
+                osr_vrs_codes(corr, isat, sysc as u32, &posopt, rnxopt, Some(plan));
             if ns == 0 {
                 continue;
             }
@@ -1528,7 +1547,11 @@ impl MeasAssembler {
             let mut lam = [0.0; 10];
             let mut codes_i32 = [0i32; 10];
             for j in 0..10 {
-                codes_i32[j] = if j < ns { out_codes[j] as i32 } else { 0 };
+                // fidelity: zdres copies the unfiltered corr->smode list; the
+                // selected-L1 suppression is applied only when clas_ssr2osr
+                // fills output observations. compensatedisp therefore sees the
+                // biases of both L1 signals in compressed signal order.
+                codes_i32[j] = if j < ns { corr.smode[isat][j] } else { 0 };
                 if codes_i32[j] > 0 && codes_i32[j] <= u8::MAX as i32 {
                     let freq = code2freq(sysc as u32, codes_i32[j] as u8, 0, Some(plan));
                     lam[j] = if freq > 0.0 { CLIGHT / freq } else { 0.0 };

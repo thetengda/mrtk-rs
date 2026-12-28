@@ -324,6 +324,7 @@ fn rinex_types(
     corr: &mrtk_clas::corr::ClasCorr,
     navsys: i32,
     posopt: &[i32; 13],
+    rnxopt: &str,
     plan: &mrtk_io::sigplan::SigPlan,
 ) -> Vec<(i32, Vec<String>)> {
     let mut out = Vec::new();
@@ -351,7 +352,7 @@ fn rinex_types(
                 _ => 0,
             };
             let (codes, ns, _) =
-                mrtk_ppprtk::meas::osr_vrs_codes(corr, isat, sysc, posopt, Some(plan));
+                mrtk_ppprtk::meas::osr_vrs_codes(corr, isat, sysc, posopt, rnxopt, Some(plan));
             for code in codes.iter().take(ns) {
                 if *code == 0 {
                     continue;
@@ -661,6 +662,7 @@ pub fn run(args: &[String]) -> i32 {
             popt.elmin,
             &tidecfg,
             popt.posopt,
+            &popt.rnxopt[0],
             None,
         ) else {
             continue;
@@ -742,6 +744,7 @@ pub fn run(args: &[String]) -> i32 {
         first_corr_types.as_ref().unwrap(),
         popt.navsys,
         &popt.posopt,
+        &popt.rnxopt[0],
         &popt.sigplan,
     );
     match write_rinex3(Path::new(&outfile), &epochs, &types, &inputs, popt.ru) {
