@@ -1,0 +1,127 @@
+Realtime PPP-RTK centimetre/startup residual execution evidence
+Date: 2026-12-29
+Upstream anchor: MRTKLIB develop @ b9bf8206
+Host: development VM; realtime replay remains wall-clock/host-load sensitive
+
+Scope
+-----
+This note records the root-cause evidence and fresh execution results for the
+remaining centimetre/behavioral residuals in the CLAS realtime PPP-RTK lanes:
+rtkrcv_rt_clas_sf1gap and rtkrcv_clas_l6gap merge/nomerge.
+
+Root causes convicted
+---------------------
+The ERP defect is directly causal for the sf1gap constant centimetre offset,
+and the failed-measurement epilogue defect is directly causal for the six
+post-gap behavioral mismatches. The SSR transmission-time defect is a convicted
+upstream fidelity defect covered by a failing-first unit regression; the exact
+per-lane contribution of that correction was not isolated from the ERP/epilogue
+changes in the full-hour realtime reruns. The l6gap lanes were rerun with the
+combined correction set.
+
+1. Realtime ERP loading
+   Upstream readerp is referenced only by src/data/mrtk_peph.c (definition)
+   and src/pos/mrtk_postpos.c:1915 (post-processing loader). No rtkrcv/realtime
+   caller invokes readerp. Rust rtkrcv incorrectly loaded file-eopfile and
+   therefore applied nonzero Earth rotation parameters in the realtime tide
+   displacement. This produced the near-constant sf1gap offset.
+
+   Control comparison over the first 53 common fixed epochs after the first
+   sf1gap refix (NMEA 160028..160120):
+     before ERP fix, /tmp/rust_sf1gap_fix2.nmea:
+       mean E/N/U = -23.258 / -1.167 / -13.358 mm
+       max abs E/N/U = 23.345 / 1.297 / 14.000 mm
+     after ERP fix, /tmp/rust_sf1gap_final.nmea:
+       all 53 lines byte-equal to the upstream capture
+     final epilogue run, /tmp/rust_sf1gap_epilogue.nmea:
+       all 53 lines byte-equal again
+
+   The empty realtime ERP object still enables the upstream pole-tide branch;
+   the defect was populating it from file-eopfile, not passing the object.
+
+2. Generic SSR correction epoch
+   Upstream satposs() computes the signal transmission epoch in
+   src/data/mrtk_eph.c:1132-1143 and passes that epoch to satpos(). For
+   EPHOPT_SSRAPC/SSRCOM, satpos_ssr() evaluates correction validity and values
+   at that time. Rust previously evaluated the generic SSR orbit/clock correction
+   at the observation epoch. The persistent unit regression at
+   crates/mrtk-ppprtk/src/meas.rs constructs a 60 s boundary case that fails
+   unless transmission time is used.
+
+3. Failed-measurement epilogue
+   Upstream src/pos/mrtk_ppp_rtk.c:3277-3294 writes the pre-reset filter
+   position/covariance into rtk->sol for every non-fix status, including
+   SOLQ_NONE, then exposes SOLQ_SINGLE when stat is NONE. Lines 3343-3355 reset
+   the running states only after that solution write and only when the short
+   correction-gap bridge does not apply. Rust previously skipped the pre-reset
+   solution write on empty measurement formation, so the first six post-gap
+   sf1gap epochs exposed stale SPP positions instead of the propagated filter
+   positions.
+
+Fresh sf1gap execution
+----------------------
+Command shape:
+  MRTK_CLAS239_SF1GAP_OUT=/tmp/rust_sf1gap_epilogue.nmea \
+  target/release/.../golden_rtksvr_clas_sf1gap_utest-* \
+    clas239_sf1gap_lane_child --exact --ignored --nocapture
+Result: rc=0; 3594 GGA rows.
+
+Comparison with the captured upstream x10 realization:
+  common epochs:       3594/3594
+  epoch-set equality:  exact
+  quality mismatches:  0
+  byte-equal lines:    3566/3594
+  critical first recovery NMEA 160213..160218: 6/6 byte-equal
+  first fixed segment NMEA 160028..160120: 53/53 byte-equal
+
+Before the epilogue fix, NMEA 160213..160218 were behavioral mismatches: the
+upstream capture continued the pre-reset propagated filter position while Rust
+kept the stale SPP position. After the fix those six lines are byte-equal.
+
+The remaining differing lines are not a stable byte oracle. In this fresh
+realization the largest transient begins at 164617 with an upstream correction
+age of 5 s versus Rust 0 s; upstream documentation classifies realtime replay as
+wall-clock/host-load sensitive. Later stable differences are final displayed
+digits. No quality mismatch or persistent centimetre horizontal offset remains
+in this realization.
+
+Fresh l6gap execution
+---------------------
+Nomerge lane:
+  cargo test -p mrtk-rtksvr --release --test golden_rtksvr_l6gap_utest \
+    l6gap_nomerge_lane_passes_upstream_behavioral_gates -- --ignored --nocapture
+  rc=0; 135.38 s
+  epochs 1166, first_fix 5.0 s, fix_rate 0.9838, max_herr 0.052,
+  misfix 0, max_gap 2.0
+  upstream oracle: epochs 1166, first_fix 5.0 s, fix_rate 0.9838,
+  max_herr 0.052, max_gap 2.0
+
+Merge lane:
+  cargo test -p mrtk-rtksvr --release --test golden_rtksvr_l6gap_utest \
+    l6gap_merge_lane_passes_upstream_behavioral_gates -- --ignored --nocapture
+  rc=0; 135.37 s
+  epochs 1166, first_fix 5.0 s, fix_rate 0.9838, max_herr 0.052,
+  misfix 0, max_gap 2.0
+  upstream oracle: epochs 1166, first_fix 5.0 s, fix_rate 0.9838,
+  max_herr 0.052, max_gap 2.0
+
+For both output realizations:
+  epoch sets exact, 1166/1166 common epochs
+  quality mismatches: 0
+  byte-equal lines: 882/1166
+  maximum displayed horizontal position difference: 3.311 mm east,
+    1.111 mm north
+  maximum displayed height difference: 3.000 mm
+
+These lanes are behavioral-gate oracles, not stable byte oracles. The important
+closure is the exact equality of the upstream behavioral metrics and zero
+quality-sequence mismatch; remaining byte differences are millimetre/final-digit
+realtime numerics.
+
+Registered boundary
+-------------------
+This evidence closes the formerly convicted centimetre realtime measurement/model
+defects and the l6gap first-fix startup gap at the official behavioral-gate
+surface. It does not convert captured wall-clock realtime output into a stable
+byte equality oracle, and it does not close unrelated final-digit solver/output
+residuals or the broader rtkrcv/stream matrix.

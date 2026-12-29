@@ -286,6 +286,42 @@ fn ppprtk_correction_age(obs: &Obs, nav_ssr_ch: &[mrtk_nav::has::Ssr], nch: usiz
     age
 }
 
+/// fidelity: the PPP-RTK solution-write epilogue exposes the pre-reset float
+/// position/covariance even when residual formation produced no measurements;
+/// only the public status falls back to single.
+fn write_failed_meas_solution(sol: &mut Sol, engine: &mrtk_ppprtk::engine::PppRtkEngine) {
+    sol.rr = ppprtk_solution_rr_with_position(sol.rr, &engine.x);
+    let nx = engine.layout.nx();
+    if nx >= 3 && engine.p.len() >= nx * nx {
+        sol.qr = [
+            engine.p[0],
+            engine.p[1 + nx],
+            engine.p[2 + 2 * nx],
+            engine.p[nx],
+            engine.p[1 + 2 * nx],
+            engine.p[2 * nx],
+        ];
+    }
+}
+
+fn reset_failed_meas_states(
+    engine: &mut mrtk_ppprtk::engine::PppRtkEngine,
+    dynamics: bool,
+    bridged: bool,
+) {
+    if bridged {
+        return;
+    }
+    if dynamics {
+        engine.x.fill(0.0);
+    } else {
+        for v in engine.x.iter_mut().skip(3) {
+            *v = 0.0;
+        }
+    }
+    engine.tupd_gps_s = 0.0;
+}
+
 /// fidelity: upstream restore_outc — a short correction outage is not a
 /// carrier outage. When the gap bridge applies, undo the unconditional
 /// udbias outage increment for carriers present in the raw rover epoch.
@@ -1111,8 +1147,9 @@ impl RtkSvr {
         // fidelity: udstate_ppp runs on every rover epoch before grid/correction
         // retrieval, even when the correction bank cannot yet supply a usable
         // snapshot. This warmup propagates the kinematic position/iono/trop/bias
-        // states from the first epochs instead of cold-seeding the filter at the
-        // first correction-valid epoch.
+        // states. When correction retrieval succeeds but residual formation
+        // still fails, the upstream measurement epilogue resets those states
+        // unless the short correction-gap bridge is active.
         self.consume_clas_filreset();
         let (outc0, corr_gap_bridge) = {
             let Some(engine) = self.ppprtk_engine.as_mut() else {
@@ -1201,6 +1238,10 @@ impl RtkSvr {
         if epochs.is_empty() {
             if let Some(engine) = self.ppprtk_engine.as_mut() {
                 restore_gap_outc(engine);
+                if corrections_ready {
+                    write_failed_meas_solution(&mut self.sol, engine);
+                    reset_failed_meas_states(engine, inp.dynamics, corr_gap_bridge);
+                }
             }
             /* fidelity: once correction retrieval succeeds, upstream still reaches
             the PPP-RTK epilogue even when zdres forms no measurement rows; the
@@ -1902,6 +1943,58 @@ mod tests {
         assert_eq!(engine.tupd_gps_s, 0.0);
         assert_eq!(engine.sol.stat, mrtk_ppprtk::engine::SOLQ_FLOAT);
         assert!(!svr.clas_filreset);
+    }
+
+    #[test]
+    fn failed_correction_measurement_reset_preserves_position_and_honors_bridge() {
+        let mut engine = mrtk_ppprtk::engine::PppRtkEngine::new(1, false, 0);
+        engine.x.fill(1.0);
+        engine.tupd_gps_s = 100.0;
+        reset_failed_meas_states(&mut engine, false, true);
+        assert!(
+            engine.x.iter().all(|v| *v == 1.0),
+            "a correction-gap bridge preserves the running filter"
+        );
+        assert_eq!(engine.tupd_gps_s, 100.0);
+
+        reset_failed_meas_states(&mut engine, false, false);
+        assert_eq!(engine.x[..3], [1.0, 1.0, 1.0]);
+        assert!(
+            engine.x[3..].iter().all(|v| *v == 0.0),
+            "static startup failure resets non-position states"
+        );
+        assert_eq!(engine.tupd_gps_s, 0.0);
+
+        engine.x.fill(1.0);
+        engine.tupd_gps_s = 100.0;
+        reset_failed_meas_states(&mut engine, true, false);
+        assert!(
+            engine.x.iter().all(|v| *v == 0.0),
+            "dynamic startup failure resets the full state vector"
+        );
+        assert_eq!(engine.tupd_gps_s, 0.0);
+    }
+
+    #[test]
+    fn failed_correction_measurement_writes_prereset_filter_position() {
+        let mut engine = mrtk_ppprtk::engine::PppRtkEngine::new(1, false, 0);
+        engine.x[..3].copy_from_slice(&[10.0, 20.0, 30.0]);
+        let nx = engine.layout.nx();
+        engine.p[0] = 1.0;
+        engine.p[1] = 4.0;
+        engine.p[2] = 6.0;
+        engine.p[nx] = 4.0;
+        engine.p[1 + nx] = 2.0;
+        engine.p[1 + 2 * nx] = 5.0;
+        engine.p[2 * nx] = 6.0;
+        engine.p[2 + 2 * nx] = 3.0;
+        let mut sol = Sol::default();
+        sol.rr[..3].copy_from_slice(&[-1.0, -2.0, -3.0]);
+
+        write_failed_meas_solution(&mut sol, &engine);
+
+        assert_eq!(sol.rr[..3], [10.0, 20.0, 30.0]);
+        assert_eq!(sol.qr, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     }
 
     #[test]

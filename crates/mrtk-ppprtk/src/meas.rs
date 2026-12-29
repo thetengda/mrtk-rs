@@ -1030,8 +1030,12 @@ impl MeasAssembler {
                 hrclk: 0.0,
                 iod: [corr.iod[isat][0], corr.iod[isat][1], 0],
             };
+            // fidelity: upstream satposs evaluates the generic SSR correction
+            // validity and values at the signal transmission epoch. The CLAS
+            // SIS bookkeeping separately uses the observation epoch.
+            let tt_abs = tt.sec as f64 + tt.frac;
             let Some((_orb_los, clk_m)) =
-                mrtk_clas::satcorr::satcorr_compute(&inp, t, &rs6, &rr_geo)
+                mrtk_clas::satcorr::satcorr_compute(&inp, tt_abs, &rs6, &rr_geo)
             else {
                 continue;
             };
@@ -2425,6 +2429,40 @@ mod tests {
         let mut plan = SigPlan::default_layout();
         mrtk_io::sigplan::apply_claslib_ppprtk_obsdef(&mut plan);
         let rr = [-3957240.1233, 3310370.8778, 3737527.7041];
+
+        // upstream SSRAPC validity is evaluated at the signal transmission
+        // epoch inside satposs(), not at the observation epoch. At the 60 s
+        // boundary a correction that is valid for the observation epoch is
+        // already stale at the ~70 ms earlier transmission epoch, so the
+        // satellite must be excluded before residual formation.
+        let mut boundary_asm = MeasAssembler::default();
+        let mut corr_boundary = make_corr(230519.0, 230519.0, 0.10);
+        corr_boundary.time[25][0] += 0.95;
+        corr_boundary.time[25][1] += 0.95;
+        corr_boundary.time[25][4] = corr_boundary.time[25][0];
+        corr_boundary.time[25][5] = corr_boundary.time[25][0];
+        corr_boundary.stec[0].data[0].time_gps_s = corr_boundary.time[25][0];
+        let ep_boundary = obs_at(230460.0);
+        assert!(
+            boundary_asm
+                .assemble_epoch(
+                    &ep_boundary,
+                    &corr_boundary,
+                    &grid,
+                    &nav,
+                    &plan,
+                    rr,
+                    0.0,
+                    &super::TideCfg::default(),
+                    [0; 13],
+                    None,
+                    None,
+                    None,
+                    2,
+                )
+                .is_none(),
+            "SSR correction age must be evaluated at transmission time"
+        );
 
         let run_lane = |skip_adjust: bool| {
             let mut asm = MeasAssembler::default();

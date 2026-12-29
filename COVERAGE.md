@@ -44,12 +44,12 @@ row-level inventory/status ledger 已固定在 `docs/upstream-matrix/`。本节�
 
 - `rtkrcv_rt_clas_2ch` full-hour official matrix：PASS 记录（3594 rows/lane、merge `(Q,ns)` 3594/3594 exact、fix 约 98.69%）。
 - `rtkrcv_rt_clas` 2019 full-hour：PASS 记录（fix 约 98.83%，abs p68/p95 与 upstream 判据一致）。
-- `rtkrcv_rt_clas_sf1gap`、`rtkrcv_rt_clas_rtcm3`：PASS 记录；one-epoch correction-age/arrival boundary 已定罪为 upstream wall-clock/throughput quantization boundary（非 stable byte oracle），不再按 Rust systematic scheduler defect 追踪。
+- `rtkrcv_rt_clas_sf1gap`、`rtkrcv_rt_clas_rtcm3`：PASS 记录；one-epoch correction-age/arrival boundary 已定罪为 upstream wall-clock/throughput quantization boundary（非 stable byte oracle），不再按 Rust systematic scheduler defect 追踪。fresh sf1gap 另关闭 realtime ERP/SSR transmission-time/failed-measurement epilogue 三项 fidelity 缺陷：common epochs 3594/3594、quality mismatch 0、首个 recovery 160213–160218 全部 byte-equal；剩余逐行 byte diff 不是 stable oracle。
 - `rtkrcv_rt_clas_sat_usage_check`：PASS 记录。
 - `rtkrcv_handover` 六案例：oracle 已采，6 个 macro lane 全部 ignored。
 - `rtkrcv_lg290p_madoca`：canonical realtime PPP 584/584 data rows 曾与 upstream oracle byte-for-byte 一致；behavioral gate ignored。
 - `rtkrcv_rt`：realtime satellite-ANTEX wiring/readant ordering与SPP SNR-mask修复后 official gates PASS——R coverage 0.929、rows3637/common3046/missing0、rms3d 0.0322、ref_fix83.72%/test_fix82.53%（delta -1.18%）；upstream replay positional-Q mismatches 1/3637（11:12:05 correction age6 vs age0）；该类 wall-clock scheduler boundary 已登记为 upstream-intrinsic 非稳定 oracle。
-- `rtkrcv_clas_l6gap`：first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838；83s 主体已消解，残余不独立列大深水。
+- `rtkrcv_clas_l6gap`：merge/nomerge 双车道 fresh first_fix 5.0s、fix_rate 0.9838、max_herr 0.052、max_gap 2.0，全部与 upstream oracle 完全一致；quality sequence 零差异。83s 主体和 first-fix 启动差异均已消解，残余仅 realtime 非稳定 byte oracle 下的毫米/末位数值差。
 - `rtkrcv_rt_empty_epoch`：SPP seed SNR-mask修复后完整798行NMEA与upstream replay oracle byte-equal（133/133 GGA exact）；此前mean3d 1.764m源于Rust错误保留G28。
 - PPP `corr_meas`、postpos SPP seeds、conventional post-RTK `zdres`、CLAS/PPP-RTK measurement-selection的SNR-mask consumers已按upstream接线（PPP含upstream恒查L1 row的quirk）；IGS precise-products PPP flat-35dBHz rover-mask oracle 241/241 rows byte-equal；GPS-no-L2 IFLC高slot fallback oracle亦241/241 rows byte-equal（postpos）。RTK IFLC engine-integration、realtime IGS fallback端到端oracle与完整realtime VRS dispatch仍是明确缺口；realtime rover conversion已有unit-level fallback接线。
 - `rtkrcv_b2b`：IFLC `$SAT` pair-code修复后release lane official+sat_usage gates PASS——`C1 2I+6I` rt29700/post29700 diff +0.000，upstream replay `(Q,ns)` mismatches 0/3451；非byte-exact位置parity不声称。

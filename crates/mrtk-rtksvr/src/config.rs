@@ -451,12 +451,9 @@ impl crate::svr::RtkSvr {
                     None => eprintln!("blq grid file error: {}", config.sys.filopt.blq),
                 }
             }
-            if !config.sys.filopt.eop.is_empty() {
-                match mrtk_io::erp::readerp(std::path::Path::new(&config.sys.filopt.eop)) {
-                    Ok(erp) => w.erp = Some(erp),
-                    Err(_) => eprintln!("erp file open error {}", config.sys.filopt.eop),
-                }
-            }
+            /* fidelity: upstream rtkrcv never calls readerp. file-eopfile is
+            loaded only by postpos; realtime tides therefore use the empty
+            nav.erp object (which still enables the pole-tide branch). */
             /* ISB correction table: upstream readisb + setisb keyed on the rover
             receiver type. Base-station ISB is not part of the single-rover CLAS
             lane. */
@@ -482,5 +479,38 @@ impl crate::svr::RtkSvr {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn realtime_start_does_not_load_eop_table() {
+        let erp_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mrtk-models/tests/data/test_synthetic.erp");
+        assert!(
+            mrtk_io::erp::readerp(&erp_path).is_ok(),
+            "test requires a valid ERP input"
+        );
+        let mut config = RtkRcvConfig {
+            sys: SysOpts::default(),
+            rcv: RcvOptions::default(),
+            warnings: Vec::new(),
+        };
+        config.rcv.strtype = [0; 8];
+        config.sys.filopt.eop = erp_path.to_string_lossy().into_owned();
+
+        let mut svr = crate::svr::RtkSvr::default();
+        svr.start_with_config(&config).unwrap();
+        let loaded = svr.with_worker(|w| w.erp.is_some());
+        svr.stop();
+
+        assert_eq!(
+            loaded,
+            Some(false),
+            "upstream rtkrcv never calls readerp; realtime tides use the empty nav.erp table"
+        );
     }
 }

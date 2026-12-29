@@ -7,7 +7,7 @@
 - 当前兼容性锚：MRTKLIB `develop @ b9bf8206`，即 upstream **448 个 ctest / 114 个 utest** 的矩阵。
 - `main @ 62f07aa` 的 391/79 矩阵不是本项目锚；它只解释 2026-12-24 之前部分审计数字的来源。
 - upstream `develop` 已继续前进到 `3178e55d`（679/122）。这些新增量属于后续 roll-forward，不回溯改写 b9bf 锚，也不能假装已经覆盖。
-- `cargo test --workspace` 绿不等于 upstream matrix 绿。2026-12-28 本机复核默认结果是 **931 pass / 0 fail / 51 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。row-level upstream matrix 见 `docs/upstream-matrix/`。
+- `cargo test --workspace` 绿不等于 upstream matrix 绿。2026-12-29 本机复核默认结果是 **936 pass / 0 fail / 51 ignored**；被 ignored 的正是多数 full-hour realtime/behavioral-gate 车道。row-level upstream matrix 见 `docs/upstream-matrix/`。
 - 任何 PASS 声明都必须带 upstream commit、输入、命令、host、deterministic/wall-clock 属性和 oracle 位置；否则只能叫 local regression。
 - 进程环境变量不得静默改变求解/改正行为。2026-12-28 全量登记见 `docs/env-gates.md`：97 个唯一变量，其中 23 个是 behavior/config-gap；清理前任何 parity 证据必须先确认这些变量未设置。
 
@@ -31,9 +31,10 @@
 - **empty_epoch lane RAIM/valsol numeric**：真因是SPP seed完全未消费upstream SNR mask；G28 L2 C/N0 29低于高仰角30门限。修复config parse/SPP slot-aware snrmask后完整798行NMEA与upstream oracle byte-equal，不再是深水项。
 
 - **realtime MADOCA GLONASS 零使用**：根因为 SBF GLORawCA(4026) raw-string 星历解码缺失；已移植，rt lane R coverage 0.929、十个 sat_usage keys 全 PASS。
-- **l6gap 83s 收敛主体**：同因 GLONASS 星历缺失；修复后 first_fix 14.0s、fix_rate 0.9837 vs upstream 0.9838、行为判据 PASS。残余 14s vs 5s 是 correction-availability/lock-startup 量级，不再单列大深水。
+- **l6gap 83s 收敛主体**：同因 GLONASS 星历缺失；后续 realtime ERP 与 failed-measurement epilogue fidelity 修复已把 first_fix 从 14.0s 收敛到 5.0s。fresh merge/nomerge 双车道均为 first_fix 5.0s、fix_rate 0.9838、max_herr 0.052、max_gap 2.0，与 upstream oracle 完全一致；质量序列零差异，残余仅为 realtime 非稳定 byte oracle 下的毫米/末位数值差。
 - **rt lane realtime PPP-AR 主缺口**：根因为rtksvr未把ANTEX satellite PCV装入PPP引擎；修复并校正readant/start ordering后official gates PASS（rms3d 0.0324、fix82.50% vs ref83.72%、delta-1.21%）、first Q1与upstream replay同为11:11:19、positional-Q mismatches 0/3637。残余仅按其他车道的wall-clock/scheduler边界跟踪，不再单列rt fix-rate深水。
 - **realtime correction-input scheduling boundary**：systematic one-epoch offset 已被相反方向 age mismatch、源码逐段对照与 fresh sf1gap 证据否定；upstream 官方测试方法明确 wall-clock replay 受 host load 影响、只能 gate behavior 而非逐历元一致。结论降级为 upstream-intrinsic wall-clock/throughput quantization boundary，不再作为 Rust 缺陷深水项；实时车道继续使用 official behavioral gates，引擎 parity 依赖 deterministic post/aligned replay。
+- **realtime PPP-RTK 厘米/启动残留**：三项 upstream fidelity 缺陷已定罪修复——rtkrcv 从不加载 `file-eopfile`（原 Rust 错把 ERP 加进潮汐位移，造成 sf1gap 约 23 mm east / 13 mm up 常值偏差）、generic SSR orbit/clock validity/value 必须按 signal transmission epoch 评估、corrections-ready 但 residual formation 失败时必须先写 pre-reset filter solution 再按 upstream reset states。fresh sf1gap full-hour common epochs 3594/3594、quality mismatch 0，关键 160213–160218 recovery 六历元全部 byte-equal；合并 l6gap 双车道行为指标与 upstream 完全一致。剩余 realtime byte differences 仍按 wall-clock/non-stable-oracle 边界登记，不再列为已定罪厘米级 Rust 缺陷。
 - **RTK measurement variance lane**：upstream `varerr`的per-constellation EFACT、err[5]/err[6] C/N0项、IFLC 3² amplification与ddres rover/base C/N0+LLI_HALFC +0.01接线已闭合；upstream direct-include probe exact values通过。ddres upstream six-group ordering/`ssat.sys` pairing mechanism已闭合。`ddres` phase outlier `rejc`计数、fresh-bias exact-P gate与ARMODE_INST每历元reset/bypass slip-lock语义、GF single-difference phase-jump detector、observation-code-change/Doppler detector，以及relpos epoch-end unconditional `ssat` epilogue（all-input `pt/ph` memory、paired-rover `snr`、all-satellite low-slip-bit `slipc`，含unpaired/unsupported-lane observations与post-udbias `SOLQ_NONE`路径）已按upstream闭合，udbias reset/slip输入不再缺失。relpos SPP-seeded `ssat.azel`/zdres ordering、dynamics velocity seed与epoch-start `ssat.sys`初始化已闭合；残余是SPP失败后的dynamics continuation、`SppObs`三slot及以上pseudorange geometry fallback、GLO/GAL/BDS/IRN broad-engine support与IFLC布局。
 - **post-twin MADOCA SSR PPP-AR deterministic oracle**：当前`PppOptions` surface完整映射与SSR PCV/antenna wiring后，full-hour post lane 3646/3646 rows、Q序列逐历元一致（Q1 2550/Q6 1096）、skip-600 3D RMS 0.001632 m；仍非byte-equal，毫米级递推残余在案。
 

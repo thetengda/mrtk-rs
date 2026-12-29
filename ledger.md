@@ -10513,3 +10513,69 @@ Verification before registration: targeted
 oracle diff quoted above; local development-host output already matched the
 oracle at those tokens, so the local green run is a regression check rather
 than a reproduction of the CI-only rounding branch.
+
+## 2026-12-29 realtime PPP-RTK centimetre/startup residual closure
+
+Detailed execution evidence is
+`crates/mrtk-rtksvr/tests/data/clas239_full/realtime_residual_execution_2026-12-29.txt`.
+
+Three upstream-fidelity defects were convicted and fixed with failing-first
+regressions:
+
+1. Realtime `rtkrcv` must not load `file-eopfile`. Upstream `readerp` is called
+   by post-processing (`src/pos/mrtk_postpos.c:1915`) and has no realtime
+   caller. Rust realtime incorrectly loaded the ERP file, so nonzero ERP values
+   entered the tide displacement. Control comparison over the first 53 common
+   fixed sf1gap epochs after refix showed mean E/N/U `-23.258/-1.167/-13.358`
+   mm before the fix and 53/53 byte-equal lines after it. The empty realtime
+   ERP object still enables the upstream pole-tide branch; the defect was
+   populating it, not passing the object.
+2. Generic SSR orbit/clock correction validity and values must be evaluated at
+   the signal transmission epoch used by upstream `satposs()`
+   (`src/data/mrtk_eph.c:1132-1143`), not at the observation epoch. The new
+   60 s boundary regression in `mrtk-ppprtk/src/meas.rs` failed before the
+   production change and passes after it. The exact per-lane contribution of
+   this correction was not isolated from the ERP/epilogue changes in realtime
+   reruns.
+3. When correction retrieval succeeds but residual formation produces no
+   measurements, upstream `mrtk_ppp_rtk.c:3277-3294` still writes the
+   pre-reset filter position/covariance into `rtk->sol`, exposes status
+   `SOLQ_SINGLE`, and only then applies the reset in lines 3343-3355 unless the
+   correction-gap bridge is active. Rust previously skipped that pre-reset
+   solution write. The new unit regressions cover both the write and reset
+   semantics.
+
+Fresh sf1gap release-lane execution after the fixes completed rc0 with 3594
+GGA rows. Compared with the captured upstream x10 realization, epoch sets and
+common epochs were 3594/3594 exact, quality mismatches were zero, and
+3566/3594 lines were byte-equal in that realization. Most importantly, the
+previously behavioral first-recovery mismatches at NMEA 160213-160218 became
+6/6 byte-equal, and the first fixed segment 160028-160120 was 53/53 byte-equal.
+The remaining byte differences are not a stable oracle: the largest fresh
+transient began with an upstream correction age of 5 s versus Rust 0 s at
+164617, a wall-clock arrival boundary, while later stable differences were
+final displayed digits. No quality mismatch or persistent centimetre horizontal
+offset remained.
+
+Fresh l6gap release lanes both completed rc0 in about 135 s. Nomerge metrics
+were epochs 1166, first_fix 5.0 s, fix_rate 0.9838, max_herr 0.052, misfix 0,
+and max_gap 2.0; merge metrics were identical. Both exactly match the upstream
+oracle values. In each realization the epoch sets were exact, quality
+mismatches were zero, 882/1166 lines were byte-equal, and maximum displayed
+position differences were 3.311 mm east, 1.111 mm north, and 3.000 mm height.
+This closes the formerly reported 14 s versus 5 s first-fix behavioral gap at
+the official behavioral-gate surface. These remain wall-clock behavioral
+oracles, not stable byte-equality oracles.
+
+Matrix/documentation impact: rows 302-303 keep `partial` with refreshed sf1gap
+evidence; rows 442-445 move their Rust reproduction status from `unaudited` to
+`partial` with the two ignored release behavioral-gate tests linked. Overall
+row-status counts are now 368 `unaudited`, 39 `partial`, 41 `not_applicable`,
+and 0 `pass`; the strict `pass` definition is unchanged.
+
+Verification for this slice: fresh `cargo test --workspace` rc0 with 936
+passed / 0 failed / 51 ignored across 233 suites; `cargo clippy --workspace
+--all-targets -- -D warnings` rc0; `cargo check -p mrtk-rtksvr` rc0; `cargo fmt
+--all -- --check` rc0; `git diff --check` rc0; CSV parse check found 449/449
+rows with seven columns. The sf1gap child lane and both l6gap ignored release
+lanes above were run fresh after the production fixes.

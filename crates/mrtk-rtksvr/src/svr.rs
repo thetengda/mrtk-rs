@@ -184,7 +184,8 @@ pub struct RtkSvr {
     pub oloads: Vec<mrtk_clas::oload::ClasOload>,
     /// upstream nav.sfts L2C quarter-cycle shift table
     pub l2c: Option<mrtk_clas::isb::L2cShiftTable>,
-    /// upstream nav.erp table loaded from file-eopfile when configured
+    /// upstream realtime nav.erp object. rtkrcv never populates it from
+    /// file-eopfile; postpos owns that loader.
     pub erp: Option<mrtk_io::erp::Erp>,
     /// upstream nav.eph/geph/seph heap tables — sizes pinned by init
     pub nav_eph: Vec<Eph>,
