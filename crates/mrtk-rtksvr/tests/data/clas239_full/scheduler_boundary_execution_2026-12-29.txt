@@ -1,0 +1,98 @@
+realtime correction-input scheduling boundary review
+captured: 2026-12-29
+tree: mrtk-rs master a05f767 plus no executable production-code change in this investigation
+
+purpose:
+Re-review the rt_clas/rtcm3/sf1gap one-epoch correction-arrival evidence and
+separate a systematic Rust scheduling offset from upstream wall-clock replay
+racing.
+
+implementation comparison:
+- Rust rtksvr read/decode/position turn mirrors upstream rtksvrthread: read all
+  three input streams, mirror log/peek bytes, decode all queued bytes, then
+  position every newly decoded rover epoch.
+- Rust tagged-file replay mirrors upstream readfile/strsync semantics: master
+  elapsed wall clock times speed plus start, slave tick master plus offset,
+  release up to the first not-yet-due tag boundary, and timeset from the
+  replayed time.
+- Rust timeget/timeset is wall-clock plus a mutable offset, as upstream; it is
+  not a deterministic virtual clock.
+- The upstream L6 rate-limit memmove appears to preserve a tail but is dead
+  code because decoderaw unconditionally clears nb[index] before returning.
+  Rust deliberately reproduces that lossy upstream behavior. The simple theory
+  that upstream preserves the tail while Rust drops it is false.
+- The rover clock used by that L6 rate limit is format-aware in both
+  implementations: RTCM2/RTCM3 rover input reads rtcm[0].time rather than the
+  static raw[0].time. This is the upstream #365 semantics, so the sf1gap/rtcm3
+  residual is not the already-fixed stale-start-time defect.
+- Persistent regressions already lock those two key semantics:
+  rover_time_selects_rtcm_clock_only_for_rtcm_rover and
+  golden_rtksvr_clas_rate_limit_drops_unconsumed_tail.
+
+upstream methodological evidence:
+- upstream b9bf docs/dev/test-gates.md lines 40-46 state that a real-time
+  replay paces against the wall clock, its output depends on host load by a few
+  centimetres and Fix/Float at some epochs, and replay gates must cover
+  behavior rather than epoch-by-epoch agreement.
+- upstream docs/reference/rtkrcv-clas-realtime.md lines 302-306 likewise says
+  the wall-clock paced replays can drop epochs on an oversubscribed host.
+This is upstream's own definition of the valid oracle shape for these lanes:
+behavioral gates, not stable byte/epoch equality.
+
+prior direct evidence re-read:
+- rtcm3: correction-age mismatches are in opposite directions at 162122
+  (upstream 5.0 versus Rust 0.0) and 164717 (upstream 0.0 versus Rust 5.0).
+  Outside +/-90 s of those boundaries the both-fixed mean horizontal residual
+  is 0.006949 mm. This falsifies a persistent one-direction Rust offset.
+- rt_clas: the sole correction-age mismatch at 161742 has the same one-epoch
+  phase fingerprint followed by a short filter transient.
+- sf1gap historical run: the +2400 catch-up window 164130-164159 had a 30 s
+  correction-arrival phase difference, followed by a short transient.
+
+fresh sf1gap execution after the l1cl5 first-frequency code-bias fix:
+command: cargo test --release -p mrtk-rtksvr --test golden_rtksvr_clas_sf1gap_utest -- --ignored clas239_sf1gap_official_matrix --nocapture
+- idle run 1 PASS in 134.98 s; output sha256
+  f221cbd8d3104d0e2aca982a092100e9973f6ca6585f7ef34605bd4032cac818
+- idle run 2 PASS in 134.99 s; output byte-identical, same sha256
+- run with eight CPU busy-loop processes also PASS in 135.13 s; output still
+  byte-identical on this host. This does not prove general determinism; it only
+  means this host/load probe did not perturb the quantized batches.
+- every run passed the official-shaped gates: 3594 rows, 3594 quality-keyed
+  epochs, 3 evaluated gap events, 0 failed, max single/missing 0.
+
+fresh sf1gap upstream-capture comparison for the same output:
+The upstream side is the committed captured live x10 output artifact. It is one
+wall-clock realization, not a canonical deterministic upstream oracle.
+- GGA common keyed epochs 3594/3594; full-line byte equality 2371/3594
+- quality exact 3592/3594; only 160027 upstream 1/Rust 5 and 160032 upstream
+  5/Rust 4 differ
+- nsat exact 3593/3594; only 160027 upstream 13/Rust 11 differs
+- correction age exact 3594/3594
+- RMC speed exact 3594/3594
+- after 164205 the 1076 both-fixed epochs have a nearly constant residual
+  (east mean -23.295 mm sd 0.073 mm, north mean -1.163 mm sd 0.085 mm, up mean
+  -13.492 mm sd 0.500 mm). This constant-offset fingerprint is consistent with
+  an integer/filter state inherited from the compressed +2400 startup burst,
+  not with a continuing measurement-model error. That inheritance mechanism is
+  an inference, not separately proven.
+
+conclusion:
+The persistent systematic one-epoch-offset hypothesis is falsified. Source
+comparison found no independent Rust scheduling inversion: the thread shape,
+tag release/synchronization, wall-clock timebase, cycle sleep, buffer sizing,
+and upstream's lossy L6 rate limit all match. The remaining cross-implementation
+realtime differences fall in the correction-input batching/throughput
+quantization class of a wall-clock replay; the exact byte-level batch sequence
+is host-dependent evidence, not a portable oracle. Because upstream itself
+defines these outputs as host/load dependent, exact realtime scheduler output
+parity is not a stable upstream oracle and must not be used as a byte-parity gate.
+
+scope/boundary:
+- This does not claim byte-identical realtime output, deterministic behavior
+  under every host load, or correction-bank membership parity.
+- It also does not close unrelated rtkrcv breadth: console/TCP, output
+  management, GSA/GSV, SOLF_STAT, RTK-mode state records, tag-sync row audit,
+  or other integration matrix rows.
+- Deterministic postprocessing and aligned-replay lanes remain the correct
+  oracles for engine parity; realtime lanes should keep upstream-shaped
+  behavioral gates.

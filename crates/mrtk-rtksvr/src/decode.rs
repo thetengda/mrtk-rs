@@ -1095,9 +1095,10 @@ impl RtkSvr {
                     let obs_unix = obst.sec as f64 + obst.frac;
                     let l6time = self.clas.as_ref().unwrap()[ch_index].l6.time;
                     /* fidelity: stop consuming L6 when it runs more than
-                    60 s ahead of rover time, preserving the unprocessed
-                    tail for a later server cycle. Upstream performs this
-                    gate before the once-only week-reference initialization. */
+                    60 s ahead of rover time. Upstream performs this gate
+                    before the once-only week-reference initialization; its
+                    apparent tail preservation is dead code because nb[index]
+                    is unconditionally cleared at decoderaw exit. */
                     if l6time > 0.0 && obst.sec > 0 && l6time - obs_unix > 60.0 {
                         first_unconsumed = Some(i);
                         break;
