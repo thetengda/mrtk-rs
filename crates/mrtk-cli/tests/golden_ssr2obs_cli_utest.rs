@@ -289,7 +289,6 @@ fn nmea_deg(value: &str) -> f64 {
 
 #[derive(Clone)]
 struct NmeaGgaEpoch {
-    time: String,
     lat_deg: f64,
     lon_deg: f64,
     ellipsoidal_h: f64,
@@ -303,7 +302,6 @@ fn parse_gga_epochs(text: &str) -> Vec<NmeaGgaEpoch> {
             let f: Vec<&str> = line.split(',').collect();
             let geoid = f.get(11).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
             NmeaGgaEpoch {
-                time: f[1].to_string(),
                 lat_deg: nmea_deg(f[2]),
                 lon_deg: nmea_deg(f[4]),
                 ellipsoidal_h: f[9].parse::<f64>().unwrap() + geoid,
@@ -311,27 +309,6 @@ fn parse_gga_epochs(text: &str) -> Vec<NmeaGgaEpoch> {
             }
         })
         .collect()
-}
-
-fn enu_error_m(reference: &NmeaGgaEpoch, actual: &NmeaGgaEpoch) -> [f64; 3] {
-    let ref_llh = [
-        reference.lat_deg.to_radians(),
-        reference.lon_deg.to_radians(),
-        reference.ellipsoidal_h,
-    ];
-    let actual_llh = [
-        actual.lat_deg.to_radians(),
-        actual.lon_deg.to_radians(),
-        actual.ellipsoidal_h,
-    ];
-    let ref_xyz = mrtk_core::coord::pos2ecef(&ref_llh);
-    let actual_xyz = mrtk_core::coord::pos2ecef(&actual_llh);
-    let delta = [
-        actual_xyz[0] - ref_xyz[0],
-        actual_xyz[1] - ref_xyz[1],
-        actual_xyz[2] - ref_xyz[2],
-    ];
-    mrtk_core::coord::ecef2enu(&ref_llh, &delta)
 }
 
 fn percentile_linear(values: &[f64], percentile: f64) -> f64 {
@@ -348,7 +325,7 @@ fn percentile_linear(values: &[f64], percentile: f64) -> f64 {
 }
 
 #[test]
-fn ssr2obs_2025_l1cl5_downstream_reduced_official_regression() {
+fn ssr2obs_2025_l1cl5_downstream_reduced_upstream_strict_regression() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/ssr2obs2025");
     let support = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/data/ssr2obs")
@@ -402,11 +379,9 @@ fn ssr2obs_2025_l1cl5_downstream_reduced_official_regression() {
         String::from_utf8_lossy(&r.stderr)
     );
 
-    // The full-hour manual lane consumes the original BINEX rover stream. This
-    // persistent reduced lane uses the committed upstream-generated first-minute
-    // RINEX reduction of that stream so debug-build input scanning stays suitable
-    // for the default workspace suite; the container reduction is a documented
-    // test boundary, not a claim of full-hour BINEX downstream persistence.
+    // Match the upstream claslib_vrs_rtk_l1cl5 input shape exactly: the
+    // original BINEX rover stream followed by the generated VRS reference
+    // observations, with no separate navigation-file argument.
     let vrs_template = std::fs::read_to_string(root.join("vrs_l1cl5.toml.template")).unwrap();
     let vrs_conf = dir.join("vrs.toml");
     std::fs::write(
@@ -417,7 +392,7 @@ fn ssr2obs_2025_l1cl5_downstream_reduced_official_regression() {
     )
     .unwrap();
     let out = dir.join("self.nmea");
-    let rover = root.join("0627022Q_first61.obs");
+    let rover = aux.join("0627022Q.bnx");
     let r = Command::new(env!("CARGO_BIN_EXE_mrtk"))
         .current_dir(&dir)
         .arg("post")
@@ -434,7 +409,6 @@ fn ssr2obs_2025_l1cl5_downstream_reduced_official_regression() {
         .arg("-o")
         .arg(&out)
         .arg(&rover)
-        .arg(dir.join("input.nav"))
         .arg(&reference_obs)
         .output()
         .unwrap();
@@ -444,45 +418,17 @@ fn ssr2obs_2025_l1cl5_downstream_reduced_official_regression() {
         String::from_utf8_lossy(&r.stderr)
     );
 
-    let reference = std::fs::read_to_string(root.join("ref_l1cl5_vrs_first61.nmea")).unwrap();
+    let reference =
+        std::fs::read_to_string(root.join("vrs_l1cl5_upstream_b9bf_reduced.nmea")).unwrap();
     let actual = std::fs::read_to_string(&out).unwrap();
-    let reference = parse_gga_epochs(&reference);
+    assert_strict_byte_equal_oracle(&actual, &reference);
     let actual = parse_gga_epochs(&actual);
-    assert_eq!(
-        reference.len(),
-        61,
-        "reduced upstream reference epoch count"
-    );
-    assert_eq!(actual.len(), 61, "reduced downstream epoch count");
-    for (reference, actual) in reference.iter().zip(actual.iter()) {
-        assert_eq!(reference.time, actual.time, "NMEA epoch alignment");
-    }
-    let reference_q: String = reference.iter().map(|ep| ep.quality.to_string()).collect();
+    assert_eq!(actual.len(), 47, "upstream reduced downstream epoch count");
     let actual_q: String = actual.iter().map(|ep| ep.quality.to_string()).collect();
-    assert_eq!(actual_q, reference_q, "reduced downstream quality sequence");
-
-    let errors: Vec<[f64; 3]> = reference
-        .iter()
-        .zip(actual.iter())
-        .map(|(reference, actual)| enu_error_m(reference, actual))
-        .collect();
-    let rms3d = (errors
-        .iter()
-        .map(|e| e[0] * e[0] + e[1] * e[1] + e[2] * e[2])
-        .sum::<f64>()
-        / errors.len() as f64)
-        .sqrt();
-    let max3d = errors
-        .iter()
-        .map(|e| (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt())
-        .fold(0.0f64, f64::max);
-    assert!(
-        rms3d < 0.10,
-        "official-shaped reduced compare RMS {rms3d} m exceeds 0.10 m"
-    );
-    assert!(
-        max3d < 0.15,
-        "reduced compare maximum {max3d} m exceeds startup bound"
+    assert_eq!(
+        actual_q,
+        format!("55555{}", "4".repeat(42)),
+        "upstream reduced downstream quality sequence"
     );
 
     let stat = std::fs::read_to_string(dir.join("self.nmea.stat")).unwrap();
@@ -496,7 +442,7 @@ fn ssr2obs_2025_l1cl5_downstream_reduced_official_regression() {
             }
         }
     }
-    assert!(freq[1] >= 100, "QZSS L1 valid-record count {}", freq[1]);
+    assert!(freq[1] >= 80, "QZSS L1 valid-record count {}", freq[1]);
     assert_eq!(
         freq[2], 0,
         "QZSS must not use frequency 2 in the L1C+L5 lane"
@@ -538,7 +484,7 @@ fn ssr2obs_2025_l1cl5_downstream_reduced_official_regression() {
             (enu[0] * enu[0] + enu[1] * enu[1]).sqrt()
         })
         .collect();
-    assert_eq!(horizontal.len(), 56, "reduced fixed-epoch count");
+    assert_eq!(horizontal.len(), 42, "upstream reduced fixed-epoch count");
     let p68 = percentile_linear(&horizontal, 68.0);
     let p95 = percentile_linear(&horizontal, 95.0);
     assert!(

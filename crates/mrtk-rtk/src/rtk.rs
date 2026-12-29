@@ -401,7 +401,11 @@ pub struct Rtk {
     pub xa: Vec<f64>,
     pub pa: Vec<f64>,
     pub rb: [f64; 3],
+    /// latest epoch interval in seconds. fidelity: rtk_t.tt; unlike upstream
+    /// the value is computed in process_epoch because postpos owns the SPP seed.
     pub tt: f64,
+    /// previous receiver-clock-corrected SPP solution time used to compute tt.
+    prev_sol_time: mrtk_core::time::Gtime,
     pub ssat: Vec<Ssat>,
     pub ratio: f64,
     /// latest phase-code common offset in meters. fidelity: rtk_t.com_bias
@@ -449,6 +453,7 @@ impl Rtk {
             pa: vec![0.0; NX * NX],
             rb,
             tt: 0.0,
+            prev_sol_time: mrtk_core::time::Gtime::default(),
             ssat: vec![Ssat::default(); MAXSAT],
             ratio: 0.0,
             com_bias: 0.0,
@@ -2731,6 +2736,16 @@ pub fn process_epoch(
     if rover.is_empty() || base.is_empty() {
         return None;
     }
+    // fidelity: upstream rtkpos saves the previous receiver-clock-corrected
+    // sol.time before pntpos and updates rtk.tt before dispatching to relative
+    // positioning, even when that epoch later has no common satellites.
+    let tt = if rtk.prev_sol_time.sec == 0 {
+        0.0
+    } else {
+        seed.time.timediff(&rtk.prev_sol_time)
+    };
+    rtk.tt = tt;
+    rtk.prev_sol_time = seed.time;
     // fidelity: rtkpos suppresses the single-solution fallback before relpos
     // in the default post-processing lane; a successful relpos overwrites this.
     rtk.sol_stat = 0;
@@ -2860,8 +2875,12 @@ pub fn process_epoch(
         } else if si > sj {
             j += 1;
         } else {
-            // elevation at base station (in base azel block)
-            if azel[1 + (nu + j) * 2] >= rtk.opt.elmin {
+            // fidelity: upstream VRS selsat rejects a reference pairing when
+            // the rover epoch is more than 1 s before the reference epoch.
+            // Conventional RTK selsat has no such guard.
+            let vrs_rover_before_reference =
+                rtk.opt.mode == 12 && rover[i].time.timediff(&base[j].time) < -1.0;
+            if azel[1 + (nu + j) * 2] >= rtk.opt.elmin && !vrs_rover_before_reference {
                 sat.push(si);
                 iu.push(i);
                 ir.push(j);
@@ -2900,18 +2919,10 @@ pub fn process_epoch(
     if std::env::var("RTK_DEBUG").is_ok() {
         eprintln!("epoch dbg: nu={} nr={} ns={}", nu, nr, ns);
     }
-    if ns == 0 {
+    if ns == 0 && rtk.opt.mode != 12 {
         return None;
     }
     // time update
-    let tt = if rtk.tt == 0.0 {
-        0.0
-    } else {
-        time.timediff(&mrtk_core::time::Gtime {
-            sec: rtk.tt as i64,
-            frac: time.frac,
-        })
-    };
     // fidelity: upstream udpos — two regimes (mrtk_rtkpos.c:559/578):
     // dynamics=OFF re-seeds the position from the per-epoch single solution every
     // epoch; dynamics=ON initializes only when zero and propagates the state —
@@ -2992,6 +3003,13 @@ pub fn process_epoch(
         }
     } else {
         udbias(rtk, tt, rover, base, &sat, &iu, &ir, ns);
+    }
+    // fidelity: upstream relposvrs performs udstate before rejecting an epoch
+    // with no common satellites, so correction-startup gaps still propagate
+    // position, bias, and ionosphere states. Conventional relpos returns before
+    // udstate and therefore never reaches this point with ns == 0.
+    if ns == 0 {
+        return None;
     }
     // measurement update on local copies, iterating zdres+ddres+filter (fidelity: relpos)
     let mut xp = rtk.x.clone();
@@ -3388,7 +3406,6 @@ pub fn process_epoch(
             fixed = false;
         }
     }
-    rtk.tt = time.sec as f64 + time.frac;
     // fidelity: upstream continuous-fix counter — increment only after the
     // fixed-solution validation passes, and reset on every non-fixed epoch that
     // reaches the relpos solution epilogue. nfix is the input to fix-and-hold.
@@ -3487,7 +3504,12 @@ pub fn process_epoch(
     }
     rtk.sol_stat = sol_stat;
     relpos_ssat_epilogue(rtk, input_rover, input_base, rover, &sat, &iu);
-    rtk.sol_age = rover[0].time.timediff(&base[0].time);
+    // fidelity: upstream rtkpos computes the rover/base differential age only
+    // on the conventional-RTK path. PMODE_VRS_RTK returns through relposvrs
+    // before that assignment, so the SPP-initialized zero age survives.
+    if rtk.opt.mode != 12 {
+        rtk.sol_age = rover[0].time.timediff(&base[0].time);
+    }
     Some((rr, fixed))
 }
 

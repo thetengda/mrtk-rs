@@ -525,10 +525,19 @@ fn read_bnx_input(
     rcv: u8,
     opt: &str,
     nav: &mut mrtk_nav::eph::Nav,
+    plan: &mrtk_io::sigplan::SigPlan,
 ) -> Option<Vec<mrtk_io::rinex_obs::Obs>> {
     let bytes = mrtk_io::read_file_maybe_gz(path).ok()?;
     let mut raw = mrtk_rcv::sbf::Raw::default();
     raw.opt = opt.to_string();
+    // fidelity: readbnxfp copies nav->sigplan into raw->nav.sigplan before
+    // decoding, so BINEX cells are placed in the solver's obsdef slots. In
+    // CLAS/VRS this moves QZSS L2 to slot1/L5 to slot2 and leaves Galileo
+    // slot1 empty with E5a at slot2.
+    raw.sigplan.freq_num = plan.freq_num;
+    raw.sigplan.set = plan.set;
+    raw.sigplan.qzs_l1_claslib = plan.qzs_l1_claslib;
+    raw.sigplan_qzs_l1_claslib = plan.qzs_l1_claslib;
     let mut out = Vec::new();
     let mut slips = vec![[0u8; mrtk_io::rinex_obs::NOBSSLOT]; 256];
     for &byte in bytes.iter() {
@@ -887,7 +896,7 @@ fn read_inputs_span(
             if pstr.ends_with(".bnx") {
                 let prev_len = obs.len();
                 let opt = &rnxopt[usize::from(rcv > 1)];
-                if let Some(mut rows) = read_bnx_input(&p, rcv, opt, &mut nav) {
+                if let Some(mut rows) = read_bnx_input(&p, rcv, opt, &mut nav, plan) {
                     for row in rows.iter_mut() {
                         row.rcv = rcv;
                     }
@@ -1621,6 +1630,17 @@ fn procpos_rtk(
         if !inwin(&o.time) {
             continue;
         }
+        // fidelity: upstream procpos applies the processing navsys mask to the
+        // collected inputobs epoch. Rust applies the same predicate before
+        // time-keyed grouping; this is equivalent because grouping uses only
+        // observation time and receiver index. The mandatory SPP seed must not
+        // see out-of-mask systems.
+        let Some((sys, _)) = satno2sysprn(o.sat) else {
+            continue;
+        };
+        if !input_navsys_allows(sys, o.sat, navsys) {
+            continue;
+        }
         let key = (o.time.sec, (o.time.frac * 1e6) as i64);
         match o.rcv {
             1 => re.entry(key).or_default().push(o),
@@ -1628,7 +1648,6 @@ fn procpos_rtk(
             _ => {}
         }
     }
-    let _ = navsys;
     // fidelity: engine parameters flow from the processing options (sysopts chain)
     let ropt = RtkOptions {
         maxinno: pop.maxinno,
@@ -1809,11 +1828,11 @@ fn procpos_rtk(
             rtk.sol_age = age;
         }
         if let Some((rr, fixed)) = epoch {
-            // fidelity: relpos writes only the three position components when
-            // dynamics is off, so the SPP-seeded TDCP velocity survives in
-            // sol_t::rr. Dynamics mode instead reads the filter velocity states.
+            // fidelity: conventional relpos copies filter velocity into sol_t
+            // when dynamics is on; mrtk_vrs.c copies only the three position
+            // components, so the SPP-seeded TDCP velocity survives there too.
             let mut sol_rr = [rr[0], rr[1], rr[2], spp.vel[0], spp.vel[1], spp.vel[2]];
-            if rtk.opt.dynamics {
+            if rtk.opt.dynamics && rtk.opt.mode != 12 {
                 let state = if fixed { &rtk.xa } else { &rtk.x };
                 sol_rr[3] = state[3];
                 sol_rr[4] = state[4];

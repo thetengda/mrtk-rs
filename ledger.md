@@ -10373,3 +10373,117 @@ rc0 with 933 passed / 0 failed / 51 ignored across 233 suites;
 `cargo clippy --workspace --all-targets -- -D warnings` rc0;
 `cargo check -p mrtk-rtksvr` rc0 after the comment cleanup;
 `cargo fmt --all -- --check` and `git diff --check` rc0.
+
+## 2026-12-29 deterministic VRS L1C+L5 centimetre residual closure
+
+The deterministic VRS L1C+L5 downstream centimetre residual was a convicted
+Rust input-decoding fidelity defect, not an upstream-intrinsic numerical
+boundary. Upstream `readbnxfp` copies the solver/nav `sigplan` into
+`raw->nav.sigplan` before decoding BINEX (`src/data/rcv/mrtk_rcv_binex.c`); in
+the CLAS/VRS lane that obsdef layout is the abstract slot plan documented in
+`src/data/mrtk_nav.c` (QZSS L1/L2/L5/L6; Galileo E1/empty/E5a/E6/E5b/E5ab).
+Rust previously decoded the original BINEX rover without that plan, so QZSS
+L2/L5 and Galileo slot placement were wrong even though later solver code was
+largely aligned.
+
+Pre-fix direct full-hour-shaped evidence on the correctly paired upstream and
+Rust outputs was 3D RMS 8.329809 cm / max 24.774212 cm over the 47 common
+first-minute epochs, with Rust also emitting 61 epochs against upstream's 47.
+The extra epochs were separately source-evidenced upstream VRS semantics:
+`relposvrs` runs `udstate` before the no-common-satellite return, and VRS
+`selsat` rejects pairings whose rover time is more than 1 s before the
+reference epoch. Rust now reproduces both. Additional source-evidenced
+upstream semantics fixed in the same slice are:
+
+- `rtkpos` updates `rtk->tt` from the previous receiver-clock-corrected
+  `rtk->sol.time` before dispatching to relative positioning, even if the
+  epoch later fails; Rust now stores that previous SPP time explicitly.
+- `procpos` applies the processing navsys mask before the mandatory SPP seed;
+  Rust now applies the same predicate before time-keyed epoch grouping.
+- VRS solution output copies only position components from the relative
+  filter, leaving the SPP/TDCP seed velocity in NMEA; conventional RTK still
+  copies filter velocity when dynamics is enabled.
+- VRS returns before the conventional rover/base differential-age assignment,
+  so the SPP-initialized zero age survives.
+
+Persistent reduced oracle evidence:
+
+- New oracle: `tests/data/ssr2obs2025/vrs_l1cl5_upstream_b9bf_reduced.nmea`,
+  sha256 `c1300860c011845e0c2a38762f0077d6832e01e6bce74de6acc5d33e6795762b`,
+  94 lines / 47 output epochs. Its provenance is recorded in
+  `tests/data/ssr2obs2025/PROVENANCE.txt`; it uses the diagnostic-instrumented
+  b9bf upstream binary, whose instrumentation is stderr-only and does not
+  alter arithmetic or control flow.
+- Persistent regression
+  `ssr2obs_2025_l1cl5_downstream_reduced_upstream_strict_regression` now uses
+  the upstream input shape exactly: original BINEX rover followed by a
+  Rust-regenerated VRS reference observation file, with no separate nav
+  argument. It was red before the production fix and is green after it.
+- Post-fix reduced result: 94/94 NMEA lines strict byte-equal, 47/47 output
+  epochs, exact quality sequence `55555` followed by 42 fixed epochs, and the
+  upstream-shaped frequency and absolute gates retained. The conventional RTK
+  time-interpolation regression also remains green after the corrected
+  previous-SPP-time implementation.
+
+Fresh full-hour manual evidence used upstream-generated VRS reference input
+for both engines, isolating the downstream engine from the known generation
+residual. The Rust release binary and diagnostic upstream b9bf binary were run
+over 2025-01-22 16:00:00..17:00:00 with the original BINEX rover:
+
+- upstream NMEA sha256
+  `3188e46b8b8f0b673f49870934df3de3a55da08af766f1783f363d7b81470d4e`;
+  Rust NMEA sha256 is identical.
+- 7172/7172 NMEA lines strict byte-equal; 3586/3586 GGA epochs common, with
+  quality, satellite count, age, position, RMC line, and RMC speed exact in
+  3586/3586.
+- `.stat` has identical 205602-line topology and 205512/205602 byte-equal
+  lines. The 90 differing lines decompose as 64 J04 `$SAT.fix` rows across 35
+  epochs where Rust prints fix state 1 versus upstream hold state 3, plus 26
+  lines whose numeric fields differ by at most about 0.0001 (`$POS` 2,
+  `$VELACC` 12, `$SAT` 12). `$CLK` is exact in all 3586 rows.
+- This closes the formerly reported centimetre-level deterministic downstream
+  defect at displayed NMEA precision for the full-hour manual lane. It does
+  not close the J04 hold-state bookkeeping residual, the remaining final-digit
+  solver/output residuals, or a persistent full-hour regression.
+
+End-to-end Rust-generated-reference evidence remains separately bounded by
+the generation side. Rust-generated and upstream-generated full-hour reference
+files have the same 56244-line body structure but differ by the runtime header
+and 8 carrier final digits (max 0.001 cycle). Feeding the Rust-generated
+reference to the fixed Rust downstream produced 7153/7172 byte-equal NMEA
+lines against the upstream-generated-reference upstream oracle: quality exact
+in 3586/3586 epochs, position RMS 0.019 mm / max 1.0 mm, and the 19 differing
+NMEA lines are final latitude/height digits in paired RMC/GGA sentences.
+Decisively, upstream post processing the same Rust-generated reference
+produced NMEA byte-identical to Rust downstream: 7172/7172 lines strict
+byte-equal, with identical sha256
+`bf3c6aee4fb0d296b8a872510da9f7d74d700d9ee2699e51be90c80bcc9eb497`; `.stat`
+kept identical 205602-line topology with 205506/205602 lines byte-equal. The
+remaining end-to-end NMEA mismatch is therefore conclusively the registered
+generation-side final-digit input difference, not a downstream engine error.
+This is no longer a centimetre-level error.
+
+Realtime centimetre-residual review for this slice found no additional
+convicted systematic correctable Rust defect. The sf1gap both-fixed residual
+remains consistent with inherited integer/filter state from compressed
+wall-clock startup replay, as registered in the preceding scheduling-boundary
+section; correction age and RMC speed were exact in all 3594 fresh comparison
+epochs. The l6gap startup-latency behavioral gap remains an open breadth/RT
+boundary, but this slice produced no evidence of a deterministic centimetre
+measurement-model defect suitable for a production fix.
+
+Remaining registered boundaries: no persistent full-hour VRS downstream
+oracle; `.stat` J04 hold-state and final-digit residuals remain open;
+generation-side 8-carrier final-digit residual remains open; full-hour RTCM3
+persistent oracle remains absent; other BINEX consumer lanes outside this post
+input path are not newly audited here; upstream b9bf matrix rows 285-288
+therefore remain `partial`, not `pass`.
+
+Verification for this slice: fresh `cargo test --workspace` rc0 with 933
+passed / 0 failed / 51 ignored across 233 suites; final targeted
+`ssr2obs_2025_l1cl5_downstream_reduced_upstream_strict_regression` rc0
+(1 passed in 10.98 s); `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo fmt --all -- --check`, and `git diff --check` all rc0. A CSV parse
+check of `docs/upstream-matrix/b9bf-matrix.csv` found 449/449 rows with seven
+columns and sequential unique row ids 1..448. The Rust downstream legs of the full-hour comparisons above were
+rerun after the production fix with the release binary.
