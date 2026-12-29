@@ -402,8 +402,8 @@ fn write_rtk_intpres_inputs(root: &Path, dir: &Path) -> (PathBuf, PathBuf) {
 
 fn scrub_rtk_intpres_known_residual(data: &[u8]) -> Vec<u8> {
     // Same solver/display boundary as the exact-epoch RTK oracle: one north
-    // 0.1 mm final digit and isolated ratio final digits differ on the
-    // development host. All other bytes remain strict.
+    // 0.1 mm final digit and isolated ratio final digits differ across the
+    // development/CI hosts. All other bytes remain strict.
     String::from_utf8(data.to_vec())
         .unwrap()
         .replace("3196.2391,", "3196.239#,")
@@ -416,6 +416,10 @@ fn scrub_rtk_intpres_known_residual(data: &[u8]) -> Vec<u8> {
         .replace(" 240.2\r", " 240.#\r")
         .replace(" 41.4\r", " 41.#\r")
         .replace(" 41.5\r", " 41.#\r")
+        .replace(" 176.5\r", " 176.#\r")
+        .replace(" 176.6\r", " 176.#\r")
+        .replace(" 247.3\r", " 247.#\r")
+        .replace(" 247.4\r", " 247.#\r")
         .into_bytes()
 }
 

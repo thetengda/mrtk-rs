@@ -10487,3 +10487,29 @@ passed / 0 failed / 51 ignored across 233 suites; final targeted
 check of `docs/upstream-matrix/b9bf-matrix.csv` found 449/449 rows with seven
 columns and sequential unique row ids 1..448. The Rust downstream legs of the full-hour comparisons above were
 rerun after the production fix with the release binary.
+
+## 2026-12-29 RTK intpres CI ratio final-digit exception
+
+GitHub CI on commit `1f993ea` failed the two conventional-RTK time-interpolation
+oracles on Ubuntu 26.04 while the same tests pass on the development host. In
+both failures the complete position, covariance, quality, nsat, age, and all
+other displayed fields were byte-identical; the only difference was the final
+0.1 digit of the ambiguity ratio (`247.4` versus `247.3` in the backward lane
+and `176.5` versus `176.6` in the forward lane). This is the same already
+registered solver/display boundary as the exact-epoch RTK oracle: isolated
+ratio final digits are host-sensitive while the solution bytes are unchanged.
+
+The test scrubber therefore now normalizes only those two exact ratio token
+pairs in addition to the previously registered tokens. This is a test oracle
+exception, not a production-code semantic change and not evidence of a new
+positioning residual. The strict comparison still covers every other byte, so
+movement in position, quality, covariance, age, epoch topology, or additional
+ratio values remains failing evidence.
+
+Verification before registration: targeted
+`post_cli_rtk_time_interpolation_matches_upstream_oracle` and
+`post_cli_rtk_time_interpolation_backward_matches_upstream_oracle` rc0
+(2 passed / 0 failed). CI evidence before the exception was the red upstream
+oracle diff quoted above; local development-host output already matched the
+oracle at those tokens, so the local green run is a regression check rather
+than a reproduction of the CI-only rounding branch.
